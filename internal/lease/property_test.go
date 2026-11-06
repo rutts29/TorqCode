@@ -161,7 +161,7 @@ func genCommand(t *rapid.T, s *State) Command {
 	case 5:
 		return Freeze{Agent: agent, LeaseID: leaseID}
 	case 6:
-		return Unfreeze{Agent: agent, LeaseID: leaseID}
+		return Settle{LeaseID: leaseID, To: rapid.SampledFrom([]Status{Active, Released}).Draw(t, "to")}
 	case 7:
 		return Touch{Agent: agent}
 	case 8:
@@ -191,14 +191,19 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 				t.Fatalf("lease has %d patterns, cap is %d", n, testPolicy.MaxPatterns)
 			}
 			for _, p := range ev.Lease.Patterns() {
-				if testPolicy.isHot(p) {
+				if testPolicy.IsHot(p) {
 					t.Fatalf("hot pattern %q granted", p)
 				}
 			}
 		case LeaseReleased, LeaseFrozen, LeaseUnfrozen:
 			l := s.Leases[ev.LeaseID]
-			if l.Agent != cmd.Actor() {
+			if _, queue := cmd.(Settle); !queue && l.Agent != cmd.Actor() {
 				t.Fatalf("%s acted on %s's lease %s", cmd.Actor(), l.Agent, ev.LeaseID)
+			}
+			if ev.Type == LeaseReleased && l.Status == Frozen {
+				if _, queue := cmd.(Settle); !queue {
+					t.Fatalf("%s released frozen lease %s out from under its landing", cmd.Actor(), l.ID)
+				}
 			}
 			if ev.Type == LeaseFrozen && !l.Live(now) {
 				t.Fatalf("lapsed lease %s was frozen back to life", l.ID)

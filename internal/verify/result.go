@@ -1,0 +1,92 @@
+package verify
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/rutts29/fleet/internal/queue"
+)
+
+// Limits on what enters the event log and an agent's context.
+const (
+	maxTests        = 50
+	maxMessageLines = 8
+	maxMessageBytes = 800
+)
+
+// result is the part of the checker's JSON (schema_version 1) fleetd reads.
+type result struct {
+	Verdict string `json:"verdict"`
+	Reasons []struct {
+		Code    string   `json:"code"`
+		Message string   `json:"message"`
+		Tests   []string `json:"tests"`
+	} `json:"reasons"`
+	Evidence struct {
+		PassToPass struct {
+			Failed []struct {
+				ID      string `json:"id"`
+				Message string `json:"message"`
+			} `json:"failed"`
+		} `json:"pass_to_pass"`
+		FailToPass []struct {
+			Messages map[string]string `json:"messages"`
+		} `json:"fail_to_pass"`
+	} `json:"evidence"`
+}
+
+// summary keeps the verdict, the reasons, and each named failing test with
+// the first lines of its failure: what an agent needs to act, and no more.
+func (r result) summary() queue.Verdict {
+	msgs := map[string]string{}
+	for _, f := range r.Evidence.PassToPass.Failed {
+		msgs[f.ID] = f.Message
+	}
+	for _, f := range r.Evidence.FailToPass {
+		for id, m := range f.Messages {
+			if _, ok := msgs[id]; !ok {
+				msgs[id] = m
+			}
+		}
+	}
+	v := queue.Verdict{Verdict: r.Verdict}
+	var notes []string
+	seen := map[string]bool{}
+	for _, reason := range r.Reasons {
+		notes = append(notes, reason.Code+": "+firstLines(reason.Message))
+		if !failLevel(reason.Code) { // a tamper flag names tests too, but they did not fail
+			continue
+		}
+		sort.Strings(reason.Tests)
+		for _, id := range reason.Tests {
+			if !seen[id] && len(v.Failing) < maxTests {
+				seen[id] = true
+				v.Failing = append(v.Failing, queue.FailingTest{ID: id, Message: firstLines(msgs[id])})
+			}
+		}
+	}
+	v.Summary = strings.Join(notes, "; ")
+	return v
+}
+
+// failLevel is the checker's fail-level reason codes (verifier/README.md).
+func failLevel(code string) bool {
+	switch code {
+	case "pass_to_pass_failed", "new_test_passes_on_trunk", "new_test_fails_on_candidate", "vacuous_test",
+		"declared_check_unsatisfied", "candidate_run_crashed":
+		return true
+	}
+	return false
+}
+
+func firstLines(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > maxMessageLines {
+		lines = lines[:maxMessageLines]
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > maxMessageBytes {
+		out = strings.ToValidUTF8(out[:maxMessageBytes], "") + "..."
+	}
+	return out
+}

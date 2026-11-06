@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rutts29/fleet/internal/lander"
 	"github.com/rutts29/fleet/internal/lease"
+	"github.com/rutts29/fleet/internal/verify"
 )
 
 // Config is .fleet/config.json, written by `fleet init` and read by fleetd.
@@ -16,12 +18,28 @@ type Config struct {
 	LeaseTTL    string   `json:"lease_ttl"`
 	MaxPatterns int      `json:"max_patterns"`
 	HotFiles    []string `json:"hot_files"`
+	// HotFileRules says how a hot file merges at landing; a hot file not
+	// listed gets ruleUnion, the only rule in v0.
+	HotFileRules map[string]string `json:"hot_file_rules,omitempty"`
+
+	VerifierTag     string   `json:"verifier_tag"`      // image fleet-verifier:<tag>
+	VerifierDir     string   `json:"verifier_dir"`      // holds build-deps.sh; empty means ../verifier next to the fleetd binary
+	VerifyCPUs      string   `json:"verify_cpus"`       // docker --cpus
+	VerifyMemory    string   `json:"verify_memory"`     // docker --memory; the /work tmpfs counts against it
+	VerifyPids      int      `json:"verify_pids"`       // docker --pids-limit
+	VerifyWorkTmpfs string   `json:"verify_work_tmpfs"` // size of /work: about three copies of the project
+	VerifyTimeout   string   `json:"verify_timeout"`    // one container's whole run
+	TestPaths       []string `json:"test_paths"`        // what the verifier runs
 }
+
+const ruleUnion = "union"
 
 // DefaultConfig mirrors lease.DefaultPolicy.
 func DefaultConfig() Config {
 	p := lease.DefaultPolicy()
-	return Config{LeaseTTL: p.TTL.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
+	return Config{LeaseTTL: p.TTL.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
+		VerifierTag: "dev", VerifyCPUs: "2", VerifyMemory: "2g", VerifyPids: 1024, VerifyWorkTmpfs: "1g",
+		VerifyTimeout: "15m", TestPaths: []string{"tests"}}
 }
 
 // LoadConfig reads dir/config.json; a missing file means defaults.
@@ -55,6 +73,43 @@ func (c Config) Policy(ttl time.Duration) (lease.Policy, error) {
 		return lease.Policy{}, errors.New("config: lease_ttl and max_patterns must be positive")
 	}
 	return lease.Policy{TTL: ttl, RenewStep: min(time.Minute, ttl/4), MaxPatterns: c.MaxPatterns, HotFiles: c.HotFiles}, nil
+}
+
+// Verifier is the verifier's share of the config. A relative or empty
+// verifier_dir is resolved against the directory of the fleetd binary.
+func (c Config) Verifier(binDir string) (verify.Config, error) {
+	timeout, err := time.ParseDuration(c.VerifyTimeout)
+	if err != nil || timeout <= 0 {
+		return verify.Config{}, fmt.Errorf("config verify_timeout %q: want a positive duration", c.VerifyTimeout)
+	}
+	if len(c.TestPaths) == 0 || c.VerifyPids <= 0 {
+		return verify.Config{}, errors.New("config: test_paths and verify_pids are required")
+	}
+	dir := c.VerifierDir
+	if dir == "" {
+		dir = filepath.Join("..", "verifier")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(binDir, dir)
+	}
+	return verify.Config{Tag: c.VerifierTag, CPUs: c.VerifyCPUs, Memory: c.VerifyMemory, Pids: c.VerifyPids,
+		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir}, nil
+}
+
+// Hot lists the hot files with their merge rule, refusing a rule v0 lacks.
+func (c Config) Hot() ([]lander.HotFile, error) {
+	out := make([]lander.HotFile, 0, len(c.HotFiles))
+	for _, f := range c.HotFiles {
+		rule := c.HotFileRules[f]
+		if rule == "" {
+			rule = ruleUnion
+		}
+		if rule != ruleUnion {
+			return nil, fmt.Errorf("config: hot file %s: unknown rule %q (v0 has only %q)", f, rule, ruleUnion)
+		}
+		out = append(out, lander.HotFile{Path: f, Rule: rule})
+	}
+	return out, nil
 }
 
 // SocketPath is where fleetd listens inside the .fleet directory.

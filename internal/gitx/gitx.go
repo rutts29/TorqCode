@@ -5,20 +5,166 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 )
 
 // Run runs git with args in dir and returns trimmed stdout. A failure
 // carries the command and git's stderr.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
+	return Repo{Dir: dir}.Run(ctx, args...)
+}
+
+// Repo runs git against one repository, with the human's global and system
+// config kept out: their merge settings, hooks path or fsmonitor must not
+// change what fleetd does to trunk, or the same log could give another tree.
+type Repo struct {
+	Dir string   // the working directory for git
+	Env []string // extra environment
+}
+
+// Run runs git and returns trimmed stdout.
+func (r Repo) Run(ctx context.Context, args ...string) (string, error) {
+	out, err := r.exec(ctx, nil, args...)
+	return strings.TrimSpace(out), err
+}
+
+func (r Repo) exec(ctx context.Context, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd.Dir = r.Dir
+	cmd.Env = append(os.Environ(), r.Env...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
+}
+
+// Hermetic returns a repo handle for a fleetd-owned git directory.
+func Hermetic(gitDir string) Repo {
+	return Repo{Dir: gitDir, Env: []string{"GIT_DIR=" + gitDir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}}
+}
+
+// With returns a copy of the repo with more environment.
+func (r Repo) With(env ...string) Repo {
+	r.Env = append(slices.Clone(r.Env), env...)
+	return r
+}
+
+// CommitTree writes a commit with the message on stdin.
+func (r Repo) CommitTree(ctx context.Context, tree, parent, message string) (string, error) {
+	out, err := r.exec(ctx, []byte(message), "commit-tree", tree, "-p", parent)
+	return strings.TrimSpace(out), err
+}
+
+// MergeTree three-way merges theirs onto ours with base as the merge base,
+// writing no worktree and running no hooks. It returns the merged tree, or
+// the conflicting paths when the merge does not apply cleanly.
+func (r Repo) MergeTree(ctx context.Context, base, ours, theirs string) (tree string, conflicts []string, err error) {
+	out, err := r.exec(ctx, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base="+base, ours, theirs)
+	var ee *exec.ExitError
+	if err != nil && (!errors.As(err, &ee) || ee.ExitCode() != 1) {
+		return "", nil, err
+	}
+	parts := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	if err != nil {
+		return "", slices.Compact(parts[1:]), nil // exit 1 means conflicts; a path can list once per stage
+	}
+	return parts[0], nil, nil
+}
+
+// Change is one file in a diff.
+type Change struct {
+	Status  string // A, M, D, R, C, T
+	Path    string
+	OldPath string // rename or copy source
+}
+
+// Changes lists a diff with rename detection, so both sides of a rename are seen.
+func (r Repo) Changes(ctx context.Context, from, to string) ([]Change, error) {
+	out, err := r.exec(ctx, nil, "diff", "--no-ext-diff", "--name-status", "-M", "-z", from, to)
+	if err != nil {
+		return nil, err
+	}
+	var cs []Change
+	f := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	for i := 0; i < len(f) && f[i] != ""; i++ {
+		c := Change{Status: f[i][:1]}
+		switch c.Status {
+		case "R", "C":
+			if i+2 >= len(f) {
+				return nil, fmt.Errorf("short name-status record: %q", out)
+			}
+			c.OldPath, c.Path = f[i+1], f[i+2]
+			i += 2
+		default:
+			if i+1 >= len(f) {
+				return nil, fmt.Errorf("short name-status record: %q", out)
+			}
+			c.Path = f[i+1]
+			i++
+		}
+		cs = append(cs, c)
+	}
+	return cs, nil
+}
+
+var topLevelSymbol = regexp.MustCompile(`^(?:async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
+// PythonSymbols maps each changed .py file to the top-level def and class
+// names the diff touches. It is a cheap, deterministic heuristic, not a parse:
+//   - a hunk header's context is the nearest earlier line starting at column 0
+//     (git's default funcname rule), which inside a class or function body is
+//     that class or function;
+//   - a changed line that itself starts a top-level def or class counts too.
+//
+// So a change to a method reports its class, and module-level code reports
+// nothing. It can over-report (code appended after a function names that
+// function too); for a digest, a neighbour named is better than a change missed.
+func (r Repo) PythonSymbols(ctx context.Context, from, to string) (map[string][]string, error) {
+	out, err := r.exec(ctx, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-color", "-U0", "-M", from, to, "--", "*.py")
+	if err != nil {
+		return nil, err
+	}
+	syms := map[string][]string{}
+	var oldPath, path string
+	inHunk := false // content lines can look like headers; only "diff --git" ends a file's hunks
+	add := func(text string) {
+		if m := topLevelSymbol.FindStringSubmatch(text); m != nil && path != "" && !slices.Contains(syms[path], m[1]) {
+			syms[path] = append(syms[path], m[1])
+		}
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			oldPath, path, inHunk = "", "", false
+		case strings.HasPrefix(line, "@@ "):
+			inHunk = true
+			if _, ctxt, ok := strings.Cut(line[2:], " @@ "); ok {
+				add(ctxt)
+			}
+		case !inHunk && strings.HasPrefix(line, "--- "):
+			oldPath = strings.TrimPrefix(strings.TrimPrefix(line, "--- "), "a/")
+		case !inHunk && strings.HasPrefix(line, "+++ "):
+			path = strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/")
+			if path == "/dev/null" {
+				path = oldPath
+			}
+		case inHunk && (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")):
+			add(line[1:])
+		}
+	}
+	for _, s := range syms {
+		slices.Sort(s)
+	}
+	return syms, nil
 }

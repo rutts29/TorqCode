@@ -22,7 +22,7 @@ origin	https://github.com/Textualize/rich (push))
    ok: .fleet/ listed once in info/exclude (1)
 
 == 2. start fleetd; a second daemon is refused; register agents a1 and a2
-   ok: fleetd is up (pid 773284)
+   ok: fleetd is up (pid 996139)
    ok: second fleetd refused: another fleetd is running on /home/dev/fleet/.work/proof-m1/rich/.fleet
    ok: socket mode is 0600 (600)
    ok: the log stores sha256(token), not the token
@@ -47,11 +47,11 @@ origin	https://github.com/Textualize/rich (push))
       }
     ],
     "epoch": 1,
-    "expires_at": "2026-11-06T17:33:24.034Z",
+    "expires_at": "2026-11-06T18:54:51.859Z",
     "status": "active"
   },
   "event_ids": [
-    4
+    5
   ]
 }
    ok: a1 granted rich/table.py + tests/test_table.py with its declared check
@@ -73,16 +73,16 @@ origin	https://github.com/Textualize/rich (push))
           "tests/test_table.py"
         ],
         "status": "active",
-        "free_at": "2026-11-06T17:33:24.034Z"
+        "free_at": "2026-11-06T18:54:51.859Z"
       }
     ]
   },
   "event_ids": [
-    6
+    7
   ]
 }
    ok: a2 denied rich/table.py: holder a1, goal and expiry in the reply
-   ok: human output:   held by a1 in L1 for goal "Add table captions" until 2026-11-06T17:33:24Z: rich/table.py tests/tes
+   ok: human output:   held by a1 in L1 for goal "Add table captions" until 2026-11-06T18:54:51Z: rich/table.py tests/tes
    ok: a2 cannot release a1's lease (not_holder)
    ok: a2 cannot extend a1's lease (not_holder)
    ok: L1 is still a1's and active
@@ -100,7 +100,7 @@ origin	https://github.com/Textualize/rich (push))
    ok: the board shows a2 waiting on a1
    ok: a2's blocking call exits 0 (0)
    ok: a2 granted rich/table.py with epoch > a1's (4)
-   ok: a2 waited 110 ms of its 20 s budget
+   ok: a2 waited 350 ms of its 20 s budget
 
 == 6. deadlock: a1 holds X and waits for Y; a2 holds Y and asks for X; the youngest holder is refused at once
    ok: a1 waits for rich/progress.py (held by a2)
@@ -115,87 +115,97 @@ origin	https://github.com/Textualize/rich (push))
    ok: a2 granted rich/console.py
 
 == 7. crash recovery: kill -9 the daemon, restart, the board is identical
-   ok: before the crash: 3 live leases, last event 27, epoch 7
+   ok: before the crash: 3 live leases, last event 28, epoch 7
    ok: kill -9 left a stale socket behind
-   ok: fleetd is up (pid 773629)
-   ok: board after restart is byte-identical (f0a3bda086813ca5288c88ad24cf94e63dd840d02e7b9621fac4d2c189fb48b6  -)
-   ok: only daemon_started was appended (28)
+   ok: fleetd is up (pid 996519)
+   ok: board after restart is byte-identical (683c9d3df901cbdf3c63d6741b71d0db9144dfe51e882af07843f202297f5bbb  -)
+   ok: only daemon_started was appended (29)
    ok: epoch survives the crash (7)
    ok: a new grant gets an epoch above every pre-crash epoch (7)
    ok: pre-crash leases still enforce: rich/table.py is still a2's
 
 == 8. expiry without waiting 30 minutes: restart with a 3 s TTL
    ok: SIGTERM: fleetd exits 0 (0)
-   ok: fleetd is up (pid 773699, --lease-ttl 3s)
+   ok: fleetd is up (pid 996602, --lease-ttl 3s)
    ok: TTL is 3s (3s)
    ok: a2 denied while a1's lease is live; free_at is a1's expiry
    ok: a1 went silent; its lease lapsed and a2 was granted with a higher epoch
-   ok: a2 got it 2950 ms later, without anyone releasing it
+   ok: a2 got it 2940 ms later, without anyone releasing it
    ok: the log records lease_expired for a1's L9
-   ok: a2 freezes its lease (as land_submit will in milestone 2)
+   ok: the lane is paused, so the job will sit in submitted
+   ok: submitting freezes a2's lease in the same batch
    ok: 4 s later (past the TTL) the frozen lease still blocks, with no expiry
-   ok: unfreeze gives it a fresh TTL
-   ok: once unfrozen and silent, it lapses and a1 is granted
+   ok: a2 cannot release a lease its landing owns
+   ok: the job is rejected: it edits rich/box.py outside the lease
+   ok: rejection unfroze the lease with a fresh TTL
+   ok: unfrozen and silent, it lapses and a1 is granted
 
 == 9. idempotency over the wire: the same Idempotency-Key twice yields one event
-{"lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T17:03:38.75Z","status":"active"},"event_ids":[46]}
-{"lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T17:03:38.75Z","status":"active"},"event_ids":[46],"replayed":true}
-   ok: exactly one event appended for two identical requests (46)
+{"lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T18:25:08.008Z","status":"active"},"event_ids":[52]}
+{"lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T18:25:08.008Z","status":"active"},"event_ids":[52],"replayed":true}
+   ok: exactly one event appended for two identical requests (52)
    ok: the retry is answered from the log
-   ok: both replies carry the same lease ({"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T17:03:38.75Z","status":"active"})
+   ok: both replies carry the same lease ({"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,"expires_at":"2026-11-06T18:25:08.008Z","status":"active"})
    ok: one row carries the key
 
 == 10. the event log
-ID  TIME          TYPE              ACTOR   PAYLOAD
-1   17:03:23.735  daemon_started    fleetd  {}
-2   17:03:23.883  agent_registered  a1      {"agent":"a1","token_sha256":"0538d58b34099399dcbff83ecf05c776ec15180d1646f338743012264ce55032"}
-3   17:03:23.898  agent_registered  a2      {"agent":"a2","token_sha256":"2cd3bd7eb2c0160606445452095001e2dec40b6c6967a972ad1944dc37928118"}
-4   17:03:24.034  lease_granted     a1      {"agent":"a1","lease":{"id":"L1","agent":"a1","goal":"Add table captions","paths":["rich/table.py","tests/t...
-5   17:03:24.085  lease_granted     a2      {"agent":"a2","lease":{"id":"L2","agent":"a2","goal":"Progress ETA column","paths":["rich/progress.py"],"ep...
-6   17:03:24.123  lease_denied      a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/table.py"],"blockers":[{"lease_id":...
-7   17:03:24.153  lease_denied      a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/table.py"],"blockers":[{"lease_id":...
-8   17:03:24.200  lease_denied      a2      {"agent":"a2","denial":{"reason":"not_holder","agent":"a2","lease_id":"L1","paths":["rich/table.py","tests/...
-9   17:03:24.226  lease_denied      a2      {"agent":"a2","denial":{"reason":"not_holder","agent":"a2","lease_id":"L1","paths":["rich/box.py"]}}
-10  17:03:24.281  lease_denied      a2      {"agent":"a2","denial":{"reason":"root_glob_needs_human","agent":"a2","paths":["**/*.py"]}}
-11  17:03:24.341  lease_granted     a2      {"agent":"a2","lease":{"id":"L3","agent":"a2","goal":"Text wrap fix","paths":["rich/text.py"],"epoch":3,"ex...
-12  17:03:24.381  lease_released    a2      {"agent":"a2","lease_id":"L3"}
-13  17:03:24.413  lease_extended    a1      {"agent":"a1","lease":{"id":"L1","agent":"a1","goal":"Add table captions","paths":["rich/table.py","tests/t...
-14  17:03:24.477  lease_denied      a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/export_html.py"],"blockers":[{"leas...
-15  17:03:24.523  wait_started      a2      {"agent":"a2","patterns":["rich/table.py"]}
-16  17:03:24.582  lease_released    a1      {"agent":"a1","lease_id":"L1"}
-17  17:03:24.590  wait_ended        a2      {"agent":"a2","reason":"granted"}
-18  17:03:24.590  lease_granted     a2      {"agent":"a2","lease":{"id":"L5","agent":"a2","goal":"Zebra rows","paths":["rich/table.py"],"epoch":5,"expi...
-19  17:03:24.638  lease_granted     a1      {"agent":"a1","lease":{"id":"L6","agent":"a1","goal":"Console soft wrap","paths":["rich/console.py"],"epoch...
-20  17:03:24.660  wait_started      a1      {"agent":"a1","patterns":["rich/progress.py"]}
-21  17:03:24.850  deadlock_victim   a2      {"agent":"a1"}
-22  17:03:24.850  wait_started      a2      {"agent":"a2","patterns":["rich/console.py"]}
-23  17:03:24.854  wait_ended        a1      {"agent":"a1","reason":"deadlock"}
-24  17:03:24.854  lease_denied      a1      {"agent":"a1","denial":{"reason":"deadlock","agent":"a1","paths":["rich/progress.py"],"blockers":[{"lease_i...
-25  17:03:24.924  lease_released    a1      {"agent":"a1","lease_id":"L6"}
-26  17:03:24.927  wait_ended        a2      {"agent":"a2","reason":"granted"}
-27  17:03:24.927  lease_granted     a2      {"agent":"a2","lease":{"id":"L7","agent":"a2","goal":"Progress ETA column","paths":["rich/console.py"],"epo...
-28  17:03:24.991  daemon_started    fleetd  {}
-29  17:03:25.192  lease_granted     a1      {"agent":"a1","lease":{"id":"L8","agent":"a1","goal":"Style parse cache","paths":["rich/style.py"],"epoch":...
-30  17:03:25.219  lease_denied      a1      {"agent":"a1","denial":{"reason":"conflict","agent":"a1","paths":["rich/table.py"],"blockers":[{"lease_id":...
-31  17:03:25.254  daemon_started    fleetd  {}
-32  17:03:25.450  lease_granted     a1      {"agent":"a1","lease":{"id":"L9","agent":"a1","goal":"Markdown tables","paths":["rich/markdown.py"],"epoch"...
-33  17:03:25.490  lease_denied      a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/markdown.py"],"blockers":[{"lease_i...
-34  17:03:25.541  wait_started      a2      {"agent":"a2","patterns":["rich/markdown.py"]}
-35  17:03:28.452  lease_expired     a2      {"lease_id":"L9"}
-36  17:03:28.452  wait_ended        a2      {"agent":"a2","reason":"granted"}
-37  17:03:28.452  lease_granted     a2      {"agent":"a2","lease":{"id":"L10","agent":"a2","goal":"Markdown links","paths":["rich/markdown.py"],"epoch"...
-38  17:03:28.542  lease_frozen      a2      {"agent":"a2","lease_id":"L10"}
-39  17:03:32.617  lease_denied      a1      {"agent":"a1","denial":{"reason":"conflict","agent":"a1","paths":["rich/markdown.py"],"blockers":[{"lease_i...
-40  17:03:32.650  lease_unfrozen    a2      {"agent":"a2","lease_id":"L10","expires_at":"2026-11-06T17:03:35.65Z"}
-41  17:03:32.669  wait_started      a1      {"agent":"a1","patterns":["rich/markdown.py"]}
-42  17:03:35.652  lease_expired     a1      {"lease_id":"L10"}
-43  17:03:35.652  wait_ended        a1      {"agent":"a1","reason":"granted"}
-44  17:03:35.652  lease_granted     a1      {"agent":"a1","lease":{"id":"L11","agent":"a1","goal":"Markdown tables","paths":["rich/markdown.py"],"epoch...
-45  17:03:35.702  agent_registered  a3      {"agent":"a3","token_sha256":"b03400145dda0dcbdf735679cc2c1cc199a3bb0f3709114d86cd2356701c74f4"}
-46  17:03:35.750  lease_granted     a3      {"agent":"a3","lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,...
+ID  TIME          TYPE               ACTOR   PAYLOAD
+1   18:24:51.127  trunk_initialized  fleetd  {"at":"2026-11-06T18:24:51.127Z","tip":"9d8f9a372cc5916fd4781fec207ced7ddac2f08f"}
+2   18:24:51.580  daemon_started     fleetd  {}
+3   18:24:51.708  agent_registered   a1      {"agent":"a1","token_sha256":"54bc935e4518612cccfb2f9a45283a9373f6878404cf69bac860c87367ecbd54"}
+4   18:24:51.730  agent_registered   a2      {"agent":"a2","token_sha256":"ae6f2f8783b05f3f84fc98ee7ef29e9bf48122d858345e7179ec70a7d276c77b"}
+5   18:24:51.859  lease_granted      a1      {"agent":"a1","lease":{"id":"L1","agent":"a1","goal":"Add table captions","paths":["rich/table.py","tests/t...
+6   18:24:51.915  lease_granted      a2      {"agent":"a2","lease":{"id":"L2","agent":"a2","goal":"Progress ETA column","paths":["rich/progress.py"],"ep...
+7   18:24:51.969  lease_denied       a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/table.py"],"blockers":[{"lease_id":...
+8   18:24:52.018  lease_denied       a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/table.py"],"blockers":[{"lease_id":...
+9   18:24:52.054  lease_denied       a2      {"agent":"a2","denial":{"reason":"not_holder","agent":"a2","lease_id":"L1","paths":["rich/table.py","tests/...
+10  18:24:52.084  lease_denied       a2      {"agent":"a2","denial":{"reason":"not_holder","agent":"a2","lease_id":"L1","paths":["rich/box.py"]}}
+11  18:24:52.135  lease_denied       a2      {"agent":"a2","denial":{"reason":"root_glob_needs_human","agent":"a2","paths":["**/*.py"]}}
+12  18:24:52.185  lease_granted      a2      {"agent":"a2","lease":{"id":"L3","agent":"a2","goal":"Text wrap fix","paths":["rich/text.py"],"epoch":3,"ex...
+13  18:24:52.222  lease_released     a2      {"agent":"a2","lease_id":"L3"}
+14  18:24:52.256  lease_extended     a1      {"agent":"a1","lease":{"id":"L1","agent":"a1","goal":"Add table captions","paths":["rich/table.py","tests/t...
+15  18:24:52.322  lease_denied       a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/export_html.py"],"blockers":[{"leas...
+16  18:24:52.420  wait_started       a2      {"agent":"a2","patterns":["rich/table.py"]}
+17  18:24:52.628  lease_released     a1      {"agent":"a1","lease_id":"L1"}
+18  18:24:52.637  wait_ended         a2      {"agent":"a2","reason":"granted"}
+19  18:24:52.637  lease_granted      a2      {"agent":"a2","lease":{"id":"L5","agent":"a2","goal":"Zebra rows","paths":["rich/table.py"],"epoch":5,"expi...
+20  18:24:52.748  lease_granted      a1      {"agent":"a1","lease":{"id":"L6","agent":"a1","goal":"Console soft wrap","paths":["rich/console.py"],"epoch...
+21  18:24:52.817  wait_started       a1      {"agent":"a1","patterns":["rich/progress.py"]}
+22  18:24:52.984  deadlock_victim    a2      {"agent":"a1"}
+23  18:24:52.984  wait_started       a2      {"agent":"a2","patterns":["rich/console.py"]}
+24  18:24:52.987  wait_ended         a1      {"agent":"a1","reason":"deadlock"}
+25  18:24:52.987  lease_denied       a1      {"agent":"a1","denial":{"reason":"deadlock","agent":"a1","paths":["rich/progress.py"],"blockers":[{"lease_i...
+26  18:24:53.044  lease_released     a1      {"agent":"a1","lease_id":"L6"}
+27  18:24:53.047  wait_ended         a2      {"agent":"a2","reason":"granted"}
+28  18:24:53.047  lease_granted      a2      {"agent":"a2","lease":{"id":"L7","agent":"a2","goal":"Progress ETA column","paths":["rich/console.py"],"epo...
+29  18:24:53.227  daemon_started     fleetd  {}
+30  18:24:53.675  lease_granted      a1      {"agent":"a1","lease":{"id":"L8","agent":"a1","goal":"Style parse cache","paths":["rich/style.py"],"epoch":...
+31  18:24:53.708  lease_denied       a1      {"agent":"a1","denial":{"reason":"conflict","agent":"a1","paths":["rich/table.py"],"blockers":[{"lease_id":...
+32  18:24:53.755  daemon_started     fleetd  {}
+33  18:24:54.477  lease_granted      a1      {"agent":"a1","lease":{"id":"L9","agent":"a1","goal":"Markdown tables","paths":["rich/markdown.py"],"epoch"...
+34  18:24:54.529  lease_denied       a2      {"agent":"a2","denial":{"reason":"conflict","agent":"a2","paths":["rich/markdown.py"],"blockers":[{"lease_i...
+35  18:24:54.571  wait_started       a2      {"agent":"a2","patterns":["rich/markdown.py"]}
+36  18:24:57.479  lease_expired      a2      {"lease_id":"L9"}
+37  18:24:57.479  wait_ended         a2      {"agent":"a2","reason":"granted"}
+38  18:24:57.479  lease_granted      a2      {"agent":"a2","lease":{"id":"L10","agent":"a2","goal":"Markdown links","paths":["rich/markdown.py"],"epoch"...
+39  18:24:57.533  queue_paused       human   {"at":"2026-11-06T18:24:57.533Z"}
+40  18:24:57.608  lease_frozen       a2      {"agent":"a2","lease_id":"L10"}
+41  18:24:57.608  job_submitted      a2      {"at":"2026-11-06T18:24:57.608Z","job":"J1","agent":"a2","lease_id":"L10","epoch":10,"workspace":"/home/rut...
+42  18:25:01.676  lease_denied       a1      {"agent":"a1","denial":{"reason":"conflict","agent":"a1","paths":["rich/markdown.py"],"blockers":[{"lease_i...
+43  18:25:01.713  lease_denied       a2      {"agent":"a2","denial":{"reason":"not_active","agent":"a2","lease_id":"L10","paths":["rich/markdown.py"]}}
+44  18:25:01.742  queue_resumed      human   {"at":"2026-11-06T18:25:01.742Z"}
+45  18:25:01.864  job_rejected       fleetd  {"at":"2026-11-06T18:25:01.864Z","job":"J1","agent":"a2","lease_id":"L10","epoch":10,"workspace":"/home/rut...
+46  18:25:01.864  lease_unfrozen     fleetd  {"agent":"a2","lease_id":"L10","expires_at":"2026-11-06T18:25:04.864Z"}
+47  18:25:01.911  wait_started       a1      {"agent":"a1","patterns":["rich/markdown.py"]}
+48  18:25:04.865  lease_expired      a1      {"lease_id":"L10"}
+49  18:25:04.865  wait_ended         a1      {"agent":"a1","reason":"granted"}
+50  18:25:04.865  lease_granted      a1      {"agent":"a1","lease":{"id":"L11","agent":"a1","goal":"Markdown tables","paths":["rich/markdown.py"],"epoch...
+51  18:25:04.907  agent_registered   a3      {"agent":"a3","token_sha256":"2846859f60df12fb758a2046d3fc99eeac37f1c3e96b99337c1a1ad054df11a9"}
+52  18:25:05.008  lease_granted      a3      {"agent":"a3","lease":{"id":"L12","agent":"a3","goal":"Emoji aliases","paths":["rich/emoji.py"],"epoch":12,...
    ok: event ids are 1..N with no gaps
    ok: every granted or extended lease has a strictly higher epoch
 
-   agent_registered=3  daemon_started=3  deadlock_victim=1  lease_denied=10  lease_expired=2  lease_extended=1  lease_frozen=1  lease_granted=11  lease_released=3  lease_unfrozen=1  wait_ended=5  wait_started=5
+   agent_registered=3  daemon_started=3  deadlock_victim=1  job_rejected=1  job_submitted=1  lease_denied=11  lease_expired=2  lease_extended=1  lease_frozen=1  lease_granted=11  lease_released=3  lease_unfrozen=1  queue_paused=1  queue_resumed=1  trunk_initialized=1  wait_ended=5  wait_started=5
 
 PROOF M1: PASS
+m1=0

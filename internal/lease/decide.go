@@ -102,13 +102,16 @@ type (
 		HumanApproved   bool
 		Wait            WaitMode
 	}
-	Release  struct{ Agent, LeaseID string }
-	Freeze   struct{ Agent, LeaseID string }
-	Unfreeze struct{ Agent, LeaseID string }
-	Touch    struct{ Agent string } // any authenticated call: renews the agent's live leases
-	EndWait  struct{ Agent, Reason string }
-	Reap     struct{} // expire active leases past their TTL (audit; correctness never waits for it)
-	Start    struct{} // the daemon started
+	Release struct{ Agent, LeaseID string }
+	Freeze  struct{ Agent, LeaseID string } // the agent's land_submit: live, no TTL, until the landing resolves
+	Settle  struct {                        // the landing resolved: Released or back to Active. The agent did not call, so nothing renews.
+		LeaseID string
+		To      Status
+	}
+	Touch   struct{ Agent string } // any authenticated call: renews the agent's live leases
+	EndWait struct{ Agent, Reason string }
+	Reap    struct{} // expire active leases past their TTL (audit; correctness never waits for it)
+	Start   struct{} // the daemon started
 )
 
 func (c Register) Actor() string { return c.Agent }
@@ -116,7 +119,7 @@ func (c Acquire) Actor() string  { return c.Agent }
 func (c Extend) Actor() string   { return c.Agent }
 func (c Release) Actor() string  { return c.Agent }
 func (c Freeze) Actor() string   { return c.Agent }
-func (c Unfreeze) Actor() string { return c.Agent }
+func (Settle) Actor() string     { return "fleetd" }
 func (c Touch) Actor() string    { return c.Agent }
 func (c EndWait) Actor() string  { return c.Agent }
 func (Reap) Actor() string       { return "fleetd" }
@@ -172,8 +175,8 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return s.transition(c.Agent, c.LeaseID, Released, now)
 	case Freeze:
 		return s.transition(c.Agent, c.LeaseID, Frozen, now)
-	case Unfreeze:
-		return s.transition(c.Agent, c.LeaseID, Active, now)
+	case Settle:
+		return s.settle(c, now)
 	}
 	return nil, fmt.Errorf("unknown command %T", cmd)
 }
@@ -231,7 +234,22 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	return append(evs, Event{Type: typ, Agent: agent, Lease: &l, Dropped: dropped}), nil
 }
 
-// transition handles release, freeze and unfreeze: holder only, by the table.
+// settle ends a freeze. A lease that is not frozen has nothing to settle.
+func (s *State) settle(c Settle, now time.Time) ([]Event, error) {
+	l, ok := s.Leases[c.LeaseID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownLease, c.LeaseID)
+	}
+	if l.Status != Frozen {
+		return nil, nil
+	}
+	if c.To == Active {
+		return []Event{{Type: LeaseUnfrozen, Agent: l.Agent, LeaseID: l.ID, ExpiresAt: stamp(now.Add(s.Policy.TTL))}}, nil
+	}
+	return []Event{{Type: LeaseReleased, Agent: l.Agent, LeaseID: l.ID}}, nil
+}
+
+// transition handles release and freeze: holder only, by the table.
 func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event, error) {
 	l, ok := s.Leases[id]
 	if !ok {
@@ -244,6 +262,8 @@ func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event,
 		d.Reason = NotHolder
 	case !canMove(l.Status, to), to == Frozen && !l.Live(now): // never freeze a lease that already lapsed
 		d.Reason = NotActive
+	case l.Status == Frozen: // its landing owns it now: no "release, then land" (review A3)
+		d.Reason = NotActive
 	}
 	if d.Reason != "" {
 		return append(evs, deny(d)), nil
@@ -253,9 +273,7 @@ func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event,
 		return append(evs, Event{Type: LeaseReleased, Agent: agent, LeaseID: id}), nil
 	case Frozen:
 		return append(evs, Event{Type: LeaseFrozen, Agent: agent, LeaseID: id}), nil
-	case Active:
-		return append(evs, Event{Type: LeaseUnfrozen, Agent: agent, LeaseID: id, ExpiresAt: stamp(now.Add(s.Policy.TTL))}), nil
-	case Expired:
+	case Active, Expired:
 	}
 	return nil, fmt.Errorf("no command moves a lease to %s", to)
 }
@@ -420,7 +438,7 @@ func (s *State) clean(paths, newPaths []string) (p, np, dropped []string, err er
 			if err != nil {
 				return nil, err
 			}
-			if s.Policy.isHot(c) {
+			if s.Policy.IsHot(c) {
 				dropped = union(dropped, []string{c})
 				continue
 			}

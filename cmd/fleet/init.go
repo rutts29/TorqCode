@@ -9,9 +9,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/rutts29/fleet/internal/api"
+	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/eventlog"
 	"github.com/rutts29/fleet/internal/gitx"
 )
 
@@ -71,6 +75,9 @@ func (c *cli) initRepo(args []string) error {
 	if err := excludeFleet(c, top); err != nil {
 		return err
 	}
+	if err := c.recordTrunkStart(r.Dir, r.Main); err != nil {
+		return err
+	}
 	if url, err := gitx.Run(ctx, top, "remote", "get-url", "fleet"); err != nil {
 		if _, err := gitx.Run(ctx, top, "remote", "add", "fleet", r.Trunk); err != nil {
 			return err
@@ -81,6 +88,26 @@ func (c *cli) initRepo(args []string) error {
 	return c.print(r, func(p *printer) {
 		p.printf("fleet set up in %s\n  trunk %s (main %s)\n  fetch it with: git fetch fleet\n  start the daemon: fleetd --dir %s\n", r.Dir, r.Trunk, r.Main[:12], r.Dir)
 	})
+}
+
+// recordTrunkStart gives the external-move check its starting point: the tip
+// trunk had when fleet took it over. It appends directly to the log since no
+// daemon is running; if one is, it recorded the tip itself when it started, and
+// the log has one writer.
+func (c *cli) recordTrunkStart(dir, tip string) error {
+	lock, err := os.OpenFile(filepath.Join(dir, "fleetd.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open lock: %w", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil // fleetd holds it
+	}
+	log, err := eventlog.Open(c.ctx, filepath.Join(dir, "events.db"))
+	if err != nil {
+		return err
+	}
+	return errors.Join(engine.RecordTrunkInit(c.ctx, log, tip, time.Now()), log.Close())
 }
 
 func excludeFleet(c *cli, top string) error {

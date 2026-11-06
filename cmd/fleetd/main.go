@@ -1,5 +1,5 @@
-// Command fleetd is the fleet daemon: it owns the event log, the lease state
-// and (from milestone 2) trunk.git, and serves the local API on a unix socket.
+// Command fleetd is the fleet daemon: it owns the event log, the lease state,
+// the landing lane and trunk.git, and serves the local API on a unix socket.
 package main
 
 import (
@@ -19,6 +19,8 @@ import (
 	"github.com/rutts29/fleet/internal/api"
 	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/eventlog"
+	"github.com/rutts29/fleet/internal/lander"
+	"github.com/rutts29/fleet/internal/verify"
 )
 
 func main() {
@@ -36,6 +38,12 @@ func run(log *slog.Logger) error {
 	if *dir == "" {
 		return errors.New("--dir is required (the .fleet directory made by `fleet init`)")
 	}
+	// git, tar and docker -v all run from other directories and need absolute paths.
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return fmt.Errorf("--dir: %w", err)
+	}
+	dir = &abs
 	cfg, err := api.LoadConfig(*dir)
 	if err != nil {
 		return err
@@ -69,6 +77,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	land, err := newLander(eng, cfg, *dir, log)
+	if err != nil {
+		return err
+	}
+
 	sock := api.SocketPath(*dir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove stale socket: %w", err)
@@ -83,10 +96,13 @@ func run(log *slog.Logger) error {
 
 	// Handlers inherit ctx, so a blocked --wait request ends (and records
 	// its wait as cancelled) when we are told to stop.
-	srv := &http.Server{Handler: api.Handler(eng, log), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 2)
+	trunkTip := func(ctx context.Context) (string, error) { return lander.TrunkTip(ctx, lander.TrunkRepo(*dir)) }
+	srv := &http.Server{Handler: api.Handler(eng, log, trunkTip), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 3)
+	landed := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	go func() { errc <- eng.RunReaper(ctx, min(policy.TTL/10, 30*time.Second)) }()
+	go func() { landed <- land.Run(ctx) }()
 	log.Info("fleetd listening", "socket", sock, "lease_ttl", policy.TTL, "pid", os.Getpid())
 
 	select {
@@ -95,10 +111,51 @@ func run(log *slog.Logger) error {
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
+	case err := <-landed:
+		if err != nil {
+			return err
+		}
 	}
+	stop() // also stops the lander, if something else ended the select
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
+	// The lander removes its container before returning; wait so the log stays open for it.
+	select {
+	case lerr := <-landed:
+		err = errors.Join(err, lerr)
+	case <-time.After(45 * time.Second):
+		log.Warn("lander did not stop in time; recovery will clean up")
+	}
 	log.Info("fleetd stopped cleanly")
 	return err
+}
+
+// newLander wires the lane to the real verifier.
+func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger) (*lander.Lander, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find fleetd binary: %w", err)
+	}
+	vc, err := cfg.Verifier(filepath.Dir(exe))
+	if err != nil {
+		return nil, err
+	}
+	hot, err := cfg.Hot()
+	if err != nil {
+		return nil, err
+	}
+	trunk := lander.TrunkRepo(dir)
+	if _, err := lander.TrunkTip(context.Background(), trunk); err != nil {
+		return nil, fmt.Errorf("no trunk in %s (run `fleet init`): %w", dir, err)
+	}
+	l := lander.New(eng, verify.New(vc, dir, trunk, log), dir, hot, log)
+	if os.Getenv("FLEETD_DEBUG_PAUSE_BEFORE_CAS") != "" {
+		// Debug only: proofs use this to kill -9 between the landing event and the ref update.
+		l.PauseBeforeCAS = func(ctx context.Context) {
+			log.Warn("FLEETD_DEBUG_PAUSE_BEFORE_CAS: holding before the ref update until stopped")
+			<-ctx.Done()
+		}
+	}
+	return l, nil
 }

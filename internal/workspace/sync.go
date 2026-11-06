@@ -1,0 +1,115 @@
+package workspace
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/rutts29/fleet/internal/gitx"
+)
+
+// SyncStatus is how a Sync ended.
+type SyncStatus string
+
+const (
+	UpToDate    SyncStatus = "up-to-date"   // the branch already contains trunk's tip
+	FastForward SyncStatus = "fast-forward" // the branch had no commits of its own
+	Rebased     SyncStatus = "rebased"      // own commits replayed onto trunk's tip
+	Conflict    SyncStatus = "conflict"     // rebase stopped; resolve and `git rebase --continue`
+)
+
+// SyncResult is returned as data so an agent does not have to parse git.
+type SyncResult struct {
+	Status    SyncStatus `json:"status"`
+	Base      string     `json:"base"`                // trunk's tip (the new base unless Conflict)
+	Conflicts []string   `json:"conflicts,omitempty"` // unmerged paths, set with Conflict
+}
+
+// Sync brings the workspace branch up to trunk: fetch the trunk remote, then
+// rebase onto its tip (finding D5: a rejected entry needs a way back to
+// trunk that does not go through whatever remote the agent finds). On a
+// conflict the rebase is left in progress and the unmerged paths are
+// returned; run again after `git rebase --continue` to record the new base.
+// Uncommitted changes are refused, not auto-stashed: a stash that conflicts
+// on re-apply is a second conflict the agent cannot see in this result.
+func (l *Local) Sync(ctx context.Context, name string) (SyncResult, error) {
+	info, err := l.load(name)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	dir := info.Path
+	if inRebase(ctx, dir) {
+		return l.conflictOrContinue(ctx, dir, info.Base)
+	}
+	if out, err := gitx.Run(ctx, dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
+		return SyncResult{}, err
+	} else if out != "" {
+		return SyncResult{}, ErrDirty
+	}
+	if _, err := gitx.Run(ctx, dir, "fetch", "--quiet", "--no-tags", "trunk"); err != nil {
+		return SyncResult{}, err
+	}
+	tip, err := gitx.Run(ctx, dir, "rev-parse", "refs/remotes/trunk/"+l.branch())
+	if err != nil {
+		return SyncResult{}, err
+	}
+	res := SyncResult{Base: tip}
+	switch {
+	case isAncestor(ctx, dir, tip, "HEAD"):
+		res.Status = UpToDate
+	default:
+		res.Status = Rebased
+		if isAncestor(ctx, dir, "HEAD", tip) {
+			res.Status = FastForward
+		}
+		if _, err := gitx.Run(ctx, dir, "rebase", "--quiet", tip); err != nil {
+			if inRebase(ctx, dir) {
+				return l.conflictOrContinue(ctx, dir, info.Base)
+			}
+			return SyncResult{}, err
+		}
+	}
+	info.Base = tip
+	if err := l.save(info); err != nil {
+		return SyncResult{}, err
+	}
+	return res, nil
+}
+
+// conflictOrContinue reports the unmerged paths of a rebase that is in
+// progress. If there are none, the agent has resolved them but not continued.
+func (l *Local) conflictOrContinue(ctx context.Context, dir, base string) (SyncResult, error) {
+	out, err := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if out == "" {
+		return SyncResult{}, fmt.Errorf("a rebase is in progress with nothing left to resolve: run `git rebase --continue` (or --abort), then sync again")
+	}
+	return SyncResult{Status: Conflict, Base: base, Conflicts: strings.Split(out, "\n")}, nil
+}
+
+func inRebase(ctx context.Context, dir string) bool {
+	for _, d := range []string{"rebase-merge", "rebase-apply"} {
+		p, err := gitx.Run(ctx, dir, "rev-parse", "--git-path", d)
+		if err != nil {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// isAncestor: git merge-base --is-ancestor exits 0 or 1; anything else is
+// an error, which counts as "no" here and surfaces in the next git call.
+func isAncestor(ctx context.Context, dir, a, b string) bool {
+	_, err := gitx.Run(ctx, dir, "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}

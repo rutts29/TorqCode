@@ -23,11 +23,13 @@ import (
 	"github.com/rutts29/fleet/internal/lease"
 )
 
-// Exit codes: 0 ok, 1 error, 2 denied.
+// Exit codes: 0 ok, 1 error, 2 denied or rejected, 3 parked for a human, 4 timed out.
 const (
-	exitOK     = 0
-	exitError  = 1
-	exitDenied = 2
+	exitOK       = 0
+	exitError    = 1
+	exitDenied   = 2
+	exitParked   = 3
+	exitTimedOut = 4
 )
 
 const usage = `usage: fleet <command> [flags]
@@ -41,6 +43,12 @@ const usage = `usage: fleet <command> [flags]
   board                                   live intents: who holds what, for which goal, until when
   events [--since N]                      the event log
   status                                  daemon summary
+  land submit --lease ID [--workspace DIR] [--commit SHA]   queue a commit for landing; prints a job at once
+  land wait JOB [--timeout 15m]           block until landed, rejected or parked (exit 0, 2, 3; 4 on timeout)
+  land status [JOB]                       one job, or all of them
+  land approve|reject JOB [--message M]   settle a parked job (a human: no FLEET_TOKEN)
+  queue pause|resume [--accept-trunk]|status   hold or release the lane (a human); accept a trunk that moved outside fleetd
+  digest [--since N]                      what landed after event N, built from the diffs
 
 Common flags: --dir (or FLEET_DIR, or found by walking up), --json.
 Agent calls read their token from FLEET_TOKEN.`
@@ -58,7 +66,7 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		return exitError
 	}
 	cmd, rest := args[0], args[1:]
-	if (cmd == "agent" || cmd == "lease") && len(rest) > 0 {
+	if (cmd == "agent" || cmd == "lease" || cmd == "land" || cmd == "queue") && len(rest) > 0 {
 		cmd, rest = cmd+" "+rest[0], rest[1:]
 	}
 	c := &cli{ctx: ctx, out: out, fs: flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)}
@@ -72,7 +80,7 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.register(rest)
 	case "lease acquire", "lease extend":
 		err = c.acquireOrExtend(cmd == "lease extend", rest)
-	case "lease release", "lease freeze", "lease unfreeze":
+	case "lease release":
 		err = c.transition(strings.TrimPrefix(cmd, "lease "), rest)
 	case "lease list", "board":
 		err = c.board(cmd == "lease list", rest)
@@ -80,6 +88,22 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.events(rest)
 	case "status":
 		err = c.status(rest)
+	case "land submit":
+		err = c.landSubmit(rest)
+	case "land wait":
+		err = c.landWait(rest)
+	case "land status":
+		err = c.landStatus(rest)
+	case "land approve", "land reject":
+		err = c.landDecide(strings.TrimPrefix(cmd, "land "), rest)
+	case "queue pause", "queue resume":
+		err = c.queueControl(strings.TrimPrefix(cmd, "queue "), rest)
+	case "queue status":
+		err = c.queueStatus(rest)
+	case "digest":
+		err = c.digest(rest)
+	case "workspace", "sync":
+		err = c.workspaceCmd(cmd, rest)
 	case "help", "-h", "--help":
 		if _, err := fmt.Fprintln(out, usage); err != nil {
 			return exitError
@@ -90,11 +114,15 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		return exitError
 	}
 	var denied *deniedError
+	var outcome *landOutcome
 	switch {
 	case err == nil:
 		return exitOK
 	case errors.As(err, &denied):
 		return exitDenied
+	case errors.As(err, &outcome):
+		fmt.Fprintln(os.Stderr, "fleet:", outcome.what)
+		return outcome.code
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
 	}

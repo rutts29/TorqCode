@@ -19,7 +19,7 @@ type Status string
 
 const (
 	Active   Status = "active"   // live until ExpiresAt; renewed by any call from its agent
-	Frozen   Status = "frozen"   // its change is submitted for landing: live, no TTL (review A3)
+	Frozen   Status = "frozen"   // its change is in the landing queue: live, no TTL, not the agent's to release (review A3)
 	Released Status = "released" // terminal
 	Expired  Status = "expired"  // terminal: TTL lapsed and someone needed the paths, or the reaper saw it
 )
@@ -251,8 +251,8 @@ func normalize(p string) (string, error) {
 	return c, nil
 }
 
-// isHot reports whether a requested pattern names a hot file.
-func (p Policy) isHot(pat string) bool {
+// IsHot reports whether a requested pattern or changed path names a hot file.
+func (p Policy) IsHot(pat string) bool {
 	for _, h := range p.HotFiles {
 		if pat == h || (!isGlob(pat) && Covers(h, pat)) {
 			return true

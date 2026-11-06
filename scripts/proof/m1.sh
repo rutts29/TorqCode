@@ -233,6 +233,11 @@ eq "SIGTERM: fleetd exits 0" "$DCODE" 0
 grep -q "fleetd stopped cleanly" "$WORK/fleetd.log" || fail "no clean-shutdown log line"
 start_daemon --lease-ttl 3s
 eq "TTL is 3s" "$(status_field .lease_ttl)" 3s
+# Freezing now belongs to the landing queue, so a real submit does it: a commit
+# in a plain clone of trunk, prepared up front since the grant only lasts 3 s.
+git clone -q "$D/trunk.git" "$WORK/ws"
+echo "# out of the lease" >>"$WORK/ws/rich/box.py"
+git -C "$WORK/ws" -c user.name=a2 -c user.email=a2@fleet.invalid commit -qam "box comment"
 expect 0 "$OUT/m1.json" as "$A1" lease acquire --goal "Markdown tables" --path rich/markdown.py --json
 LM=$(jq -r .lease.id "$OUT/m1.json")
 EM=$(jq .lease.epoch "$OUT/m1.json")
@@ -247,16 +252,25 @@ ok "a2 got it ${DT} ms later, without anyone releasing it"
 "$FLEET" events --json >"$OUT/ev.json"
 check "the log records lease_expired for a1's $LM" "[.[] | select(.type==\"lease_expired\" and .payload.lease_id==\"$LM\")] | length == 1" "$OUT/ev.json"
 LF=$(jq -r .lease.id "$OUT/m3.json")
-expect 0 "$OUT/fz.json" as "$A2" lease freeze "$LF" --json
-check "a2 freezes its lease (as land_submit will in milestone 2)" '.lease.status=="frozen"' "$OUT/fz.json"
+expect 0 "$OUT/qp.json" "$FLEET" queue pause --json
+check "the lane is paused, so the job will sit in submitted" '.paused==true' "$OUT/qp.json"
+expect 0 "$OUT/fz.json" as "$A2" land submit --workspace "$WORK/ws" --lease "$LF" --json
+check "submitting freezes a2's lease in the same batch" '.lease.status=="frozen" and .job.state=="submitted"' "$OUT/fz.json"
+JOB=$(jq -r .job.id "$OUT/fz.json")
 sleep 4
 expect 2 "$OUT/fz2.json" as "$A1" lease acquire --goal "Markdown tables" --path rich/markdown.py --json
 check "4 s later (past the TTL) the frozen lease still blocks, with no expiry" \
 	'.denial.blockers[0].status=="frozen" and (.denial.blockers[0] | has("free_at") | not)' "$OUT/fz2.json"
-expect 0 "$OUT/uf.json" as "$A2" lease unfreeze "$LF" --json
-check "unfreeze gives it a fresh TTL" '.lease.status=="active"' "$OUT/uf.json"
+expect 2 "$OUT/fz4.json" as "$A2" lease release "$LF" --json
+check "a2 cannot release a lease its landing owns" '.denial.reason=="not_active"' "$OUT/fz4.json"
+expect 0 "$OUT/qr.json" "$FLEET" queue resume --json
+expect 2 "$OUT/uf.json" as "$A2" land wait "$JOB" --timeout 30s --json
+check "the job is rejected: it edits rich/box.py outside the lease" \
+	'.job.state=="rejected" and .job.rejection.reason=="out_of_lease" and .job.rejection.paths==["rich/box.py"]' "$OUT/uf.json"
+"$FLEET" board --json >"$OUT/board.json"
+check "rejection unfroze the lease with a fresh TTL" "[.leases[] | select(.id==\"$LF\" and .status==\"active\")] | length == 1" "$OUT/board.json"
 expect 0 "$OUT/fz3.json" as "$A1" lease acquire --goal "Markdown tables" --path rich/markdown.py --wait 15s --json
-check "once unfrozen and silent, it lapses and a1 is granted" ".lease.agent==\"a1\" and .lease.epoch > $(jq .lease.epoch "$OUT/m3.json")" "$OUT/fz3.json"
+check "unfrozen and silent, it lapses and a1 is granted" ".lease.agent==\"a1\" and .lease.epoch > $(jq .lease.epoch "$OUT/m3.json")" "$OUT/fz3.json"
 
 step "9. idempotency over the wire: the same Idempotency-Key twice yields one event"
 expect 0 "$OUT/a3.json" "$FLEET" agent register a3 --json

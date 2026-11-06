@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/lease"
+	"github.com/rutts29/fleet/internal/queue"
 )
 
 // Request and response bodies.
@@ -62,13 +64,15 @@ type (
 )
 
 type server struct {
-	e   *engine.Engine
-	log *slog.Logger
+	e        *engine.Engine
+	log      *slog.Logger
+	trunkTip func(context.Context) (string, error)
 }
 
-// Handler routes the v1 API to the engine.
-func Handler(e *engine.Engine, log *slog.Logger) http.Handler {
-	s := &server{e: e, log: log}
+// Handler routes the v1 API to the engine. trunkTip reads trunk's current tip,
+// for a human accepting an external move.
+func Handler(e *engine.Engine, log *slog.Logger, trunkTip func(context.Context) (string, error)) http.Handler {
+	s := &server{e: e, log: log, trunkTip: trunkTip}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/agents", s.register)
 	mux.HandleFunc("POST /v1/leases", s.lease)
@@ -76,6 +80,14 @@ func Handler(e *engine.Engine, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("POST /v1/land", s.landSubmit)
+	mux.HandleFunc("GET /v1/land", s.landList)
+	mux.HandleFunc("GET /v1/land/{job}", s.landStatus)
+	mux.HandleFunc("GET /v1/land/{job}/wait", s.landWait)
+	mux.HandleFunc("POST /v1/land/{job}/{action}", s.landDecide)
+	mux.HandleFunc("GET /v1/queue", s.queueStatus)
+	mux.HandleFunc("POST /v1/queue/{action}", s.queueControl)
+	mux.HandleFunc("GET /v1/digest", s.digest)
 	return mux
 }
 
@@ -103,7 +115,8 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, http.StatusOK, RegisterResponse{Agent: res.Agent, Token: token})
 }
 
-// lease serves acquire (no id) and extend/release/freeze/unfreeze on an id.
+// lease serves acquire (no id) and extend/release on an id. Freezing and
+// unfreezing belong to the landing queue and have no route.
 func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 	agent, ok := s.auth(w, r, true)
 	if !ok {
@@ -131,10 +144,6 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: req.HumanApproved}
 	case "release":
 		cmd = lease.Release{Agent: agent, LeaseID: id}
-	case "freeze": // the landing queue's job from milestone 2; exposed now for proofs
-		cmd = lease.Freeze{Agent: agent, LeaseID: id}
-	case "unfreeze":
-		cmd = lease.Unfreeze{Agent: agent, LeaseID: id}
 	default:
 		s.fail(w, r, http.StatusNotFound, fmt.Errorf("unknown lease action %q", r.PathValue("action")))
 		return
@@ -157,7 +166,8 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 	}
 	mine := r.URL.Query().Get("mine") != ""
 	b := Board{Leases: []lease.Lease{}, Waits: []WaitView{}}
-	s.e.View(func(st *lease.State, now time.Time, _ int64) {
+	s.e.View(func(es *engine.State, now time.Time, _ int64) {
+		st := es.Lease
 		for _, l := range st.Leases {
 			if l.Live(now) && (!mine || l.Agent == me) {
 				b.Leases = append(b.Leases, l)
@@ -180,7 +190,8 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var st Status
-	s.e.View(func(ls *lease.State, now time.Time, lastID int64) {
+	s.e.View(func(es *engine.State, now time.Time, lastID int64) {
+		ls := es.Lease
 		p := ls.Policy
 		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
 			LeaseTTL: p.TTL.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
@@ -225,9 +236,9 @@ func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (st
 		return "", true
 	}
 	agent, ok := "", false
-	s.e.View(func(st *lease.State, _ time.Time, _ int64) {
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) {
 		h := hashToken(tok)
-		for name, sum := range st.Agents {
+		for name, sum := range st.Lease.Agents {
 			if sum == h {
 				agent, ok = name, true
 			}
@@ -238,12 +249,17 @@ func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (st
 		return "", false
 	}
 	if r.Method == http.MethodGet {
-		if _, err := s.e.Do(r.Context(), engine.NewKey(), lease.Touch{Agent: agent}, 0); err != nil {
+		if err := s.touch(r.Context(), agent); err != nil {
 			s.fail(w, r, errStatus(err), err)
 			return "", false
 		}
 	}
 	return agent, true
+}
+
+func (s *server) touch(ctx context.Context, agent string) error {
+	_, err := s.e.Do(ctx, engine.NewKey(), lease.Touch{Agent: agent}, 0)
+	return err
 }
 
 // decode reads the JSON body and the idempotency key. fleetd makes the key
@@ -281,13 +297,14 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, code int, err erro
 
 func errStatus(err error) int {
 	switch {
-	case errors.Is(err, lease.ErrUnknownLease):
+	case errors.Is(err, lease.ErrUnknownLease), errors.Is(err, queue.ErrUnknownJob):
 		return http.StatusNotFound
 	case errors.Is(err, lease.ErrUnknownAgent):
 		return http.StatusUnauthorized
 	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths):
 		return http.StatusBadRequest
-	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting), errors.Is(err, engine.ErrInProgress):
+	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting), errors.Is(err, engine.ErrInProgress),
+		errors.Is(err, queue.ErrWrongState), errors.Is(err, queue.ErrNotHead), errors.Is(err, queue.ErrTrunkMoved):
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
@@ -299,7 +316,7 @@ func hashToken(t string) string {
 }
 
 func validName(n string) bool {
-	if n == "" || len(n) > 64 || n == "fleetd" {
+	if n == "" || len(n) > 64 || n == "fleetd" || n == "human" { // the log uses both as actors
 		return false
 	}
 	for _, c := range n {

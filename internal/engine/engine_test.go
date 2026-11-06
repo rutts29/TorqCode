@@ -51,7 +51,7 @@ func register(t testing.TB, e *Engine, names ...string) {
 
 func eventCount(t testing.TB, e *Engine) int64 {
 	var id int64
-	e.View(func(_ *lease.State, _ time.Time, lastID int64) { id = lastID })
+	e.View(func(_ *State, _ time.Time, lastID int64) { id = lastID })
 	return id
 }
 
@@ -87,7 +87,7 @@ func TestReplayRebuildsIdenticalState(t *testing.T) {
 			case 4:
 				cmd = lease.Freeze{Agent: agent, LeaseID: id}
 			case 5:
-				cmd = lease.Unfreeze{Agent: agent, LeaseID: id}
+				cmd = lease.Settle{LeaseID: id, To: rapid.SampledFrom([]lease.Status{lease.Active, lease.Released}).Draw(rt, "to")}
 			case 6:
 				cmd = lease.Touch{Agent: agent}
 			default:
@@ -103,7 +103,7 @@ func TestReplayRebuildsIdenticalState(t *testing.T) {
 		if err != nil {
 			rt.Fatal(err)
 		}
-		e.View(func(live *lease.State, _ time.Time, _ int64) {
+		e.View(func(live *State, _ time.Time, _ int64) {
 			if !reflect.DeepEqual(live, replayed) {
 				rt.Fatalf("replayed state differs:\nlive   %+v\nreplay %+v", live, replayed)
 			}
@@ -141,8 +141,8 @@ func TestIdempotentRequestAppendsNothing(t *testing.T) {
 	}
 }
 
-func waitingCond(agent string) func(*lease.State, time.Time) bool {
-	return func(s *lease.State, _ time.Time) bool { _, ok := s.Waits[agent]; return ok }
+func waitingCond(agent string) func(*State, time.Time) bool {
+	return func(s *State, _ time.Time) bool { _, ok := s.Lease.Waits[agent]; return ok }
 }
 
 type outcome struct {
@@ -229,9 +229,9 @@ func TestWaitTimeoutAndCancel(t *testing.T) {
 	if got := <-done; !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("want cancelled, got %+v %v", got.res, got.err)
 	}
-	e.View(func(s *lease.State, _ time.Time, _ int64) {
-		if len(s.Waits) != 0 {
-			t.Fatalf("cancelled wait left in state: %+v", s.Waits)
+	e.View(func(s *State, _ time.Time, _ int64) {
+		if len(s.Lease.Waits) != 0 {
+			t.Fatalf("cancelled wait left in state: %+v", s.Lease.Waits)
 		}
 	})
 }

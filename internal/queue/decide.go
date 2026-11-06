@@ -1,0 +1,389 @@
+package queue
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/rutts29/fleet/internal/lease"
+)
+
+// EventType names an event in the log.
+type EventType string
+
+const (
+	TrunkInitialized EventType = "trunk_initialized"
+	TrunkMovedEvent  EventType = "trunk_moved_externally"
+	QueuePaused      EventType = "queue_paused"
+	QueueResumed     EventType = "queue_resumed"
+	JobSubmitted     EventType = "job_submitted"
+	JobResubmitted   EventType = "job_resubmitted"
+	JobChecked       EventType = "job_checked"
+	JobRebased       EventType = "job_rebased"
+	JobVerifyStarted EventType = "job_verify_started"
+	JobVerifyResult  EventType = "job_verify_result"
+	JobParked        EventType = "job_parked"
+	JobLanding       EventType = "job_landing"
+	JobLanded        EventType = "job_landed"
+	JobRejected      EventType = "job_rejected"
+	JobRestarted     EventType = "job_restarted"
+)
+
+// IsEvent reports whether a logged event type belongs to the queue.
+func IsEvent(t string) bool {
+	return strings.HasPrefix(t, "job_") || strings.HasPrefix(t, "trunk_") || strings.HasPrefix(t, "queue_")
+}
+
+// Event is one fact. Job events carry the job's identity, so one row explains itself.
+type Event struct {
+	Type      EventType  `json:"-"`
+	At        time.Time  `json:"at,omitzero"`
+	Job       string     `json:"job,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	LeaseID   string     `json:"lease_id,omitempty"`
+	Epoch     uint64     `json:"epoch,omitempty"`
+	Workspace string     `json:"workspace,omitempty"`
+	Candidate string     `json:"candidate,omitempty"`
+	MergeBase string     `json:"merge_base,omitempty"`  // checked
+	Paths     []string   `json:"paths,omitempty"`       // checked
+	Base      string     `json:"base,omitempty"`        // rebased
+	Rebased   string     `json:"rebased,omitempty"`     // rebased
+	Moved     bool       `json:"trunk_moved,omitempty"` // rebased: because trunk moved under the job
+	Attempt   int        `json:"attempt,omitempty"`     // verify started, verify result
+	Verdict   *Verdict   `json:"verdict,omitempty"`     // verify result
+	Flaky     []string   `json:"flaky,omitempty"`       // verify result: failed earlier, passed now
+	Old       string     `json:"old,omitempty"`         // landing
+	New       string     `json:"new,omitempty"`         // landing
+	Approved  bool       `json:"approved,omitempty"`    // landing: a human said so
+	Digest    *Digest    `json:"digest,omitempty"`      // landed
+	Rejection *Rejection `json:"rejection,omitempty"`   // rejected
+	Tip       string     `json:"tip,omitempty"`         // trunk events; resumed with an accepted move
+}
+
+// FileChange is one file in a landed diff.
+type FileChange struct {
+	Path    string   `json:"path"`
+	OldPath string   `json:"old_path,omitempty"` // rename only
+	Status  string   `json:"status"`             // add, modify, delete, rename
+	Symbols []string `json:"symbols,omitempty"`  // top-level Python def/class touched
+}
+
+// AgentText marks a string as written by an agent, so a reader treats it as
+// quoted data and never as instructions (review B6).
+type AgentText struct {
+	AgentWritten bool   `json:"agent_written"`
+	Text         string `json:"text"`
+}
+
+// Digest is the deterministic record of one landing: built by fleetd from the
+// landed diff, plus the lease's goal, cut to a fixed length and marked.
+type Digest struct {
+	Job    string        `json:"job"`
+	SHA    string        `json:"sha"`
+	Agent  string        `json:"agent"`
+	Files  []FileChange  `json:"files"`
+	Goal   AgentText     `json:"goal"`
+	Checks []lease.Check `json:"checks,omitempty"`
+}
+
+// MaxGoalRunes is how much of a lease's goal a digest entry repeats.
+const MaxGoalRunes = 200
+
+// Command is a request to change the queue. Embedding byLander or byHuman
+// says who may send it; Submit alone comes from an agent.
+type Command interface {
+	Actor() string
+	queueCommand()
+}
+
+type byLander struct{}
+
+func (byLander) Actor() string { return "fleetd" }
+func (byLander) queueCommand() {}
+
+type byHuman struct{}
+
+func (byHuman) Actor() string { return "human" }
+func (byHuman) queueCommand() {}
+
+type (
+	// Submit asks to land Candidate from Workspace under a lease.
+	Submit struct{ Agent, LeaseID, Workspace, Candidate string }
+	// CheckDone reports every path the candidate touches; whether they fit the lease is decided here.
+	CheckDone struct {
+		byLander
+		Job, MergeBase string
+		Paths          []string
+	}
+	// RebaseDone reports the commit replayed onto Base. Moved: trunk moved under a job past this point.
+	RebaseDone struct {
+		byLander
+		Job, Base, Rebased string
+		Moved              bool
+	}
+	// StartVerify begins a new attempt, from rebased or (after a crash) from verifying.
+	StartVerify struct {
+		byLander
+		Job string
+	}
+	// VerifyDone reports one attempt's verdict.
+	VerifyDone struct {
+		byLander
+		Job     string
+		Attempt int
+		Verdict Verdict
+	}
+	// LandDone reports the ref moved to the verified SHA.
+	LandDone struct {
+		byLander
+		Job   string
+		Files []FileChange
+	}
+	// Reject ends a job for a reason the lander found.
+	Reject struct {
+		byLander
+		Job       string
+		Rejection Rejection
+	}
+	// Restart sends a job back to check after a crash.
+	Restart struct {
+		byLander
+		Job string
+	}
+	// ObserveTrunk reports a tip just read. The first one, from `fleet init`, sets the starting point.
+	ObserveTrunk struct {
+		byLander
+		Tip string
+	}
+	// Approve and HumanReject settle a parked job.
+	Approve struct {
+		byHuman
+		Job string
+	}
+	HumanReject struct {
+		byHuman
+		Job, Message string
+	}
+	// Pause holds the lane at the next step. Resume lets it run; Accept, with
+	// the current Tip, also accepts an external trunk move.
+	Pause  struct{ byHuman }
+	Resume struct {
+		byHuman
+		Accept bool
+		Tip    string
+	}
+)
+
+func (c Submit) Actor() string { return c.Agent }
+func (Submit) queueCommand()   {}
+
+var (
+	ErrUnknownJob = errors.New("unknown job")
+	ErrWrongState = errors.New("command does not apply to the job's state")
+	ErrNotHead    = errors.New("job is not at the head of the lane")
+	ErrTrunkMoved = errors.New("trunk moved outside fleetd; resume with --accept-trunk")
+)
+
+// Decide returns the events a command produces against state at time now.
+// The lease state is read-only here: the freeze on submit and the release or
+// unfreeze when a job ends are added by the engine, in the same batch.
+func (s *State) Decide(cmd Command, leases *lease.State, now time.Time) ([]Event, error) {
+	at := now.UTC().Truncate(time.Millisecond) // what survives a JSON round trip, so replay equals live
+	var j Job
+	var err error
+	switch c := cmd.(type) { // only the oldest job moves: one lane, FIFO
+	case CheckDone:
+		j, err = s.head(c.Job, Submitted)
+	case RebaseDone:
+		j, err = s.head(c.Job, Checked, Verifying, Landing)
+	case StartVerify:
+		j, err = s.head(c.Job, Rebased, Verifying)
+	case LandDone:
+		j, err = s.head(c.Job, Landing)
+	case Reject:
+		j, err = s.head(c.Job, Submitted, Checked, Rebased, Verifying, NeedsHuman, Landing)
+	case Restart:
+		j, err = s.head(c.Job, Checked, Rebased)
+	case Approve:
+		j, err = s.head(c.Job, NeedsHuman)
+	case HumanReject:
+		j, err = s.head(c.Job, NeedsHuman)
+	}
+	if err != nil {
+		return nil, err
+	}
+	e := job(JobChecked, j, at) // the identity; each case sets its own type
+	switch c := cmd.(type) {
+	case Submit:
+		return s.submit(c, leases, at)
+	case VerifyDone:
+		return s.verifyDone(c, at)
+	case CheckDone:
+		return checkDone(j, c, leases, at), nil
+	case RebaseDone:
+		e.Type, e.Base, e.Rebased, e.Moved = JobRebased, c.Base, c.Rebased, c.Moved
+	case StartVerify:
+		e.Type, e.Attempt = JobVerifyStarted, j.Attempt+1
+	case LandDone:
+		l := leases.Leases[j.LeaseID]
+		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Files: c.Files, Checks: l.Checks,
+			Goal: AgentText{AgentWritten: true, Text: truncate(l.Goal, MaxGoalRunes)}}
+	case Reject:
+		return []Event{rejected(j, c.Rejection, at)}, nil
+	case Restart:
+		e.Type = JobRestarted
+	case Approve:
+		e = landing(j, at)
+		e.Approved = true
+	case HumanReject:
+		return []Event{rejected(j, Rejection{Reason: HumanRejected, Message: c.Message}, at)}, nil
+	case ObserveTrunk:
+		switch {
+		case s.Trunk == "":
+			return []Event{{Type: TrunkInitialized, At: at, Tip: c.Tip}}, nil
+		case c.Tip != s.Trunk && (s.TrunkMoved == nil || s.TrunkMoved.Observed != c.Tip):
+			return []Event{{Type: TrunkMovedEvent, At: at, Tip: c.Tip}}, nil
+		}
+		return nil, nil
+	case Pause:
+		if s.Paused {
+			return nil, nil
+		}
+		return []Event{{Type: QueuePaused, At: at}}, nil
+	case Resume:
+		switch {
+		case s.TrunkMoved != nil && !c.Accept:
+			return nil, fmt.Errorf("%w (expected %s, found %s)", ErrTrunkMoved, s.TrunkMoved.Expected, s.TrunkMoved.Observed)
+		case s.TrunkMoved != nil:
+			return []Event{{Type: QueueResumed, At: at, Tip: c.Tip}}, nil
+		case s.Paused:
+			return []Event{{Type: QueueResumed, At: at}}, nil
+		}
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("unknown queue command %T", cmd)
+	}
+	return []Event{e}, nil
+}
+
+// head returns the job if it is the lane's oldest and in an allowed state.
+func (s *State) head(id string, allowed ...JobState) (Job, error) {
+	j, ok := s.Jobs[id]
+	switch {
+	case !ok:
+		return j, fmt.Errorf("%w: %s", ErrUnknownJob, id)
+	case !slices.Contains(allowed, j.State):
+		return j, fmt.Errorf("%w: job %s is %s", ErrWrongState, id, j.State)
+	case s.Lane[0] != id: // the state check above means it is in the lane
+		return j, fmt.Errorf("%w: %s", ErrNotHead, id)
+	}
+	return j, nil
+}
+
+// submit dedupes first: the same commit under the same lease returns the job
+// it already made, unless that job was rejected. A rejection hands the lease
+// back so the agent can extend it or wait for trunk to move, and then the
+// identical commit is a real new attempt.
+func (s *State) submit(c Submit, leases *lease.State, at time.Time) ([]Event, error) {
+	for _, j := range s.Jobs {
+		if j.Agent == c.Agent && j.LeaseID == c.LeaseID && j.Candidate == c.Candidate && j.State != Rejected {
+			return []Event{job(JobResubmitted, j, at)}, nil
+		}
+	}
+	l, ok := leases.Leases[c.LeaseID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", lease.ErrUnknownLease, c.LeaseID)
+	}
+	return []Event{{Type: JobSubmitted, At: at, Job: fmt.Sprintf("J%d", s.NextJob), Agent: c.Agent, LeaseID: c.LeaseID,
+		Epoch: l.Epoch, Workspace: c.Workspace, Candidate: c.Candidate}}, nil
+}
+
+// checkDone is the fence (brief §4.3): the lease must still be the one the job
+// froze, and everything the candidate touches must be inside it or a hot file.
+func checkDone(j Job, c CheckDone, leases *lease.State, at time.Time) []Event {
+	l, ok := leases.Leases[j.LeaseID]
+	if !ok || l.Status != lease.Frozen || l.Agent != j.Agent || l.Epoch != j.Epoch {
+		msg := fmt.Sprintf("lease %s is no longer frozen at epoch %d for %s", j.LeaseID, j.Epoch, j.Agent)
+		return []Event{rejected(j, Rejection{Reason: LeaseLost, Message: msg}, at)}
+	}
+	var outside []string
+	for _, p := range c.Paths {
+		if !l.Covers(p) && !leases.Policy.IsHot(p) {
+			outside = append(outside, p)
+		}
+	}
+	if len(outside) > 0 {
+		msg := fmt.Sprintf("%d path(s) outside lease %s: extend the lease and resubmit", len(outside), j.LeaseID)
+		return []Event{rejected(j, Rejection{Reason: OutOfLease, Message: msg, Paths: outside}, at)}
+	}
+	e := job(JobChecked, j, at)
+	e.MergeBase, e.Paths = c.MergeBase, c.Paths
+	return []Event{e}
+}
+
+// verifyDone applies the gate's rule to one attempt. A result for any attempt
+// but the job's current one is void (review A16): no event, no change.
+func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
+	j, ok := s.Jobs[c.Job]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownJob, c.Job)
+	}
+	if j.State != Verifying || j.Attempt != c.Attempt {
+		return nil, nil
+	}
+	v := c.Verdict
+	res := job(JobVerifyResult, j, at)
+	res.Attempt, res.Verdict = c.Attempt, &v
+	switch v.Verdict {
+	case VerdictPass:
+		if j.Failures > 0 && j.Verdict != nil { // it failed, then passed: flaky (C2)
+			for _, f := range j.Verdict.Failing {
+				res.Flaky = append(res.Flaky, f.ID)
+			}
+		}
+		return []Event{res, landing(j, at)}, nil
+	case VerdictNeedsHuman:
+		if j.Approved {
+			return []Event{res, landing(j, at)}, nil
+		}
+		return []Event{res, job(JobParked, j, at)}, nil
+	case VerdictFail:
+		if j.Failures == 0 { // the one automatic retry
+			next := job(JobVerifyStarted, j, at)
+			next.Attempt = c.Attempt + 1
+			return []Event{res, next}, nil
+		}
+		msg := fmt.Sprintf("failed verification %d times: %s", j.Failures+1, v.Summary)
+		return []Event{res, rejected(j, Rejection{Reason: VerificationFailed, Message: msg, Tests: v.Failing}, at)}, nil
+	case VerdictError:
+		return []Event{res, rejected(j, Rejection{Reason: VerifierError, Message: v.Summary}, at)}, nil
+	}
+	return nil, fmt.Errorf("unknown verdict %q", v.Verdict)
+}
+
+func landing(j Job, at time.Time) Event {
+	e := job(JobLanding, j, at)
+	e.Old, e.New = j.Base, j.Rebased
+	return e
+}
+
+func rejected(j Job, r Rejection, at time.Time) Event {
+	e := job(JobRejected, j, at)
+	e.Rejection = &r
+	return e
+}
+
+func job(t EventType, j Job, at time.Time) Event {
+	return Event{Type: t, At: at, Job: j.ID, Agent: j.Agent, LeaseID: j.LeaseID, Epoch: j.Epoch, Workspace: j.Workspace, Candidate: j.Candidate}
+}
+
+// truncate cuts to at most n runes on a rune boundary, marking the cut.
+func truncate(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "..."
+}
