@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -204,7 +205,7 @@ func TestBlockedVictimIsWokenWithDeadlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := <-a2; got.err != nil || got.res.Lease == nil {
-		t.Fatalf("a2: want grant after a1 released, got %+v %v", got.res, got.err)
+		t.Fatalf("a2: want grant after a1 released, got %+v, denial %+v, %v", got.res, got.res.Denial, got.err)
 	}
 }
 
@@ -254,5 +255,72 @@ func TestClockSteppingBackDoesNotMoveTime(t *testing.T) {
 	}
 	if second.Lease.ExpiresAt.Before(first.Lease.ExpiresAt) {
 		t.Fatalf("expiry went back with the clock: %v then %v", first.Lease.ExpiresAt, second.Lease.ExpiresAt)
+	}
+}
+
+// TestParallelCallLeavesTheWaitAlone is the rule for parallel tool calls: while
+// an agent's request is blocked, another acquire is refused and leaves no trace,
+// and reads, edit checks and releases go through. The blocked call still gets its
+// lease when the path frees, with exactly one wait on record.
+func TestParallelCallLeavesTheWaitAlone(t *testing.T) {
+	ctx := context.Background()
+	clock := &fakeClock{t: time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)}
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), clock.Now)
+	defer func() { _ = log.Close() }()
+	register(t, e, "a1", "a2")
+	held, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"held.py"}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(st *State, _ time.Time) bool { _, ok := st.Lease.Waits["a1"]; return ok }
+	res := make(chan Result, 1)
+	go func() {
+		r, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"held.py"}}, time.Minute)
+		if err != nil {
+			t.Error(err)
+		}
+		res <- r
+	}()
+	if err := e.Await(ctx, waiting); err != nil {
+		t.Fatal(err)
+	}
+	before := eventCount(t, e)
+	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"free.py"}}, 0); !errors.Is(err, lease.ErrAlreadyWaiting) {
+		t.Fatalf("parallel acquire: err = %v", err)
+	}
+	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"free.py"}}, time.Minute); !errors.Is(err, lease.ErrAlreadyWaiting) {
+		t.Fatalf("parallel waiting acquire: err = %v", err)
+	}
+	if got := eventCount(t, e); got != before {
+		t.Fatalf("a refused call wrote %d events", got-before)
+	}
+	check, err := e.Do(ctx, NewKey(), lease.EditCheck{Agent: "a1", Path: "held.py"}, 0)
+	if err != nil || check.Edit == nil || check.Edit.Why != lease.EditHeld {
+		t.Fatalf("the hook during a wait: %+v, %v", check, err)
+	}
+	if _, err := e.Do(ctx, NewKey(), lease.Release{Agent: "a2", LeaseID: held.Lease.ID}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-res; r.Lease == nil || r.Lease.Agent != "a1" {
+		t.Fatalf("the blocked call: %+v", r)
+	}
+	evs, err := e.Events(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	var reason string
+	for _, ev := range evs {
+		counts[ev.Type]++
+		if ev.Type == string(lease.WaitEnded) {
+			var p lease.Event
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			reason = p.Reason
+		}
+	}
+	if counts[string(lease.WaitStarted)] != 1 || counts[string(lease.WaitEnded)] != 1 || reason != "granted" {
+		t.Fatalf("wait events: %v, ended as %q", counts, reason)
 	}
 }

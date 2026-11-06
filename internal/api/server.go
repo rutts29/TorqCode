@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ import (
 	"github.com/rutts29/fleet/internal/lease"
 	"github.com/rutts29/fleet/internal/queue"
 )
+
+// WaitDefault as a LeaseRequest.Wait means the daemon's configured wait.
+const WaitDefault = "default"
 
 // Request and response bodies.
 type (
@@ -34,7 +38,11 @@ type (
 		NewPaths      []string      `json:"new_paths,omitempty"`
 		Checks        []lease.Check `json:"checks,omitempty"`
 		HumanApproved bool          `json:"human_approved,omitempty"`
-		Wait          string        `json:"wait,omitempty"` // Go duration, e.g. "30s"
+		Wait          string        `json:"wait,omitempty"` // Go duration, e.g. "30s", or WaitDefault
+	}
+	// EditCheckRequest asks whether the caller may edit a repo-relative path now.
+	EditCheckRequest struct {
+		Path string `json:"path"`
 	}
 	Board struct {
 		Leases []lease.Lease `json:"leases"`
@@ -77,6 +85,8 @@ func Handler(e *engine.Engine, log *slog.Logger, trunkTip func(context.Context) 
 	mux.HandleFunc("POST /v1/agents", s.register)
 	mux.HandleFunc("POST /v1/leases", s.lease)
 	mux.HandleFunc("POST /v1/leases/{id}/{action}", s.lease)
+	mux.HandleFunc("POST /v1/edits/check", s.editCheck)
+	mux.HandleFunc("POST /v1/activity", s.activity)
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("GET /v1/events", s.events)
@@ -128,7 +138,11 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var wait time.Duration
-	if req.Wait != "" {
+	switch req.Wait {
+	case "":
+	case WaitDefault:
+		s.e.View(func(st *engine.State, _ time.Time, _ int64) { wait = st.Lease.Policy.DefaultWait })
+	default:
 		var err error
 		if wait, err = time.ParseDuration(req.Wait); err != nil || wait < 0 {
 			s.fail(w, r, http.StatusBadRequest, fmt.Errorf("wait %q: not a duration", req.Wait))
@@ -157,6 +171,44 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.reply(w, r, http.StatusOK, res)
 	}
+}
+
+// editCheck is the edit hook's one round trip. It records the check, allowed or
+// not, and renews the agent's leases in the same decision.
+func (s *server) editCheck(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.auth(w, r, true)
+	if !ok {
+		return
+	}
+	var req EditCheckRequest
+	key, ok := s.decode(w, r, &req)
+	if !ok {
+		return
+	}
+	if !filepath.IsLocal(req.Path) {
+		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("path %q: want a path relative to the repository root", req.Path))
+		return
+	}
+	res, err := s.e.Do(r.Context(), key, lease.EditCheck{Agent: agent, Path: filepath.ToSlash(filepath.Clean(req.Path))}, 0)
+	if err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, res)
+}
+
+// activity is a call that only says "this agent is alive": a Bash hook, or a
+// tool that does its work outside fleetd.
+func (s *server) activity(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.auth(w, r, true)
+	if !ok {
+		return
+	}
+	if err := s.touch(r.Context(), agent); err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, struct{}{})
 }
 
 func (s *server) board(w http.ResponseWriter, r *http.Request) {

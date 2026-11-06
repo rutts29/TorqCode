@@ -26,6 +26,7 @@ type Result struct {
 	Lease    *lease.Lease  `json:"lease,omitempty"`
 	Denial   *lease.Denial `json:"denial,omitempty"`
 	Dropped  []string      `json:"dropped,omitempty"`
+	Edit     *lease.Edit   `json:"edit,omitempty"`
 	Job      *queue.Job    `json:"job,omitempty"`
 	EventIDs []int64       `json:"event_ids,omitempty"`
 	Replayed bool          `json:"replayed,omitempty"` // the key was seen before; nothing was appended
@@ -104,24 +105,27 @@ func (e *Engine) Do(ctx context.Context, key string, cmd lease.Command, wait tim
 	defer deadline.Stop()
 	bg := context.WithoutCancel(ctx) // a dropped client must still end its wait in the log
 	for {
+		// Take the channel, then decide, then sleep. In the other order a change
+		// landing between the attempt and the sleep is missed, and the waiter
+		// sleeps a whole renew step on a path that is already free.
 		changed, wake := e.wakeup(cmd.Actor())
+		res, err = e.exec(bg, key, &seq, withWait(cmd, lease.KeepWaiting))
+		if err != nil || res.Lease != nil || res.Denial != nil {
+			return res, err
+		}
 		timer := time.NewTimer(wake)
 		select {
 		case <-changed:
 		case <-timer.C: // a blocker's TTL ran out, or our own leases need renewing
 		case <-deadline.C:
 			timer.Stop()
-			return e.exec(bg, key, &seq, withWait(cmd, lease.NoWait))
+			return e.exec(bg, key, &seq, withWait(cmd, lease.FinalAttempt))
 		case <-ctx.Done():
 			timer.Stop()
 			_, err := e.exec(bg, key, &seq, lease.EndWait{Agent: cmd.Actor(), Reason: "cancelled"})
 			return Result{}, errors.Join(ctx.Err(), err)
 		}
 		timer.Stop()
-		res, err = e.exec(bg, key, &seq, withWait(cmd, lease.KeepWaiting))
-		if err != nil || res.Lease != nil || res.Denial != nil {
-			return res, err
-		}
 	}
 }
 
@@ -212,6 +216,8 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
 			res.Lease = &l
 		case lease.LeaseDenied:
 			res.Denial = ev.Lease.Denial
+		case lease.EditChecked:
+			res.Edit = ev.Lease.Edit
 		case lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseExpired, lease.WaitStarted, lease.WaitEnded, lease.DeadlockVictim:
 		}
 	}

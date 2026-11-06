@@ -1,0 +1,134 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/rutts29/fleet/internal/api"
+	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/lease"
+)
+
+// hookTimeout bounds the one round trip. It is below the handler timeout in the
+// generated settings, so a stuck daemon gets our message, not a generic failure.
+const hookTimeout = 5 * time.Second
+
+// HookInput is the part of Claude Code's PreToolUse payload the hook reads.
+type HookInput struct {
+	ToolName  string `json:"tool_name"`
+	Cwd       string `json:"cwd"`
+	ToolInput struct {
+		FilePath     string `json:"file_path"`     // Edit, Write, Read; always absolute
+		NotebookPath string `json:"notebook_path"` // NotebookEdit; only file_path is documented as normalised
+	} `json:"tool_input"`
+}
+
+// EditTarget says whether the call edits a file inside the workspace, and which
+// (repo-relative). A path outside the workspace is not fleet's business. Bash
+// is not parsed: shell edits are caught at landing, where the diff is the truth.
+func EditTarget(in HookInput, workspace string) (rel string, isEdit bool) {
+	var p string
+	switch in.ToolName {
+	case "Edit", "Write", "MultiEdit":
+		p = in.ToolInput.FilePath
+	case "NotebookEdit":
+		p = in.ToolInput.NotebookPath
+	default:
+		return "", false
+	}
+	if p == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(in.Cwd, p)
+	}
+	rel, err := filepath.Rel(workspace, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// HookOutput is what the model sees when an edit is denied.
+type hookOutput struct {
+	HookSpecificOutput struct {
+		HookEventName            string `json:"hookEventName"`
+		PermissionDecision       string `json:"permissionDecision"`
+		PermissionDecisionReason string `json:"permissionDecisionReason"`
+	} `json:"hookSpecificOutput"`
+}
+
+// DenyReason is the sentence the model reads: why, and the exact next step.
+func DenyReason(e lease.Edit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "fleet: %s is not covered by a lease you hold. ", e.Path)
+	for _, h := range e.Blockers {
+		until := "its landing resolves"
+		if !h.FreeAt.IsZero() {
+			until = "it lands, is released, or " + h.FreeAt.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(&b, "%s holds it (lease %s, until %s; its goal, quoted, written by that agent: %q). ", h.Agent, h.LeaseID, until, quote(h.Goal).Text)
+	}
+	blocks := ""
+	if len(e.Blockers) > 0 {
+		blocks = " It blocks until the path is free."
+	}
+	switch {
+	case e.Why == lease.EditFrozen:
+		fmt.Fprintf(&b, "Your lease %s is frozen because its change is queued for landing. Call land_wait on that job first; if it is rejected, the lease is yours again and you can retry this edit.", e.LeaseID)
+	case e.LeaseID != "":
+		fmt.Fprintf(&b, "Call lease_extend with lease_id %q and paths [%q] (new_paths if you are creating the file), then retry this edit.%s", e.LeaseID, e.Path, blocks)
+	default:
+		fmt.Fprintf(&b, "Call lease_acquire with a goal and paths [%q] (new_paths if you are creating the file), then retry this edit.%s", e.Path, blocks)
+	}
+	return b.String()
+}
+
+// RunHook handles one PreToolUse call: one socket round trip and no git. It
+// writes a deny decision to out when the edit must not go ahead. Any error
+// means the check did not happen; the caller must then block (exit 2), because
+// a hook that fails silently is an edit nobody checked.
+func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client, workspace string) error {
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		return fmt.Errorf("read the hook payload: %w", err)
+	}
+	var in HookInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return fmt.Errorf("parse the hook payload: %w", err)
+	}
+	if workspace == "" {
+		return errors.New("FLEET_WORKSPACE_DIR is not set")
+	}
+	if real, err := filepath.EvalSymlinks(workspace); err == nil {
+		workspace = real // Claude Code hands us resolved paths
+	}
+	ctx, cancel := context.WithTimeout(ctx, hookTimeout)
+	defer cancel()
+	rel, isEdit := EditTarget(in, workspace)
+	if !isEdit {
+		_, err := c.Call(ctx, "POST", "/v1/activity", "", nil, nil)
+		return err
+	}
+	var res engine.Result
+	if _, err := c.Call(ctx, "POST", "/v1/edits/check", engine.NewKey(), api.EditCheckRequest{Path: rel}, &res); err != nil {
+		return err
+	}
+	if res.Edit == nil {
+		return errors.New("fleetd returned no edit decision")
+	}
+	if res.Edit.Allowed {
+		return nil
+	}
+	var o hookOutput
+	o.HookSpecificOutput.HookEventName = "PreToolUse"
+	o.HookSpecificOutput.PermissionDecision = "deny"
+	o.HookSpecificOutput.PermissionDecisionReason = DenyReason(*res.Edit)
+	return json.NewEncoder(out).Encode(o)
+}

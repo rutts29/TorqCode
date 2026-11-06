@@ -35,7 +35,12 @@ const (
 const usage = `usage: fleet <command> [flags]
 
   init [--repo DIR]                       set up .fleet/ and the trunk remote
+  uninstall [--repo DIR] [--force]        remove .fleet/, the remote and the exclude line
   agent register NAME                     mint an agent token (shown once)
+  agent setup NAME [--workspace W]        register an agent and write its Claude Code config into workspace W
+  agent command NAME [--workspace W]      print the claude -p command line for that agent
+  mcp                                     the MCP server for one agent session (Claude Code starts it)
+  hook pre-tool-use                       the edit hook (Claude Code runs it)
   lease acquire --goal G --path P [--path P ...] [--new-path P] [--check NODE=keep|establish] [--wait 30s]
   lease extend ID --path P [--new-path P] [--wait 30s]
   lease release ID
@@ -76,8 +81,18 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	switch cmd {
 	case "init":
 		err = c.initRepo(rest)
+	case "uninstall":
+		err = c.uninstall(rest)
 	case "agent register":
 		err = c.register(rest)
+	case "agent setup":
+		err = c.agentSetup(rest)
+	case "agent command":
+		err = c.agentPrintCommand(rest)
+	case "mcp":
+		err = c.mcpServe(rest)
+	case "hook":
+		err = c.hookCmd(rest)
 	case "lease acquire", "lease extend":
 		err = c.acquireOrExtend(cmd == "lease extend", rest)
 	case "lease release":
@@ -115,9 +130,13 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	}
 	var denied *deniedError
 	var outcome *landOutcome
+	var hook *hookBlocked
 	switch {
 	case err == nil:
 		return exitOK
+	case errors.As(err, &hook):
+		fmt.Fprintln(os.Stderr, "fleet:", hook)
+		return exitHookBlock
 	case errors.As(err, &denied):
 		return exitDenied
 	case errors.As(err, &outcome):

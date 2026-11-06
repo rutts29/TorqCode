@@ -1,0 +1,152 @@
+
+== 0. binaries, verifier image, benchmark trunk, fleet init, fleetd
+go build -o bin/ ./cmd/...
+   ok: benchmark trunk builds to the pinned SHA (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+   ok: fleetd is up (pid 1206367)
+2.1.319 (Claude Code)
+ 19:49:45 up 2 days, 12:05,  1 user,  load average: 4.33, 4.02, 4.27
+
+== 1a. the handshake, scripted over a pipe, no tokens
+cd /home/dev/.local/state/fleet-m3-proof/ws/wire && FLEET_DIR=/home/dev/fleet/.work/proof-m3/rich/.fleet FLEET_WORKSPACE_DIR=/home/dev/.local/state/fleet-m3-proof/ws/wire CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0 FLEET_TOKEN="$FLEET_TOKEN" claude -p "$PROMPT" --output-format stream-json --verbose --permission-mode dontAsk --allowedTools 'Read Edit Write NotebookEdit Glob Grep Bash mcp__fleet__*' --settings /home/dev/.local/state/fleet-m3-proof/ws/wire/.git/fleet/settings.json --mcp-config /home/dev/.local/state/fleet-m3-proof/ws/wire/.git/fleet/mcp.json --strict-mcp-config
+   ok: the generated files are not visible to git ()
+   ok: the token is on no disk: mcp.json refers to ${FLEET_TOKEN}
+   ok: server/discover gets method-not-found, with its string id
+   ok: initialize echoes 2025-11-25, with id 0
+   ok: the 8 tool names are exact
+   ok: ping answers
+   ok: a tool call works and carries its next step
+   ok: an unknown method is -32601
+   ok: malformed input is -32700 with id null
+   ok: tools/list response: 2774 bytes, about 693 tokens (bytes/4)
+
+== 1b. the real CLI with scripted turns (a local API stub, zero tokens): what a model is actually sent
+   ok: all 8 fleet tools are sent to the model
+   ok: none of them is deferred behind tool search (alwaysLoad works on a stdio server)
+   ok: the protocol in CLAUDE.local.md reaches the model
+   ok: this repository's own CLAUDE.md does not
+   ok: on the wire: fleet's tool definitions are 3037 chars of 21622
+   ok: the hook's deny reason is what the model reads
+   ok: the file tools cannot rewrite the generated hook config, even with a lease: .git is protected in dontAsk
+   ok: nor write .claude/settings.json
+   ok: Bash runs with no prompt
+   ok: the sentence with the next step reaches the model, inside the data
+   ok: the hook config is untouched (block)
+
+== 1c. hook latency: alternating rounds of an edit check and a Bash activity call, through the real binary
+   {'errors': 0, 'n': {'edit': 200, 'bash': 200}, 'edit': {'p50_ms': 14.6, 'p95_ms': 23.0, 'max_ms': 34.3}, 'bash': {'p50_ms': 11.0, 'p95_ms': 19.0, 'max_ms': 36.8}}
+   ok: 200 edit checks and 200 Bash calls, no errors, all allowed silently
+   limiter: process start plus, for an edit check, one SQLite commit at synchronous=FULL (its fsync); load: 4.60 4.08 4.29
+   ok: the 200 edit checks are on record
+
+== 2. the hook, with a real agent: an edit with no lease is denied, the model reads why, leases, retries
+   ok: hook1: only the fleet server, connected, all 8 tools present, dontAsk
+{"name":"Read","ok":true,"text":"1\tfrom typing import TYPE_CHECKING, Iterable, List, Literal\n2\t\n3\t\n4\tfrom ._loop import loop_last\n5\t"}
+{"name":"Bash","ok":true,"text":"    console.print(columns)\n\n    # console.save_svg(\"box.svg\")"}
+{"name":"Edit","ok":false,"text":"PreToolUse:Edit hook error: fleet: rich/box.py is not covered by a lease you hold. Call lease_acquire with a goal and paths [\"rich/box.py\"] (new_paths if you ar"}
+{"name":"mcp__fleet__lease_acquire","ok":true,"text":"{\"expires_at\":\"2026-11-06T20:20:18.506Z\",\"lease_id\":\"L3\",\"next\":\"Lease L3 held. Edit inside it, commit, then land_submit.\",\"paths\":[\"rich/box.py\"]}"}
+{"name":"Edit","ok":true,"text":"The file /home/dev/.local/state/fleet-m3-proof/ws/hook1/rich/box.py has been updated successfully."}
+   ok: denied, reason read, lease taken with no search, retry succeeded: Read > Bash > Edit > lease_acquire > Edit
+   ok: the comment is in the file
+   ok: fleetd recorded the denial and the allowed retry
+{"subtype":"success","terminal_reason":"completed","turns":6,"seconds":27,"input":10,"output":711,"cache_read":72502,"cache_write":1055,"cost_usd":0.0186}
+
+== 3. one real task end to end, with only the generated instructions: proxy-isatty
+   ok: task1: only the fleet server, connected, all 8 tools present, dontAsk
+   board_intents ok=true 0.0s
+   trunk_digest ok=true 0.0s
+   lease_acquire ok=true 0.1s
+   land_submit ok=true 0.0s
+   land_wait ok=true 29.6s
+{"subtype":"success","terminal_reason":"completed","turns":11,"seconds":71,"input":12,"output":1635,"cache_read":97565,"cache_write":1673,"cost_usd":0.0328}
+   ok: task1's job landed
+   ok: trunk moved to the verified SHA (73b54f85e5a444224a3d3c9d6d5c5b54b6573144)
+   ok: the verified commit is the one that landed (73b54f85e5a444224a3d3c9d6d5c5b54b6573144)
+   file-tool edit attempts by task1: 1
+   ok: every file-tool edit it attempted was inside its lease
+   ok: lease_acquire came before any edit, land_wait after land_submit
+   ok: land_wait returned the landing to the model
+   ok: the digest names rich/file_proxy.py
+   ok: proxy-isatty: hidden tests pass on trunk 73b54f85e5a4: 1 passed in 0.15s
+
+== 4. two real agents at once, overlapping on rich/console.py: tty-interactive and print-empty-end
+   ok: t1: only the fleet server, connected, all 8 tools present, dontAsk
+   --- t1:
+   board_intents ok=true 0.1s 
+   trunk_digest ok=true 0.0s 
+   lease_acquire ok=true 46.1s rich/console.py rich/diagnose.py docs/source/console.rst tests/test_console.py
+   workspace_sync ok=true 0.1s 
+   land_submit ok=true 0.0s 
+   land_wait ok=true 25.5s 
+{"subtype":"success","terminal_reason":"completed","turns":19,"seconds":137,"input":18,"output":3355,"cache_read":164806,"cache_write":12676,"cost_usd":0.1008}
+   ok: t2: only the fleet server, connected, all 8 tools present, dontAsk
+   --- t2:
+   board_intents ok=true 0.1s 
+   trunk_digest ok=true 0.0s 
+   lease_acquire ok=true 0.1s rich/console.py tests/test_console.py
+   land_submit ok=true 0.2s 
+   land_wait ok=true 27.1s 
+{"subtype":"success","terminal_reason":"completed","turns":11,"seconds":70,"input":12,"output":1910,"cache_read":93371,"cache_write":9104,"cost_usd":0.0649}
+   ok: t1 landed
+   ok: t2 landed
+   ok: t1 waited on rich/console.py while t2 held it (event 233)
+   rejections: none
+   ok: the second landing sits directly on top of the first (54e8f2f280cc5e8d29b7fff23c01d306f40ac20e)
+   ok: trunk is the second landing (0435afc9c424895357a90f2778f821ddc3b60eec)
+   ok: t1's CHANGELOG line is on trunk: - Added env var `TTY_INTERACTIVE` to override auto-detection of interactive mode
+   ok: t2's CHANGELOG line is on trunk: - Fixed `Console.print()` with no objects ignoring the `end` argument
+   ok: tty-interactive: hidden tests pass on trunk 0435afc9c424: 1 passed in 0.19s
+   ok: print-empty-end: hidden tests pass on trunk 0435afc9c424: 1 passed in 0.20s
+   ok: proxy-isatty: hidden tests pass on trunk 0435afc9c424: 1 passed in 0.16s
+
+== 5. a land_wait longer than 2 minutes: the queue is held, and the model still receives the result
+   ok: a human paused the lane, so the job cannot move until it is resumed
+   ok: wait1: only the fleet server, connected, all 8 tools present, dontAsk
+   lease_acquire ok=true 0.1s
+   land_submit ok=true 0.2s
+   land_wait ok=true 156.2s
+{"subtype":"success","terminal_reason":"completed","turns":6,"seconds":177,"input":10,"output":522,"cache_read":67552,"cache_write":5404,"cost_usd":0.0336}
+   ok: land_wait blocked for 156.2s
+   ok: the tool result reached the model after the wait, in -p
+   ok: the model's final reply carries the landed sha 7057f8fa3f94
+   ok: nothing was moved to the background
+
+== 6. fail closed: with fleetd stopped, an edit attempt is blocked
+   ok: the hook binary exits 2 (blocks, and Claude Code shows the model stderr) (2)
+   ok: its message: fleet: could not check this call with fleetd, so it is blocked: call fleetd (is it running?): Post "http://fleetd/v1/edi
+   ok: in a real CLI session the edit, the write and the shell call are all blocked
+   ok: the file did not change (95d6d51cecca24e9df95536ebf5c52ee0e9d2d7d84df03275e474f6e9cc9)
+   ok: fleetd is up (pid 1218253)
+   ok: fleetd restarted and replayed the log
+
+== the numbers, before uninstall takes the log
+   agent    turns  secs   input  output  cache_rd  cache_wr  cost $  hook edits denied lease_denied waits
+   hook1        6    27      10     711     72502      1055    0.02     3     2      1            0     0
+   t1          19   137      18    3355    164806     12676    0.10     6     4      0            0     1
+   t2          11    70      12    1910     93371      9104    0.06     3     1      0            0     0
+   task1       11    71      12    1635     97565      1673    0.03     4     1      0            0     0
+   wait1        6   177      10     522     67552      5404    0.03     2     0      0            0     0
+   total: 53 turns, 62 input, 8133 output, 495796 cache read, 29912 cache write, $0.25 at list price (not a bill)
+   lease compliance across the real agents: 7/8 edit attempts inside a lease (hook1's denial was the test)
+   ok: tools/list: 2774 bytes, about 693 tokens; 3037 chars on the wire
+   ok: hook latency: {"edit":{"p50_ms":14.6,"p95_ms":23.0,"max_ms":34.3},"bash":{"p50_ms":11.0,"p95_ms":19.0,"max_ms":36.8}} ms
+   ok: real sessions in this run: 5
+   agent logs: 568K	/home/dev/fleet/docs/proof/m3-agent-logs
+   agent_registered=8  daemon_started=2  edit_checked=211  job_checked=4  job_landed=4  job_landing=4  job_rebased=4  job_submitted=4  job_verify_result=4  job_verify_started=4  lease_frozen=4  lease_granted=8  lease_released=7  queue_paused=1  queue_resumed=1  trunk_initialized=1  wait_ended=1  wait_started=1
+   ok: event ids are 1..N with no gaps
+   ok: fleetd logged no error (0)
+   ok: no container of this fleet remains (0)
+
+== 7. fleet uninstall leaves a normal repo, and refuses to lose work on the way
+   ok: refused while fleetd runs
+   ok: refused while workspaces exist
+   ok: refused while landed work exists only on trunk: fleet: trunk's main (7057f8fa3f94) has commits on no branch or tag of this checkout; `git fetch fleet && git m
+   ok: .fleet/ is gone
+   ok: the fleet remote is gone
+   ok: the exclude line is gone
+   ok: the checkout is clean ()
+   ok: the landed work is on the human's branch (7057f8fa3f94ad8c63cab0b1a41078d0809f3502)
+   ok: git fsck is clean
+   ok: no workspace directory is left
+   ok: init and uninstall can repeat
+
+PROOF M3: PASS

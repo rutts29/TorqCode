@@ -100,12 +100,14 @@ type Policy struct {
 	TTL         time.Duration `json:"ttl"`
 	RenewStep   time.Duration `json:"renew_step"` // only renew when expiry moves by at least this much
 	MaxPatterns int           `json:"max_patterns"`
-	HotFiles    []string      `json:"hot_files"` // merged by rule at landing, never leased (review A11)
+	HotFiles    []string      `json:"hot_files"`    // merged by rule at landing, never leased (review A11)
+	DefaultWait time.Duration `json:"default_wait"` // how long a tool call blocks on a held path unless it says otherwise (brief §4.2)
 }
 
 // DefaultPolicy is the brief's defaults: 30 minute TTL, 32 patterns, CHANGELOG.md hot.
+// A ten minute wait outlasts most of a holder's edit-and-verify cycle.
 func DefaultPolicy() Policy {
-	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}}
+	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}, DefaultWait: 10 * time.Minute}
 }
 
 // Wait is an agent blocked on a request. The wait-for edges are computed
@@ -170,8 +172,8 @@ func (s *State) Apply(ev Event) error {
 		return s.move(ev.LeaseID, Active, ev.ExpiresAt)
 	case LeaseExpired:
 		return s.move(ev.LeaseID, Expired, time.Time{})
-	case LeaseDenied:
-		// Nothing changes; the record is the point (the benchmark counts denials).
+	case LeaseDenied, EditChecked:
+		// Nothing changes; the record is the point (the benchmark counts denials and edits).
 	case WaitStarted:
 		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns}
 	case WaitEnded:

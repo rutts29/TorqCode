@@ -16,6 +16,7 @@ import (
 // Config is .fleet/config.json, written by `fleet init` and read by fleetd.
 type Config struct {
 	LeaseTTL    string   `json:"lease_ttl"`
+	LeaseWait   string   `json:"lease_wait"` // how long a tool call blocks on a held path by default
 	MaxPatterns int      `json:"max_patterns"`
 	HotFiles    []string `json:"hot_files"`
 	// HotFileRules says how a hot file merges at landing; a hot file not
@@ -37,7 +38,7 @@ const ruleUnion = "union"
 // DefaultConfig mirrors lease.DefaultPolicy.
 func DefaultConfig() Config {
 	p := lease.DefaultPolicy()
-	return Config{LeaseTTL: p.TTL.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
+	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
 		VerifierTag: "dev", VerifyCPUs: "2", VerifyMemory: "2g", VerifyPids: 1024, VerifyWorkTmpfs: "1g",
 		VerifyTimeout: "15m", TestPaths: []string{"tests"}}
 }
@@ -72,7 +73,11 @@ func (c Config) Policy(ttl time.Duration) (lease.Policy, error) {
 	if ttl <= 0 || c.MaxPatterns <= 0 {
 		return lease.Policy{}, errors.New("config: lease_ttl and max_patterns must be positive")
 	}
-	return lease.Policy{TTL: ttl, RenewStep: min(time.Minute, ttl/4), MaxPatterns: c.MaxPatterns, HotFiles: c.HotFiles}, nil
+	wait, err := time.ParseDuration(c.LeaseWait)
+	if err != nil || wait < 0 {
+		return lease.Policy{}, fmt.Errorf("config lease_wait %q: want a duration", c.LeaseWait)
+	}
+	return lease.Policy{TTL: ttl, RenewStep: min(time.Minute, ttl/4), MaxPatterns: c.MaxPatterns, HotFiles: c.HotFiles, DefaultWait: wait}, nil
 }
 
 // Verifier is the verifier's share of the config. A relative or empty

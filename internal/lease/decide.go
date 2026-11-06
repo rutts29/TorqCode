@@ -25,6 +25,7 @@ const (
 	WaitStarted     EventType = "wait_started"
 	WaitEnded       EventType = "wait_ended"
 	DeadlockVictim  EventType = "deadlock_victim"
+	EditChecked     EventType = "edit_checked"
 )
 
 // Event is one fact. Type says which fields are set; the rest stay empty.
@@ -40,6 +41,7 @@ type Event struct {
 	Denial      *Denial   `json:"denial,omitempty"`       // denied
 	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
 	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, timeout, cancelled, deadlock
+	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
 }
 
 // Reason says why a request was denied.
@@ -79,10 +81,32 @@ type Blocker struct {
 type WaitMode int
 
 const (
-	NoWait      WaitMode = iota // deny now (ends a wait as a timeout)
-	StartWait                   // record a wait unless it closes a cycle
-	KeepWaiting                 // a retry inside a wait: stay quiet unless chosen as a victim
+	NoWait       WaitMode = iota // a fresh request that will not wait: deny now
+	StartWait                    // record a wait unless it closes a cycle
+	KeepWaiting                  // a retry inside a wait: stay quiet unless chosen as a victim
+	FinalAttempt                 // the wait's time ran out: one last try, then deny as a timeout
 )
+
+// EditWhy says how an edit-time check came out.
+type EditWhy string
+
+const (
+	EditCovered EditWhy = "covered"  // allowed: a live active lease of this agent covers the path
+	EditHot     EditWhy = "hot_file" // allowed: hot files are merged by rule and never leased
+	EditNoLease EditWhy = "no_lease" // denied: nobody holds it, but this agent does not either
+	EditHeld    EditWhy = "held"     // denied: another agent's live lease covers it
+	EditFrozen  EditWhy = "frozen"   // denied: this agent's lease on it is frozen for landing
+)
+
+// Edit is one edit-time check: the record behind the benchmark's lease
+// compliance (allowed edits / all edits) and the data for the model's message.
+type Edit struct {
+	Path     string    `json:"path"`
+	Allowed  bool      `json:"allowed"`
+	Why      EditWhy   `json:"why"`
+	LeaseID  string    `json:"lease_id,omitempty"` // covered or frozen: that lease; denied: the agent's lease to extend, if any
+	Blockers []Blocker `json:"blockers,omitempty"` // held: who has it
+}
 
 // Command is a request to change state. Actor is who the log records.
 type Command interface{ Actor() string }
@@ -108,29 +132,31 @@ type (
 		LeaseID string
 		To      Status
 	}
-	Touch   struct{ Agent string } // any authenticated call: renews the agent's live leases
-	EndWait struct{ Agent, Reason string }
-	Reap    struct{} // expire active leases past their TTL (audit; correctness never waits for it)
-	Start   struct{} // the daemon started
+	Touch     struct{ Agent string } // any authenticated call: renews the agent's live leases
+	EndWait   struct{ Agent, Reason string }
+	EditCheck struct{ Agent, Path string } // the edit hook: may this agent edit this repo-relative path now?
+	Reap      struct{}                     // expire active leases past their TTL (audit; correctness never waits for it)
+	Start     struct{}                     // the daemon started
 )
 
-func (c Register) Actor() string { return c.Agent }
-func (c Acquire) Actor() string  { return c.Agent }
-func (c Extend) Actor() string   { return c.Agent }
-func (c Release) Actor() string  { return c.Agent }
-func (c Freeze) Actor() string   { return c.Agent }
-func (Settle) Actor() string     { return "fleetd" }
-func (c Touch) Actor() string    { return c.Agent }
-func (c EndWait) Actor() string  { return c.Agent }
-func (Reap) Actor() string       { return "fleetd" }
-func (Start) Actor() string      { return "fleetd" }
+func (c Register) Actor() string  { return c.Agent }
+func (c Acquire) Actor() string   { return c.Agent }
+func (c Extend) Actor() string    { return c.Agent }
+func (c Release) Actor() string   { return c.Agent }
+func (c Freeze) Actor() string    { return c.Agent }
+func (Settle) Actor() string      { return "fleetd" }
+func (c Touch) Actor() string     { return c.Agent }
+func (c EndWait) Actor() string   { return c.Agent }
+func (c EditCheck) Actor() string { return c.Agent }
+func (Reap) Actor() string        { return "fleetd" }
+func (Start) Actor() string       { return "fleetd" }
 
 var (
 	ErrUnknownAgent   = errors.New("unknown agent")
 	ErrAgentExists    = errors.New("agent already registered")
 	ErrUnknownLease   = errors.New("unknown lease")
 	ErrNoPaths        = errors.New("no paths left to lease")
-	ErrAlreadyWaiting = errors.New("agent already has a blocked request")
+	ErrAlreadyWaiting = errors.New("this agent already has a blocked lease request; wait for it to return, then try again")
 )
 
 // Decide returns the events a command produces against state at time now.
@@ -177,6 +203,8 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return s.transition(c.Agent, c.LeaseID, Frozen, now)
 	case Settle:
 		return s.settle(c, now)
+	case EditCheck:
+		return append(s.renewals(c.Agent, now), Event{Type: EditChecked, Agent: c.Agent, Edit: s.checkEdit(c, now)}), nil
 	}
 	return nil, fmt.Errorf("unknown command %T", cmd)
 }
@@ -198,8 +226,12 @@ func (s *State) extend(c Extend, now time.Time) ([]Event, error) {
 // (extend). Both pass the same caps and overlap rule, and both take a new
 // fencing epoch.
 func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []string, human bool, wait WaitMode, now time.Time) ([]Event, error) {
-	if _, ok := s.Waits[agent]; ok && wait == StartWait {
-		return nil, ErrAlreadyWaiting // one blocked request per agent: one set of wait-for edges
+	// One blocked request per agent: one set of wait-for edges. Only the
+	// request that owns the wait (KeepWaiting, FinalAttempt) may end it, so a
+	// parallel tool call is refused here instead of ending its sibling's wait.
+	// Reads, edit checks, releases and land_submit never touch the wait.
+	if _, ok := s.Waits[agent]; ok && (wait == StartWait || wait == NoWait) {
+		return nil, ErrAlreadyWaiting
 	}
 	paths, newPaths, dropped, err := s.clean(paths, newPaths)
 	if err != nil {
@@ -232,6 +264,44 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	l.Epoch, l.ExpiresAt = s.Epoch+1, stamp(now.Add(s.Policy.TTL))
 	evs = append(evs, s.endWait(agent, "granted")...)
 	return append(evs, Event{Type: typ, Agent: agent, Lease: &l, Dropped: dropped}), nil
+}
+
+// checkEdit answers the edit hook from state alone. Holders are found with
+// Covers, not Overlap: the question is about one concrete path, and the model
+// is told who holds it, so a glob that merely might overlap must not be named.
+func (s *State) checkEdit(c EditCheck, now time.Time) *Edit {
+	e := &Edit{Path: c.Path}
+	if s.Policy.IsHot(c.Path) {
+		e.Allowed, e.Why = true, EditHot
+		return e
+	}
+	var newest uint64
+	for _, id := range sortedIDs(s.Leases) {
+		l := s.Leases[id]
+		switch {
+		case !l.Live(now):
+		case l.Agent != c.Agent:
+			if l.Covers(c.Path) {
+				e.Blockers = append(e.Blockers, blockerOf(l))
+			}
+		case l.Covers(c.Path) && l.Status == Active:
+			e.Allowed, e.Why, e.LeaseID, e.Blockers = true, EditCovered, l.ID, nil
+			return e
+		case l.Covers(c.Path):
+			e.Why, e.LeaseID = EditFrozen, l.ID
+			newest = ^uint64(0) // nothing outranks the lease that names the path
+		case l.Status == Active && l.Epoch > newest:
+			e.LeaseID, newest = l.ID, l.Epoch
+		}
+	}
+	switch {
+	case e.Why == EditFrozen:
+	case len(e.Blockers) > 0:
+		e.Why = EditHeld
+	default:
+		e.Why = EditNoLease
+	}
+	return e
 }
 
 // settle ends a freeze. A lease that is not frozen has nothing to settle.
@@ -287,7 +357,7 @@ func (s *State) blocked(agent string, mode WaitMode, want []string, d Denial, no
 		return append(s.endWait(agent, "deadlock"), deny(d))
 	}
 	switch mode {
-	case NoWait:
+	case NoWait, FinalAttempt:
 		d.Reason = Conflict
 		if waiting {
 			d.Reason = Timeout
@@ -381,13 +451,17 @@ func (s *State) blockersOf(agent string, want []string, now time.Time) []Blocker
 		if l.Agent == agent || !l.Live(now) || !anyOverlap(l.Patterns(), want) {
 			continue
 		}
-		b := Blocker{LeaseID: l.ID, Agent: l.Agent, Goal: l.Goal, Paths: l.Patterns(), Status: l.Status}
-		if l.Status == Active {
-			b.FreeAt = l.ExpiresAt
-		}
-		out = append(out, b)
+		out = append(out, blockerOf(l))
 	}
 	return out
+}
+
+func blockerOf(l Lease) Blocker {
+	b := Blocker{LeaseID: l.ID, Agent: l.Agent, Goal: l.Goal, Paths: l.Patterns(), Status: l.Status}
+	if l.Status == Active {
+		b.FreeAt = l.ExpiresAt
+	}
+	return b
 }
 
 // conflicts returns the live blockers and appends lease_expired to evs for

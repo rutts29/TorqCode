@@ -190,3 +190,95 @@ func TestApplyRejectsCorruptLog(t *testing.T) {
 		t.Fatalf("non-increasing epoch: err = %v", err)
 	}
 }
+
+func TestEditCheck(t *testing.T) {
+	s := NewState(DefaultPolicy())
+	for _, a := range []string{"a1", "a2"} {
+		decideApply(t, s, Register{Agent: a, TokenSHA256: "x" + a}, t0)
+	}
+	check := func(agent, path string, now time.Time) *Edit {
+		t.Helper()
+		ev := last(decideApply(t, s, EditCheck{Agent: agent, Path: path}, now))
+		if ev.Type != EditChecked || ev.Edit == nil || ev.Edit.Path != path {
+			t.Fatalf("event = %+v", ev)
+		}
+		return ev.Edit
+	}
+	if e := check("a1", "rich/console.py", t0); e.Allowed || e.Why != EditNoLease || e.LeaseID != "" {
+		t.Errorf("no lease anywhere: %+v", e)
+	}
+	if e := check("a1", "CHANGELOG.md", t0); !e.Allowed || e.Why != EditHot {
+		t.Errorf("hot file: %+v", e)
+	}
+	l1 := last(decideApply(t, s, Acquire{Agent: "a1", Goal: "g1", Paths: []string{"rich/console.py"}, NewPaths: []string{"tests/new.py"}}, t0)).Lease
+	l2 := last(decideApply(t, s, Acquire{Agent: "a2", Goal: "g2", Paths: []string{"docs/*.txt"}}, t0)).Lease
+	if e := check("a1", "rich/console.py", t0); !e.Allowed || e.Why != EditCovered || e.LeaseID != l1.ID {
+		t.Errorf("covered: %+v", e)
+	}
+	if e := check("a1", "tests/new.py", t0); !e.Allowed {
+		t.Errorf("a new path counts as covered: %+v", e)
+	}
+	e := check("a1", "docs/a.txt", t0)
+	if e.Allowed || e.Why != EditHeld || e.LeaseID != l1.ID || len(e.Blockers) != 1 || e.Blockers[0].Agent != "a2" || e.Blockers[0].Goal != "g2" {
+		t.Errorf("held by a2, extend L1: %+v", e)
+	}
+	if e := check("a2", "rich/console.py", t0); e.Why != EditHeld || len(e.Blockers) != 1 || e.Blockers[0].Agent != "a1" || e.LeaseID != l2.ID {
+		t.Errorf("a2 asking about a1's file: %+v", e)
+	}
+	// docs/*.txt might overlap docs/x.py as a pattern, but it does not cover it: a2 must not be named.
+	if e := check("a1", "docs/x.py", t0); e.Allowed || e.Why != EditNoLease || len(e.Blockers) != 0 {
+		t.Errorf("a glob that does not cover the path names nobody: %+v", e)
+	}
+	decideApply(t, s, Freeze{Agent: "a1", LeaseID: l1.ID}, t0)
+	if e := check("a1", "rich/console.py", t0); e.Allowed || e.Why != EditFrozen || e.LeaseID != l1.ID {
+		t.Errorf("frozen: %+v", e)
+	}
+	later := t0.Add(2 * DefaultPolicy().TTL)
+	if e := check("a2", "docs/a.txt", later); e.Allowed || e.Why != EditNoLease {
+		t.Errorf("a lapsed lease covers nothing: %+v", e)
+	}
+}
+
+// Only the request that owns a wait may end it. A parallel call from the same
+// agent is refused before it can touch the wait or add wait-for edges.
+func TestOtherRequestsCannotEndAWait(t *testing.T) {
+	s := NewState(DefaultPolicy())
+	for _, a := range []string{"a1", "a2"} {
+		decideApply(t, s, Register{Agent: a, TokenSHA256: "x" + a}, t0)
+	}
+	decideApply(t, s, Acquire{Agent: "a2", Paths: []string{"held.py"}}, t0)
+	mine := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"mine.py"}}, t0)).Lease
+	decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"held.py"}, Wait: StartWait}, t0)
+	for name, cmd := range map[string]Command{
+		"no-wait acquire of a free path": Acquire{Agent: "a1", Paths: []string{"free.py"}},
+		"waiting acquire":                Acquire{Agent: "a1", Paths: []string{"free.py"}, Wait: StartWait},
+		"no-wait extend":                 Extend{Agent: "a1", LeaseID: mine.ID, Paths: []string{"free.py"}},
+		"bad extend":                     Extend{Agent: "a1", LeaseID: mine.ID, Paths: []string{"*"}},
+	} {
+		if _, err := s.Decide(cmd, t0); !errors.Is(err, ErrAlreadyWaiting) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	for name, cmd := range map[string]Command{
+		"edit check": EditCheck{Agent: "a1", Path: "mine.py"},
+		"touch":      Touch{Agent: "a1"},
+		"release":    Release{Agent: "a1", LeaseID: mine.ID},
+	} {
+		evs, err := s.Decide(cmd, t0.Add(time.Hour/10))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, ev := range evs {
+			if ev.Type == WaitEnded {
+				t.Errorf("%s ended the wait", name)
+			}
+		}
+	}
+	if _, ok := s.Waits["a1"]; !ok {
+		t.Fatal("the wait is gone")
+	}
+	evs, err := s.Decide(Acquire{Agent: "a1", Paths: []string{"held.py"}, Wait: FinalAttempt}, t0)
+	if err != nil || last(evs).Denial == nil || last(evs).Denial.Reason != Timeout {
+		t.Errorf("the owner's last attempt must deny as a timeout: %+v, %v", evs, err)
+	}
+}

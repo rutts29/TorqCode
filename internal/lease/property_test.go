@@ -149,9 +149,9 @@ func genCommand(t *rapid.T, s *State) Command {
 	if s.Epoch > 0 {
 		leaseID = fmt.Sprintf("L%d", rapid.Uint64Range(1, s.Epoch).Draw(t, "lease"))
 	}
-	wait := WaitMode(rapid.IntRange(0, 2).Draw(t, "wait"))
+	wait := WaitMode(rapid.IntRange(0, 3).Draw(t, "wait"))
 	human := rapid.IntRange(0, 9).Draw(t, "human") == 0
-	switch rapid.IntRange(0, 9).Draw(t, "kind") {
+	switch rapid.IntRange(0, 10).Draw(t, "kind") {
 	case 0, 1, 2:
 		return Acquire{Agent: agent, Goal: "g", Paths: pats("paths", 1), NewPaths: pats("new", 0), HumanApproved: human, Wait: wait}
 	case 3:
@@ -166,6 +166,8 @@ func genCommand(t *rapid.T, s *State) Command {
 		return Touch{Agent: agent}
 	case 8:
 		return Reap{}
+	case 9:
+		return EditCheck{Agent: agent, Path: genPath(t, "edit")}
 	default:
 		if rapid.Bool().Draw(t, "start") {
 			return Start{}
@@ -226,6 +228,17 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 			// than the requester must hold a younger lease (review A5).
 			if maxEpoch(s, ev.Agent, now) <= maxEpoch(s, cmd.Actor(), now) {
 				t.Fatalf("victim %s is older than requester %s", ev.Agent, cmd.Actor())
+			}
+		case EditChecked:
+			// Allowed means this agent can really edit it: a hot file, or its own live active lease.
+			e := ev.Edit
+			if l := s.Leases[e.LeaseID]; e.Allowed && e.Why == EditCovered && (l.Agent != cmd.Actor() || l.Status != Active || !l.Live(now) || !l.Covers(e.Path)) {
+				t.Fatalf("edit of %s allowed under %+v", e.Path, l)
+			}
+			for _, b := range e.Blockers {
+				if b.Agent == cmd.Actor() {
+					t.Fatalf("%s named as blocking itself on %s", b.Agent, e.Path)
+				}
 			}
 		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded:
 		}
