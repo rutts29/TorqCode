@@ -1,0 +1,104 @@
+{
+  "id": "progress-columns",
+  "order": 5,
+  "title": "Progress columns for counts, file sizes and transfer speed",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "c",
+    "prs": [],
+    "note": "columns added over several releases; cut at the pin",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/progress.py",
+      "rich/filesize.py"
+    ],
+    "tests": [
+      "tests/test_progress.py",
+      "tests/test_filesize.py"
+    ],
+    "docs": [
+      "docs/source/progress.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/progress.py",
+    "rich/filesize.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_progress_columns.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_progress_columns.py::test_traditional",
+        "expect_on_trunk": "module\\ 'rich\\.filesize'\\ has\\ no\\ attribute\\ 'decimal'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_columns.py::test_download_progress_uses_decimal_units",
+        "expect_on_trunk": "cannot\\ import\\ name\\ 'DownloadColumn'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_columns.py::test_download_progress_uses_binary_units",
+        "expect_on_trunk": "cannot\\ import\\ name\\ 'DownloadColumn'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_columns.py::test_columns",
+        "expect_on_trunk": "cannot\\ import\\ name\\ 'DownloadColumn'",
+        "source": "upstream"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.filesize.decimal",
+    "DownloadColumn",
+    "FileSizeColumn",
+    "MofNCompleteColumn",
+    "TotalFileSizeColumn",
+    "TransferSpeedColumn"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "MofNCompleteColumn",
+      "path": null
+    },
+    {
+      "token": "FileSizeColumn",
+      "path": null
+    },
+    {
+      "token": "TotalFileSizeColumn",
+      "path": null
+    },
+    {
+      "token": "DownloadColumn",
+      "path": null
+    },
+    {
+      "token": "TransferSpeedColumn",
+      "path": null
+    },
+    {
+      "token": "filesize.decimal",
+      "path": null
+    },
+    {
+      "token": "def decimal",
+      "path": "rich"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 144,
+    "solution_patch_lines": 210,
+    "hidden_test_lines": 109,
+    "estimate": "M"
+  }
+}

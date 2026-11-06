@@ -1,0 +1,97 @@
+{
+  "id": "table-vertical",
+  "order": 6,
+  "title": "Vertical alignment of table cells",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "a",
+    "prs": [
+      1816
+    ],
+    "note": "PR hand-removed at the pin; it reverted cleanly only at v11.0.0",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/table.py",
+      "rich/segment.py"
+    ],
+    "tests": [
+      "tests/test_table.py",
+      "tests/test_segment.py"
+    ],
+    "docs": [
+      "docs/source/tables.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/table.py",
+    "rich/segment.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_table_vertical.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_table_vertical.py::test_vertical_align_top",
+        "expect_on_trunk": "unexpected\\ keyword\\ argument\\ 'vertical'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_table_vertical.py::test_align_top",
+        "expect_on_trunk": "has\\ no\\ attribute\\ 'align_top'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_table_vertical.py::test_align_middle",
+        "expect_on_trunk": "has\\ no\\ attribute\\ 'align_middle'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_table_vertical.py::test_align_bottom",
+        "expect_on_trunk": "has\\ no\\ attribute\\ 'align_bottom'",
+        "source": "upstream"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Segment.align_top",
+    "Segment.align_middle",
+    "Segment.align_bottom",
+    "Table.add_column(vertical=)",
+    "Column.vertical"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "Segment.align_",
+      "path": null
+    },
+    {
+      "token": "def align_top",
+      "path": "rich"
+    },
+    {
+      "token": "vertical_align",
+      "path": "rich"
+    },
+    {
+      "token": "vertical_align",
+      "path": "CHANGELOG.md"
+    },
+    {
+      "token": "``vertical``",
+      "path": "docs"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 126,
+    "solution_patch_lines": 221,
+    "hidden_test_lines": 58,
+    "estimate": "M"
+  }
+}

@@ -1,0 +1,104 @@
+diff --git a/tests/test_hidden_print_json.py b/tests/test_hidden_print_json.py
+new file mode 100644
+index 00000000..1a1f1c7c
+--- /dev/null
++++ b/tests/test_hidden_print_json.py
+@@ -0,0 +1,98 @@
++import io
++import json
++
++import pytest
++
++import rich
++from rich.console import Console
++
++
++def test_print_json() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    console.print_json('[false, true, null, "foo"]', indent=4)
++    result = console.file.getvalue()
++    print(repr(result))
++    expected = '\x1b[1m[\x1b[0m\n    \x1b[3;91mfalse\x1b[0m,\n    \x1b[3;92mtrue\x1b[0m,\n    \x1b[3;35mnull\x1b[0m,\n    \x1b[32m"foo"\x1b[0m\n\x1b[1m]\x1b[0m\n'
++    assert result == expected
++
++
++def test_print_json_error() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    with pytest.raises(TypeError):
++        console.print_json(["foo"], indent=4)
++
++
++def test_print_json_data() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    console.print_json(data=[False, True, None, "foo"], indent=4)
++    result = console.file.getvalue()
++    print(repr(result))
++    expected = '\x1b[1m[\x1b[0m\n    \x1b[3;91mfalse\x1b[0m,\n    \x1b[3;92mtrue\x1b[0m,\n    \x1b[3;35mnull\x1b[0m,\n    \x1b[32m"foo"\x1b[0m\n\x1b[1m]\x1b[0m\n'
++    assert result == expected
++
++
++def test_print_json_ensure_ascii() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    console.print_json(data={"foo": "💩"}, ensure_ascii=False)
++    result = console.file.getvalue()
++    print(repr(result))
++    expected = '\x1b[1m{\x1b[0m\n  \x1b[1;34m"foo"\x1b[0m: \x1b[32m"💩"\x1b[0m\n\x1b[1m}\x1b[0m\n'
++    assert result == expected
++
++
++def test_print_json_with_default_ensure_ascii() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    console.print_json(data={"foo": "💩"})
++    result = console.file.getvalue()
++    print(repr(result))
++    expected = '\x1b[1m{\x1b[0m\n  \x1b[1;34m"foo"\x1b[0m: \x1b[32m"💩"\x1b[0m\n\x1b[1m}\x1b[0m\n'
++    assert result == expected
++
++
++def test_print_json_indent_none() -> None:
++    console = Console(file=io.StringIO(), color_system="truecolor")
++    data = {"name": "apple", "count": 1}
++    console.print_json(data=data, indent=None)
++    result = console.file.getvalue()
++    expected = '\x1b[1m{\x1b[0m\x1b[1;34m"name"\x1b[0m: \x1b[32m"apple"\x1b[0m, \x1b[1;34m"count"\x1b[0m: \x1b[1;36m1\x1b[0m\x1b[1m}\x1b[0m\n'
++    assert result == expected
++
++
++def test_rich_print_json():
++    console = rich.get_console()
++    with console.capture() as capture:
++        rich.print_json('[false, true, null, "foo"]', indent=4)
++    result = capture.get()
++    print(repr(result))
++    expected = '[\n    false,\n    true,\n    null,\n    "foo"\n]\n'
++    assert result == expected
++
++
++def test_rich_print_json_round_trip():
++    data = ["x" * 100, 2e128]
++    console = rich.get_console()
++    with console.capture() as capture:
++        rich.print_json(data=data, indent=4)
++    result = capture.get()
++    print(repr(result))
++    result_data = json.loads(result)
++    assert result_data == data
++
++
++def test_rich_print_json_no_truncation():
++    console = rich.get_console()
++    with console.capture() as capture:
++        rich.print_json(f'["{"x" * 100}", {int(2e128)}]', indent=4)
++    result = capture.get()
++    print(repr(result))
++    assert ("x" * 100) in result
++    assert str(int(2e128)) in result
++
++
++def test_print_json_data_with_default():
++    from rich.json import JSON
++    import datetime
++
++    date = datetime.date(2021, 1, 1)
++    json = JSON.from_data({"date": date}, default=lambda d: d.isoformat())
++    assert str(json.text) == '{\n  "date": "2021-01-01"\n}'

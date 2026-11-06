@@ -1,0 +1,205 @@
+diff --git a/tests/test_hidden_logging_handler.py b/tests/test_hidden_logging_handler.py
+new file mode 100644
+index 00000000..6a1a7aea
+--- /dev/null
++++ b/tests/test_hidden_logging_handler.py
+@@ -0,0 +1,199 @@
++import io
++import logging
++import os
++from typing import Optional
++
++import pytest
++
++from rich.console import Console
++
++log = logging.getLogger("rich")
++
++
++skip_win = pytest.mark.skipif(
++    os.name == "nt",
++    reason="rendered differently on windows",
++)
++
++
++@skip_win
++def test_exception():
++    from rich.logging import RichHandler
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=140,
++        color_system=None,
++        _environ={},
++    )
++    handler_with_tracebacks = RichHandler(
++        console=console, enable_link_path=False, rich_tracebacks=True
++    )
++    formatter = logging.Formatter("FORMATTER %(message)s %(asctime)s")
++    handler_with_tracebacks.setFormatter(formatter)
++    log.addHandler(handler_with_tracebacks)
++    log.error("foo")
++    try:
++        1 / 0
++    except ZeroDivisionError:
++        log.exception("message")
++
++    render = handler_with_tracebacks.console.file.getvalue()
++    print(render)
++
++    assert "FORMATTER foo" in render
++    assert "ZeroDivisionError" in render
++    assert "message" in render
++    assert "division by zero" in render
++
++
++def test_exception_with_extra_lines():
++    from rich.logging import RichHandler
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=140,
++        color_system=None,
++        _environ={},
++    )
++    handler_extra_lines = RichHandler(
++        console=console,
++        enable_link_path=False,
++        markup=True,
++        rich_tracebacks=True,
++        tracebacks_extra_lines=5,
++    )
++    log.addHandler(handler_extra_lines)
++
++    try:
++        1 / 0
++    except ZeroDivisionError:
++        log.exception("message")
++
++    render = handler_extra_lines.console.file.getvalue()
++    print(render)
++
++    assert "ZeroDivisionError" in render
++    assert "message" in render
++    assert "division by zero" in render
++
++
++def test_stderr_and_stdout_are_none(monkeypatch):
++    # This test is specifically to handle cases when using pythonw on
++    # windows and stderr and stdout are set to None.
++    # See https://bugs.python.org/issue13807
++
++    from rich.logging import RichHandler
++    monkeypatch.setattr("sys.stdout", None)
++    monkeypatch.setattr("sys.stderr", None)
++
++    console = Console(_environ={})
++    target_handler = RichHandler(console=console)
++    actual_record: Optional[logging.LogRecord] = None
++
++    def mock_handle_error(record):
++        nonlocal actual_record
++        actual_record = record
++
++    target_handler.handleError = mock_handle_error
++    log.addHandler(target_handler)
++
++    try:
++        1 / 0
++    except ZeroDivisionError:
++        log.exception("message")
++
++    finally:
++        log.removeHandler(target_handler)
++
++    assert actual_record is not None
++    assert "message" in actual_record.msg
++
++
++def test_markup_and_highlight():
++    from rich.logging import RichHandler
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=140,
++        color_system="truecolor",
++        _environ={},
++    )
++    handler = RichHandler(console=console)
++
++    # Check defaults are as expected
++    assert handler.highlighter
++    assert not handler.markup
++
++    formatter = logging.Formatter("FORMATTER %(message)s %(asctime)s")
++    handler.setFormatter(formatter)
++    log.addHandler(handler)
++
++    log_message = "foo 3.141 127.0.0.1 [red]alert[/red]"
++
++    log.error(log_message)
++    render_fancy = handler.console.file.getvalue()
++    assert "FORMATTER" in render_fancy
++    assert log_message not in render_fancy
++    assert "red" in render_fancy
++
++    handler.console.file = io.StringIO()
++    log.error(log_message, extra={"markup": True})
++    render_markup = handler.console.file.getvalue()
++    assert "FORMATTER" in render_markup
++    assert log_message not in render_markup
++    assert "red" not in render_markup
++
++    handler.console.file = io.StringIO()
++    log.error(log_message, extra={"highlighter": None})
++    render_plain = handler.console.file.getvalue()
++    assert "FORMATTER" in render_plain
++    assert log_message in render_plain
++
++
++def _bench_handler(**kwargs):
++    from rich.logging import RichHandler
++
++    console = Console(
++        file=io.StringIO(), force_terminal=False, width=100, color_system=None, _environ={}
++    )
++    return RichHandler(console=console, **kwargs)
++
++
++def _bench_record(message: str, level: int = logging.INFO) -> logging.LogRecord:
++    return logging.LogRecord("bench", level, "/some/where.py", 42, message, None, None)
++
++
++def test_bench_columns_show_time_level_message_and_path() -> None:
++    handler = _bench_handler(log_time_format="[TIME]", enable_link_path=False)
++    handler.emit(_bench_record("hello"))
++    output = handler.console.file.getvalue()
++    assert "[TIME]" in output
++    assert "INFO" in output
++    assert "hello" in output
++    assert "where.py:42" in output
++
++
++def test_bench_columns_can_be_switched_off() -> None:
++    handler = _bench_handler(show_time=False, show_level=False, show_path=False)
++    handler.emit(_bench_record("hello"))
++    assert handler.console.file.getvalue().strip() == "hello"
++
++
++def test_bench_level_text_style_and_padding() -> None:
++    handler = _bench_handler()
++    text = handler.get_level_text(_bench_record("x", logging.WARNING))
++    assert text.plain == "WARNING "
++    styles = [str(text.style)] + [str(span.style) for span in text.spans]
++    assert "logging.level.warning" in styles
++
++
++def test_bench_keywords_are_highlighted() -> None:
++    handler = _bench_handler(keywords=["ZEBRA"])
++    record = _bench_record("a ZEBRA here")
++    text = handler.render_message(record, "a ZEBRA here")
++    assert [
++        (text.plain[span.start : span.end], span.style)
++        for span in text.spans
++        if span.style == "logging.keyword"
++    ] == [("ZEBRA", "logging.keyword")]

@@ -1,0 +1,32 @@
+diff --git a/tests/test_hidden_console_pager.py b/tests/test_hidden_console_pager.py
+new file mode 100644
+index 00000000..75df965b
+--- /dev/null
++++ b/tests/test_hidden_console_pager.py
+@@ -0,0 +1,26 @@
++from typing import Optional
++
++from rich.console import Console
++
++
++def test_pager() -> None:
++    from rich.pager import SystemPager
++    console = Console(_environ={})
++
++    pager_content: Optional[str] = None
++
++    def mock_pager(content: str) -> None:
++        nonlocal pager_content
++        pager_content = content
++
++    pager = SystemPager()
++    pager._pager = mock_pager
++
++    with console.pager(pager):
++        console.print("[bold]Hello World")
++    assert pager_content == "Hello World\n"
++
++    with console.pager(pager, styles=True, links=False):
++        console.print("[bold link https:/example.org]Hello World")
++
++    assert pager_content == "Hello World\n"

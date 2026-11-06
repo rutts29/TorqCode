@@ -1,0 +1,140 @@
+diff --git a/tests/test_hidden_progress_file_io.py b/tests/test_hidden_progress_file_io.py
+new file mode 100644
+index 00000000..f7426468
+--- /dev/null
++++ b/tests/test_hidden_progress_file_io.py
+@@ -0,0 +1,134 @@
++import io
++import os
++import tempfile
++
++import pytest
++
++import rich.progress
++from rich.console import Console
++from rich.progress import Progress
++
++
++def test_open() -> None:
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=60,
++        color_system="truecolor",
++        legacy_windows=False,
++        _environ={},
++    )
++    progress = Progress(
++        console=console,
++    )
++
++    fd, filename = tempfile.mkstemp()
++    with os.fdopen(fd, "wb") as f:
++        f.write(b"Hello, World!")
++    try:
++        with rich.progress.open(filename) as f:
++            assert f.read() == "Hello, World!"
++        assert f.closed
++    finally:
++        os.remove(filename)
++
++
++def test_open_text_mode() -> None:
++    fd, filename = tempfile.mkstemp()
++    with os.fdopen(fd, "wb") as f:
++        f.write(b"Hello, World!")
++    try:
++        with rich.progress.open(filename, "r") as f:
++            assert f.read() == "Hello, World!"
++            assert f.name == filename
++        assert f.closed
++    finally:
++        os.remove(filename)
++
++
++def test_wrap_file() -> None:
++    fd, filename = tempfile.mkstemp()
++    with os.fdopen(fd, "wb") as f:
++        total = f.write(b"Hello, World!")
++    try:
++        with open(filename, "rb") as file:
++            with rich.progress.wrap_file(file, total=total) as f:
++                assert f.read() == b"Hello, World!"
++                assert f.mode == "rb"
++                assert f.name == filename
++            assert f.closed
++            assert not f.handle.closed
++            assert not file.closed
++        assert file.closed
++    finally:
++        os.remove(filename)
++
++
++def test_wrap_file_task_total() -> None:
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=60,
++        color_system="truecolor",
++        legacy_windows=False,
++        _environ={},
++    )
++    progress = Progress(
++        console=console,
++    )
++
++    fd, filename = tempfile.mkstemp()
++    with os.fdopen(fd, "wb") as f:
++        total = f.write(b"Hello, World!")
++    try:
++        with progress:
++            with open(filename, "rb") as file:
++                task_id = progress.add_task("Reading", total=total)
++                with progress.wrap_file(file, task_id=task_id) as f:
++                    assert f.read() == b"Hello, World!"
++    finally:
++        os.remove(filename)
++
++
++def test_bench_wrap_file_advances_task() -> None:
++    console = Console(file=io.StringIO(), force_terminal=True, width=60, _environ={})
++    progress = Progress(console=console, auto_refresh=False)
++    with progress:
++        task_id = progress.add_task("Reading", total=13)
++        with progress.wrap_file(io.BytesIO(b"Hello, World!"), task_id=task_id) as f:
++            assert f.read(5) == b"Hello"
++            assert progress.tasks[task_id].completed == 5
++            assert f.read() == b", World!"
++            assert progress.tasks[task_id].completed == 13
++
++
++def test_bench_wrap_file_requires_a_total_or_a_task() -> None:
++    console = Console(file=io.StringIO(), force_terminal=True, width=60, _environ={})
++    progress = Progress(console=console, auto_refresh=False)
++    with pytest.raises(ValueError):
++        progress.wrap_file(io.BytesIO(b"x"))
++
++
++def test_bench_progress_open_takes_total_from_file_size() -> None:
++    console = Console(file=io.StringIO(), force_terminal=True, width=60, _environ={})
++    progress = Progress(console=console, auto_refresh=False)
++    fd, filename = tempfile.mkstemp()
++    with os.fdopen(fd, "wb") as f:
++        f.write(b"line one\nline two\n")
++    try:
++        with progress:
++            with progress.open(filename, "rb", description="Reading") as f:
++                task = progress.tasks[-1]
++                assert task.total == 18
++                assert task.description == "Reading"
++                assert f.readline() == b"line one\n"
++                assert task.completed == 9
++                assert list(f) == [b"line two\n"]
++                assert task.completed == 18
++    finally:
++        os.remove(filename)
++
++
++def test_bench_open_rejects_a_write_mode() -> None:
++    with pytest.raises(ValueError):
++        rich.progress.open(__file__, "w")

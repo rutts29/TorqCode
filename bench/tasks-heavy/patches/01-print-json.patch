@@ -1,0 +1,466 @@
+diff --git a/docs/source/console.rst b/docs/source/console.rst
+index dbb09603..a571c585 100644
+--- a/docs/source/console.rst
++++ b/docs/source/console.rst
+@@ -70,27 +70,6 @@ The :meth:`~rich.console.Console.log` method offers the same capabilities as pri
+ To help with debugging, the log() method has a ``log_locals`` parameter. If you set this to ``True``, Rich will display a table of local variables where the method was called.
+ 
+ 
+-Printing JSON
+--------------
+-
+-The :meth:`~rich.console.Console.print_json` method will pretty print (format and style) a string containing JSON. Here's a short example::
+-
+-    console.print_json('[false, true, null, "foo"]')
+-
+-You can also *log* json by logging a :class:`~rich.json.JSON` object::
+-
+-    from rich.json import JSON
+-    console.log(JSON('["foo", "bar"]'))
+-
+-Because printing JSON is a common requirement, you may import ``print_json`` from the main namespace::
+-
+-    from rich import print_json
+-
+-You can also pretty print JSON via the command line with the following::
+-
+-    python -m rich.json cats.json
+-
+-
+ Low level output
+ ----------------
+ 
+diff --git a/docs/source/reference.rst b/docs/source/reference.rst
+index 29e6d05f..53265a69 100644
+--- a/docs/source/reference.rst
++++ b/docs/source/reference.rst
+@@ -12,7 +12,6 @@ Reference
+    reference/emoji.rst
+    reference/highlighter.rst
+    reference/init.rst
+-   reference/json.rst
+    reference/layout.rst
+    reference/live.rst
+    reference/logging.rst
+diff --git a/docs/source/reference/json.rst b/docs/source/reference/json.rst
+deleted file mode 100644
+index 97bad0f8..00000000
+--- a/docs/source/reference/json.rst
++++ /dev/null
+@@ -1,7 +0,0 @@
+-rich.json
+-=========
+-
+-.. automodule:: rich.json
+-    :members:
+-
+-
+diff --git a/rich/__init__.py b/rich/__init__.py
+index 3edd12e0..e23ca298 100644
+--- a/rich/__init__.py
++++ b/rich/__init__.py
+@@ -1,11 +1,11 @@
+ """Rich text and beautiful formatting in the terminal."""
+ 
+ import os
+-from typing import IO, TYPE_CHECKING, Any, Callable, Optional, Union
++from typing import IO, TYPE_CHECKING, Any, Optional
+ 
+ from ._extension import load_ipython_extension  # noqa: F401
+ 
+-__all__ = ["get_console", "reconfigure", "print", "inspect", "print_json"]
++__all__ = ["get_console", "reconfigure", "print", "inspect"]
+ 
+ if TYPE_CHECKING:
+     from .console import Console
+@@ -74,49 +74,6 @@ def print(
+     return write_console.print(*objects, sep=sep, end=end)
+ 
+ 
+-def print_json(
+-    json: Optional[str] = None,
+-    *,
+-    data: Any = None,
+-    indent: Union[None, int, str] = 2,
+-    highlight: bool = True,
+-    skip_keys: bool = False,
+-    ensure_ascii: bool = False,
+-    check_circular: bool = True,
+-    allow_nan: bool = True,
+-    default: Optional[Callable[[Any], Any]] = None,
+-    sort_keys: bool = False,
+-) -> None:
+-    """Pretty prints JSON. Output will be valid JSON.
+-
+-    Args:
+-        json (str): A string containing JSON.
+-        data (Any): If json is not supplied, then encode this data.
+-        indent (int, optional): Number of spaces to indent. Defaults to 2.
+-        highlight (bool, optional): Enable highlighting of output: Defaults to True.
+-        skip_keys (bool, optional): Skip keys not of a basic type. Defaults to False.
+-        ensure_ascii (bool, optional): Escape all non-ascii characters. Defaults to False.
+-        check_circular (bool, optional): Check for circular references. Defaults to True.
+-        allow_nan (bool, optional): Allow NaN and Infinity values. Defaults to True.
+-        default (Callable, optional): A callable that converts values that can not be encoded
+-            in to something that can be JSON encoded. Defaults to None.
+-        sort_keys (bool, optional): Sort dictionary keys. Defaults to False.
+-    """
+-
+-    get_console().print_json(
+-        json,
+-        data=data,
+-        indent=indent,
+-        highlight=highlight,
+-        skip_keys=skip_keys,
+-        ensure_ascii=ensure_ascii,
+-        check_circular=check_circular,
+-        allow_nan=allow_nan,
+-        default=default,
+-        sort_keys=sort_keys,
+-    )
+-
+-
+ def inspect(
+     obj: Any,
+     *,
+diff --git a/rich/console.py b/rich/console.py
+index 0bdce769..23a4ebae 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -1755,67 +1755,6 @@ class Console:
+             else:
+                 self._buffer.extend(new_segments)
+ 
+-    def print_json(
+-        self,
+-        json: Optional[str] = None,
+-        *,
+-        data: Any = None,
+-        indent: Union[None, int, str] = 2,
+-        highlight: bool = True,
+-        skip_keys: bool = False,
+-        ensure_ascii: bool = False,
+-        check_circular: bool = True,
+-        allow_nan: bool = True,
+-        default: Optional[Callable[[Any], Any]] = None,
+-        sort_keys: bool = False,
+-    ) -> None:
+-        """Pretty prints JSON. Output will be valid JSON.
+-
+-        Args:
+-            json (Optional[str]): A string containing JSON.
+-            data (Any): If json is not supplied, then encode this data.
+-            indent (Union[None, int, str], optional): Number of spaces to indent. Defaults to 2.
+-            highlight (bool, optional): Enable highlighting of output: Defaults to True.
+-            skip_keys (bool, optional): Skip keys not of a basic type. Defaults to False.
+-            ensure_ascii (bool, optional): Escape all non-ascii characters. Defaults to False.
+-            check_circular (bool, optional): Check for circular references. Defaults to True.
+-            allow_nan (bool, optional): Allow NaN and Infinity values. Defaults to True.
+-            default (Callable, optional): A callable that converts values that can not be encoded
+-                in to something that can be JSON encoded. Defaults to None.
+-            sort_keys (bool, optional): Sort dictionary keys. Defaults to False.
+-        """
+-        from rich.json import JSON
+-
+-        if json is None:
+-            json_renderable = JSON.from_data(
+-                data,
+-                indent=indent,
+-                highlight=highlight,
+-                skip_keys=skip_keys,
+-                ensure_ascii=ensure_ascii,
+-                check_circular=check_circular,
+-                allow_nan=allow_nan,
+-                default=default,
+-                sort_keys=sort_keys,
+-            )
+-        else:
+-            if not isinstance(json, str):
+-                raise TypeError(
+-                    f"json must be str. Did you mean print_json(data={json!r}) ?"
+-                )
+-            json_renderable = JSON(
+-                json,
+-                indent=indent,
+-                highlight=highlight,
+-                skip_keys=skip_keys,
+-                ensure_ascii=ensure_ascii,
+-                check_circular=check_circular,
+-                allow_nan=allow_nan,
+-                default=default,
+-                sort_keys=sort_keys,
+-            )
+-        self.print(json_renderable, soft_wrap=True)
+-
+     def update_screen(
+         self,
+         renderable: RenderableType,
+diff --git a/rich/json.py b/rich/json.py
+deleted file mode 100644
+index f048902d..00000000
+--- a/rich/json.py
++++ /dev/null
+@@ -1,139 +0,0 @@
+-from pathlib import Path
+-from json import loads, dumps
+-from typing import Any, Callable, Optional, Union
+-
+-from .text import Text
+-from .highlighter import JSONHighlighter, NullHighlighter
+-
+-
+-class JSON:
+-    """A renderable which pretty prints JSON.
+-
+-    Args:
+-        json (str): JSON encoded data.
+-        indent (Union[None, int, str], optional): Number of characters to indent by. Defaults to 2.
+-        highlight (bool, optional): Enable highlighting. Defaults to True.
+-        skip_keys (bool, optional): Skip keys not of a basic type. Defaults to False.
+-        ensure_ascii (bool, optional): Escape all non-ascii characters. Defaults to False.
+-        check_circular (bool, optional): Check for circular references. Defaults to True.
+-        allow_nan (bool, optional): Allow NaN and Infinity values. Defaults to True.
+-        default (Callable, optional): A callable that converts values that can not be encoded
+-            in to something that can be JSON encoded. Defaults to None.
+-        sort_keys (bool, optional): Sort dictionary keys. Defaults to False.
+-    """
+-
+-    def __init__(
+-        self,
+-        json: str,
+-        indent: Union[None, int, str] = 2,
+-        highlight: bool = True,
+-        skip_keys: bool = False,
+-        ensure_ascii: bool = False,
+-        check_circular: bool = True,
+-        allow_nan: bool = True,
+-        default: Optional[Callable[[Any], Any]] = None,
+-        sort_keys: bool = False,
+-    ) -> None:
+-        data = loads(json)
+-        json = dumps(
+-            data,
+-            indent=indent,
+-            skipkeys=skip_keys,
+-            ensure_ascii=ensure_ascii,
+-            check_circular=check_circular,
+-            allow_nan=allow_nan,
+-            default=default,
+-            sort_keys=sort_keys,
+-        )
+-        highlighter = JSONHighlighter() if highlight else NullHighlighter()
+-        self.text = highlighter(json)
+-        self.text.no_wrap = True
+-        self.text.overflow = None
+-
+-    @classmethod
+-    def from_data(
+-        cls,
+-        data: Any,
+-        indent: Union[None, int, str] = 2,
+-        highlight: bool = True,
+-        skip_keys: bool = False,
+-        ensure_ascii: bool = False,
+-        check_circular: bool = True,
+-        allow_nan: bool = True,
+-        default: Optional[Callable[[Any], Any]] = None,
+-        sort_keys: bool = False,
+-    ) -> "JSON":
+-        """Encodes a JSON object from arbitrary data.
+-
+-        Args:
+-            data (Any): An object that may be encoded in to JSON
+-            indent (Union[None, int, str], optional): Number of characters to indent by. Defaults to 2.
+-            highlight (bool, optional): Enable highlighting. Defaults to True.
+-            default (Callable, optional): Optional callable which will be called for objects that cannot be serialized. Defaults to None.
+-            skip_keys (bool, optional): Skip keys not of a basic type. Defaults to False.
+-            ensure_ascii (bool, optional): Escape all non-ascii characters. Defaults to False.
+-            check_circular (bool, optional): Check for circular references. Defaults to True.
+-            allow_nan (bool, optional): Allow NaN and Infinity values. Defaults to True.
+-            default (Callable, optional): A callable that converts values that can not be encoded
+-                in to something that can be JSON encoded. Defaults to None.
+-            sort_keys (bool, optional): Sort dictionary keys. Defaults to False.
+-
+-        Returns:
+-            JSON: New JSON object from the given data.
+-        """
+-        json_instance: "JSON" = cls.__new__(cls)
+-        json = dumps(
+-            data,
+-            indent=indent,
+-            skipkeys=skip_keys,
+-            ensure_ascii=ensure_ascii,
+-            check_circular=check_circular,
+-            allow_nan=allow_nan,
+-            default=default,
+-            sort_keys=sort_keys,
+-        )
+-        highlighter = JSONHighlighter() if highlight else NullHighlighter()
+-        json_instance.text = highlighter(json)
+-        json_instance.text.no_wrap = True
+-        json_instance.text.overflow = None
+-        return json_instance
+-
+-    def __rich__(self) -> Text:
+-        return self.text
+-
+-
+-if __name__ == "__main__":
+-    import argparse
+-    import sys
+-
+-    parser = argparse.ArgumentParser(description="Pretty print json")
+-    parser.add_argument(
+-        "path",
+-        metavar="PATH",
+-        help="path to file, or - for stdin",
+-    )
+-    parser.add_argument(
+-        "-i",
+-        "--indent",
+-        metavar="SPACES",
+-        type=int,
+-        help="Number of spaces in an indent",
+-        default=2,
+-    )
+-    args = parser.parse_args()
+-
+-    from rich.console import Console
+-
+-    console = Console()
+-    error_console = Console(stderr=True)
+-
+-    try:
+-        if args.path == "-":
+-            json_data = sys.stdin.read()
+-        else:
+-            json_data = Path(args.path).read_text()
+-    except Exception as error:
+-        error_console.print(f"Unable to read {args.path!r}; {error}")
+-        sys.exit(-1)
+-
+-    console.print(JSON(json_data, indent=args.indent), soft_wrap=True)
+diff --git a/tests/test_console.py b/tests/test_console.py
+index e52c1b36..6153a820 100644
+--- a/tests/test_console.py
++++ b/tests/test_console.py
+@@ -216,57 +216,6 @@ def test_print_text_multiple() -> None:
+     assert console.file.getvalue() == "\x1b[1mfoo\x1b[0m bar baz\n"
+ 
+ 
+-def test_print_json() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    console.print_json('[false, true, null, "foo"]', indent=4)
+-    result = console.file.getvalue()
+-    print(repr(result))
+-    expected = '\x1b[1m[\x1b[0m\n    \x1b[3;91mfalse\x1b[0m,\n    \x1b[3;92mtrue\x1b[0m,\n    \x1b[3;35mnull\x1b[0m,\n    \x1b[32m"foo"\x1b[0m\n\x1b[1m]\x1b[0m\n'
+-    assert result == expected
+-
+-
+-def test_print_json_error() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    with pytest.raises(TypeError):
+-        console.print_json(["foo"], indent=4)
+-
+-
+-def test_print_json_data() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    console.print_json(data=[False, True, None, "foo"], indent=4)
+-    result = console.file.getvalue()
+-    print(repr(result))
+-    expected = '\x1b[1m[\x1b[0m\n    \x1b[3;91mfalse\x1b[0m,\n    \x1b[3;92mtrue\x1b[0m,\n    \x1b[3;35mnull\x1b[0m,\n    \x1b[32m"foo"\x1b[0m\n\x1b[1m]\x1b[0m\n'
+-    assert result == expected
+-
+-
+-def test_print_json_ensure_ascii() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    console.print_json(data={"foo": "💩"}, ensure_ascii=False)
+-    result = console.file.getvalue()
+-    print(repr(result))
+-    expected = '\x1b[1m{\x1b[0m\n  \x1b[1;34m"foo"\x1b[0m: \x1b[32m"💩"\x1b[0m\n\x1b[1m}\x1b[0m\n'
+-    assert result == expected
+-
+-
+-def test_print_json_with_default_ensure_ascii() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    console.print_json(data={"foo": "💩"})
+-    result = console.file.getvalue()
+-    print(repr(result))
+-    expected = '\x1b[1m{\x1b[0m\n  \x1b[1;34m"foo"\x1b[0m: \x1b[32m"💩"\x1b[0m\n\x1b[1m}\x1b[0m\n'
+-    assert result == expected
+-
+-
+-def test_print_json_indent_none() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    data = {"name": "apple", "count": 1}
+-    console.print_json(data=data, indent=None)
+-    result = console.file.getvalue()
+-    expected = '\x1b[1m{\x1b[0m\x1b[1;34m"name"\x1b[0m: \x1b[32m"apple"\x1b[0m, \x1b[1;34m"count"\x1b[0m: \x1b[1;36m1\x1b[0m\x1b[1m}\x1b[0m\n'
+-    assert result == expected
+-
+-
+ def test_console_null_file(monkeypatch) -> None:
+     # When stdout and stderr are null, Console.file should be replaced with NullFile
+     monkeypatch.setattr("sys.stdout", None)
+diff --git a/tests/test_json.py b/tests/test_json.py
+deleted file mode 100644
+index 7571b0a3..00000000
+--- a/tests/test_json.py
++++ /dev/null
+@@ -1,8 +0,0 @@
+-from rich.json import JSON
+-import datetime
+-
+-
+-def test_print_json_data_with_default():
+-    date = datetime.date(2021, 1, 1)
+-    json = JSON.from_data({"date": date}, default=lambda d: d.isoformat())
+-    assert str(json.text) == '{\n  "date": "2021-01-01"\n}'
+diff --git a/tests/test_rich_print.py b/tests/test_rich_print.py
+index a92b8000..18467c6b 100644
+--- a/tests/test_rich_print.py
++++ b/tests/test_rich_print.py
+@@ -1,5 +1,4 @@
+ import io
+-import json
+ 
+ import rich
+ from rich.console import Console
+@@ -29,37 +28,6 @@ def test_rich_print():
+         console.file = backup_file
+ 
+ 
+-def test_rich_print_json():
+-    console = rich.get_console()
+-    with console.capture() as capture:
+-        rich.print_json('[false, true, null, "foo"]', indent=4)
+-    result = capture.get()
+-    print(repr(result))
+-    expected = '[\n    false,\n    true,\n    null,\n    "foo"\n]\n'
+-    assert result == expected
+-
+-
+-def test_rich_print_json_round_trip():
+-    data = ["x" * 100, 2e128]
+-    console = rich.get_console()
+-    with console.capture() as capture:
+-        rich.print_json(data=data, indent=4)
+-    result = capture.get()
+-    print(repr(result))
+-    result_data = json.loads(result)
+-    assert result_data == data
+-
+-
+-def test_rich_print_json_no_truncation():
+-    console = rich.get_console()
+-    with console.capture() as capture:
+-        rich.print_json(f'["{"x" * 100}", {int(2e128)}]', indent=4)
+-    result = capture.get()
+-    print(repr(result))
+-    assert ("x" * 100) in result
+-    assert str(int(2e128)) in result
+-
+-
+ def test_rich_print_X():
+     console = rich.get_console()
+     output = io.StringIO()

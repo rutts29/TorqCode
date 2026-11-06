@@ -1,0 +1,109 @@
+{
+  "id": "progress-file-io",
+  "order": 4,
+  "title": "Show a progress bar while reading a file",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "a",
+    "prs": [
+      1759
+    ],
+    "note": "PR plus later fixes, hand-removed at the pin; default columns changed so it stands alone",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/progress.py"
+    ],
+    "tests": [
+      "tests/test_progress.py"
+    ],
+    "docs": [
+      "docs/source/progress.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/progress.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_progress_file_io.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_open",
+        "expect_on_trunk": "module\\ 'rich\\.progress'\\ has\\ no\\ attribute\\ 'open'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_open_text_mode",
+        "expect_on_trunk": "module\\ 'rich\\.progress'\\ has\\ no\\ attribute\\ 'open'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_wrap_file",
+        "expect_on_trunk": "module\\ 'rich\\.progress'\\ has\\ no\\ attribute\\ 'wrap_file'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_wrap_file_task_total",
+        "expect_on_trunk": "'Progress'\\ object\\ has\\ no\\ attribute\\ 'wrap_file'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_bench_wrap_file_advances_task",
+        "expect_on_trunk": "'Progress'\\ object\\ has\\ no\\ attribute\\ 'wrap_file'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_bench_wrap_file_requires_a_total_or_a_task",
+        "expect_on_trunk": "'Progress'\\ object\\ has\\ no\\ attribute\\ 'wrap_file'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_bench_progress_open_takes_total_from_file_size",
+        "expect_on_trunk": "'Progress'\\ object\\ has\\ no\\ attribute\\ 'open'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_progress_file_io.py::test_bench_open_rejects_a_write_mode",
+        "expect_on_trunk": "module\\ 'rich\\.progress'\\ has\\ no\\ attribute\\ 'open'",
+        "source": "bench"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.progress.open",
+    "rich.progress.wrap_file",
+    "Progress.open",
+    "Progress.wrap_file"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "wrap_file",
+      "path": null
+    },
+    {
+      "token": "rich.progress.open",
+      "path": null
+    },
+    {
+      "token": "Progress.open",
+      "path": null
+    },
+    {
+      "token": "_Reader",
+      "path": "rich"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 424,
+    "solution_patch_lines": 540,
+    "hidden_test_lines": 134,
+    "estimate": "XL"
+  }
+}

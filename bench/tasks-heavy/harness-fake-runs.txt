@@ -1,0 +1,54 @@
+# Zero-token runs of the unmodified harness on this workload (fake agent; synthetic tokens). 2026-11-06.
+# Runner: a throwaway script that sets common.TASKS_DIR = bench/tasks-heavy and common.CACHE_DIR before importing run.py, then:
+#   run 1: --setup S2 --fake-agent --agents 4 --fake-plan console-pager,console-status=conflict prompt-module=broken others=good --fake-own-suite console-status,logging-handler
+#   run 2: --setup S2 --fake-agent --agents 4 --fake-own-suite console-status,logging-handler --union-changelog (all good)
+
+=== run 1
+# S2 run fake-s2-2991de (FAKE AGENT, synthetic tokens)
+
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 7/8 tasks pass (88%); landed: 7/8
+- Wall-clock: 121.0 s to last landing; reported throttle waits 4.0 s; load 3.44 at start, 3.62 at end
+- CPU-seconds: agents 29.1, landing suites 61.0 (7 runs), agents' own pytest 13.4 (2 runs, 2 full)
+- Tokens: input 2.2k, cache write 4.4k, cache read 22.0k, output 1.1k, total 29.7k; list-price cost $0.22
+- Tokens per hidden-test-passing task: 4.2k; wasted (never landed): 8.1k; rework (fix rounds): 18.9k over 14 rounds
+- Conflicts: 15; red suites at landing: 0; rejections: {'conflict': 15}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 18 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| print-json | agent-1 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 2.9 | 0.3 |
+| console-pager | agent-2 | rejected_budget | FAIL | 5 | conflict,conflict,conflict,conflict,conflict,conflict | 8.1k | $0.06 | 18 | 30.07 | 1.44 |
+| console-status | agent-3 | landed | pass | 1 | conflict | 2.7k | $0.02 | 6 | 26.76 | 8.56 |
+| progress-file-io | agent-4 | landed | pass | 1 | conflict | 2.7k | $0.02 | 6 | 8.35 | 0.48 |
+| progress-columns | agent-1 | landed | pass | 2 | conflict,conflict | 4.0k | $0.03 | 9 | 12.55 | 0.64 |
+| table-vertical | agent-4 | landed | pass | 2 | conflict,conflict | 4.0k | $0.03 | 9 | 10.48 | 0.64 |
+| prompt-module | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | $0.03 | 9 | 14.56 | 0.63 |
+| logging-handler | agent-1 | landed | pass | 1 | conflict | 2.7k | $0.02 | 6 | 27.42 | 8.81 |
+
+=== run 2
+# S2 run fake-s2-union-74eeeb (FAKE AGENT, synthetic tokens)
+
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 111.2 s to last landing; reported throttle waits 0.0 s; load 3.6 at start, 3.73 at end
+- CPU-seconds: agents 21.6, landing suites 69.2 (8 runs), agents' own pytest 13.4 (2 runs, 2 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; list-price cost $0.08
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 20 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| print-json | agent-1 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 2.99 | 0.37 |
+| console-pager | agent-2 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 6.09 | 0.26 |
+| console-status | agent-3 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 22.96 | 8.75 |
+| progress-file-io | agent-4 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 3.72 | 0.22 |
+| progress-columns | agent-1 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 4.45 | 0.2 |
+| table-vertical | agent-4 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 3.7 | 0.18 |
+| prompt-module | agent-2 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 6.0 | 0.24 |
+| logging-handler | agent-1 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 18.23 | 8.02 |

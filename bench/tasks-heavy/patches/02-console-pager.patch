@@ -1,0 +1,208 @@
+diff --git a/docs/source/console.rst b/docs/source/console.rst
+index a571c585..0393a500 100644
+--- a/docs/source/console.rst
++++ b/docs/source/console.rst
+@@ -308,25 +308,6 @@ An alternative way of capturing output is to set the Console file to a :py:class
+     console.print("[bold red]Hello[/] World")
+     str_output = console.file.getvalue()
+ 
+-Paging
+-------
+-
+-If you have some long output to present to the user you can use a *pager* to display it. A pager is typically an application on your operating system which will at least support pressing a key to scroll, but will often support scrolling up and down through the text and other features.
+-
+-You can page output from a Console by calling :meth:`~rich.console.Console.pager` which returns a context manager. When the pager exits, anything that was printed will be sent to the pager. Here's an example::
+-
+-    from rich.__main__ import make_test_card
+-    from rich.console import Console
+-
+-    console = Console()
+-    with console.pager():
+-        console.print(make_test_card())
+-
+-Since the default pager on most platforms don't support color, Rich will strip color from the output. If you know that your pager supports color, you can set ``styles=True`` when calling the :meth:`~rich.console.Console.pager` method.
+-
+-.. note::
+-    Rich will look at ``MANPAGER`` then the ``PAGER`` environment variables (``MANPAGER`` takes priority) to get the pager command. On Linux and macOS you can set one of these to ``less -r`` to enable paging with ANSI styles.
+-
+ Alternate screen
+ ----------------
+ 
+diff --git a/rich/console.py b/rich/console.py
+index 23a4ebae..b42f0ba9 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -45,7 +45,6 @@ from .emoji import EmojiVariant
+ from .highlighter import NullHighlighter, ReprHighlighter
+ from .markup import render as render_markup
+ from .measure import Measurement, measure_renderables
+-from .pager import Pager, SystemPager
+ from .protocol import rich_cast
+ from .region import Region
+ from .screen import Screen
+@@ -361,45 +360,6 @@ class ThemeContext:
+         self.console.pop_theme()
+ 
+ 
+-class PagerContext:
+-    """A context manager that 'pages' content. See :meth:`~rich.console.Console.pager` for usage."""
+-
+-    def __init__(
+-        self,
+-        console: "Console",
+-        pager: Optional[Pager] = None,
+-        styles: bool = False,
+-        links: bool = False,
+-    ) -> None:
+-        self._console = console
+-        self.pager = SystemPager() if pager is None else pager
+-        self.styles = styles
+-        self.links = links
+-
+-    def __enter__(self) -> "PagerContext":
+-        self._console._enter_buffer()
+-        return self
+-
+-    def __exit__(
+-        self,
+-        exc_type: Optional[Type[BaseException]],
+-        exc_val: Optional[BaseException],
+-        exc_tb: Optional[TracebackType],
+-    ) -> None:
+-        if exc_type is None:
+-            with self._console._lock:
+-                buffer: List[Segment] = self._console._buffer[:]
+-                del self._console._buffer[:]
+-                segments: Iterable[Segment] = buffer
+-                if not self.styles:
+-                    segments = Segment.strip_styles(segments)
+-                elif not self.links:
+-                    segments = Segment.strip_links(segments)
+-                content = self._console._render_buffer(segments)
+-            self.pager.show(content)
+-        self._console._exit_buffer()
+-
+-
+ class ScreenContext:
+     """A context manager that enables an alternative screen. See :meth:`~rich.console.Console.screen` for usage."""
+ 
+@@ -1110,29 +1070,6 @@ class Console:
+         capture = Capture(self)
+         return capture
+ 
+-    def pager(
+-        self, pager: Optional[Pager] = None, styles: bool = False, links: bool = False
+-    ) -> PagerContext:
+-        """A context manager to display anything printed within a "pager". The pager application
+-        is defined by the system and will typically support at least pressing a key to scroll.
+-
+-        Args:
+-            pager (Pager, optional): A pager object, or None to use :class:`~rich.pager.SystemPager`. Defaults to None.
+-            styles (bool, optional): Show styles in pager. Defaults to False.
+-            links (bool, optional): Show links in pager. Defaults to False.
+-
+-        Example:
+-            >>> from rich.console import Console
+-            >>> from rich.__main__ import make_test_card
+-            >>> console = Console()
+-            >>> with console.pager():
+-                    console.print(make_test_card())
+-
+-        Returns:
+-            PagerContext: A context manager.
+-        """
+-        return PagerContext(self, pager=pager, styles=styles, links=links)
+-
+     def line(self, count: int = 1) -> None:
+         """Write new line(s).
+ 
+diff --git a/rich/pager.py b/rich/pager.py
+deleted file mode 100644
+index a3f7aa62..00000000
+--- a/rich/pager.py
++++ /dev/null
+@@ -1,34 +0,0 @@
+-from abc import ABC, abstractmethod
+-from typing import Any
+-
+-
+-class Pager(ABC):
+-    """Base class for a pager."""
+-
+-    @abstractmethod
+-    def show(self, content: str) -> None:
+-        """Show content in pager.
+-
+-        Args:
+-            content (str): Content to be displayed.
+-        """
+-
+-
+-class SystemPager(Pager):
+-    """Uses the pager installed on the system."""
+-
+-    def _pager(self, content: str) -> Any:  #  pragma: no cover
+-        return __import__("pydoc").pager(content)
+-
+-    def show(self, content: str) -> None:
+-        """Use the same pager used by pydoc."""
+-        self._pager(content)
+-
+-
+-if __name__ == "__main__":  # pragma: no cover
+-    from .__main__ import make_test_card
+-    from .console import Console
+-
+-    console = Console()
+-    with console.pager(styles=True):
+-        console.print(make_test_card())
+diff --git a/tests/test_console.py b/tests/test_console.py
+index 6153a820..38cdb72e 100644
+--- a/tests/test_console.py
++++ b/tests/test_console.py
+@@ -4,7 +4,7 @@ import os
+ import subprocess
+ import sys
+ import tempfile
+-from typing import Optional, Tuple, Type, Union
++from typing import Tuple, Type, Union
+ from unittest import mock
+ 
+ import pytest
+@@ -23,7 +23,6 @@ from rich.console import (
+ from rich.control import Control
+ from rich.measure import measure_renderables
+ from rich.padding import Padding
+-from rich.pager import SystemPager
+ from rich.panel import Panel
+ from rich.region import Region
+ from rich.segment import Segment
+@@ -574,28 +573,6 @@ def test_bell() -> None:
+     assert console.end_capture() == "\x07"
+ 
+ 
+-def test_pager() -> None:
+-    console = Console(_environ={})
+-
+-    pager_content: Optional[str] = None
+-
+-    def mock_pager(content: str) -> None:
+-        nonlocal pager_content
+-        pager_content = content
+-
+-    pager = SystemPager()
+-    pager._pager = mock_pager
+-
+-    with console.pager(pager):
+-        console.print("[bold]Hello World")
+-    assert pager_content == "Hello World\n"
+-
+-    with console.pager(pager, styles=True, links=False):
+-        console.print("[bold link https:/example.org]Hello World")
+-
+-    assert pager_content == "Hello World\n"
+-
+-
+ def test_out() -> None:
+     console = Console(width=10)
+     console.begin_capture()

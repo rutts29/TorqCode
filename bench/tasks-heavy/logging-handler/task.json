@@ -1,0 +1,107 @@
+{
+  "id": "logging-handler",
+  "order": 8,
+  "title": "A logging handler that renders with the console",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "c",
+    "prs": [],
+    "note": "whole module with later fixes; cut at the pin",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/logging.py"
+    ],
+    "tests": [
+      "tests/test_logging.py"
+    ],
+    "docs": [
+      "docs/source/logging.rst",
+      "docs/source/reference/logging.rst",
+      "docs/source/index.rst",
+      "docs/source/reference.rst",
+      "docs/source/traceback.rst",
+      "FAQ.md",
+      "questions/"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/logging.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_logging_handler.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_exception",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_exception_with_extra_lines",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_stderr_and_stdout_are_none",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_markup_and_highlight",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_bench_columns_show_time_level_message_and_path",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_bench_columns_can_be_switched_off",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_bench_level_text_style_and_padding",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "bench"
+      },
+      {
+        "node": "tests/test_hidden_logging_handler.py::test_bench_keywords_are_highlighted",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.logging'",
+        "source": "bench"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.logging",
+    "RichHandler",
+    "RichHandler.get_level_text",
+    "RichHandler.render_message"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "rich.logging"
+  ],
+  "leak_check": [
+    {
+      "token": "RichHandler",
+      "path": null
+    },
+    {
+      "token": "rich.logging",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 270,
+    "solution_patch_lines": 311,
+    "hidden_test_lines": 199,
+    "estimate": "L"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "id": "console-pager",
+  "order": 2,
+  "title": "Page console output through the system pager",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "a",
+    "prs": [
+      373
+    ],
+    "note": "old PR, hand-removed at the pin",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py",
+      "rich/pager.py"
+    ],
+    "tests": [
+      "tests/test_console.py"
+    ],
+    "docs": [
+      "docs/source/console.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/console.py",
+    "rich/pager.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_console_pager.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_console_pager.py::test_pager",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.pager'",
+        "source": "upstream"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.pager",
+    "Pager",
+    "SystemPager",
+    "SystemPager._pager",
+    "Console.pager",
+    "PagerContext"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "rich.pager"
+  ],
+  "leak_check": [
+    {
+      "token": "PagerContext",
+      "path": null
+    },
+    {
+      "token": "SystemPager",
+      "path": null
+    },
+    {
+      "token": "Console.pager",
+      "path": null
+    },
+    {
+      "token": "console.pager",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 77,
+    "solution_patch_lines": 128,
+    "hidden_test_lines": 26,
+    "estimate": "M"
+  }
+}

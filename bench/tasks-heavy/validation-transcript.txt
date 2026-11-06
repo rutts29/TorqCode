@@ -1,0 +1,148 @@
+# validate.sh  2026-11-06T19:42:03Z
+# upstream 9d8f9a372cc5916fd4781fec207ced7ddac2f08f  python 3.13.16  pytest 7.4.4
+# tasks: print-json console-pager console-status progress-file-io progress-columns table-vertical prompt-module logging-handler
+## 1. trunk build
+reproducible: built twice, same SHA
+trunk 2973bca2fda5fa0a9235ab753763e11d92bb4a1a
+PASS  trunk SHA equals TRUNK_SHA (2973bca2fda5fa0a9235ab753763e11d92bb4a1a)
+PASS  trunk parent is the pin
+## 2. trunk full suite
+  passed=918 skipped=25
+PASS  trunk full suite: zero failures
+## 3. leak check on trunk
+  ok  console-pager: 'PagerContext' absent from .
+  ok  console-pager: 'SystemPager' absent from .
+  ok  console-pager: 'Console.pager' absent from .
+  ok  console-pager: 'console.pager' absent from .
+  ok  console-status: 'console.status' absent from .
+  ok  console-status: 'rich.status' absent from .
+  ok  console-status: 'Console.status' absent from .
+  ok  logging-handler: 'RichHandler' absent from .
+  ok  logging-handler: 'rich.logging' absent from .
+  ok  print-json: 'print_json' absent from .
+  ok  print-json: 'rich.json' absent from .
+  ok  print-json: 'rich/json' absent from docs
+  ok  progress-columns: 'MofNCompleteColumn' absent from .
+  ok  progress-columns: 'FileSizeColumn' absent from .
+  ok  progress-columns: 'TotalFileSizeColumn' absent from .
+  ok  progress-columns: 'DownloadColumn' absent from .
+  ok  progress-columns: 'TransferSpeedColumn' absent from .
+  ok  progress-columns: 'filesize.decimal' absent from .
+  ok  progress-columns: 'def decimal' absent from rich
+  ok  progress-file-io: 'wrap_file' absent from .
+  ok  progress-file-io: 'rich.progress.open' absent from .
+  ok  progress-file-io: 'Progress.open' absent from .
+  ok  progress-file-io: '_Reader' absent from rich
+  ok  prompt-module: 'rich.prompt' absent from .
+  ok  prompt-module: 'IntPrompt' absent from .
+  ok  prompt-module: 'FloatPrompt' absent from .
+  ok  prompt-module: 'InvalidResponse' absent from .
+  ok  prompt-module: 'Confirm.ask' absent from .
+  ok  table-vertical: 'Segment.align_' absent from .
+  ok  table-vertical: 'def align_top' absent from rich
+  ok  table-vertical: 'vertical_align' absent from rich
+  ok  table-vertical: 'vertical_align' absent from CHANGELOG.md
+  ok  table-vertical: '``vertical``' absent from docs
+PASS  no feature token from any task present in trunk
+## 3b. docs and examples references
+  134 references; 2 do not resolve on trunk; 0 of those resolved at the pin
+    old rich.ScreenContext.update
+    old rich.console.Print.print
+PASS  docs/ and examples/ references resolve on trunk, except those already broken at the pin
+## 3c. hidden tests against prompts
+  ok  console-pager: 8 in prompt, 0 already on trunk, 0 stdlib
+  ok  console-status: 17 in prompt, 3 already on trunk, 0 stdlib
+  ok  logging-handler: 35 in prompt, 6 already on trunk, 6 stdlib
+  ok  print-json: 17 in prompt, 3 already on trunk, 0 stdlib
+  ok  progress-columns: 24 in prompt, 18 already on trunk, 0 stdlib
+  ok  progress-file-io: 22 in prompt, 8 already on trunk, 2 stdlib
+  ok  prompt-module: 13 in prompt, 1 already on trunk, 0 stdlib
+  ok  table-vertical: 16 in prompt, 2 already on trunk, 0 stdlib
+PASS  every name a hidden test relies on is in the prompt or exists on trunk
+## 4. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+  ok  console-pager      F2P fails on trunk: test_pager: ModuleNotFoundError: No module named 'rich.pager'
+  ok  console-status     F2P fails on trunk: test_status: ModuleNotFoundError: No module named 'rich.status'
+  ok  console-status     F2P fails on trunk: test_renderable: ModuleNotFoundError: No module named 'rich.status'
+  ok  console-status     F2P fails on trunk: test_console_status: ModuleNotFoundError: No module named 'rich.status'
+  ok  logging-handler    F2P fails on trunk: test_exception: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_exception_with_extra_lines: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_stderr_and_stdout_are_none: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_markup_and_highlight: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_bench_columns_show_time_level_message_and_path: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_bench_columns_can_be_switched_off: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_bench_level_text_style_and_padding: ModuleNotFoundError: No module named 'rich.logging'
+  ok  logging-handler    F2P fails on trunk: test_bench_keywords_are_highlighted: ModuleNotFoundError: No module named 'rich.logging'
+  ok  print-json         F2P fails on trunk: test_print_json: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_error: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_data: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_ensure_ascii: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_with_default_ensure_ascii: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_indent_none: AttributeError: 'Console' object has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_rich_print_json: AttributeError: module 'rich' has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_rich_print_json_round_trip: AttributeError: module 'rich' has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_rich_print_json_no_truncation: AttributeError: module 'rich' has no attribute 'print_json'
+  ok  print-json         F2P fails on trunk: test_print_json_data_with_default: ModuleNotFoundError: No module named 'rich.json'
+  ok  progress-columns   F2P fails on trunk: test_traditional: AttributeError: module 'rich.filesize' has no attribute 'decimal'
+  ok  progress-columns   F2P fails on trunk: test_download_progress_uses_decimal_units: ImportError: cannot import name 'DownloadColumn' from 'rich.progress' (/home/dev/fleet/.work/tasks-heavy/validate/trunk/rich/progress.py)
+  ok  progress-columns   F2P fails on trunk: test_download_progress_uses_binary_units: ImportError: cannot import name 'DownloadColumn' from 'rich.progress' (/home/dev/fleet/.work/tasks-heavy/validate/trunk/rich/progress.py)
+  ok  progress-columns   F2P fails on trunk: test_columns: ImportError: cannot import name 'DownloadColumn' from 'rich.progress' (/home/dev/fleet/.work/tasks-heavy/validate/trunk/rich/progress.py)
+  ok  progress-file-io   F2P fails on trunk: test_open: AttributeError: module 'rich.progress' has no attribute 'open'
+  ok  progress-file-io   F2P fails on trunk: test_open_text_mode: AttributeError: module 'rich.progress' has no attribute 'open'
+  ok  progress-file-io   F2P fails on trunk: test_wrap_file: AttributeError: module 'rich.progress' has no attribute 'wrap_file'
+  ok  progress-file-io   F2P fails on trunk: test_wrap_file_task_total: AttributeError: 'Progress' object has no attribute 'wrap_file'
+  ok  progress-file-io   F2P fails on trunk: test_bench_wrap_file_advances_task: AttributeError: 'Progress' object has no attribute 'wrap_file'
+  ok  progress-file-io   F2P fails on trunk: test_bench_wrap_file_requires_a_total_or_a_task: AttributeError: 'Progress' object has no attribute 'wrap_file'
+  ok  progress-file-io   F2P fails on trunk: test_bench_progress_open_takes_total_from_file_size: AttributeError: 'Progress' object has no attribute 'open'
+  ok  progress-file-io   F2P fails on trunk: test_bench_open_rejects_a_write_mode: AttributeError: module 'rich.progress' has no attribute 'open'
+  ok  prompt-module      F2P fails on trunk: test_prompt_str: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_str_case_insensitive: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_str_default: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_int: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_confirm_no: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_confirm_yes: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_confirm_default: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  prompt-module      F2P fails on trunk: test_prompt_confirm_markup: ModuleNotFoundError: No module named 'rich.prompt'
+  ok  table-vertical     F2P fails on trunk: test_vertical_align_top: TypeError: Table.add_column() got an unexpected keyword argument 'vertical'
+  ok  table-vertical     F2P fails on trunk: test_align_top: AttributeError: type object 'Segment' has no attribute 'align_top'
+  ok  table-vertical     F2P fails on trunk: test_align_middle: AttributeError: type object 'Segment' has no attribute 'align_middle'
+  ok  table-vertical     F2P fails on trunk: test_align_bottom: AttributeError: type object 'Segment' has no attribute 'align_bottom'
+  failed=46
+PASS  FAIL_TO_PASS fail for the right reason; PASS_TO_PASS pass
+## 5. each solution alone
+  failed=36 passed=928 skipped=25
+PASS  print-json: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=45 passed=919 skipped=25
+PASS  console-pager: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=43 passed=921 skipped=25
+PASS  console-status: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=38 passed=926 skipped=25
+PASS  progress-file-io: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=42 passed=922 skipped=25
+PASS  progress-columns: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=42 passed=922 skipped=25
+PASS  table-vertical: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=38 passed=926 skipped=25
+PASS  prompt-module: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=38 passed=926 skipped=25
+PASS  logging-handler: own hidden tests pass, full suite passes, other tasks' F2P still fail
+## 6. all solutions, several orders
+PASS  forward order (print-json console-pager console-status progress-file-io progress-columns table-vertical prompt-module logging-handler): all solution patches apply
+  passed=964 skipped=25
+PASS  forward order: full suite incl. all hidden tests passes
+PASS  reverse order (logging-handler prompt-module table-vertical progress-columns progress-file-io console-status console-pager print-json ): all solution patches apply
+  passed=964 skipped=25
+PASS  reverse order: full suite incl. all hidden tests passes
+PASS  shuffle order (progress-file-io progress-columns console-status prompt-module table-vertical console-pager logging-handler print-json): all solution patches apply
+  passed=964 skipped=25
+PASS  shuffle order: full suite incl. all hidden tests passes
+PASS  forward/reverse/shuffle produce the same tree
+## 6b. the removals are faithful: rich/ with all solutions equals the pin, except what was changed on purpose
+  0	3	rich/highlighter.py
+  2	2	rich/progress.py
+PASS  rich/ differs from the pin only by the 3 demo lines and the 2 default columns
+## 7. the pin itself
+  passed=956 skipped=25
+PASS  pin full suite: zero failures
+## result
+ALL CHECKS PASSED

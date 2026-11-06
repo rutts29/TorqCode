@@ -1,0 +1,88 @@
+{
+  "id": "console-status",
+  "order": 3,
+  "title": "An animated status line that does not block other console output",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "c",
+    "prs": [],
+    "note": "direct commits plus later fixes; cut at the pin",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py",
+      "rich/status.py"
+    ],
+    "tests": [
+      "tests/test_console.py",
+      "tests/test_status.py"
+    ],
+    "docs": [
+      "docs/source/console.rst",
+      "docs/source/reference/status.rst",
+      "docs/source/reference.rst",
+      "README*.md"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/console.py",
+    "rich/status.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_console_status.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_console_status.py::test_status",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.status'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_console_status.py::test_renderable",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.status'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_console_status.py::test_console_status",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.status'",
+        "source": "upstream"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.status",
+    "Status",
+    "Status.renderable",
+    "Status.console",
+    "Status.update",
+    "Console.status"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "rich.status"
+  ],
+  "leak_check": [
+    {
+      "token": "console.status",
+      "path": null
+    },
+    {
+      "token": "rich.status",
+      "path": null
+    },
+    {
+      "token": "Console.status",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 143,
+    "solution_patch_lines": 189,
+    "hidden_test_lines": 43,
+    "estimate": "M"
+  }
+}

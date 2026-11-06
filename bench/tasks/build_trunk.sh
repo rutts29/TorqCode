@@ -27,7 +27,8 @@ build() { # <dest>; prints trunk SHA
 	git clone -q --no-checkout "$src" "$dest"
 	git -C "$dest" checkout -q -b trunk "$PIN"
 	for p in "$here"/patches/*.patch; do
-		git -C "$dest" apply --index --whitespace=nowarn "$p"
+		# explicit: set -e does not apply inside the $(build ...) command substitution below
+		git -C "$dest" apply --index --whitespace=nowarn "$p" || { echo "build_trunk.sh: $p failed to apply" >&2; exit 1; }
 	done
 	git -C "$dest" commit -q --no-verify -m "Benchmark trunk: Rich ${PIN:0:8} with 8 task changes reverted
 

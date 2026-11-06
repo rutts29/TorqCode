@@ -1,0 +1,49 @@
+diff --git a/tests/test_hidden_console_status.py b/tests/test_hidden_console_status.py
+new file mode 100644
+index 00000000..31301577
+--- /dev/null
++++ b/tests/test_hidden_console_status.py
+@@ -0,0 +1,43 @@
++import io
++from time import sleep
++
++from rich.console import Console
++from rich.spinner import Spinner
++
++
++def test_status():
++    from rich.status import Status
++    console = Console(
++        color_system=None, width=80, legacy_windows=False, get_time=lambda: 0.0
++    )
++    status = Status("foo", console=console)
++    assert status.console == console
++    previous_status_renderable = status.renderable
++    status.update(status="bar", spinner_style="red", speed=2.0)
++
++    assert previous_status_renderable == status.renderable
++    assert isinstance(status.renderable, Spinner)
++    status.update(spinner="dots2")
++    assert previous_status_renderable != status.renderable
++
++    # TODO: Testing output is tricky with threads
++    with status:
++        sleep(0.2)
++
++
++def test_renderable():
++    from rich.status import Status
++    console = Console(
++        color_system=None, width=80, legacy_windows=False, get_time=lambda: 0.0
++    )
++    status = Status("foo", console=console)
++    console.begin_capture()
++    console.print(status)
++    assert console.end_capture() == "⠋ foo\n"
++
++
++def test_console_status() -> None:
++    from rich.status import Status
++    console = Console(file=io.StringIO(), force_terminal=True, width=20)
++    status = console.status("foo")
++    assert isinstance(status, Status)

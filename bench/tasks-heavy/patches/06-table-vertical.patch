@@ -1,0 +1,318 @@
+diff --git a/docs/source/tables.rst b/docs/source/tables.rst
+index c0fd4e4b..795e93bd 100644
+--- a/docs/source/tables.rst
++++ b/docs/source/tables.rst
+@@ -136,7 +136,6 @@ There are a number of options you can set on a column to modify how it will look
+ - ``footer_style`` Sets the style of the footer.
+ - ``style`` Sets a style that applies to the column. You could use this to highlight a column by setting the background with "on green" for example.
+ - ``justify`` Sets the text justify to one of "left", "center", "right", or "full".
+-- ``vertical`` Sets the vertical alignment of the cells in a column, to one of "top", "middle", or "bottom".
+ - ``width`` Explicitly set the width of a row to a given number of characters (disables automatic calculation).
+ - ``min_width`` When set to an integer will prevent the column from shrinking below this amount.
+ - ``max_width`` When set to an integer will prevent the column from growing beyond this amount.
+@@ -144,14 +143,6 @@ There are a number of options you can set on a column to modify how it will look
+ - ``no_wrap`` Set to True to prevent this column from wrapping.
+ - ``highlight`` Set to True to enable automatic highlighting of cell contents.
+ 
+-Vertical Alignment
+-~~~~~~~~~~~~~~~~~~
+-
+-You can define the vertical alignment of a column by setting the ``vertical`` parameter of the column. You can also do this per-cell by wrapping your text or renderable with a :class:`~rich.align.Align` class::
+-
+-
+-    table.add_row(Align("Title", vertical="middle"))
+-
+ Grids
+ ~~~~~
+ 
+diff --git a/rich/segment.py b/rich/segment.py
+index dd1e8c2a..a69ce9d5 100644
+--- a/rich/segment.py
++++ b/rich/segment.py
+@@ -11,7 +11,6 @@ from typing import (
+     Optional,
+     Sequence,
+     Tuple,
+-    Type,
+     Union,
+ )
+ 
+@@ -458,95 +457,6 @@ class Segment(NamedTuple):
+             shaped_lines.extend([blank] * (_height - len(shaped_lines)))
+         return shaped_lines
+ 
+-    @classmethod
+-    def align_top(
+-        cls: Type["Segment"],
+-        lines: List[List["Segment"]],
+-        width: int,
+-        height: int,
+-        style: Style,
+-        new_lines: bool = False,
+-    ) -> List[List["Segment"]]:
+-        """Aligns lines to top (adds extra lines to bottom as required).
+-
+-        Args:
+-            lines (List[List[Segment]]): A list of lines.
+-            width (int): Desired width.
+-            height (int, optional): Desired height or None for no change.
+-            style (Style): Style of any padding added.
+-            new_lines (bool, optional): Padded lines should include "\n". Defaults to False.
+-
+-        Returns:
+-            List[List[Segment]]: New list of lines.
+-        """
+-        extra_lines = height - len(lines)
+-        if not extra_lines:
+-            return lines[:]
+-        lines = lines[:height]
+-        blank = cls(" " * width + "\n", style) if new_lines else cls(" " * width, style)
+-        lines = lines + [[blank]] * extra_lines
+-        return lines
+-
+-    @classmethod
+-    def align_bottom(
+-        cls: Type["Segment"],
+-        lines: List[List["Segment"]],
+-        width: int,
+-        height: int,
+-        style: Style,
+-        new_lines: bool = False,
+-    ) -> List[List["Segment"]]:
+-        """Aligns render to bottom (adds extra lines above as required).
+-
+-        Args:
+-            lines (List[List[Segment]]): A list of lines.
+-            width (int): Desired width.
+-            height (int, optional): Desired height or None for no change.
+-            style (Style): Style of any padding added. Defaults to None.
+-            new_lines (bool, optional): Padded lines should include "\n". Defaults to False.
+-
+-        Returns:
+-            List[List[Segment]]: New list of lines.
+-        """
+-        extra_lines = height - len(lines)
+-        if not extra_lines:
+-            return lines[:]
+-        lines = lines[:height]
+-        blank = cls(" " * width + "\n", style) if new_lines else cls(" " * width, style)
+-        lines = [[blank]] * extra_lines + lines
+-        return lines
+-
+-    @classmethod
+-    def align_middle(
+-        cls: Type["Segment"],
+-        lines: List[List["Segment"]],
+-        width: int,
+-        height: int,
+-        style: Style,
+-        new_lines: bool = False,
+-    ) -> List[List["Segment"]]:
+-        """Aligns lines to middle (adds extra lines to above and below as required).
+-
+-        Args:
+-            lines (List[List[Segment]]): A list of lines.
+-            width (int): Desired width.
+-            height (int, optional): Desired height or None for no change.
+-            style (Style): Style of any padding added.
+-            new_lines (bool, optional): Padded lines should include "\n". Defaults to False.
+-
+-        Returns:
+-            List[List[Segment]]: New list of lines.
+-        """
+-        extra_lines = height - len(lines)
+-        if not extra_lines:
+-            return lines[:]
+-        lines = lines[:height]
+-        blank = cls(" " * width + "\n", style) if new_lines else cls(" " * width, style)
+-        top_lines = extra_lines // 2
+-        bottom_lines = extra_lines - top_lines
+-        lines = [[blank]] * top_lines + lines + [[blank]] * bottom_lines
+-        return lines
+-
+     @classmethod
+     def simplify(cls, segments: Iterable["Segment"]) -> Iterable["Segment"]:
+         """Simplify an iterable of segments by combining contiguous segments with the same style.
+diff --git a/rich/table.py b/rich/table.py
+index 1e2eb2b4..27e20928 100644
+--- a/rich/table.py
++++ b/rich/table.py
+@@ -15,7 +15,6 @@ from . import box, errors
+ from ._loop import loop_first_last, loop_last
+ from ._pick import pick_bool
+ from ._ratio import ratio_distribute, ratio_reduce
+-from .align import VerticalAlignMethod
+ from .jupyter import JupyterMixin
+ from .measure import Measurement
+ from .padding import Padding, PaddingDimensions
+@@ -84,9 +83,6 @@ class Column:
+     justify: "JustifyMethod" = "left"
+     """str: How to justify text within the column ("left", "center", "right", or "full")"""
+ 
+-    vertical: "VerticalAlignMethod" = "top"
+-    """str: How to vertically align content ("top", "middle", or "bottom")"""
+-
+     overflow: "OverflowMethod" = "ellipsis"
+     """str: Overflow method."""
+ 
+@@ -146,8 +142,6 @@ class _Cell(NamedTuple):
+     """Style to apply to cell."""
+     renderable: "RenderableType"
+     """Cell renderable."""
+-    vertical: VerticalAlignMethod
+-    """Cell vertical alignment."""
+ 
+ 
+ class Table(JupyterMixin):
+@@ -371,7 +365,6 @@ class Table(JupyterMixin):
+         footer_style: Optional[StyleType] = None,
+         style: Optional[StyleType] = None,
+         justify: "JustifyMethod" = "left",
+-        vertical: "VerticalAlignMethod" = "top",
+         overflow: "OverflowMethod" = "ellipsis",
+         width: Optional[int] = None,
+         min_width: Optional[int] = None,
+@@ -391,7 +384,6 @@ class Table(JupyterMixin):
+             footer_style (Union[str, Style], optional): Style for the footer, or None for default. Defaults to None.
+             style (Union[str, Style], optional): Style for the column cells, or None for default. Defaults to None.
+             justify (JustifyMethod, optional): Alignment for cells. Defaults to "left".
+-            vertical (VerticalAlignMethod, optional): Vertical alignment, one of "top", "middle", or "bottom". Defaults to "top".
+             overflow (OverflowMethod): Overflow method: "crop", "fold", "ellipsis". Defaults to "ellipsis".
+             width (int, optional): Desired width of column in characters, or None to fit to contents. Defaults to None.
+             min_width (Optional[int], optional): Minimum width of column, or ``None`` for no minimum. Defaults to None.
+@@ -409,7 +401,6 @@ class Table(JupyterMixin):
+             footer_style=footer_style or "",
+             style=style or "",
+             justify=justify,
+-            vertical=vertical,
+             overflow=overflow,
+             width=width,
+             min_width=min_width,
+@@ -684,18 +675,10 @@ class Table(JupyterMixin):
+         if any_padding:
+             _Padding = Padding
+             for first, last, (style, renderable) in loop_first_last(raw_cells):
+-                yield _Cell(
+-                    style,
+-                    _Padding(renderable, get_padding(first, last)),
+-                    getattr(renderable, "vertical", None) or column.vertical,
+-                )
++                yield _Cell(style, _Padding(renderable, get_padding(first, last)))
+         else:
+             for style, renderable in raw_cells:
+-                yield _Cell(
+-                    style,
+-                    renderable,
+-                    getattr(renderable, "vertical", None) or column.vertical,
+-                )
++                yield _Cell(style, renderable)
+ 
+     def _get_padding_width(self, column_index: int) -> int:
+         """Get extra width from padding."""
+@@ -843,35 +826,9 @@ class Table(JupyterMixin):
+                 max_height = max(max_height, len(lines))
+                 cells.append(lines)
+ 
+-            row_height = max(len(cell) for cell in cells)
+-
+-            def align_cell(
+-                cell: List[List[Segment]],
+-                vertical: "VerticalAlignMethod",
+-                width: int,
+-                style: Style,
+-            ) -> List[List[Segment]]:
+-                if header_row:
+-                    vertical = "bottom"
+-                elif footer_row:
+-                    vertical = "top"
+-
+-                if vertical == "top":
+-                    return _Segment.align_top(cell, width, row_height, style)
+-                elif vertical == "middle":
+-                    return _Segment.align_middle(cell, width, row_height, style)
+-                return _Segment.align_bottom(cell, width, row_height, style)
+-
+             cells[:] = [
+                 _Segment.set_shape(
+-                    align_cell(
+-                        cell,
+-                        _cell.vertical,
+-                        width,
+-                        get_style(_cell.style) + row_style,
+-                    ),
+-                    width,
+-                    max_height,
++                    cell, width, max_height, get_style(_cell.style) + row_style
+                 )
+                 for width, _cell, cell, column in zip(widths, row_cell, cells, columns)
+             ]
+diff --git a/tests/test_segment.py b/tests/test_segment.py
+index 60a7a9d5..ba00419e 100644
+--- a/tests/test_segment.py
++++ b/tests/test_segment.py
+@@ -365,31 +365,3 @@ def test_segment_lines_renderable():
+     ]
+ 
+ 
+-def test_align_top():
+-    lines = [[Segment("X")]]
+-    assert Segment.align_top(lines, 3, 1, Style()) == lines
+-    assert Segment.align_top(lines, 3, 3, Style()) == [
+-        [Segment("X")],
+-        [Segment("   ", Style())],
+-        [Segment("   ", Style())],
+-    ]
+-
+-
+-def test_align_middle():
+-    lines = [[Segment("X")]]
+-    assert Segment.align_middle(lines, 3, 1, Style()) == lines
+-    assert Segment.align_middle(lines, 3, 3, Style()) == [
+-        [Segment("   ", Style())],
+-        [Segment("X")],
+-        [Segment("   ", Style())],
+-    ]
+-
+-
+-def test_align_bottom():
+-    lines = [[Segment("X")]]
+-    assert Segment.align_bottom(lines, 3, 1, Style()) == lines
+-    assert Segment.align_bottom(lines, 3, 3, Style()) == [
+-        [Segment("   ", Style())],
+-        [Segment("   ", Style())],
+-        [Segment("X")],
+-    ]
+diff --git a/tests/test_table.py b/tests/test_table.py
+index 77a75338..8978f0a6 100644
+--- a/tests/test_table.py
++++ b/tests/test_table.py
+@@ -158,29 +158,6 @@ def test_get_row_style():
+     assert table.get_row_style(console, 1) == Style.parse("on red")
+ 
+ 
+-def test_vertical_align_top():
+-    console = Console(_environ={})
+-
+-    def make_table(vertical_align):
+-        table = Table(show_header=False, box=box.SQUARE)
+-        table.add_column(vertical=vertical_align)
+-        table.add_row("foo", "\n".join(["bar"] * 5))
+-
+-        return table
+-
+-    with console.capture() as capture:
+-        console.print(make_table("top"))
+-        console.print()
+-        console.print(make_table("middle"))
+-        console.print()
+-        console.print(make_table("bottom"))
+-        console.print()
+-    result = capture.get()
+-    print(repr(result))
+-    expected = "┌─────┬─────┐\n│ foo │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n└─────┴─────┘\n\n┌─────┬─────┐\n│     │ bar │\n│     │ bar │\n│ foo │ bar │\n│     │ bar │\n│     │ bar │\n└─────┴─────┘\n\n┌─────┬─────┐\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│ foo │ bar │\n└─────┴─────┘\n\n"
+-    assert result == expected
+-
+-
+ @pytest.mark.parametrize(
+     "box,result",
+     [

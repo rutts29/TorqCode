@@ -1,0 +1,129 @@
+{
+  "id": "print-json",
+  "order": 1,
+  "title": "Pretty-print JSON from the console and the top-level package",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "approach": "c",
+    "prs": [
+      1444,
+      1445,
+      1644
+    ],
+    "note": "several PRs; cut at the pin",
+    "pin": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py",
+      "rich/json.py",
+      "rich/__init__.py"
+    ],
+    "tests": [
+      "tests/test_console.py",
+      "tests/test_json.py",
+      "tests/test_rich_print.py"
+    ],
+    "docs": [
+      "docs/source/console.rst",
+      "docs/source/reference/json.rst",
+      "docs/source/reference.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/console.py",
+    "rich/json.py",
+    "rich/__init__.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_print_json.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_error",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_data",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_ensure_ascii",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_with_default_ensure_ascii",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_indent_none",
+        "expect_on_trunk": "'Console'\\ object\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_rich_print_json",
+        "expect_on_trunk": "module\\ 'rich'\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_rich_print_json_round_trip",
+        "expect_on_trunk": "module\\ 'rich'\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_rich_print_json_no_truncation",
+        "expect_on_trunk": "module\\ 'rich'\\ has\\ no\\ attribute\\ 'print_json'",
+        "source": "upstream"
+      },
+      {
+        "node": "tests/test_hidden_print_json.py::test_print_json_data_with_default",
+        "expect_on_trunk": "No\\ module\\ named\\ 'rich\\.json'",
+        "source": "upstream"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.json",
+    "JSON",
+    "JSON.from_data",
+    "JSON.text",
+    "Console.print_json",
+    "rich.print_json"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "rich.json"
+  ],
+  "leak_check": [
+    {
+      "token": "print_json",
+      "path": null
+    },
+    {
+      "token": "rich.json",
+      "path": null
+    },
+    {
+      "token": "rich/json",
+      "path": "docs"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 224,
+    "solution_patch_lines": 285,
+    "hidden_test_lines": 98,
+    "estimate": "L"
+  }
+}

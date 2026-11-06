@@ -1,0 +1,350 @@
+diff --git a/docs/source/progress.rst b/docs/source/progress.rst
+index ea80073c..b2397723 100644
+--- a/docs/source/progress.rst
++++ b/docs/source/progress.rst
+@@ -156,11 +156,6 @@ The following column objects are available:
+ - :class:`~rich.progress.TextColumn` Displays text.
+ - :class:`~rich.progress.TimeElapsedColumn` Displays the time elapsed.
+ - :class:`~rich.progress.TimeRemainingColumn` Displays the estimated time remaining.
+-- :class:`~rich.progress.MofNCompleteColumn` Displays completion progress as ``"{task.completed}/{task.total}"`` (works best if completed and total are ints).
+-- :class:`~rich.progress.FileSizeColumn` Displays progress as file size (assumes the steps are bytes).
+-- :class:`~rich.progress.TotalFileSizeColumn` Displays total file size (assumes the steps are bytes).
+-- :class:`~rich.progress.DownloadColumn` Displays download progress (assumes the steps are bytes).
+-- :class:`~rich.progress.TransferSpeedColumn` Displays transfer speed (assumes the steps are bytes).
+ - :class:`~rich.progress.SpinnerColumn` Displays a "spinner" animation.
+ - :class:`~rich.progress.RenderableColumn` Displays an arbitrary Rich renderable in the column.
+ 
+diff --git a/rich/filesize.py b/rich/filesize.py
+index 83bc9118..b7bcf099 100644
+--- a/rich/filesize.py
++++ b/rich/filesize.py
+@@ -1,43 +1,10 @@
+ """Functions for reporting filesizes. Borrowed from https://github.com/PyFilesystem/pyfilesystem2
+ 
+-The functions declared in this module should cover the different
+-use cases needed to generate a string representation of a file size
+-using several different units. Since there are many standards regarding
+-file size units, three different functions have been implemented.
+-
+-See Also:
+-    * `Wikipedia: Binary prefix <https://en.wikipedia.org/wiki/Binary_prefix>`_
+-
+ """
+ 
+-__all__ = ["decimal"]
+-
+-from typing import Iterable, List, Optional, Tuple
+-
++__all__ = ["pick_unit_and_suffix"]
+ 
+-def _to_str(
+-    size: int,
+-    suffixes: Iterable[str],
+-    base: int,
+-    *,
+-    precision: Optional[int] = 1,
+-    separator: Optional[str] = " ",
+-) -> str:
+-    if size == 1:
+-        return "1 byte"
+-    elif size < base:
+-        return f"{size:,} bytes"
+-
+-    for i, suffix in enumerate(suffixes, 2):  # noqa: B007
+-        unit = base**i
+-        if size < unit:
+-            break
+-    return "{:,.{precision}f}{separator}{}".format(
+-        (base * size / unit),
+-        suffix,
+-        precision=precision,
+-        separator=separator,
+-    )
++from typing import List, Tuple
+ 
+ 
+ def pick_unit_and_suffix(size: int, suffixes: List[str], base: int) -> Tuple[int, str]:
+@@ -47,42 +14,3 @@ def pick_unit_and_suffix(size: int, suffixes: List[str], base: int) -> Tuple[int
+         if size < unit * base:
+             break
+     return unit, suffix
+-
+-
+-def decimal(
+-    size: int,
+-    *,
+-    precision: Optional[int] = 1,
+-    separator: Optional[str] = " ",
+-) -> str:
+-    """Convert a filesize in to a string (powers of 1000, SI prefixes).
+-
+-    In this convention, ``1000 B = 1 kB``.
+-
+-    This is typically the format used to advertise the storage
+-    capacity of USB flash drives and the like (*256 MB* meaning
+-    actually a storage capacity of more than *256 000 000 B*),
+-    or used by **Mac OS X** since v10.6 to report file sizes.
+-
+-    Arguments:
+-        int (size): A file size.
+-        int (precision): The number of decimal places to include (default = 1).
+-        str (separator): The string to separate the value from the units (default = " ").
+-
+-    Returns:
+-        `str`: A string containing a abbreviated file size and units.
+-
+-    Example:
+-        >>> filesize.decimal(30000)
+-        '30.0 kB'
+-        >>> filesize.decimal(30000, precision=2, separator="")
+-        '30.00kB'
+-
+-    """
+-    return _to_str(
+-        size,
+-        ("kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"),
+-        1000,
+-        precision=precision,
+-        separator=separator,
+-    )
+diff --git a/rich/progress.py b/rich/progress.py
+index 1539c6c0..afde2029 100644
+--- a/rich/progress.py
++++ b/rich/progress.py
+@@ -478,112 +478,6 @@ class TimeRemainingColumn(ProgressColumn):
+         return Text(formatted, style=style)
+ 
+ 
+-class FileSizeColumn(ProgressColumn):
+-    """Renders completed filesize."""
+-
+-    def render(self, task: "Task") -> Text:
+-        """Show data completed."""
+-        data_size = filesize.decimal(int(task.completed))
+-        return Text(data_size, style="progress.filesize")
+-
+-
+-class TotalFileSizeColumn(ProgressColumn):
+-    """Renders total filesize."""
+-
+-    def render(self, task: "Task") -> Text:
+-        """Show data completed."""
+-        data_size = filesize.decimal(int(task.total)) if task.total is not None else ""
+-        return Text(data_size, style="progress.filesize.total")
+-
+-
+-class MofNCompleteColumn(ProgressColumn):
+-    """Renders completed count/total, e.g. '  10/1000'.
+-
+-    Best for bounded tasks with int quantities.
+-
+-    Space pads the completed count so that progress length does not change as task progresses
+-    past powers of 10.
+-
+-    Args:
+-        separator (str, optional): Text to separate completed and total values. Defaults to "/".
+-    """
+-
+-    def __init__(self, separator: str = "/", table_column: Optional[Column] = None):
+-        self.separator = separator
+-        super().__init__(table_column=table_column)
+-
+-    def render(self, task: "Task") -> Text:
+-        """Show completed/total."""
+-        completed = int(task.completed)
+-        total = int(task.total) if task.total is not None else "?"
+-        total_width = len(str(total))
+-        return Text(
+-            f"{completed:{total_width}d}{self.separator}{total}",
+-            style="progress.download",
+-        )
+-
+-
+-class DownloadColumn(ProgressColumn):
+-    """Renders file size downloaded and total, e.g. '0.5/2.3 GB'.
+-
+-    Args:
+-        binary_units (bool, optional): Use binary units, KiB, MiB etc. Defaults to False.
+-    """
+-
+-    def __init__(
+-        self, binary_units: bool = False, table_column: Optional[Column] = None
+-    ) -> None:
+-        self.binary_units = binary_units
+-        super().__init__(table_column=table_column)
+-
+-    def render(self, task: "Task") -> Text:
+-        """Calculate common unit for completed and total."""
+-        completed = int(task.completed)
+-
+-        unit_and_suffix_calculation_base = (
+-            int(task.total) if task.total is not None else completed
+-        )
+-        if self.binary_units:
+-            unit, suffix = filesize.pick_unit_and_suffix(
+-                unit_and_suffix_calculation_base,
+-                ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"],
+-                1024,
+-            )
+-        else:
+-            unit, suffix = filesize.pick_unit_and_suffix(
+-                unit_and_suffix_calculation_base,
+-                ["bytes", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"],
+-                1000,
+-            )
+-        precision = 0 if unit == 1 else 1
+-
+-        completed_ratio = completed / unit
+-        completed_str = f"{completed_ratio:,.{precision}f}"
+-
+-        if task.total is not None:
+-            total = int(task.total)
+-            total_ratio = total / unit
+-            total_str = f"{total_ratio:,.{precision}f}"
+-        else:
+-            total_str = "?"
+-
+-        download_status = f"{completed_str}/{total_str} {suffix}"
+-        download_text = Text(download_status, style="progress.download")
+-        return download_text
+-
+-
+-class TransferSpeedColumn(ProgressColumn):
+-    """Renders human readable transfer speed."""
+-
+-    def render(self, task: "Task") -> Text:
+-        """Show data transfer speed."""
+-        speed = task.finished_speed or task.speed
+-        if speed is None:
+-            return Text("?", style="progress.data.speed")
+-        data_speed = filesize.decimal(int(speed))
+-        return Text(f"{data_speed}/s", style="progress.data.speed")
+-
+-
+ class ProgressSample(NamedTuple):
+     """Sample of progress for a given time."""
+ 
+diff --git a/tests/test_filesize.py b/tests/test_filesize.py
+index b8f9163a..7a1effe3 100644
+--- a/tests/test_filesize.py
++++ b/tests/test_filesize.py
+@@ -1,19 +1,6 @@
+ from rich import filesize
+ 
+ 
+-def test_traditional():
+-    assert filesize.decimal(0) == "0 bytes"
+-    assert filesize.decimal(1) == "1 byte"
+-    assert filesize.decimal(2) == "2 bytes"
+-    assert filesize.decimal(1000) == "1.0 kB"
+-    assert filesize.decimal(1.5 * 1000 * 1000) == "1.5 MB"
+-    assert filesize.decimal(0, precision=2) == "0 bytes"
+-    assert filesize.decimal(1111, precision=0) == "1 kB"
+-    assert filesize.decimal(1111, precision=1) == "1.1 kB"
+-    assert filesize.decimal(1111, precision=2) == "1.11 kB"
+-    assert filesize.decimal(1111, separator="") == "1.1kB"
+-
+-
+ def test_pick_unit_and_suffix():
+     units = ["bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
+     assert filesize.pick_unit_and_suffix(50, units, 1024) == (1, "bytes")
+diff --git a/tests/test_progress.py b/tests/test_progress.py
+index 43065f4a..2935aa24 100644
+--- a/tests/test_progress.py
++++ b/tests/test_progress.py
+@@ -10,9 +10,6 @@ from rich.console import Console
+ from rich.highlighter import NullHighlighter
+ from rich.progress import (
+     BarColumn,
+-    DownloadColumn,
+-    FileSizeColumn,
+-    MofNCompleteColumn,
+     Progress,
+     RenderableColumn,
+     SpinnerColumn,
+@@ -22,8 +19,6 @@ from rich.progress import (
+     TextColumn,
+     TimeElapsedColumn,
+     TimeRemainingColumn,
+-    TotalFileSizeColumn,
+-    TransferSpeedColumn,
+     _TrackThread,
+     track,
+ )
+@@ -147,22 +142,6 @@ def test_spinner_column():
+     assert str(result) == expected
+ 
+ 
+-def test_download_progress_uses_decimal_units() -> None:
+-    column = DownloadColumn()
+-    test_task = Task(1, "test", 1000, 500, _get_time=lambda: 1.0)
+-    rendered_progress = str(column.render(test_task))
+-    expected = "0.5/1.0 kB"
+-    assert rendered_progress == expected
+-
+-
+-def test_download_progress_uses_binary_units() -> None:
+-    column = DownloadColumn(binary_units=True)
+-    test_task = Task(1, "test", 1024, 512, _get_time=lambda: 1.0)
+-    rendered_progress = str(column.render(test_task))
+-    expected = "0.5/1.0 KiB"
+-    assert rendered_progress == expected
+-
+-
+ def test_task_ids():
+     progress = make_progress()
+     assert progress.task_ids == [0, 1, 2, 4]
+@@ -333,53 +312,6 @@ def test_progress_track() -> None:
+     assert result == expected
+ 
+ 
+-def test_columns() -> None:
+-    console = Console(
+-        file=io.StringIO(),
+-        force_terminal=True,
+-        width=80,
+-        log_time_format="[TIME]",
+-        color_system="truecolor",
+-        legacy_windows=False,
+-        log_path=False,
+-        _environ={},
+-    )
+-    progress = Progress(
+-        "test",
+-        TextColumn("{task.description}"),
+-        BarColumn(bar_width=None),
+-        TimeRemainingColumn(),
+-        TimeElapsedColumn(),
+-        FileSizeColumn(),
+-        TotalFileSizeColumn(),
+-        DownloadColumn(),
+-        TransferSpeedColumn(),
+-        MofNCompleteColumn(),
+-        MofNCompleteColumn(separator=" of "),
+-        transient=True,
+-        console=console,
+-        auto_refresh=False,
+-        get_time=MockClock(),
+-    )
+-    task1 = progress.add_task("foo", total=10)
+-    task2 = progress.add_task("bar", total=7)
+-    with progress:
+-        for n in range(4):
+-            progress.advance(task1, 3)
+-            progress.advance(task2, 4)
+-        print("foo")
+-        console.log("hello")
+-        console.print("world")
+-        progress.refresh()
+-    from .render import replace_link_ids
+-
+-    result = replace_link_ids(console.file.getvalue())
+-    print(repr(result))
+-    expected = "\x1b[?25ltest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Kfoo\ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2K\x1b[2;36m[TIME]\x1b[0m\x1b[2;36m \x1b[0mhello                                                                    \ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Kworld\ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Ktest foo \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:34\x1b[0m \x1b[32m12     \x1b[0m \x1b[32m10     \x1b[0m \x1b[32m12/10   \x1b[0m \x1b[31m1      \x1b[0m \x1b[32m12/10\x1b[0m \x1b[32m12 of 10\x1b[0m\n                                 \x1b[32mbytes  \x1b[0m \x1b[32mbytes  \x1b[0m \x1b[32mbytes   \x1b[0m \x1b[31mbyte/s \x1b[0m               \ntest bar \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:29\x1b[0m \x1b[32m16     \x1b[0m \x1b[32m7 bytes\x1b[0m \x1b[32m16/7    \x1b[0m \x1b[31m2      \x1b[0m \x1b[32m16/7 \x1b[0m \x1b[32m16 of 7 \x1b[0m\n                                 \x1b[32mbytes  \x1b[0m         \x1b[32mbytes   \x1b[0m \x1b[31mbytes/s\x1b[0m               \r\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2Ktest foo \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:34\x1b[0m \x1b[32m12     \x1b[0m \x1b[32m10     \x1b[0m \x1b[32m12/10   \x1b[0m \x1b[31m1      \x1b[0m \x1b[32m12/10\x1b[0m \x1b[32m12 of 10\x1b[0m\n                                 \x1b[32mbytes  \x1b[0m \x1b[32mbytes  \x1b[0m \x1b[32mbytes   \x1b[0m \x1b[31mbyte/s \x1b[0m               \ntest bar \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:29\x1b[0m \x1b[32m16     \x1b[0m \x1b[32m7 bytes\x1b[0m \x1b[32m16/7    \x1b[0m \x1b[31m2      \x1b[0m \x1b[32m16/7 \x1b[0m \x1b[32m16 of 7 \x1b[0m\n                                 \x1b[32mbytes  \x1b[0m         \x1b[32mbytes   \x1b[0m \x1b[31mbytes/s\x1b[0m               \n\x1b[?25h\r\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K"
+-
+-    assert result == expected
+-
+-
+ def test_using_default_columns() -> None:
+     # can only check types, as the instances do not '==' each other
+     expected_default_types = [

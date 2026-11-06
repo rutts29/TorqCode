@@ -1,0 +1,64 @@
+# tasks (8): console-pager, console-status, logging-handler, print-json, progress-columns, progress-file-io, prompt-module, table-vertical
+# agents=4 landing=10.0s leases cover: src
+
+## pairs with non-zero overlap or import adjacency
+pair                                 J(src)  J(src+tests)  shared files            imports
+console-pager    x console-status     0.33         0.40  rich/console.py,tests/test_console.py  console.py->pager.py,console.py~>status.py,pager.py~>console.py,status.py->console.py
+console-pager    x logging-handler    0.00         0.00  -                       logging.py~>console.py
+console-pager    x print-json         0.25         0.29  rich/console.py,tests/test_console.py  __init__.py~>console.py,console.py->__init__.py,console.py->pager.py,console.py~>json.py,json.py~>console.py,pager.py~>console.py
+console-pager    x progress-columns   0.00         0.00  -                       progress.py->console.py
+console-pager    x progress-file-io   0.00         0.00  -                       progress.py->console.py
+console-pager    x prompt-module      0.00         0.00  -                       prompt.py->console.py
+console-pager    x table-vertical     0.00         0.00  -                       console.py->segment.py,segment.py~>console.py,table.py~>console.py
+console-status   x logging-handler    0.00         0.00  -                       logging.py~>console.py
+console-status   x print-json         0.25         0.25  rich/console.py,tests/test_console.py  __init__.py~>console.py,console.py->__init__.py,console.py~>json.py,console.py~>status.py,json.py~>console.py,status.py->console.py
+console-status   x progress-columns   0.00         0.00  -                       progress.py->console.py
+console-status   x progress-file-io   0.00         0.00  -                       progress.py->console.py
+console-status   x prompt-module      0.00         0.00  -                       prompt.py->console.py
+console-status   x table-vertical     0.00         0.00  -                       console.py->segment.py,segment.py~>console.py,table.py~>console.py
+logging-handler  x print-json         0.00         0.00  -                       logging.py->__init__.py,logging.py~>console.py
+print-json       x progress-columns   0.00         0.00  -                       progress.py->__init__.py,progress.py->console.py
+print-json       x progress-file-io   0.00         0.00  -                       progress.py->__init__.py,progress.py->console.py
+print-json       x prompt-module      0.00         0.00  -                       prompt.py->__init__.py,prompt.py->console.py
+print-json       x table-vertical     0.00         0.00  -                       console.py->segment.py,segment.py~>console.py,table.py->__init__.py,table.py~>console.py
+progress-columns x progress-file-io   0.50         0.50  rich/progress.py,tests/test_progress.py  -
+progress-columns x table-vertical     0.00         0.00  -                       progress.py->table.py
+progress-file-io x table-vertical     0.00         0.00  -                       progress.py->table.py
+
+lease-contending pairs (src): [('console-pager', 'console-status'), ('console-pager', 'print-json'), ('console-status', 'print-json'), ('progress-columns', 'progress-file-io')]
+tasks with no lease conflict: ['logging-handler', 'prompt-module', 'table-vertical']
+
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     41.3      15.5    2.67x              3.82x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+uniform            10     81.3      30.5    2.67x              3.90x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+uniform            20    161.3      60.5    2.67x              3.95x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+affine              5     41.3      13.1    3.15x              3.71x  console-pager logging-handler progress-file-io console-status prompt-module progress-columns table-vertical print-json
+affine             10     81.3      25.8    3.15x              3.71x  console-pager logging-handler progress-file-io console-status prompt-module progress-columns table-vertical print-json
+affine             20    161.3      51.1    3.16x              3.71x  console-pager logging-handler progress-file-io console-status prompt-module progress-columns table-vertical print-json
+linear              5     41.3      13.7    3.03x              3.46x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+linear             10     81.3      26.8    3.03x              3.45x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+linear             20    161.3      53.1    3.04x              3.45x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+
+# sensitivity: a 60 s landing (an estimate for a containerised verifier)
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     48.0      18.0    2.67x              3.20x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+uniform            10     88.0      33.0    2.67x              3.52x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+uniform            20    168.0      63.0    2.67x              3.73x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+affine              5     48.0      15.6    3.07x              3.48x  console-status logging-handler progress-file-io print-json prompt-module progress-columns table-vertical console-pager
+affine             10     88.0      28.3    3.11x              3.73x  console-status logging-handler progress-file-io print-json prompt-module progress-columns table-vertical console-pager
+affine             20    168.0      53.6    3.14x              3.72x  console-status logging-handler progress-file-io print-json prompt-module progress-columns table-vertical console-pager
+linear              5     48.0      16.2    2.97x              3.24x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+linear             10     88.0      29.3    3.00x              3.49x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+linear             20    168.0      55.6    3.02x              3.47x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status
+
+# sensitivity: leases also cover the test files upstream changed
+lease-contending pairs (src+tests): [('console-pager', 'console-status'), ('console-pager', 'print-json'), ('console-status', 'print-json'), ('progress-columns', 'progress-file-io')]
+tasks with no lease conflict: ['logging-handler', 'prompt-module', 'table-vertical']
+
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform            10     81.3      30.5    2.67x              3.90x  console-pager logging-handler progress-columns console-status progress-file-io prompt-module table-vertical print-json
+affine             10     81.3      25.8    3.15x              3.71x  console-pager logging-handler progress-file-io console-status prompt-module progress-columns table-vertical print-json
+linear             10     81.3      26.8    3.03x              3.45x  console-pager logging-handler progress-file-io print-json prompt-module table-vertical progress-columns console-status

@@ -1,0 +1,64 @@
+diff --git a/tests/test_hidden_table_vertical.py b/tests/test_hidden_table_vertical.py
+new file mode 100644
+index 00000000..48cff3b2
+--- /dev/null
++++ b/tests/test_hidden_table_vertical.py
+@@ -0,0 +1,58 @@
++from rich import box
++from rich.console import Console
++from rich.segment import Segment
++from rich.style import Style
++from rich.table import Table
++
++
++def test_vertical_align_top():
++    console = Console(_environ={})
++
++    def make_table(vertical_align):
++        table = Table(show_header=False, box=box.SQUARE)
++        table.add_column(vertical=vertical_align)
++        table.add_row("foo", "\n".join(["bar"] * 5))
++
++        return table
++
++    with console.capture() as capture:
++        console.print(make_table("top"))
++        console.print()
++        console.print(make_table("middle"))
++        console.print()
++        console.print(make_table("bottom"))
++        console.print()
++    result = capture.get()
++    print(repr(result))
++    expected = "┌─────┬─────┐\n│ foo │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n└─────┴─────┘\n\n┌─────┬─────┐\n│     │ bar │\n│     │ bar │\n│ foo │ bar │\n│     │ bar │\n│     │ bar │\n└─────┴─────┘\n\n┌─────┬─────┐\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│     │ bar │\n│ foo │ bar │\n└─────┴─────┘\n\n"
++    assert result == expected
++
++
++def test_align_top():
++    lines = [[Segment("X")]]
++    assert Segment.align_top(lines, 3, 1, Style()) == lines
++    assert Segment.align_top(lines, 3, 3, Style()) == [
++        [Segment("X")],
++        [Segment("   ", Style())],
++        [Segment("   ", Style())],
++    ]
++
++
++def test_align_middle():
++    lines = [[Segment("X")]]
++    assert Segment.align_middle(lines, 3, 1, Style()) == lines
++    assert Segment.align_middle(lines, 3, 3, Style()) == [
++        [Segment("   ", Style())],
++        [Segment("X")],
++        [Segment("   ", Style())],
++    ]
++
++
++def test_align_bottom():
++    lines = [[Segment("X")]]
++    assert Segment.align_bottom(lines, 3, 1, Style()) == lines
++    assert Segment.align_bottom(lines, 3, 3, Style()) == [
++        [Segment("   ", Style())],
++        [Segment("   ", Style())],
++        [Segment("X")],
++    ]

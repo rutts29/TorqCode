@@ -1,0 +1,325 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8b016d48..a27de9b0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -178,7 +178,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Changed
+ 
+-- `RichHandler` errors and warnings will now use different colors (red and yellow) https://github.com/Textualize/rich/issues/2825
+ - Removed the empty line printed in jupyter while using `Progress` https://github.com/Textualize/rich/pull/2616
+ - Running tests in environment with `FORCE_COLOR` or `NO_COLOR` environment variables
+ - ansi decoder will now strip problematic private escape sequences (like `\x1b7`) https://github.com/Textualize/rich/pull/3278/
+@@ -187,8 +186,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Adds a `case_sensitive` parameter to `prompt.Prompt`. This determines if the
+-  response is treated as case-sensitive. Defaults to `True`.
+ - Added `Console.on_broken_pipe` https://github.com/Textualize/rich/pull/3468
+ 
+ ## [13.7.1] - 2024-02-28
+@@ -212,7 +209,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ - Some text goes missing during wrapping when it contains double width characters https://github.com/Textualize/rich/issues/3176
+ - Ensure font is correctly inherited in exported HTML https://github.com/Textualize/rich/issues/3104
+-- Fixed typing for `FloatPrompt`.
+ 
+ ## [13.6.0] - 2023-09-30
+ 
+@@ -375,7 +371,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
+-- Fix type of `spinner_style` argument in `Console.status` https://github.com/Textualize/rich/pull/2613.
+ 
+ ### Changed
+ 
+@@ -496,7 +491,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ - Rebuilt SVG export to create a simpler SVG that is more portable
+ - Fix render_lines crash when render height was negative https://github.com/Textualize/rich/pull/2246
+-- Make objects from `rich.progress.open` forward the name of the internal handle https://github.com/Textualize/rich/pull/2254
+ 
+ ### Added
+ 
+@@ -537,7 +531,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Progress.open and Progress.wrap_file method to track the progress while reading from a file or file-like object https://github.com/textualize/rich/pull/1759
+ - SVG export functionality https://github.com/Textualize/rich/pull/2101
+ - Adding Indonesian translation
+ 
+@@ -564,9 +557,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ - Added options to TimeRemainingColumn to render a compact time format and render elapsed time when a task is
+   finished. https://github.com/Textualize/rich/pull/1992
+-- Added ProgressColumn `MofNCompleteColumn` to display raw `completed/total` column (similar to DownloadColumn,
+-  but displays values as ints, does not convert to floats or add bit/bytes units).
+-  https://github.com/Textualize/rich/pull/1941
+ - Replace Colorama with win32 renderer https://github.com/Textualize/rich/pull/1993
+ - Add support for namedtuples to `Pretty` https://github.com/Textualize/rich/pull/2031
+ 
+@@ -577,9 +567,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - Fix syntax lexer guessing.
+ - Fixed Pretty measure not respecting expand_all https://github.com/Textualize/rich/issues/1998
+ - Collapsed definitions for single-character spinners, to save memory and reduce import time.
+-- Fix print_json indent type in `__init__.py`
+ - Fix error when inspecting object defined in REPL https://github.com/Textualize/rich/pull/2037
+-- Fix incorrect highlighting of non-indented JSON https://github.com/Textualize/rich/pull/2038
+ - Fixed height reset in complex renderables https://github.com/Textualize/rich/issues/2042
+ 
+ ### Changed
+@@ -625,7 +613,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Added
+ 
+ - Added max_depth arg to pretty printing https://github.com/Textualize/rich/issues/1585
+-- Added `vertical_align` to Table.add_row https://github.com/Textualize/rich/issues/1590
+ 
+ ### Fixed
+ 
+@@ -694,7 +681,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Fixed
+ 
+ - Fixed progress speed not updating when total doesn't change
+-- Fixed superfluous new line in Status https://github.com/textualize/rich/issues/1662
+ - Fixed Windows legacy width again
+ - Fixed infinite loop in set_cell_size https://github.com/textualize/rich/issues/1682
+ 
+@@ -716,16 +702,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added json.dumps parameters to print_json https://github.com/textualize/rich/issues/1638
+ 
+ ### Fixed
+ 
+ - Fixed an edge case bug when console module try to detect if they are in a tty at the end of a pytest run
+-- Fixed a bug where logging handler raises an exception when running with pythonw (related to https://bugs.python.org/issue13807)
+ - Fixed issue with TERM env vars that have more than one hyphen https://github.com/textualize/rich/issues/1640
+ - Fixed missing new line after progress bar when terminal is not interactive https://github.com/textualize/rich/issues/1606
+ - Fixed exception in IPython when disabling pprint with %pprint https://github.com/textualize/rich/issues/1646
+-- Fixed issue where values longer than the console width produced invalid JSON https://github.com/textualize/rich/issues/1653
+ - Fixes trailing comma when pretty printing dataclass with last field repr=False https://github.com/textualize/rich/issues/1599
+ 
+ ## Changed
+@@ -753,7 +736,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added stdin support to `rich.json`
+ 
+ ### Fixed
+ 
+@@ -763,13 +745,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added data parameter to print_json method / function
+-- Added an --indent parameter to python -m rich.json
+ 
+ ### Changed
+ 
+-- Changed default indent of JSON to 2 (down from 4)
+-- Changed highlighting of JSON keys to new style (bold blue)
+ 
+ ## [10.8.0] - 2021-08-28
+ 
+@@ -777,8 +755,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ - Added Panel.subtitle
+ - Added Panel.subtitle_align
+-- Added rich.json.JSON
+-- Added rich.print_json and Console.print_json
+ 
+ ### Fixed
+ 
+@@ -809,8 +785,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added precision argument to filesize.decimal
+-- Added separator argument to filesize.decimal
+ - Added \_rich_traceback_guard to Traceback
+ - Added emoji_variant to Console
+ - Added -emoji and -text variant selectors to emoji code
+@@ -868,7 +842,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
+-- Fixed status not rendering console markup https://github.com/textualize/rich/issues/1244
+ 
+ ## [10.2.1] - 2021-05-17
+ 
+@@ -939,7 +912,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - Fixed incorrect measurement of Text with new lines and whitespace https://github.com/textualize/rich/issues/1133
+ - Made type annotations consistent for various `total` keyword arguments in `rich.progress` and rich.`progress_bar`
+ - Disabled Progress no longer displays itself when starting https://github.com/textualize/rich/pull/1125
+-- Animations no longer reset when updating rich.status.Status
+ 
+ ## [9.13.0] - 2021-03-06
+ 
+@@ -960,7 +932,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Fixed
+ 
+-- Fixed custom formatters with rich tracebacks in RichHandler https://github.com/textualize/rich/issues/1079
+ 
+ ### Changed
+ 
+@@ -995,8 +966,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Changed
+ 
+-- Froze TransferSpeedColumn speed when task is finished
+-- Added SIGINT handler to downloader.py example
+ - Optimization for large tables
+ 
+ ## [9.12.0] - 2021-02-24
+@@ -1144,7 +1113,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Changed
+ 
+ - MarkupError exception raise from None to omit internal exception
+-- Factored out RichHandler.render and RichHandler.render_message for easier extending
+ - Display pretty printed value in rich.inspect
+ 
+ ### Added
+@@ -1194,7 +1162,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ - Added rich.live https://github.com/textualize/rich/pull/382
+ - Added align parameter to Rule and Console.rule
+-- Added rich.Status class and Console.status
+ - Added getitem to Text
+ - Added style parameter to Console.log
+ - Added rich.diagnose command
+@@ -1216,7 +1183,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - Added get_time parameter to Console
+ - Added rich.abc.RichRenderable
+ - Added expand_all to rich.pretty.install()
+-- Added locals_max_length, and locals_max_string to Traceback and logging.RichHandler
+ - Set defaults of max_length and max_string for Traceback to 10 and 80
+ - Added disable argument to Progress
+ 
+@@ -1235,7 +1201,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added tracebacks_show_locals parameter to RichHandler
+ - Added max_string to Pretty
+ - Added rich.ansi.AnsiDecoder
+ - Added decoding of ansi codes to captured stdout in Progress
+@@ -1244,7 +1209,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Changed
+ 
+ - Applied dim=True to indent guide styles
+-- Factored out RichHandler.get_style_and_level to allow for overriding in subclasses
+ - Hid progress bars from html export
+ - rich.pretty.pprint now soft wraps
+ 
+@@ -1287,9 +1251,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - Added ascii_only to ConsoleOptions
+ - Added box.SQUARE_DOUBLE_HEAD
+ - Added highlighting of EUI-48 and EUI-64 (MAC addresses)
+-- Added Console.pager
+ - Added Console.out
+-- Added binary_units in progress download column
+ - Added Progress.reset
+ - Added Style.background_style property
+ - Added Bar renderable https://github.com/textualize/rich/pull/361
+@@ -1338,7 +1300,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Changed
+ 
+ - Improved formatting of exceptions
+-- Enabled Rich exceptions in logging https://github.com/taliraj
+ - UTF-8 encoding is now mentioned in HTML head section
+ 
+ ### Removed
+@@ -1483,7 +1444,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ### Added
+ 
+-- Added show_time and show_level parameters to RichHandler https://github.com/textualize/rich/pull/182
+ 
+ ### Fixed
+ 
+@@ -1516,7 +1476,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Added
+ 
+-- Added markup switch to RichHandler https://github.com/textualize/rich/issues/171
+ 
+ ### Changed
+ 
+@@ -1525,7 +1484,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Fixed
+ 
+-- Fixed rendering of Confirm prompt https://github.com/textualize/rich/issues/170
+ 
+ ## [3.4.1] - 2020-07-22
+ 
+@@ -1540,7 +1498,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ - Added stream parameter to Console.input
+ - Added password parameter to Console.input
+ - Added description parameter to Progress.update
+-- Added rich.prompt
+ - Added detecting 'dumb' terminals
+ - Added Text.styled alternative constructor
+ 
+@@ -1654,7 +1611,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ ### Added
+ 
+ - Added box.ASCII2
+-- Added markup argument to logging extra
+ 
+ ### Changed
+ 
+@@ -1684,7 +1640,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ ### Fixed
+ 
+ - Fixed highlighting of paths / filenames
+-- Corrected docs for RichHandler which erroneously said default console writes to stderr
+ 
+ ### Changed
+ 
+@@ -1692,7 +1647,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Added
+ 
+-- Added optional highlighter parameter to RichHandler
+ 
+ ## [2.2.6] - 2020-06-24
+ 
+@@ -1710,7 +1664,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Added
+ 
+-- Added enable_link_path to RichHandler
+ - Added legacy_windows switch to Console constructor
+ 
+ ## [2.2.3] - 2020-06-15
+@@ -1727,7 +1680,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Changed
+ 
+-- Exposed RichHandler highlighter as a class var
+ 
+ ## [2.2.1] - 2020-06-14
+ 
+@@ -2098,7 +2050,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Added
+ 
+-- Added progress.DownloadColumn
+ 
+ ## [0.8.0] - 2020-03-17
+ 
+@@ -2202,7 +2153,6 @@ Major version bump for a breaking change to `Text.stylize signature`, which corr
+ 
+ ### Added
+ 
+-- Added rich.logging
+ 
+ ## [0.3.1] - 2020-01-22
+ 

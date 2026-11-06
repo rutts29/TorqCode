@@ -1,0 +1,115 @@
+diff --git a/tests/test_hidden_progress_columns.py b/tests/test_hidden_progress_columns.py
+new file mode 100644
+index 00000000..2294bbb3
+--- /dev/null
++++ b/tests/test_hidden_progress_columns.py
+@@ -0,0 +1,109 @@
++import io
++
++from rich import filesize
++from rich.console import Console
++from rich.progress import (
++    BarColumn,
++    Progress,
++    Task,
++    TextColumn,
++    TimeElapsedColumn,
++    TimeRemainingColumn,
++)
++
++
++class MockClock:
++    """A clock that is manually advanced."""
++
++    def __init__(self, time=0.0, auto=True) -> None:
++        self.time = time
++        self.auto = auto
++
++    def __call__(self) -> float:
++        try:
++            return self.time
++        finally:
++            if self.auto:
++                self.time += 1
++
++    def tick(self, advance: float = 1) -> None:
++        self.time += advance
++
++
++def test_traditional():
++    assert filesize.decimal(0) == "0 bytes"
++    assert filesize.decimal(1) == "1 byte"
++    assert filesize.decimal(2) == "2 bytes"
++    assert filesize.decimal(1000) == "1.0 kB"
++    assert filesize.decimal(1.5 * 1000 * 1000) == "1.5 MB"
++    assert filesize.decimal(0, precision=2) == "0 bytes"
++    assert filesize.decimal(1111, precision=0) == "1 kB"
++    assert filesize.decimal(1111, precision=1) == "1.1 kB"
++    assert filesize.decimal(1111, precision=2) == "1.11 kB"
++    assert filesize.decimal(1111, separator="") == "1.1kB"
++
++
++def test_download_progress_uses_decimal_units() -> None:
++    from rich.progress import DownloadColumn
++    column = DownloadColumn()
++    test_task = Task(1, "test", 1000, 500, _get_time=lambda: 1.0)
++    rendered_progress = str(column.render(test_task))
++    expected = "0.5/1.0 kB"
++    assert rendered_progress == expected
++
++
++def test_download_progress_uses_binary_units() -> None:
++    from rich.progress import DownloadColumn
++    column = DownloadColumn(binary_units=True)
++    test_task = Task(1, "test", 1024, 512, _get_time=lambda: 1.0)
++    rendered_progress = str(column.render(test_task))
++    expected = "0.5/1.0 KiB"
++    assert rendered_progress == expected
++
++
++def test_columns() -> None:
++    from rich.progress import DownloadColumn, FileSizeColumn, MofNCompleteColumn, TotalFileSizeColumn, TransferSpeedColumn
++    console = Console(
++        file=io.StringIO(),
++        force_terminal=True,
++        width=80,
++        log_time_format="[TIME]",
++        color_system="truecolor",
++        legacy_windows=False,
++        log_path=False,
++        _environ={},
++    )
++    progress = Progress(
++        "test",
++        TextColumn("{task.description}"),
++        BarColumn(bar_width=None),
++        TimeRemainingColumn(),
++        TimeElapsedColumn(),
++        FileSizeColumn(),
++        TotalFileSizeColumn(),
++        DownloadColumn(),
++        TransferSpeedColumn(),
++        MofNCompleteColumn(),
++        MofNCompleteColumn(separator=" of "),
++        transient=True,
++        console=console,
++        auto_refresh=False,
++        get_time=MockClock(),
++    )
++    task1 = progress.add_task("foo", total=10)
++    task2 = progress.add_task("bar", total=7)
++    with progress:
++        for n in range(4):
++            progress.advance(task1, 3)
++            progress.advance(task2, 4)
++        print("foo")
++        console.log("hello")
++        console.print("world")
++        progress.refresh()
++    from .render import replace_link_ids
++
++    result = replace_link_ids(console.file.getvalue())
++    print(repr(result))
++    expected = "\x1b[?25ltest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Kfoo\ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2K\x1b[2;36m[TIME]\x1b[0m\x1b[2;36m \x1b[0mhello                                                                    \ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Kworld\ntest foo \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:07\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m10 bytes\x1b[0m \x1b[32m0/10 bytes\x1b[0m \x1b[31m?\x1b[0m \x1b[32m 0/10\x1b[0m \x1b[32m 0 of 10\x1b[0m\ntest bar \x1b[38;5;237m━━━━━━━━━━\x1b[0m \x1b[36m-:--:--\x1b[0m \x1b[33m0:00:18\x1b[0m \x1b[32m0 bytes\x1b[0m \x1b[32m7 bytes \x1b[0m \x1b[32m0/7 bytes \x1b[0m \x1b[31m?\x1b[0m \x1b[32m0/7  \x1b[0m \x1b[32m0 of 7  \x1b[0m\r\x1b[2K\x1b[1A\x1b[2Ktest foo \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:34\x1b[0m \x1b[32m12     \x1b[0m \x1b[32m10     \x1b[0m \x1b[32m12/10   \x1b[0m \x1b[31m1      \x1b[0m \x1b[32m12/10\x1b[0m \x1b[32m12 of 10\x1b[0m\n                                 \x1b[32mbytes  \x1b[0m \x1b[32mbytes  \x1b[0m \x1b[32mbytes   \x1b[0m \x1b[31mbyte/s \x1b[0m               \ntest bar \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:29\x1b[0m \x1b[32m16     \x1b[0m \x1b[32m7 bytes\x1b[0m \x1b[32m16/7    \x1b[0m \x1b[31m2      \x1b[0m \x1b[32m16/7 \x1b[0m \x1b[32m16 of 7 \x1b[0m\n                                 \x1b[32mbytes  \x1b[0m         \x1b[32mbytes   \x1b[0m \x1b[31mbytes/s\x1b[0m               \r\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2Ktest foo \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:34\x1b[0m \x1b[32m12     \x1b[0m \x1b[32m10     \x1b[0m \x1b[32m12/10   \x1b[0m \x1b[31m1      \x1b[0m \x1b[32m12/10\x1b[0m \x1b[32m12 of 10\x1b[0m\n                                 \x1b[32mbytes  \x1b[0m \x1b[32mbytes  \x1b[0m \x1b[32mbytes   \x1b[0m \x1b[31mbyte/s \x1b[0m               \ntest bar \x1b[38;2;114;156;31m━━━━━━━\x1b[0m \x1b[36m0:00:00\x1b[0m \x1b[33m0:00:29\x1b[0m \x1b[32m16     \x1b[0m \x1b[32m7 bytes\x1b[0m \x1b[32m16/7    \x1b[0m \x1b[31m2      \x1b[0m \x1b[32m16/7 \x1b[0m \x1b[32m16 of 7 \x1b[0m\n                                 \x1b[32mbytes  \x1b[0m         \x1b[32mbytes   \x1b[0m \x1b[31mbytes/s\x1b[0m               \n\x1b[?25h\r\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K"
++
++    assert result == expected
