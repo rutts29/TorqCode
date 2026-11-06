@@ -21,6 +21,7 @@ import (
 	"github.com/rutts29/fleet/internal/eventlog"
 	"github.com/rutts29/fleet/internal/lander"
 	"github.com/rutts29/fleet/internal/verify"
+	"github.com/rutts29/fleet/internal/workspace"
 )
 
 func main() {
@@ -83,6 +84,9 @@ func run(log *slog.Logger) error {
 	}
 
 	sock := api.SocketPath(*dir)
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		return fmt.Errorf("make socket directory: %w", err)
+	}
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove stale socket: %w", err)
 	}
@@ -97,7 +101,12 @@ func run(log *slog.Logger) error {
 	// Handlers inherit ctx, so a blocked --wait request ends (and records
 	// its wait as cancelled) when we are told to stop.
 	trunkTip := func(ctx context.Context) (string, error) { return lander.TrunkTip(ctx, lander.TrunkRepo(*dir)) }
-	srv := &http.Server{Handler: api.Handler(eng, log, trunkTip), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
+	index, err := workspace.NewLocal(*dir, "")
+	if err != nil {
+		return errors.Join(err, ln.Close())
+	}
+	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding}
+	srv := &http.Server{Handler: api.Handler(eng, log, opts), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)
 	landed := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

@@ -71,16 +71,25 @@ type (
 	}
 )
 
-type server struct {
-	e        *engine.Engine
-	log      *slog.Logger
-	trunkTip func(context.Context) (string, error)
+// Options wires what the API needs from outside the engine.
+type Options struct {
+	// TrunkTip reads trunk's current tip, for a human accepting an external move.
+	TrunkTip func(context.Context) (string, error)
+	// Workspace looks a workspace up in the index: where it is and whose it is.
+	Workspace func(name string) (path, agent string, err error)
+	// AllowPathLanding: see Config.AllowPathLanding.
+	AllowPathLanding bool
 }
 
-// Handler routes the v1 API to the engine. trunkTip reads trunk's current tip,
-// for a human accepting an external move.
-func Handler(e *engine.Engine, log *slog.Logger, trunkTip func(context.Context) (string, error)) http.Handler {
-	s := &server{e: e, log: log, trunkTip: trunkTip}
+type server struct {
+	e    *engine.Engine
+	log  *slog.Logger
+	opts Options
+}
+
+// Handler routes the v1 API to the engine.
+func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
+	s := &server{e: e, log: log, opts: opts}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/agents", s.register)
 	mux.HandleFunc("POST /v1/leases", s.lease)
@@ -98,6 +107,7 @@ func Handler(e *engine.Engine, log *slog.Logger, trunkTip func(context.Context) 
 	mux.HandleFunc("GET /v1/queue", s.queueStatus)
 	mux.HandleFunc("POST /v1/queue/{action}", s.queueControl)
 	mux.HandleFunc("GET /v1/digest", s.digest)
+	mux.HandleFunc("POST /v1/workspaces", s.workspaceEvent)
 	return mux
 }
 

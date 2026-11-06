@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -52,6 +53,9 @@ class Config:
     union_changelog: bool
     probe_resume: bool
     usage_gate: float
+    order: str = "fixed"
+    order_resolved: list[str] = dataclasses.field(default_factory=list)
+    setup_position: str = ""
 
 
 # Host-side git never reads the operator's config, and always has an identity for landing commits.
@@ -93,6 +97,24 @@ def load_tasks(ids: list[str] | None = None) -> list[dict]:
             sys.exit(f"unknown task ids: {sorted(unknown)}; known: {sorted(known)}")
         tasks = [t for t in tasks if t["id"] in ids]
     return tasks
+
+
+def order_tasks(tasks: list[dict], order: str) -> list[dict]:
+    """The order agents pull tasks in. A warm prompt cache and a moving trunk make order matter, so it is
+    a recorded choice. fixed: the benchmark's order. reverse. random:SEED. Or an explicit id,id,..."""
+    if order == "fixed":
+        return tasks
+    if order == "reverse":
+        return tasks[::-1]
+    if order.startswith("random:"):
+        shuffled = list(tasks)
+        random.Random(order.removeprefix("random:")).shuffle(shuffled)
+        return shuffled
+    ids = order.split(",")
+    if sorted(ids) != sorted(t["id"] for t in tasks):
+        sys.exit(f"--order {order!r} must list exactly the selected tasks: {[t['id'] for t in tasks]}")
+    by_id = {t["id"]: t for t in tasks}
+    return [by_id[i] for i in ids]
 
 
 def hidden_nodes(task: dict) -> list[str]:

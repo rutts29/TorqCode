@@ -7,12 +7,14 @@
 
   uv run bench/harness/run.py --setup S0|S1|S2|S3|S4 --tasks all|id,id --agents 4 --model M --out DIR
   uv run bench/harness/run.py --setup S2 --fake-agent --out DIR      zero tokens
+  uv run bench/harness/run.py --setup S0,S2,S3 --setup-order random:7 --out PARENT     several setups, in a recorded order
   uv run bench/harness/run.py report DIR [DIR ...]                   comparison table
 """
 from __future__ import annotations
 
 import argparse
 import json
+import random
 import signal
 import sys
 from pathlib import Path
@@ -32,8 +34,10 @@ def main(argv: list[str]) -> int:
         return 0
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--setup", required=True, choices=["S0", "S1", "S2", "S3", "S4"])
+    p.add_argument("--setup", required=True, help="S0, S1, S2, S3 or S4; a comma-separated list runs each in turn, under --out/<setup>")
+    p.add_argument("--setup-order", default="given", help="with several setups: 'given', or random:SEED")
     p.add_argument("--tasks", default="all", help="'all' or comma-separated task ids")
+    p.add_argument("--order", default="fixed", help="the order agents pull tasks in: fixed, reverse, random:SEED, or id,id,...; recorded in run.json")
     p.add_argument("--agents", type=int, default=4, help="concurrent model sessions (S0 is always 1)")
     p.add_argument("--model", default="claude-sonnet-5-5")
     p.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
@@ -48,27 +52,41 @@ def main(argv: list[str]) -> int:
     fake = p.add_argument_group("fake agent (zero tokens)")
     fake.add_argument("--fake-agent", "--dry-run", dest="fake", action="store_true")
     fake.add_argument("--seed", type=int, default=20261106)
-    fake.add_argument("--fake-plan", type=json.loads, default={}, help='JSON {"task-id": "good|conflict|broken|hopeless|hang"}')
+    fake.add_argument("--fake-plan", type=json.loads, default={}, help='JSON {"task-id": "good|conflict|broken|hopeless|hang"} and in S3 also outlease|recommit|parked|nosubmit|diehold')
     fake.add_argument("--fake-own-suite", default="proxy-isatty,prompt-case", help="tasks whose fake runs the full suite itself")
     a = p.parse_args(argv)
 
-    cfg = Config(
-        setup=a.setup, task_ids=[] if a.tasks == "all" else a.tasks.split(","), agents=a.agents, model=a.model,
-        effort=a.effort, max_turns=a.max_turns, task_timeout_s=a.task_timeout, suite_timeout_s=a.suite_timeout,
-        max_fix_rounds=a.max_fix_rounds, out=a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
-        fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
-        probe_resume=a.probe_resume, usage_gate=a.usage_gate,
-    )
+    setups = a.setup.split(",")
+    known = {"S0", "S1", "S2", "S3", "S4"}
+    if set(setups) - known or len(set(setups)) != len(setups):
+        p.error(f"--setup: want distinct values from {sorted(known)}")
+    if a.setup_order.startswith("random:"):
+        random.Random(a.setup_order.removeprefix("random:")).shuffle(setups)
+    elif a.setup_order != "given":
+        p.error("--setup-order: want 'given' or random:SEED")
+
+    def config(setup: str, position: int) -> Config:
+        return Config(
+            setup=setup, task_ids=[] if a.tasks == "all" else a.tasks.split(","), agents=a.agents, model=a.model,
+            effort=a.effort, max_turns=a.max_turns, task_timeout_s=a.task_timeout, suite_timeout_s=a.suite_timeout,
+            max_fix_rounds=a.max_fix_rounds, out=a.out / setup if len(setups) > 1 else a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
+            fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
+            probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=a.order,
+            setup_position=f"{position}/{len(setups)}: {','.join(setups)}",
+        )
     from driver import Runner  # after the argument parse, so `report` needs nothing else
 
     from auth import TokenRefused
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the sandbox's teardown runs
+    worst = 0
     try:
-        return Runner(cfg).run()
+        for i, setup in enumerate(setups, 1):
+            worst = max(worst, Runner(config(setup, i)).run())
     except TokenRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 3
+    return worst
 
 
 if __name__ == "__main__":

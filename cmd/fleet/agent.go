@@ -39,20 +39,10 @@ func (c *cli) mcpServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("find the workspace: %w", err)
 	}
-	client := api.NewClient(api.SocketPath(c.dir), os.Getenv("FLEET_TOKEN"))
-	sync := func(ctx context.Context) (workspace.SyncResult, error) {
-		name, err := gitx.Run(ctx, cwd, "config", "--get", "fleet.workspace")
-		if err != nil || name == "" {
-			return workspace.SyncResult{}, errors.New("this session is not running in a fleet workspace (no fleet.workspace in the repository's git config)")
-		}
-		l, err := workspace.NewLocal(c.dir, "")
-		if err != nil {
-			return workspace.SyncResult{}, err
-		}
-		return l.Sync(ctx, name)
-	}
+	client := api.NewClient(api.SocketPath(c.dir), agentToken())
+	sync := func(ctx context.Context) (workspace.SyncResult, error) { return syncHere(ctx, c.dir, cwd) }
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	err = mcp.NewServer(client, cwd, sync, log).Serve(c.ctx, os.Stdin, c.out)
+	err = mcp.NewServer(client, cwd, os.Getenv("FLEET_WORKSPACE"), sync, log).Serve(c.ctx, os.Stdin, c.out)
 	if errors.Is(err, context.Canceled) {
 		return nil // told to stop: the normal end of a session
 	}
@@ -71,7 +61,7 @@ func (c *cli) hookCmd(args []string) error {
 	if c.dir == "" {
 		return &hookBlocked{errors.New("FLEET_DIR is not set, so this call could not be checked and is blocked")}
 	}
-	client := api.NewClient(api.SocketPath(c.dir), os.Getenv("FLEET_TOKEN"))
+	client := api.NewClient(api.SocketPath(c.dir), agentToken())
 	if err := mcp.RunHook(c.ctx, os.Stdin, c.out, client, os.Getenv("FLEET_WORKSPACE_DIR")); err != nil {
 		return &hookBlocked{fmt.Errorf("could not check this call with fleetd, so it is blocked: %w. Retrying will not help until fleetd is back: end your turn and report this", err)}
 	}
@@ -97,6 +87,10 @@ func (c *cli) agentSetup(args []string) error {
 	bin := c.fs.String("bin", "", "the fleet binary as the agent will see it (default: this one)")
 	wsPath := c.fs.String("workspace-path", "", "the workspace's path as the agent will see it, for agents in containers")
 	dirSeen := c.fs.String("fleet-dir-path", "", "the .fleet directory as the agent will see it, for agents in containers")
+	configDir := c.fs.String("config-dir", "", "write mcp.json and settings.json here, not in the workspace's .git, so they can be mounted read-only")
+	configSeen := c.fs.String("config-dir-path", "", "that directory as the agent will see it")
+	tokenFile := c.fs.String("token-file-path", "", "the file the agent's tools read the token from, as the agent will see it; the caller writes it")
+	noInstructions := c.fs.Bool("no-instructions", false, "do not write CLAUDE.local.md: the caller gives the agent the protocol itself")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -121,10 +115,18 @@ func (c *cli) agentSetup(args []string) error {
 	if _, err := api.NewClient(api.SocketPath(dir), "").Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name}, &reg); err != nil {
 		return err
 	}
-	if _, err := mcp.WriteAgentFiles(info.Path, *bin, cfg.HotFiles); err != nil {
+	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath, config: *configSeen, tokenFile: *tokenFile}, dir, reg.Token)
+	opts := mcp.AgentOptions{Bin: *bin, HotFiles: cfg.HotFiles, ConfigDir: *configDir, NoInstructions: *noInstructions}
+	if *tokenFile != "" {
+		// Nothing in this environment is secret, so it can be literal.
+		opts.MCPEnv = map[string]string{}
+		for _, k := range []string{"FLEET_DIR", "FLEET_WORKSPACE", "FLEET_WORKSPACE_DIR", "FLEET_TOKEN_FILE"} {
+			opts.MCPEnv[k] = r.Env[k]
+		}
+	}
+	if _, err := mcp.WriteAgentFiles(info.Path, opts); err != nil {
 		return err
 	}
-	r := agentCommand(name, info, dir, *wsPath, *dirSeen, reg.Token)
 	return c.print(r, func(p *printer) {
 		p.printf("agent %s set up in workspace %s\n  config %s\n  export FLEET_TOKEN=%s   (shown once; kept nowhere)\n\n%s\n", name, info.Name, r.Files.Dir, reg.Token, r.Command)
 	})
@@ -147,7 +149,7 @@ func (c *cli) agentPrintCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	r := agentCommand(name, info, dir, *wsPath, *dirSeen, "")
+	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath}, dir, "")
 	return c.print(r, func(p *printer) { p.printf("%s\n", r.Command) })
 }
 
@@ -170,16 +172,23 @@ func (c *cli) loadWorkspace(name string) (workspace.Info, string, error) {
 	return info, dir, nil
 }
 
-func agentCommand(name string, info workspace.Info, dirReal, wsSeen, dirSeen, token string) agentResult {
+// seenPaths is how an agent that does not run on the host sees things; each
+// empty field means the host path.
+type seenPaths struct{ dir, workspace, config, tokenFile string }
+
+func agentCommand(name string, info workspace.Info, seen seenPaths, dirReal, token string) agentResult {
 	ws, dir := info.Path, dirReal
-	if wsSeen != "" {
-		ws = wsSeen
+	if seen.workspace != "" {
+		ws = seen.workspace
 	}
-	if dirSeen != "" {
-		dir = dirSeen
+	if seen.dir != "" {
+		dir = seen.dir
 	}
 	files := mcp.FilesFor(ws)
-	env := mcp.Env(dir, ws, token)
+	if seen.config != "" {
+		files = mcp.FilesIn(seen.config)
+	}
+	env := mcp.Env(dir, ws, info.Name, token, seen.tokenFile)
 	flags := mcp.Flags(files)
 	venvBin, path := "", ""
 	if info.Venv {
@@ -192,6 +201,28 @@ func agentCommand(name string, info workspace.Info, dirReal, wsSeen, dirSeen, to
 		fmt.Fprintf(&b, " %s", shellQuote(f))
 	}
 	return agentResult{Agent: name, Token: token, Workspace: ws, Files: files, Env: env, Flags: flags, VenvBin: venvBin, Command: b.String()}
+}
+
+// syncHere brings the checkout at cwd up to trunk. Where the workspace index is
+// out of sight, inside an agent's container, there is no record to update and the
+// checkout is all there is.
+func syncHere(ctx context.Context, dir, cwd string) (workspace.SyncResult, error) {
+	name, err := gitx.Run(ctx, cwd, "config", "--get", "fleet.workspace")
+	if err != nil || name == "" {
+		return workspace.SyncResult{}, errors.New("this is not a fleet workspace (no fleet.workspace in the repository's git config)")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "workspaces")); errors.Is(err, os.ErrNotExist) {
+		top, err := gitx.Run(ctx, cwd, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return workspace.SyncResult{}, err
+		}
+		return workspace.SyncDir(ctx, top, "", "")
+	}
+	l, err := workspace.NewLocal(dir, "")
+	if err != nil {
+		return workspace.SyncResult{}, err
+	}
+	return l.Sync(ctx, name)
 }
 
 func shellQuote(s string) string {

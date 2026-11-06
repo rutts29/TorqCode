@@ -20,7 +20,8 @@ import (
 
 // Local is the v0 provider: each workspace is its own git repository whose
 // objects/info/alternates points at trunk.git's object store, so a checkout
-// costs the working files, not the history. It is not `git worktree add`
+// costs the working files, not the history (Spec.Standalone trades that for a
+// repository that works from inside a container). It is not `git worktree add`
 // against trunk: a worktree shares refs with trunk, so an agent could move
 // main (adversarial finding A13). Here the only thing shared is the
 // object store, and trunk is reachable only through a fetch-only remote.
@@ -159,7 +160,7 @@ func (l *Local) Create(ctx context.Context, s Spec) (info Info, err error) {
 	if err := f.Close(); err != nil {
 		return Info{}, err
 	}
-	info = Info{Name: s.Name, Agent: s.Agent, Path: filepath.Join(l.Root, s.Name), Branch: "agent/" + s.Agent, Created: time.Now().UTC().Truncate(time.Second)}
+	info = Info{Name: s.Name, Agent: s.Agent, Path: filepath.Join(l.Root, s.Name), Branch: "agent/" + s.Agent, Standalone: s.Standalone, Created: time.Now().UTC().Truncate(time.Second)}
 	defer func() {
 		if err != nil {
 			// Not Destroy: it refuses a half-built directory (no alternates yet) on purpose.
@@ -170,7 +171,7 @@ func (l *Local) Create(ctx context.Context, s Spec) (info Info, err error) {
 	if err := l.guardTrunk(); err != nil {
 		return Info{}, err
 	}
-	if err := l.checkout(ctx, &info); err != nil {
+	if err := l.checkout(ctx, &info, s); err != nil {
 		return Info{}, err
 	}
 	if s.WithVenv {
@@ -208,9 +209,9 @@ func (l *Local) guardTrunk() error {
 const guardHook = "#!/bin/sh\necho 'fleet: trunk.git takes no pushes; landing goes through land_submit' >&2\nexit 1\n"
 
 // checkout makes the repository: empty template (no sample hooks), alternates
-// onto trunk's objects, a fetch-only trunk remote and no origin, then the
-// agent's branch at trunk's tip.
-func (l *Local) checkout(ctx context.Context, info *Info) error {
+// onto trunk's objects (or its own copy, when standalone), a fetch-only trunk
+// remote and no origin, then the agent's branch at trunk's tip.
+func (l *Local) checkout(ctx context.Context, info *Info, s Spec) error {
 	if err := os.MkdirAll(l.Root, 0o755); err != nil {
 		return fmt.Errorf("make root: %w", err)
 	}
@@ -222,11 +223,13 @@ func (l *Local) checkout(ctx context.Context, info *Info) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(gitDir, "objects", "info"), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "objects", "info", "alternates"), []byte(trunkObjects+"\n"), 0o644); err != nil {
-		return err
+	if !s.Standalone {
+		if err := os.MkdirAll(filepath.Join(gitDir, "objects", "info"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(gitDir, "objects", "info", "alternates"), []byte(trunkObjects+"\n"), 0o644); err != nil {
+			return err
+		}
 	}
 	// No gc or repack here: a full repack would copy trunk's objects into the workspace.
 	excludes := "# fleet workspace\n.venv/\n__pycache__/\n.pytest_cache/\n"
@@ -238,7 +241,11 @@ func (l *Local) checkout(ctx context.Context, info *Info) error {
 	}
 	// One write instead of nine `git config` spawns: process starts, not
 	// git's own work, dominated create time on a small tree.
-	for _, v := range []string{l.Trunk, info.Agent, info.Name, filepath.Dir(l.Index)} {
+	trunkURL := s.TrunkURL
+	if trunkURL == "" {
+		trunkURL = l.Trunk
+	}
+	for _, v := range []string{trunkURL, info.Agent, info.Name, filepath.Dir(l.Index)} {
 		if strings.ContainsAny(v, "\n\r") {
 			return fmt.Errorf("refusing a path or name with a newline: %q", v)
 		}
@@ -257,7 +264,7 @@ func (l *Local) checkout(ctx context.Context, info *Info) error {
 [fleet]
 	workspace = %s
 	dir = %s
-`, cfgQuote(l.Trunk), disabledPush, info.Agent, info.Agent, cfgQuote(info.Name), cfgQuote(filepath.Dir(l.Index)))
+`, cfgQuote(trunkURL), disabledPush, info.Agent, info.Agent, cfgQuote(info.Name), cfgQuote(filepath.Dir(l.Index)))
 	f, err := os.OpenFile(filepath.Join(gitDir, "config"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return err
@@ -278,7 +285,15 @@ func (l *Local) checkout(ctx context.Context, info *Info) error {
 		return err
 	}
 	trackRef := "refs/remotes/trunk/" + l.branch()
-	if _, err := gitx.Run(ctx, info.Path, "update-ref", trackRef, tip); err != nil {
+	if s.Standalone {
+		// A fetch by path, not a hardlinking clone: trunk's object files must not
+		// share an inode with a tree an agent owns, since the owner can chmod and
+		// rewrite them. It also brings only what main reaches, so nothing of
+		// another agent's candidate comes along. The URL above is for the agent.
+		if _, err := gitx.Run(ctx, info.Path, "fetch", "--quiet", "--no-tags", l.Trunk, "+refs/heads/"+l.branch()+":"+trackRef); err != nil {
+			return err
+		}
+	} else if _, err := gitx.Run(ctx, info.Path, "update-ref", trackRef, tip); err != nil {
 		return err
 	}
 	if _, err := gitx.Run(ctx, info.Path, "checkout", "--quiet", "-b", info.Branch, trackRef); err != nil {
@@ -341,6 +356,17 @@ func (l *Local) load(name string) (Info, error) {
 	return info, nil
 }
 
+// Lookup says where a workspace is and whose it is, without measuring its disk
+// use: fleetd asks on every land_submit, and the agent names the workspace, not
+// the path.
+func (l *Local) Lookup(name string) (path, agent string, err error) {
+	info, err := l.load(name)
+	if err != nil {
+		return "", "", err
+	}
+	return info.Path, info.Agent, nil
+}
+
 func (l *Local) Get(_ context.Context, name string) (Info, error) {
 	info, err := l.load(name)
 	if err != nil {
@@ -396,9 +422,14 @@ func (l *Local) Destroy(_ context.Context, name string) error {
 	}
 	// A record is data on disk, and workspaces can live under several roots
 	// (--root), so do not trust it blindly: only delete a directory that is
-	// named for the workspace and carries the alternates file Create writes.
+	// named for the workspace and carries the file Create leaves there: the
+	// alternates file, or for a standalone workspace a repository's HEAD.
+	marker := filepath.Join(path, ".git", "objects", "info", "alternates")
+	if info.Standalone {
+		marker = filepath.Join(path, ".git", "HEAD")
+	}
 	if _, err := os.Lstat(path); err == nil {
-		if _, err := os.Stat(filepath.Join(path, ".git", "objects", "info", "alternates")); err != nil || filepath.Base(path) != name {
+		if _, err := os.Stat(marker); err != nil || filepath.Base(path) != name {
 			return fmt.Errorf("record %s points at %s, which is not a fleet workspace: not deleting it", name, path)
 		}
 	}

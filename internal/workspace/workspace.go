@@ -42,6 +42,13 @@ type Spec struct {
 	Agent    string // defaults to Name
 	WithVenv bool   // also build a Python venv from the trunk lockfile
 	Python   string // interpreter for the venv; "" means DefaultPython
+	// Standalone makes a self-contained repository with no objects/info/alternates.
+	// An alternates file holds a path, and a workspace bind-mounted into a
+	// container has two: the host's breaks inside, the container's breaks outside.
+	Standalone bool
+	// TrunkURL is the trunk remote's fetch URL as the workspace's own git sees it,
+	// for example a read-only mount in a container. "" means trunk.git's host path.
+	TrunkURL string
 }
 
 // Info describes one workspace.
@@ -54,8 +61,10 @@ type Info struct {
 	Venv   bool   `json:"venv"`
 	// VenvLink is how the venv's package files were placed: "hardlink" (shared
 	// with fleet's uv cache) or "copy".
-	VenvLink string    `json:"venv_link,omitempty"`
-	Created  time.Time `json:"created"`
+	VenvLink string `json:"venv_link,omitempty"`
+	// Standalone: the repository holds its own objects (no alternates).
+	Standalone bool      `json:"standalone,omitempty"`
+	Created    time.Time `json:"created"`
 	// Disk use is allocated blocks, not apparent size, each inode counted
 	// once. SharedBytes is the part held by hardlinked files (a venv built
 	// from uv's cache): it is real on disk but shared, so it is not the

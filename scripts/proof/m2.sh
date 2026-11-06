@@ -162,6 +162,8 @@ T0=$(git -C "$RICH" rev-parse HEAD)
 step "1. fleet init on the benchmark trunk; start fleetd"
 expect 0 "$OUT/init.json" "$FLEET" init --repo "$RICH" --json
 export FLEET_DIR=$D
+# This proof lands from plain clones, not registered workspaces, so it needs the path form.
+jq '.allow_path_landing=true' "$D/config.json" >"$OUT/cfg.json" && cp "$OUT/cfg.json" "$D/config.json"
 eq "trunk.git main is the benchmark trunk" "$(tip)" "$T0"
 sqlite_events=$(cat "$D"/events.db* | grep -c -a "trunk_initialized" || true)
 [ "$sqlite_events" -ge 1 ] || fail "fleet init did not record the starting tip"

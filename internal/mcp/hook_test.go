@@ -184,11 +184,11 @@ func TestGeneratedConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f, err := WriteAgentFiles(dir, "/bin/fleet", []string{"CHANGELOG.md"})
+	f, err := WriteAgentFiles(dir, AgentOptions{Bin: "/bin/fleet", HotFiles: []string{"CHANGELOG.md"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteAgentFiles(dir, "/bin/fleet", []string{"CHANGELOG.md"}); err != nil {
+	if _, err := WriteAgentFiles(dir, AgentOptions{Bin: "/bin/fleet", HotFiles: []string{"CHANGELOG.md"}}); err != nil {
 		t.Fatal(err)
 	}
 	var m struct {
@@ -250,8 +250,51 @@ func TestGeneratedConfig(t *testing.T) {
 			t.Errorf("flags lack %q: %s", want, flags)
 		}
 	}
-	if Env("/d", "/w", "tok")["CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"] != "0" {
+	if Env("/d", "/w", "w", "tok", "")["CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"] != "0" {
 		t.Error("land_wait would be backgrounded after 2 minutes")
+	}
+}
+
+// A container layout: config outside the workspace, no instructions file, and an
+// MCP environment that holds no token and no reference to one.
+func TestWriteAgentFilesForAContainer(t *testing.T) {
+	dir, conf := t.TempDir(), filepath.Join(t.TempDir(), "conf")
+	if err := os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := Env("/fleet", "/workspace", "w1", "", "/fleet-agent/token")
+	if _, ok := env["FLEET_TOKEN"]; ok || env["FLEET_TOKEN_FILE"] != "/fleet-agent/token" || env["FLEET_WORKSPACE"] != "w1" {
+		t.Errorf("env: %v", env)
+	}
+	f, err := WriteAgentFiles(dir, AgentOptions{Bin: "/usr/local/bin/fleet", HotFiles: []string{"CHANGELOG.md"}, ConfigDir: conf,
+		NoInstructions: true, MCPEnv: map[string]string{"FLEET_TOKEN_FILE": env["FLEET_TOKEN_FILE"]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Dir != conf {
+		t.Errorf("config went to %s", f.Dir)
+	}
+	if strings.Contains(string(mustRead(t, f.MCP)), "FLEET_TOKEN}") {
+		t.Errorf("the MCP config still refers to a token variable: %s", mustRead(t, f.MCP))
+	}
+	if _, err := os.Stat(filepath.Join(dir, ProtocolFile)); !os.IsNotExist(err) {
+		t.Errorf("%s was written: %v", ProtocolFile, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "fleet")); !os.IsNotExist(err) {
+		t.Errorf(".git/fleet was written: %v", err)
+	}
+	if !strings.Contains(string(mustRead(t, filepath.Join(dir, ".git", "info", "attributes"))), "/CHANGELOG.md merge=union") {
+		t.Error("hot files must still union-merge in the workspace")
+	}
+}
+
+// The benchmark measures the protocol users get: bench/harness/instructions/S3.md
+// is Protocol's body, word for word. Change them together.
+func TestBenchmarkInstructionsAreTheProtocol(t *testing.T) {
+	file := strings.TrimSpace(string(mustRead(t, filepath.Join("..", "..", "bench", "harness", "instructions", "S3.md"))))
+	body := strings.TrimSpace(strings.TrimPrefix(Protocol([]string{"CHANGELOG.md"}), "# Working with fleet"))
+	if file != body {
+		t.Errorf("S3.md and Protocol differ:\n--- S3.md\n%s\n--- Protocol\n%s", file, body)
 	}
 }
 

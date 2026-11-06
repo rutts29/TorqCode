@@ -1,0 +1,98 @@
+
+===== m5 S3 proof 20261106T220035Z =====
+harness commit base: 500ed8e5c7e5261ebe2c716a30dd76cdb5dd1002; load:  22:00:35 up 2 days, 14:16,  1 user,  load average: 15.04, 13.32, 12.17; cores: 4
+Ran 16 tests in 0.146s
+
+OK
+
+===== 1. fake agent: S3, all 8 tasks, 4 agents =====
+22:00:36 run fake-s3-141559: setup=S3 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 model=claude-sonnet-5-5 fake=True load=15.04
+22:00:38 sandbox: network fleet-bench-fake-s3-141559 (internal), proxy allows ['api.anthropic.com']
+22:00:44 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/fake-s3-141559/fleetd.sock; trunk 8d35a7c21a7f
+22:00:58 agent-4 live-empty: agent start (attempt 0)
+22:00:58 agent-1 tty-interactive: agent start (attempt 0)
+22:00:58 agent-3 print-empty-end: agent start (attempt 0)
+22:00:59 agent-2 softwrap-style: agent start (attempt 0)
+22:01:41 agent-3 print-empty-end: landed e5db46cfe0
+22:01:42 agent-3 progress-disabled: agent start (attempt 0)
+22:02:15 agent-4 live-empty: landed 52252357ee
+22:02:16 agent-4 proxy-isatty: agent start (attempt 0)
+22:02:48 agent-2 softwrap-style: landed 001d531e09
+22:02:49 agent-2 prompt-case: agent start (attempt 0)
+22:03:24 agent-3 progress-disabled: landed 7766fb6c4e
+22:03:25 agent-3 panel-title-bg: agent start (attempt 0)
+22:04:34 agent-1 tty-interactive: landed c36e637d99
+22:04:44 agent-4 proxy-isatty: landed b666c990e9
+22:05:57 agent-2 prompt-case: landed c484b0690b
+22:06:34 agent-3 panel-title-bg: landed 1f852a1f7b
+22:06:34 all agents stopped after 336.7s; scoring
+22:06:53 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-s3-141559 (FAKE AGENT, synthetic tokens)
+
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 336.7 s to last landing; reported throttle waits 1.5 s; load 15.04 at start, 11.41 at end
+- CPU-seconds: agents 24.7, landing suites 196.0 (10 runs), agents' own pytest 15.6 (2 runs, 2 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; list-price cost $0.08
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'verification_failed': 1}
+- Broken-trunk events: 1; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 141.05 s in all, per agent {'agent-1': 104.05, 'agent-2': 37.0}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 1}; 10 verification attempts, 0 flaky passes; on average 45.6 s in the queue, 32.8 s verifying
+- Fleet hook: 16 calls, 16 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 8, 'trunk_digest': 8, 'lease_acquire': 8, 'workspace_sync': 10, 'land_submit': 9, 'land_wait': 9}; board and digest returned 6485 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 214.39 | 0.67 |
+| softwrap-style | agent-2 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 108.59 | 0.62 |
+| print-empty-end | agent-3 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 42.14 | 0.5 |
+| live-empty | agent-4 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 76.1 | 0.51 |
+| progress-disabled | agent-3 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 101.15 | 0.33 |
+| proxy-isatty | agent-4 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 147.75 | 10.13 |
+| prompt-case | agent-2 | landed | pass | 0 | - | 1.4k | $0.01 | 3 | 186.54 | 9.37 |
+| panel-title-bg | agent-3 | landed | pass | 0 | verification_failed | 1.4k | $0.01 | 3 | 188.74 | 0.39 |
+
+## assertions: S3 on fake-S3
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 22
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 4 created and destroyed: {'created': 4, 'destroyed': 4}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (10, 196.0)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 22, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 4, 'agent-2': 4, 'agent-3': 5, 'agent-4': 3}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  all 8 tasks landed: []
+PASS  all 8 tasks pass their hidden tests: []
+FAIL  no broken-trunk events, no regressions
+PASS  trunk history is one commit per task: ['print-empty-end', 'live-empty', 'softwrap-style', 'progress-disabled', 'proxy-isatty', 'tty-interactive', 'prompt-case', 'panel-title-bg']
+PASS  the three rich/console.py tasks each held a lease on it: [{'lease': 'L1', 'agent': 'agent-3', 'from': 11, 'to': 29}, {'lease': 'L3', 'agent': 'agent-2', 'from': 31, 'to': 57}, {'lease': 'L6', 'agent': 'agent-1', 'from': 59, 'to': 96}]
+PASS  the leases serialised them: each hold ended before the next began: [('agent-3', 11, 29), ('agent-2', 31, 57), ('agent-1', 59, 96)]
+PASS  two of them waited for it: they took turns: [('agent-1', 12), ('agent-2', 16)]
+PASS  so nothing conflicted at rebase: {'verification_failed': 1}
+PASS  every task's CHANGELOG line survived, merged by rule: []
+PASS  no conflict markers in CHANGELOG.md
+PASS  the failing change was rejected and counted: [{'reason': 'verification_failed', 'job': 'J8', 'message': 'failed verification 2 times: pass_to_pass_failed: 4 test(s) that passed on trunk do not pass on the candidate', 'files': [], 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property']}]
+PASS  after two verification attempts (the flaky retry): 2
+PASS  it was fixed in the session and landed, with no resume: 0
+PASS  every landing has its queue-wait and verify times: [{'job': 'J1', 'task': 'print-empty-end', 'agent': 'agent-3', 'state': 'landed', 'reason': None, 'queue_wait_s': 0.45, 'verify_s': 36.21, 'total_s': 36.72, 'verify_attempts': 1, 'flaky': []}]
+PASS  the shared phases carry them too
+PASS  lease compliance from the landed diff is 100%, as it must be: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+PASS  digest and board calls and bytes are per agent: {'agent-1': {'board_intents': {'calls': 1, 'bytes': 114}, 'trunk_digest': {'calls': 1, 'bytes': 59}}, 'agent-2': {'board_intents': {'calls': 2, 'bytes': 719}, 'trunk_digest': {'calls': 2, 'bytes': 1122}}, 'agent-3': {'board_intents': {'calls': 3, 'bytes': 1268}, 'trunk_digest': {'calls': 3, 'bytes': 1786}}, 'agent-4': {'board_intents': {'calls': 2, 'bytes': 635}, 'trunk_digest': {'calls': 2, 'bytes': 782}}}
+PASS  task order is on record
+      landings: [('print-empty-end', 0.45, 36.21), ('live-empty', 37.09, 33.12), ('softwrap-style', 33.13, 32.71), ('progress-disabled', 60.46, 34.89), ('proxy-isatty', 62.45, 34.67), ('tty-interactive', 70.24, 34.11), ('prompt-case', 100.19, 38.75), ('panel-title-bg', 0.74, 18.27)]
+## S3: 1 FAILED
+PROOF FAILED: S3

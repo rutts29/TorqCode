@@ -13,15 +13,24 @@ import (
 	"time"
 
 	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/lease"
 	"github.com/rutts29/fleet/internal/queue"
 )
 
 // Landing request and response bodies.
 type (
 	SubmitRequest struct {
-		LeaseID   string `json:"lease_id"`
-		Workspace string `json:"workspace"` // absolute path of the agent's checkout
-		Candidate string `json:"candidate"` // full commit id
+		LeaseID       string `json:"lease_id"`
+		WorkspaceName string `json:"workspace_name,omitempty"` // a registered workspace of the calling agent
+		Workspace     string `json:"workspace,omitempty"`      // path form: absolute; only with allow_path_landing
+		Candidate     string `json:"candidate"`                // full commit id
+	}
+	// WorkspaceEvent is the CLI telling the log a workspace came or went.
+	WorkspaceEvent struct {
+		Name      string `json:"name"`
+		Agent     string `json:"agent"`
+		Path      string `json:"path"`
+		Destroyed bool   `json:"destroyed,omitempty"`
 	}
 	JobResponse struct {
 		Job queue.Job `json:"job"`
@@ -64,11 +73,16 @@ func (s *server) landSubmit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !fullSHA.MatchString(req.Candidate) || !filepath.IsAbs(req.Workspace) || req.LeaseID == "" {
-		s.fail(w, r, http.StatusBadRequest, errors.New("lease_id, an absolute workspace and a full candidate commit id are required"))
+	if !fullSHA.MatchString(req.Candidate) || req.LeaseID == "" {
+		s.fail(w, r, http.StatusBadRequest, errors.New("lease_id and a full candidate commit id are required"))
 		return
 	}
-	res, err := s.e.Do(r.Context(), key, queue.Submit{Agent: agent, LeaseID: req.LeaseID, Workspace: req.Workspace, Candidate: req.Candidate}, 0)
+	path, code, err := s.landingPath(req, agent)
+	if err != nil {
+		s.fail(w, r, code, err)
+		return
+	}
+	res, err := s.e.Do(r.Context(), key, queue.Submit{Agent: agent, LeaseID: req.LeaseID, Workspace: path, Candidate: req.Candidate}, 0)
 	switch {
 	case err != nil:
 		s.fail(w, r, errStatus(err), err)
@@ -77,6 +91,58 @@ func (s *server) landSubmit(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.reply(w, r, http.StatusAccepted, res)
 	}
+}
+
+// landingPath finds the host path fleetd will fetch the candidate from. The agent
+// names a workspace and fleetd looks it up: a path the agent sent would mean
+// fleetd reads whatever directory an agent points it at, and a path inside a
+// container means nothing on the host. The path form exists for a person on a
+// plain clone, and only when the config says so.
+func (s *server) landingPath(req SubmitRequest, agent string) (string, int, error) {
+	if req.WorkspaceName != "" {
+		if s.opts.Workspace == nil {
+			return "", http.StatusBadRequest, errors.New("this fleetd has no workspace index")
+		}
+		path, owner, err := s.opts.Workspace(req.WorkspaceName)
+		if err != nil {
+			return "", http.StatusNotFound, err
+		}
+		if owner != agent {
+			return "", http.StatusForbidden, fmt.Errorf("workspace %q belongs to %q, not to %q", req.WorkspaceName, owner, agent)
+		}
+		return path, 0, nil
+	}
+	if !s.opts.AllowPathLanding {
+		return "", http.StatusForbidden, errors.New("name your workspace: landing from a path needs allow_path_landing in fleetd's config")
+	}
+	if !filepath.IsAbs(req.Workspace) {
+		return "", http.StatusBadRequest, errors.New("an absolute workspace path is required")
+	}
+	return req.Workspace, 0, nil
+}
+
+// workspaceEvent puts a workspace's creation or removal in the log. The CLI makes
+// the directory itself; this is the record. It is a human's call, like the CLI
+// that made the workspace, so an agent's token is refused.
+func (s *server) workspaceEvent(w http.ResponseWriter, r *http.Request) {
+	if !s.humanOnly(w, r) {
+		return
+	}
+	var req WorkspaceEvent
+	key, ok := s.decode(w, r, &req)
+	if !ok {
+		return
+	}
+	if req.Name == "" {
+		s.fail(w, r, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	cmd := lease.RecordWorkspace{Note: lease.WorkspaceNote{Name: req.Name, Agent: req.Agent, Path: req.Path}, Destroyed: req.Destroyed}
+	if _, err := s.e.Do(r.Context(), key, cmd, 0); err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, struct{}{})
 }
 
 func (s *server) landList(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +279,7 @@ func (s *server) queueControl(w http.ResponseWriter, r *http.Request) {
 	case "resume":
 		res := queue.Resume{Accept: req.AcceptTrunk}
 		if req.AcceptTrunk {
-			tip, err := s.trunkTip(r.Context())
+			tip, err := s.opts.TrunkTip(r.Context())
 			if err != nil {
 				s.fail(w, r, http.StatusInternalServerError, err)
 				return

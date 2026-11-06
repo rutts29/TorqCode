@@ -31,6 +31,17 @@ type Config struct {
 	VerifyWorkTmpfs string   `json:"verify_work_tmpfs"` // size of /work: about three copies of the project
 	VerifyTimeout   string   `json:"verify_timeout"`    // one container's whole run
 	TestPaths       []string `json:"test_paths"`        // what the verifier runs
+	// TestSlotLock, when set, is a file fleetd flocks around each verification,
+	// so a whole setup runs at most one full suite at a time.
+	TestSlotLock string `json:"test_slot_lock,omitempty"`
+
+	// Socket overrides where fleetd listens. Containers mount the socket's own
+	// directory, not .fleet, and a unix socket path is limited to 108 bytes.
+	Socket string `json:"socket_path,omitempty"`
+	// AllowPathLanding lets a land request name a checkout by path, for a person
+	// driving the CLI on a plain clone. Off, an agent can only name its own
+	// registered workspace and cannot point fleetd at any other directory.
+	AllowPathLanding bool `json:"allow_path_landing,omitempty"`
 }
 
 const ruleUnion = "union"
@@ -98,7 +109,7 @@ func (c Config) Verifier(binDir string) (verify.Config, error) {
 		dir = filepath.Join(binDir, dir)
 	}
 	return verify.Config{Tag: c.VerifierTag, CPUs: c.VerifyCPUs, Memory: c.VerifyMemory, Pids: c.VerifyPids,
-		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir}, nil
+		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir, SlotLock: c.TestSlotLock}, nil
 }
 
 // Hot lists the hot files with their merge rule, refusing a rule v0 lacks.
@@ -117,5 +128,12 @@ func (c Config) Hot() ([]lander.HotFile, error) {
 	return out, nil
 }
 
-// SocketPath is where fleetd listens inside the .fleet directory.
-func SocketPath(dir string) string { return filepath.Join(dir, "fleetd.sock") }
+// SocketPath is where fleetd listens: socket_path from dir's config, else inside
+// the directory. A container sees only the socket's directory, so there the
+// directory it is told about has no config and the default is right.
+func SocketPath(dir string) string {
+	if c, err := LoadConfig(dir); err == nil && c.Socket != "" {
+		return c.Socket
+	}
+	return filepath.Join(dir, "fleetd.sock")
+}

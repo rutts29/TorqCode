@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/rutts29/fleet/internal/api"
+	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/gitx"
 	"github.com/rutts29/fleet/internal/workspace"
 )
 
 const workspaceUsage = `usage:
-  fleet workspace create NAME [--agent A] [--with-venv] [--python 3.12] [--root DIR]
+  fleet workspace create NAME [--agent A] [--with-venv] [--python 3.12] [--root DIR] [--standalone] [--trunk-url URL]
   fleet workspace list [--json]
   fleet workspace destroy NAME
   fleet workspace exec NAME -- CMD...
@@ -91,6 +93,8 @@ func (c *cli) wsCreate(args []string) error {
 	withVenv := c.fs.Bool("with-venv", false, "also build a Python venv from the trunk lockfile (poetry.lock)")
 	python := c.fs.String("python", "", "interpreter for the venv (default "+workspace.DefaultPython+")")
 	root := c.fs.String("root", "", "directory to create workspaces in (default: workspace_root in config.json, else under $XDG_STATE_HOME/fleet)")
+	standalone := c.fs.Bool("standalone", false, "a self-contained repository with no alternates, for an agent in a container")
+	trunkURL := c.fs.String("trunk-url", "", "the trunk remote's URL as the workspace's git will see it (default: trunk.git's path here)")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -99,10 +103,11 @@ func (c *cli) wsCreate(args []string) error {
 	if err != nil {
 		return err
 	}
-	info, err := l.Create(c.ctx, workspace.Spec{Name: name, Agent: *agent, WithVenv: *withVenv, Python: *python})
+	info, err := l.Create(c.ctx, workspace.Spec{Name: name, Agent: *agent, WithVenv: *withVenv, Python: *python, Standalone: *standalone, TrunkURL: *trunkURL})
 	if err != nil {
 		return err
 	}
+	c.noteWorkspace(api.WorkspaceEvent{Name: info.Name, Agent: info.Agent, Path: info.Path})
 	return c.print(info, func(p *printer) {
 		p.printf("workspace %s for %s\n  path   %s\n  branch %s at trunk %s\n", info.Name, info.Agent, info.Path, info.Branch, short(info.Base))
 		if info.Venv {
@@ -110,6 +115,21 @@ func (c *cli) wsCreate(args []string) error {
 		}
 		p.printf("  run:   fleet workspace exec %s -- CMD...\n", info.Name)
 	})
+}
+
+// noteWorkspace records the event through the daemon. Workspaces work without one
+// (the human may not have started it), so a daemon that is not there is no error;
+// a daemon that refuses gets a warning.
+func (c *cli) noteWorkspace(ev api.WorkspaceEvent) {
+	dir, err := c.wsFleetDir()
+	if err != nil {
+		return
+	}
+	_, err = api.NewClient(api.SocketPath(dir), "").Call(c.ctx, "POST", "/v1/workspaces", engine.NewKey(), ev, nil)
+	var refused *api.Error
+	if errors.As(err, &refused) {
+		fmt.Fprintln(os.Stderr, "fleet: warning: could not record the workspace event:", refused)
+	}
 }
 
 func (c *cli) wsList(args []string) error {
@@ -144,9 +164,15 @@ func (c *cli) wsDestroy(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The record goes with the workspace, so read what the log needs first.
+	note := api.WorkspaceEvent{Name: name, Destroyed: true}
+	if path, agent, err := l.Lookup(name); err == nil {
+		note.Path, note.Agent = path, agent
+	}
 	if err := l.Destroy(c.ctx, name); err != nil {
 		return err
 	}
+	c.noteWorkspace(note)
 	return c.print(map[string]any{"name": name, "destroyed": true}, func(p *printer) { p.printf("destroyed %s\n", name) })
 }
 
@@ -185,15 +211,11 @@ func (c *cli) wsSync(args []string) error {
 	if _, err := c.parse(args, ""); err != nil {
 		return err
 	}
-	name, err := gitx.Run(c.ctx, ".", "config", "--get", "fleet.workspace")
-	if err != nil || name == "" {
-		return errors.New("fleet sync runs inside a fleet workspace (no fleet.workspace in this repository's git config)")
-	}
-	l, err := c.wsProvider("")
+	dir, err := c.wsFleetDir()
 	if err != nil {
 		return err
 	}
-	res, err := l.Sync(c.ctx, name)
+	res, err := syncHere(c.ctx, dir, ".")
 	if err != nil {
 		return err
 	}

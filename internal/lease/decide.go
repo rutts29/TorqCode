@@ -26,6 +26,10 @@ const (
 	WaitEnded       EventType = "wait_ended"
 	DeadlockVictim  EventType = "deadlock_victim"
 	EditChecked     EventType = "edit_checked"
+	// A workspace came or went. Nothing in the state depends on them: the log is
+	// the one ordered record, and the benchmark reads workspaces from it.
+	WorkspaceCreated   EventType = "workspace_created"
+	WorkspaceDestroyed EventType = "workspace_destroyed"
 )
 
 // Event is one fact. Type says which fields are set; the rest stay empty.
@@ -42,6 +46,15 @@ type Event struct {
 	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
 	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, timeout, cancelled, deadlock
 	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
+
+	Workspace *WorkspaceNote `json:"workspace,omitempty"` // workspace_created, workspace_destroyed
+}
+
+// WorkspaceNote names a workspace in the log.
+type WorkspaceNote struct {
+	Name  string `json:"name"`
+	Agent string `json:"agent,omitempty"`
+	Path  string `json:"path,omitempty"`
 }
 
 // Reason says why a request was denied.
@@ -137,6 +150,11 @@ type (
 	EditCheck struct{ Agent, Path string } // the edit hook: may this agent edit this repo-relative path now?
 	Reap      struct{}                     // expire active leases past their TTL (audit; correctness never waits for it)
 	Start     struct{}                     // the daemon started
+
+	RecordWorkspace struct { // the CLI made or removed a workspace; the agent may not be registered yet
+		Note      WorkspaceNote
+		Destroyed bool
+	}
 )
 
 func (c Register) Actor() string  { return c.Agent }
@@ -150,6 +168,8 @@ func (c EndWait) Actor() string   { return c.Agent }
 func (c EditCheck) Actor() string { return c.Agent }
 func (Reap) Actor() string        { return "fleetd" }
 func (Start) Actor() string       { return "fleetd" }
+
+func (RecordWorkspace) Actor() string { return "fleetd" }
 
 var (
 	ErrUnknownAgent   = errors.New("unknown agent")
@@ -178,6 +198,12 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return []Event{{Type: AgentRegistered, Agent: c.Agent, TokenSHA256: c.TokenSHA256}}, nil
 	case Start:
 		return []Event{{Type: DaemonStarted}}, nil
+	case RecordWorkspace:
+		typ := WorkspaceCreated
+		if c.Destroyed {
+			typ = WorkspaceDestroyed
+		}
+		return []Event{{Type: typ, Workspace: &c.Note}}, nil
 	case Touch:
 		return s.renewals(c.Agent, now), nil
 	case Reap:

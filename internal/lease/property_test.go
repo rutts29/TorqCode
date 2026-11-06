@@ -240,7 +240,7 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 					t.Fatalf("%s named as blocking itself on %s", b.Agent, e.Path)
 				}
 			}
-		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded:
+		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded, WorkspaceCreated, WorkspaceDestroyed:
 		}
 	}
 }

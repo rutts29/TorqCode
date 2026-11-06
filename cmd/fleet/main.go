@@ -43,12 +43,12 @@ const usage = `usage: fleet <command> [flags]
   hook pre-tool-use                       the edit hook (Claude Code runs it)
   lease acquire --goal G --path P [--path P ...] [--new-path P] [--check NODE=keep|establish] [--wait 30s]
   lease extend ID --path P [--new-path P] [--wait 30s]
-  lease release ID
+  lease release ID | --all                give up a lease, or every lease you hold that is not frozen for landing
   lease list                              your live leases (needs FLEET_TOKEN)
   board                                   live intents: who holds what, for which goal, until when
   events [--since N]                      the event log
   status                                  daemon summary
-  land submit --lease ID [--workspace DIR] [--commit SHA]   queue a commit for landing; prints a job at once
+  land submit --lease ID [--workspace-name W | --workspace DIR] [--commit SHA]   queue a commit for landing; prints a job at once
   land wait JOB [--timeout 15m]           block until landed, rejected or parked (exit 0, 2, 3; 4 on timeout)
   land status [JOB]                       one job, or all of them
   land approve|reject JOB [--message M]   settle a parked job (a human: no FLEET_TOKEN)
@@ -56,7 +56,7 @@ const usage = `usage: fleet <command> [flags]
   digest [--since N]                      what landed after event N, built from the diffs
 
 Common flags: --dir (or FLEET_DIR, or found by walking up), --json.
-Agent calls read their token from FLEET_TOKEN.`
+Agent calls read their token from FLEET_TOKEN, or from the file FLEET_TOKEN_FILE names.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -203,7 +203,23 @@ func (c *cli) client() (*api.Client, error) {
 			}
 		}
 	}
-	return api.NewClient(api.SocketPath(c.dir), os.Getenv("FLEET_TOKEN")), nil
+	return api.NewClient(api.SocketPath(c.dir), agentToken()), nil
+}
+
+// agentToken is the caller's identity. A token file lets an agent's tools have it
+// without it being in the environment the agent's shell commands inherit, where
+// an `env` would print it into the logs. An unreadable file means no token: fleetd
+// then refuses the call, and the hook fails closed.
+func agentToken() string {
+	if t := os.Getenv("FLEET_TOKEN"); t != "" {
+		return t
+	}
+	if f := os.Getenv("FLEET_TOKEN_FILE"); f != "" {
+		if b, err := os.ReadFile(f); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
 }
 
 // call runs one request with a fresh idempotency key, so a transport retry
@@ -285,12 +301,56 @@ func (c *cli) acquireOrExtend(extend bool, args []string) error {
 }
 
 func (c *cli) transition(action string, args []string) error {
+	all := c.fs.Bool("all", false, "every lease you hold that is not frozen for landing")
+	if err := c.fs.Parse(args); err != nil {
+		return err
+	}
+	if *all {
+		return c.releaseAll()
+	}
 	id, err := c.parse(args, "lease ID")
 	if err != nil {
 		return err
 	}
 	var res engine.Result
 	return c.call("POST", "/v1/leases/"+url.PathEscape(id)+"/"+action, nil, &res, func(p *printer) { p.result(res) })
+}
+
+// releaseAll gives up what an agent still holds when its session ended without
+// landing, so others are not blocked for the rest of the TTL. A frozen lease
+// belongs to a job in the lane and is left alone: the landing settles it.
+func (c *cli) releaseAll() error {
+	if agentToken() == "" {
+		return errors.New("lease release --all needs the agent's token")
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var b api.Board
+	if _, err := cl.Call(c.ctx, "GET", "/v1/board?mine=1", "", nil, &b); err != nil {
+		return err
+	}
+	out := struct {
+		Released []string `json:"released"`
+		Frozen   []string `json:"frozen"`
+	}{Released: []string{}, Frozen: []string{}}
+	for _, l := range b.Leases {
+		if l.Status == lease.Frozen {
+			out.Frozen = append(out.Frozen, l.ID)
+			continue
+		}
+		var res engine.Result
+		if _, err := cl.Call(c.ctx, "POST", "/v1/leases/"+url.PathEscape(l.ID)+"/release", engine.NewKey(), nil, &res); err != nil {
+			return err
+		}
+		if res.Denial == nil {
+			out.Released = append(out.Released, l.ID)
+		}
+	}
+	return c.print(out, func(p *printer) {
+		p.printf("released %d lease(s) %s; left %d frozen for landing %s\n", len(out.Released), strings.Join(out.Released, " "), len(out.Frozen), strings.Join(out.Frozen, " "))
+	})
 }
 
 func (p *printer) result(res engine.Result) {
@@ -322,7 +382,7 @@ func (c *cli) board(mine bool, args []string) error {
 	}
 	path := "/v1/board"
 	if mine {
-		if os.Getenv("FLEET_TOKEN") == "" {
+		if agentToken() == "" {
 			return errors.New("lease list needs FLEET_TOKEN")
 		}
 		path += "?mine=1"

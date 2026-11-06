@@ -18,7 +18,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rutts29/fleet/internal/gitx"
@@ -36,6 +39,7 @@ type Config struct {
 	Timeout     time.Duration // one container's whole run
 	TestPaths   []string
 	VerifierDir string // holds build-deps.sh
+	SlotLock    string // a file to flock around the test runs; "" means no lock
 }
 
 // Request names exactly what to verify.
@@ -113,7 +117,22 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	if err != nil {
 		return queue.Verdict{}, err
 	}
-	baseline, err := r.ensureBaseline(ctx, q, trunkTree, deps, work)
+	// The slot covers the test runs and not the dependency build: that one runs no
+	// tests and can take minutes on a cold cache.
+	run := slotRun{Job: q.Job, Attempt: q.Attempt, RequestedAt: unixSeconds(time.Now())}
+	release, err := r.takeSlot(ctx)
+	if err != nil {
+		return queue.Verdict{}, err
+	}
+	defer release()
+	run.StartedAt = unixSeconds(time.Now())
+	// This defer runs before the release above, so the interval on record is
+	// inside the time the slot was held: the overlap audit can trust it.
+	defer func() {
+		run.EndedAt = unixSeconds(time.Now())
+		r.recordSlot(run)
+	}()
+	baseline, err := r.ensureBaseline(ctx, q, trunkTree, deps, work, &run)
 	if err != nil {
 		return queue.Verdict{}, err
 	}
@@ -121,7 +140,7 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	if err := r.writeSpec(specPath, q.Checks, baseline); err != nil {
 		return queue.Verdict{}, err
 	}
-	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-verify-%s-%s-%d", r.label, q.Job, q.Attempt), q, "check",
+	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-verify-%s-%s-%d", r.label, q.Job, q.Attempt), q, "check", &run,
 		"-v", trunkTree+":/trunk:ro", "-v", candTree+":/cand:ro", "-v", deps+":/deps:ro", "-v", specPath+":/spec.json:ro")
 	if ctx.Err() != nil {
 		return queue.Verdict{}, ctx.Err()
@@ -134,7 +153,73 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 		return queue.Verdict{}, errors.Join(fmt.Errorf("verifier output is not a result: %w", jerr), err)
 	}
 	r.keep(q, raw)
+	run.Verdict = res.Verdict
 	return res.summary(), nil
+}
+
+// slotRun is one verification as the test slot saw it: how long it waited, how
+// long it ran, and the CPU its containers used. The benchmark reads
+// verify/slots.jsonl to audit the slot and to report CPU like its own suite runs.
+type slotRun struct {
+	Job         string  `json:"job"`
+	Attempt     int     `json:"attempt"`
+	RequestedAt float64 `json:"requested_at"`
+	StartedAt   float64 `json:"started_at"`
+	EndedAt     float64 `json:"ended_at"`
+	CPUSeconds  float64 `json:"cpu_s"`
+	Containers  int     `json:"containers"`
+	Verdict     string  `json:"verdict,omitempty"`
+}
+
+func unixSeconds(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }
+
+// takeSlot flocks the test slot, polling so that a stopping daemon can give up;
+// a blocking flock could not be cancelled. The kernel drops the lock when the
+// file closes, however fleetd ends, and Go opens files close-on-exec, so a
+// container client that outlives us cannot keep it.
+func (r *Runner) takeSlot(ctx context.Context) (release func(), err error) {
+	if r.cfg.SlotLock == "" {
+		return func() {}, nil
+	}
+	f, err := os.OpenFile(r.cfg.SlotLock, os.O_RDONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("test slot: %w", err)
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, fmt.Errorf("test slot: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func (r *Runner) recordSlot(run slotRun) {
+	b, err := json.Marshal(run)
+	if err == nil {
+		err = os.MkdirAll(filepath.Join(r.dir, "verify"), 0o755)
+	}
+	if err != nil {
+		r.log.Warn("record slot run", "err", err)
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(r.dir, "verify", "slots.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		_, werr := f.Write(append(b, '\n'))
+		err = errors.Join(werr, f.Close())
+	}
+	if err != nil {
+		r.log.Warn("record slot run", "err", err)
+	}
 }
 
 // export writes a commit's exact tree to dest, readable by the container's uid.
@@ -225,7 +310,7 @@ func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, erro
 // baseline a `check` can print comes from a container that also ran candidate
 // code, which can forge output (README, known gaps), so it is never cached:
 // that would let one candidate decide what later candidates must pass.
-func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps, work string) (json.RawMessage, error) {
+func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps, work string, run *slotRun) (json.RawMessage, error) {
 	cache := filepath.Join(r.dir, "cache", "baseline")
 	path := filepath.Join(cache, q.Trunk+".json")
 	if b, err := os.ReadFile(path); err == nil {
@@ -235,7 +320,7 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	if err := r.writeSpec(spec, nil, nil); err != nil {
 		return nil, err
 	}
-	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-baseline-%s-%s-%d", r.label, q.Job, q.Attempt), q, "baseline",
+	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-baseline-%s-%s-%d", r.label, q.Job, q.Attempt), q, "baseline", run,
 		"-v", trunkTree+":/trunk:ro", "-v", deps+":/deps:ro", "-v", spec+":/spec.json:ro")
 	if err != nil {
 		return nil, fmt.Errorf("baseline of %s: %w", q.Trunk, err)
@@ -288,7 +373,7 @@ func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawM
 // stdout. Non-nil stdout with an error means it exited non-zero after printing.
 // On cancel or timeout the container is removed: killing the docker client
 // alone leaves it running.
-func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode string, mounts ...string) ([]byte, error) {
+func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode string, run *slotRun, mounts ...string) ([]byte, error) {
 	// The checker enforces Timeout itself and reports it as a verdict; this
 	// outer limit only catches a checker that stopped responding.
 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout+time.Minute)
@@ -297,12 +382,23 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 		"--label", "fleet.dir=" + r.label, "--label", "fleet.job=" + q.Job, "--label", fmt.Sprintf("fleet.attempt=%d", q.Attempt),
 		"--network", "none", "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/work:size=" + r.cfg.WorkTmpfs,
 		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids), "--user", "10001:10001"}
-	args = append(append(args, mounts...), "fleet-verifier:"+r.cfg.Tag, mode)
+	// A shell in front of the image's entrypoint, only to read the container's own
+	// CPU counter as it ends: with --rm it is gone by the time anyone could ask.
+	// stdout stays the checker's JSON; the counter goes to stderr, and the exit
+	// code is the checker's.
+	args = append(append(args, mounts...), "--entrypoint", "/bin/sh", "fleet-verifier:"+r.cfg.Tag,
+		"-c", `python -s -P -m fleet_verifier "$@"; rc=$?; cat /sys/fs/cgroup/cpu.stat >&2; exit $rc`, "fleet-verifier", mode)
 	cmd := exec.CommandContext(runCtx, "docker", args...)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	run.Containers++
+	if m := cpuUsage.FindSubmatch(stderr.Bytes()); m != nil {
+		if usec, perr := strconv.ParseFloat(string(m[1]), 64); perr == nil {
+			run.CPUSeconds += usec / 1e6
+		}
+	}
 	if runCtx.Err() != nil {
 		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer rmCancel()
@@ -319,6 +415,8 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 	}
 	return stdout.Bytes(), err
 }
+
+var cpuUsage = regexp.MustCompile(`(?m)^usage_usec (\d+)$`)
 
 func (r *Runner) docker(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)

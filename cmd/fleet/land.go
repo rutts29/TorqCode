@@ -26,7 +26,8 @@ func (o *landOutcome) Error() string { return o.what }
 
 func (c *cli) landSubmit(args []string) error {
 	var req api.SubmitRequest
-	workspace := c.fs.String("workspace", ".", "the checkout holding the commit")
+	name := c.fs.String("workspace-name", os.Getenv("FLEET_WORKSPACE"), "the workspace holding the commit (default: this checkout's)")
+	path := c.fs.String("workspace", "", "path form, for a person on a plain clone: the checkout holding the commit; fleetd needs allow_path_landing")
 	commit := c.fs.String("commit", "HEAD", "the commit to land")
 	c.fs.StringVar(&req.LeaseID, "lease", "", "the lease this change was made under")
 	if _, err := c.parse(args, ""); err != nil {
@@ -35,12 +36,22 @@ func (c *cli) landSubmit(args []string) error {
 	if req.LeaseID == "" {
 		return errors.New("--lease is required")
 	}
-	top, err := gitx.Run(c.ctx, *workspace, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return fmt.Errorf("%s is not a git checkout: %w", *workspace, err)
+	checkout := "."
+	if *path != "" {
+		checkout = *path
 	}
-	if req.Workspace, err = filepath.Abs(top); err != nil {
-		return fmt.Errorf("workspace path: %w", err)
+	top, err := gitx.Run(c.ctx, checkout, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("%s is not a git checkout: %w", checkout, err)
+	}
+	if *path != "" {
+		if req.Workspace, err = filepath.Abs(top); err != nil {
+			return fmt.Errorf("workspace path: %w", err)
+		}
+	} else if req.WorkspaceName = *name; req.WorkspaceName == "" {
+		if req.WorkspaceName, err = gitx.Run(c.ctx, top, "config", "--get", "fleet.workspace"); err != nil || req.WorkspaceName == "" {
+			return errors.New("not a fleet workspace: run this in one, or pass --workspace-name")
+		}
 	}
 	if req.Candidate, err = gitx.Run(c.ctx, top, "rev-parse", "--verify", *commit+"^{commit}"); err != nil {
 		return err
@@ -107,7 +118,7 @@ func (c *cli) landDecide(action string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if os.Getenv("FLEET_TOKEN") != "" {
+	if agentToken() != "" {
 		return fmt.Errorf("land %s is for a human: unset FLEET_TOKEN", action)
 	}
 	var res api.JobResponse
@@ -122,7 +133,7 @@ func (c *cli) queueControl(action string, args []string) error {
 	if _, err := c.parse(args, ""); err != nil {
 		return err
 	}
-	if os.Getenv("FLEET_TOKEN") != "" {
+	if agentToken() != "" {
 		return fmt.Errorf("queue %s is for a human: unset FLEET_TOKEN", action)
 	}
 	var st api.QueueStatus

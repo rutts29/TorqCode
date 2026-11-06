@@ -81,11 +81,6 @@ assert hang "$work/fake-hang" || die "agent timeout"
 run --setup S2 --fake-agent --tasks live-empty,progress-disabled,proxy-isatty,prompt-case --union-changelog --out "$work/fake-union"
 assert union "$work/fake-union" || die "union changelog"
 
-echo "--- S3 is a stub that says so"
-rc=0; run --setup S3 --fake-agent --out "$work/fake-S3" >"$work/s3.txt" 2>&1 || rc=$?
-tail -1 "$work/s3.txt"
-[[ $rc == 2 ]] && grep -q 'not wired yet' "$work/s3.txt" || die "S3 stub: exit $rc"
-
 echo "--- a token about to expire is refused, with instructions, before anything starts"
 python3 -c 'import json,sys,time; json.dump({"claudeAiOauth":{"accessToken":"not-a-real-token","expiresAt":int((time.time()+60)*1000)}},open(sys.argv[1],"w"))' "$work/short.json"
 rc=0; CLAUDE_CREDENTIALS=$work/short.json run --setup S0 --tasks proxy-isatty --out "$work/refused" >"$work/refused.txt" 2>&1 || rc=$?

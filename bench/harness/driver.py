@@ -15,16 +15,18 @@ import auth
 import report
 import scoring
 import stream
-from common import ROOT, SCHEMA_VERSION, TASKS_DIR, Config, load_tasks, log, set_log_file, write_json
+from common import ROOT, SCHEMA_VERSION, TASKS_DIR, Config, load_tasks, log, order_tasks, set_log_file, write_json
 from sandbox import (AGENT_ENV, AGENT_IMAGE, ALLOWED_HOSTS, CLAUDE_VERSION, PROXY_IMAGE, Agent, Sandbox,
                      claude_binary_sha256, docker)
 from setups import SETUPS, Setup, commit_identity
+import s3  # noqa: F401  (registers S3 in SETUPS)
 
 # Everything but the tools a coding agent works with here, in every setup. WebFetch and WebSearch are the
 # hidden tests one fetch away. RemoteTrigger starts cloud agents through the one allowed host, which would be
 # a way around the egress allowlist. Workflow fans out to many agents, which would confound token comparisons.
-# The rest schedule work or leave the workspace, neither of which a run of this shape can use.
-DISALLOWED_TOOLS = ("WebFetch WebSearch RemoteTrigger Workflow EnterWorktree ExitWorktree "
+# Agent starts subagents, which would confound them as well; milestone 3 found no permission mode gates it,
+# so it is named here. The rest schedule work or leave the workspace, neither of which a run of this shape can use.
+DISALLOWED_TOOLS = ("WebFetch WebSearch RemoteTrigger Workflow Agent EnterWorktree ExitWorktree "
                     "CronCreate CronDelete CronList ScheduleWakeup")
 
 PROBE_PROMPT = ("Run this exact command with the Bash tool and reply with only the number it prints: "
@@ -41,6 +43,7 @@ def claude_args(cfg: Config, prompt: str, session: str, resume: bool, extra: lis
         "--max-turns", str(cfg.max_turns),
         "--permission-mode", "bypassPermissions",
         "--strict-mcp-config",
+        "--include-hook-events",  # adds log lines where hooks exist (S3) and nothing elsewhere; the model never sees it
         *extra,
         *(["--resume", session] if resume else ["--session-id", session]),
         "--disallowedTools", DISALLOWED_TOOLS,
@@ -78,7 +81,8 @@ def usage_snapshot() -> dict:
 class Runner:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
-        self.tasks = load_tasks(cfg.task_ids or None)
+        self.tasks = order_tasks(load_tasks(cfg.task_ids or None), cfg.order)
+        cfg.order_resolved = [t["id"] for t in self.tasks]
         self.run_dir = cfg.out.resolve()
         self.run_id = f"{self.run_dir.name[:24]}-{uuid.uuid4().hex[:6]}".replace("_", "-").lower()
         self.records: dict[str, dict] = {}
@@ -97,7 +101,8 @@ class Runner:
     def invoke(self, agent: Agent, setup: Setup, task: dict, prompt: str, session: str, attempt: int,
                resume: bool, tag: str | None = None) -> dict:
         cfg = self.cfg
-        token = b"fake-token" if cfg.fake else auth.read_token(cfg.task_timeout_s).value.encode()
+        timeout = setup.invocation_timeout()
+        token = b"fake-token" if cfg.fake else auth.read_token(timeout).value.encode()
         logdir = self.run_dir / "agents" / agent.name
         logdir.mkdir(parents=True, exist_ok=True)
         stem = f"{task['id']}.{tag or attempt}"
@@ -106,11 +111,11 @@ class Runner:
             kinds = {**default_fake_kinds(), **cfg.fake_plan}
             env["BENCH_FAKE_PLAN"] = json.dumps({
                 "kinds": kinds, "seed": cfg.seed, "own_suite": cfg.fake_own_suite,
-                "advisory_leases": setup.name == "S4", "retry_event_task": "proxy-isatty",
+                "advisory_leases": setup.name == "S4", "fleet": setup.name == "S3", "retry_event_task": "proxy-isatty",
             })
         argv = claude_args(cfg, prompt, session, resume, setup.claude_flags(agent))
         envs = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
-        cmd = ["docker", "exec", "-i", *envs, agent.container, "/opt/bench/agent_entry.sh", str(cfg.task_timeout_s), *argv]
+        cmd = ["docker", "exec", "-i", *envs, agent.container, "/opt/bench/agent_entry.sh", str(timeout), *argv]
         cpu0, t0 = agent.cpu_s(), time.monotonic()
         with open(logdir / f"{stem}.jsonl", "wb") as out, open(logdir / f"{stem}.stderr", "wb") as err:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err,
@@ -120,7 +125,7 @@ class Runner:
             del token
             try:
                 # The container's own `timeout` fires first; this only catches a hung docker client.
-                rc = proc.wait(timeout=cfg.task_timeout_s + 90)
+                rc = proc.wait(timeout=timeout + 90)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 rc = -9
@@ -131,7 +136,8 @@ class Runner:
         if inv["failed"]:
             log(f"{agent.name} {task['id']}: invocation failed: exit={rc} subtype={inv['subtype']} "
                 f"terminal={inv['terminal_reason']} api_status={inv['api_error_status']} errors={inv['errors'][:2]}")
-        if any(e.get("status") == "rejected" for e in inv["rate_limit_events"]) and inv["failed"]:
+        inv["rate_limited"] = any(e.get("status") == "rejected" for e in inv["rate_limit_events"]) and inv["failed"]
+        if inv["rate_limited"]:
             self.abort(f"account limit hit in {agent.name} on {task['id']}")
         return inv
 
@@ -148,18 +154,24 @@ class Runner:
             inv = self.invoke(agent, setup, task, prompt, session, attempt, resume=attempt > 0)
             rec["invocations"].append(inv)
             rec["phases"]["agent_s"] = round(rec["phases"].get("agent_s", 0) + inv["wall_s"], 2)
-            if inv["failed"]:
-                rec["status"] = "agent_failed"
+            failed = inv["failed"]
+            if failed:
+                # The login's limit is the instrument failing, not the agent.
+                rec["status"] = "rate_limited" if inv.get("rate_limited") else "agent_failed"
+            outcome = setup.after_failure(agent, task) if failed else setup.accept(agent, task)
+            if outcome is None:
                 break
-            outcome = setup.accept(agent, task)
             for k, v in outcome.phases.items():
                 rec["phases"][k] = round(rec["phases"].get(k, 0) + v, 3)
+            rec["rejections"].extend(outcome.in_session)
             if outcome.landed:
-                rec.update(status="landed", landed=True, landed_sha=outcome.sha)
+                rec.update(status="landed", landed=True, landed_sha=outcome.sha, session_failed_before_landing=failed)
                 log(f"{agent.name} {task['id']}: landed {str(outcome.sha)[:10]}")
                 break
             rec["rejections"].append({"reason": outcome.reason, "attempt": attempt, **outcome.detail})
             log(f"{agent.name} {task['id']}: not landed: {outcome.reason} {outcome.detail.get('files', '')}")
+            if failed:
+                break
             if outcome.feedback is None:
                 rec["status"] = "rejected"
                 break
@@ -169,6 +181,7 @@ class Runner:
             rec["fix_rounds"] += 1
             prompt, attempt = outcome.feedback, attempt + 1
         rec["ended_s"] = round(time.monotonic() - self.t0, 2)
+        setup.end_task(agent, task)
         if self.cfg.probe_resume and rec["status"] == "landed":
             # Smoke runs only: is resume usage cumulative, and is the token hidden from the Bash tool?
             probe = self.invoke(agent, setup, task, PROBE_PROMPT, session, attempt + 1, resume=True, tag="probe")
@@ -185,11 +198,21 @@ class Runner:
             except auth.TokenRefused as exc:
                 self.records[task["id"]]["status"] = "token_refused"
                 self.abort(str(exc))
+                self._end_quietly(agent, setup, task)
             except Exception as exc:  # a harness failure is a failed run, not a failed task
                 self.records[task["id"]]["status"] = "harness_error"
                 self.errors.append(f"{agent.name} {task['id']}: {type(exc).__name__}: {exc}")
                 log(f"HARNESS ERROR {self.errors[-1]}")
                 self.abort("harness error")
+                self._end_quietly(agent, setup, task)
+
+    @staticmethod
+    def _end_quietly(agent: Agent, setup: Setup, task: dict) -> None:
+        """The run is already failing; what it holds should still not block the other agents' last work."""
+        try:
+            setup.end_task(agent, task)
+        except Exception as exc:  # noqa: BLE001  (the failure being reported is the one that matters)
+            log(f"{agent.name} {task['id']}: end_task after a failure: {exc}")
 
     def run(self) -> int:
         cfg = self.cfg
@@ -238,11 +261,13 @@ class Runner:
                 th.join()
             run_s = time.monotonic() - self.t0
             log(f"all agents stopped after {run_s:.1f}s; scoring")
-            final_sha = setup.finish()
+            # Read the containers first: S3's finish() removes the workspaces they have mounted.
             for a in agents:
                 a.cpu_at_stop = a.cpu_s()
             agent_tests = {a.name: a.pytest_log() for a in agents}
-            inspect_hits = sum("sk-ant-" in docker("inspect", a.container).stdout for a in agents)
+            inspect_needles = ["sk-ant-", *(s.decode() for s in setup.secrets())]
+            inspect_hits = sum(any(n in docker("inspect", a.container).stdout for n in inspect_needles) for a in agents)
+            final_sha = setup.finish()
             if hasattr(setup, "landed_tasks"):
                 landed = setup.landed_tasks()
                 for rec in self.records.values():
@@ -262,13 +287,11 @@ class Runner:
                 errors=self.errors, aborted=self.aborted,
                 env=self.environment(cfg),
             )
-        except NotImplementedError as exc:
-            log(str(exc))
-            return 2
         finally:
             setup.teardown()
             sandbox.down()
 
+        # teardown has run: this is the last look at everything the run left, token files gone.
         result["secret_scan"] = {**report.secret_scan(self.run_dir, setup), "docker_inspect_hits": inspect_hits}
         write_json(self.run_dir / "run.json", result)
         (self.run_dir / "summary.md").write_text(report.summary(result))

@@ -43,7 +43,9 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
         res = sandbox.run_suite(wt, f"score-commit-{c['order']:02d}")
         now = _passing(res.outcomes)
         newly_broken = sorted(n for n in previous if n not in now and n in base_passing)
-        files = git(setup.trunk, "show", "--name-only", "--format=", c["sha"]).stdout.split()
+        # An S3 job lands an agent's commits as they are, so one landing can be several trunk commits.
+        files = (git(setup.trunk, "diff", "--name-only", c["old"], c["sha"]).stdout.split() if c.get("old")
+                 else git(setup.trunk, "show", "--name-only", "--format=", c["sha"]).stdout.split())
         commits.append({**c, "files": files, "exit": res.exit, "green": res.passed, "failed": res.failed_nodes()[:50],
                         "failed_count": len(res.failed_nodes()), "newly_broken": newly_broken[:50],
                         "newly_broken_count": len(newly_broken), "cpu_s": round(res.cpu_s, 2), "wall_s": round(res.wall_s, 2)})

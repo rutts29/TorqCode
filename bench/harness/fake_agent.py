@@ -15,12 +15,25 @@ What it does on each task is set by BENCH_FAKE_PLAN (JSON: task id -> kind):
   hang      sleeps until the harness's timeout kills it, with no result line.
 On a resume (any kind but hopeless) it does what a sensible engineer does: reset to origin/main and
 redo the change cleanly.
+
+In S3 the same kinds go through fleet, and it works as an agent would: over MCP with the real `fleet mcp`
+named by --mcp-config, and through the real hook named by --settings, so the tools, the socket, the token
+file, leases, the queue and the verifier all run. It leases what it will change, syncs after any wait, and
+lands in its session. There `conflict` takes turns on rich/console.py instead of conflicting, and `broken`
+is fixed in the session, when land_wait reports the failure, by amending its commit. Kinds only S3 has:
+  recommit  like broken, but the fix is a new commit, as real agents often do: the landing is two commits.
+  outlease  the Edit tool is denied outside the lease; it edits through the shell instead, is rejected at
+            landing, extends the lease, and resubmits the same commit.
+  parked    deletes an existing test, which parks the job for a human; redoes the change cleanly when resumed.
+  nosubmit  commits and ends its turn without landing, so it has to be resumed.
+  diehold   takes a lease and dies holding it, with no result line.
 """
 from __future__ import annotations
 
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -32,6 +45,7 @@ MODEL = "claude-fake"
 PER_INVOCATION = {"inputTokens": 100, "outputTokens": 50, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 200}
 COST = 0.01
 BROKEN = '\n\ndef escape(markup, _escape=None):  # fake-broken\n    return "BROKEN" + markup\n'
+TRUNK_REF = "refs/remotes/trunk/main"
 
 
 def arg(name: str, default=None):
@@ -43,12 +57,14 @@ def emit(**event) -> None:
     print(json.dumps(event), flush=True)
 
 
-def tool(session: str, name: str, **tool_input) -> None:
+def tool(session: str, name: str, **tool_input) -> str:
+    use_id = uuid.uuid4().hex
     emit(type="assistant", session_id=session, parent_tool_use_id=None, message={
         "id": f"msg_{uuid.uuid4().hex[:12]}", "model": MODEL,
         "usage": {"input_tokens": 1, "output_tokens": 1},
-        "content": [{"type": "tool_use", "id": uuid.uuid4().hex, "name": name, "input": tool_input}],
+        "content": [{"type": "tool_use", "id": use_id, "name": name, "input": tool_input}],
     })
+    return use_id
 
 
 def sh(*cmd: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -83,6 +99,172 @@ def commit(task: str) -> bool:
     return False
 
 
+class FleetTools:
+    """The fleet tools, reached as Claude Code reaches them: one `fleet mcp` child, JSON-RPC over its stdio,
+    started from the generated config. Each call goes in the stream as the tool call and result it would be."""
+
+    def __init__(self, session: str) -> None:
+        self.session = session
+        server = json.load(open(arg("--mcp-config")))["mcpServers"]["fleet"]
+        self.proc = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, env={**os.environ, **server["env"]})
+        self.seq = 0
+        self._rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake", "version": "0"}})
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.proc.stdin.flush()
+
+    def _rpc(self, method: str, params: dict) -> dict:
+        self.seq += 1
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}) + "\n")
+        self.proc.stdin.flush()
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(f"fleet mcp went away during {method}")
+            reply = json.loads(line)
+            if reply.get("id") == self.seq:
+                return reply["result"]
+
+    def call(self, name: str, **args) -> tuple[dict, bool]:
+        use_id = tool(self.session, f"mcp__fleet__{name}", **args)
+        result = self._rpc("tools/call", {"name": name, "arguments": args})
+        text = result["content"][0]["text"]
+        emit(type="user", session_id=self.session, message={"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": use_id, "is_error": bool(result.get("isError")), "content": [{"type": "text", "text": text}]}]})
+        return result.get("structuredContent") or {"text": text}, bool(result.get("isError"))
+
+    def close(self) -> None:
+        self.proc.stdin.close()
+        self.proc.wait(timeout=30)
+
+
+def hook_denies(session: str, tool_name: str, path: str) -> str | None:
+    """Run the real PreToolUse hook on an edit, as the CLI would. Returns the reason if it is denied."""
+    entry = json.load(open(arg("--settings")))["hooks"]["PreToolUse"][0]["hooks"][0]
+    emit(type="system", subtype="hook_started", hook_event="PreToolUse", session_id=session)
+    payload = {"tool_name": tool_name, "cwd": os.getcwd(), "tool_input": {"file_path": f"{os.getcwd()}/{path}"}}
+    p = subprocess.run([entry["command"], *entry["args"]], input=json.dumps(payload), text=True, capture_output=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"the hook failed closed (exit {p.returncode}): {p.stderr.strip()}")
+    if p.stdout.strip():
+        return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    return None
+
+
+def patch_files(task: str) -> tuple[list[str], list[str]]:
+    """What the task's solution changes and what it creates, from the patch, as a planning agent would know."""
+    paths, new = [], []
+    for chunk in open(f"{TASKS}/{task}/solution.patch").read().split("diff --git ")[1:]:
+        first_line, _, rest = chunk.partition("\n")
+        (new if "new file mode" in rest.split("@@")[0] else paths).append(first_line.split(" b/", 1)[1])
+    return [p for p in paths if p != "CHANGELOG.md"], new
+
+
+def drop_a_test() -> str:
+    """Delete an existing test function, the thing the verifier parks for a human."""
+    path = "tests/test_markup.py"
+    text = open(path).read()
+    parts = re.split(r"(?m)^(?=def test_)", text)
+    open(path, "w").write("".join(parts[:-1]))
+    return path
+
+
+def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
+    """Submit and wait, and do what the result says for what this kind can fix in its session."""
+    while True:
+        job, bad = tools.call("land_submit", lease_id=lease)
+        if bad:
+            return job
+        done, _ = tools.call("land_wait", job=job["job"])
+        while done.get("state") not in ("landed", "rejected", "needs_human"):  # its wait ran out; the job is still in the lane
+            done, _ = tools.call("land_wait", job=job["job"])
+        reason = done.get("reason")
+        if done.get("state") == "rejected" and reason == "out_of_lease":
+            tools.call("lease_extend", lease_id=lease, paths=done["paths"])
+        elif done.get("state") == "rejected" and reason == "verification_failed" and kind in ("broken", "recommit"):
+            sh("git", "checkout", "-q", TRUNK_REF, "--", "rich/markup.py")
+            tool(tools.session, "Bash", command="git checkout trunk/main -- rich/markup.py && git commit")
+            if kind == "broken":
+                sh("git", "add", "-A")
+                sh("git", "commit", "-q", "--amend", "--no-edit")
+            else:
+                commit(task)
+        else:
+            return done
+
+
+def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str, rng: random.Random, delay: tuple[float, float]) -> str:
+    """One invocation of an S3 task. Returns the text of its final result."""
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    tools = FleetTools(session)
+    tools.call("board_intents")
+    tools.call("trunk_digest")
+    if kind != "diehold":
+        time.sleep(rng.uniform(*delay))
+
+    paths, new_paths = patch_files(task)
+    if kind == "conflict":
+        paths.append("rich/console.py")
+    if kind in ("broken", "recommit", "hopeless"):
+        paths.append("rich/markup.py")
+    if kind == "parked":
+        paths.append("tests/test_markup.py")
+    lease = state.get("lease")
+    if lease is None:
+        while True:
+            got, bad = tools.call("lease_acquire", goal=f"{task}: fake work", paths=sorted(set(paths)), new_paths=new_paths)
+            if not bad:
+                break
+            if got.get("denied") not in ("timeout", "conflict"):
+                raise RuntimeError(f"lease_acquire: {got}")
+        lease = got["lease_id"]
+        state["lease"] = lease
+        json.dump(state, open(state_path, "w"))
+        if got.get("behind_trunk"):
+            tools.call("workspace_sync")
+    if kind == "diehold":
+        time.sleep(float(os.environ.get("BENCH_FAKE_HOLD_S", "8")))
+        os._exit(3)
+
+    if attempt > 1:  # as a sensible engineer does: start again from trunk, keeping what the lease covers
+        sh("git", "fetch", "-q", "--no-tags", "trunk")
+        sh("git", "reset", "-q", "--hard", TRUNK_REF, check=False)
+    if kind == "conflict":
+        console = open("rich/console.py").read()
+        open("rich/console.py", "w").write(f"# fake conflict marker: {task}\n" + console)
+    apply_solution(task)
+    changelog(task)
+    for path in [*paths, *new_paths]:  # the hook allows what the lease covers, or this fake is wrong
+        denied = hook_denies(session, "Edit", path)
+        if denied:
+            raise RuntimeError(f"the hook denied an edit inside the lease: {denied}")
+    tool(session, "Edit", file_path="/workspace/CHANGELOG.md", old_string="", new_string="")
+    if (kind in ("broken", "recommit") and attempt == 1) or kind == "hopeless":
+        with open("rich/markup.py", "a") as f:
+            f.write(BROKEN)
+    if kind == "parked" and attempt == 1:
+        tool(session, "Bash", command="sed -i ... " + drop_a_test())
+    if kind == "outlease" and attempt == 1:
+        denied = hook_denies(session, "Edit", "rich/markup.py")
+        if not denied or "lease_extend" not in denied:
+            raise RuntimeError(f"the hook should have denied rich/markup.py and named lease_extend: {denied!r}")
+        tool(session, "Bash", command="echo '# fake out-of-lease edit' >> rich/markup.py")
+        with open("rich/markup.py", "a") as f:
+            f.write("# fake out-of-lease edit\n")
+    tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
+    done = commit(task)
+    if kind == "nosubmit" and attempt == 1:
+        tools.close()
+        return "committed; ending my turn"
+    if not done:
+        tools.close()
+        return "nothing to commit"
+    tools.call("workspace_sync")
+    outcome = land(tools, lease, task, kind)
+    tools.close()
+    return f"landing: {outcome.get('state')} {outcome.get('reason', '')}".strip()
+
+
 def main() -> int:
     task, plan = os.environ["TASK_ID"], json.loads(os.environ.get("BENCH_FAKE_PLAN", "{}"))
     kind = plan.get("kinds", {}).get(task, "good")
@@ -108,36 +290,43 @@ def main() -> int:
     if kind == "hang":
         time.sleep(3600)
 
-    stale = open("rich/console.py").read() if kind == "conflict" and attempt == 1 else None
-    if stale is not None:
-        tool(session, "Read", file_path="/workspace/rich/console.py")
-    time.sleep(rng.uniform(lo, hi))
+    text = None
+    if plan.get("fleet"):
+        text = fleet_task(task, kind, attempt, session, f"{state_path}.fleet", rng, (lo, hi))
+        if task in plan.get("own_suite", []) and attempt == 1:
+            tool(session, "Bash", command="python -m pytest tests")
+            sh("python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", check=False)
+    else:
+        stale = open("rich/console.py").read() if kind == "conflict" and attempt == 1 else None
+        if stale is not None:
+            tool(session, "Read", file_path="/workspace/rich/console.py")
+        time.sleep(rng.uniform(lo, hi))
 
-    if attempt > 1:
-        sh("git", "reset", "-q", "--hard", "refs/remotes/origin/main", check=False)
-    if stale is not None:
-        open("rich/console.py", "w").write(f"# fake conflict marker: {task}\n" + stale)
-    apply_solution(task)
-    changelog(task)
-    if (kind == "broken" and attempt == 1) or kind == "hopeless":
-        with open("rich/markup.py", "a") as f:
-            f.write(BROKEN)
-    if plan.get("advisory_leases") and os.path.exists("/shared/leases.txt"):
-        with open("/shared/leases.txt", "a") as f:
-            f.write(f"acquire {task} CHANGELOG.md\n")
-    tool(session, "Edit", file_path="/workspace/CHANGELOG.md", old_string="", new_string="")
-    tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
-    if task in plan.get("own_suite", []) and attempt == 1:
-        tool(session, "Bash", command="python -m pytest tests")
-        sh("python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", check=False)
-    done = commit(task)
+        if attempt > 1:
+            sh("git", "reset", "-q", "--hard", "refs/remotes/origin/main", check=False)
+        if stale is not None:
+            open("rich/console.py", "w").write(f"# fake conflict marker: {task}\n" + stale)
+        apply_solution(task)
+        changelog(task)
+        if (kind == "broken" and attempt == 1) or kind == "hopeless":
+            with open("rich/markup.py", "a") as f:
+                f.write(BROKEN)
+        if plan.get("advisory_leases") and os.path.exists("/shared/leases.txt"):
+            with open("/shared/leases.txt", "a") as f:
+                f.write(f"acquire {task} CHANGELOG.md\n")
+        tool(session, "Edit", file_path="/workspace/CHANGELOG.md", old_string="", new_string="")
+        tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
+        if task in plan.get("own_suite", []) and attempt == 1:
+            tool(session, "Bash", command="python -m pytest tests")
+            sh("python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", check=False)
+        text = "done" if commit(task) else "nothing to commit"
 
     # As the real CLI reports it: modelUsage and total_cost_usd are cumulative across a resume,
     # model_usage_since_last_result and num_turns are this invocation alone.
     usage = {k: v * attempt for k, v in PER_INVOCATION.items()}
     emit(type="result", subtype="success", is_error=False, session_id=session, num_turns=3,
          duration_ms=int((time.time() - t0) * 1000), duration_api_ms=int((time.time() - t0) * 500),
-         result="done" if done else "nothing to commit", stop_reason="end_turn", terminal_reason="completed",
+         result=text, stop_reason="end_turn", terminal_reason="completed",
          total_cost_usd=round(COST * attempt, 4), permission_denials=[],
          usage={"input_tokens": usage["inputTokens"], "output_tokens": usage["outputTokens"]},
          modelUsage={MODEL: {**usage, "costUSD": COST * attempt}},

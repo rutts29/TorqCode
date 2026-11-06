@@ -698,3 +698,45 @@ func TestAwkwardPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A standalone workspace holds everything it needs, so the same directory works
+// on the host and bind-mounted into a container: no alternates, its own objects,
+// the trunk URL it was told. It syncs without the index, and Destroy accepts it.
+func TestStandalone(t *testing.T) {
+	r := newRepo(t)
+	ctx := context.Background()
+	l := r.local(t)
+	info, err := l.Create(ctx, Spec{Name: "w", Standalone: true, TrunkURL: r.trunk + "/."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(info.Path, ".git", "objects", "info", "alternates")); !os.IsNotExist(err) {
+		t.Errorf("alternates: %v", err)
+	}
+	if got := git(t, info.Path, "remote", "get-url", "trunk"); got != r.trunk+"/." {
+		t.Errorf("trunk url %q", got)
+	}
+	if got := git(t, info.Path, "config", "remote.trunk.pushurl"); got != disabledPush {
+		t.Errorf("push url %q", got)
+	}
+	if !info.Standalone || git(t, info.Path, "rev-parse", "HEAD") != r.tip(t) {
+		t.Errorf("info %+v", info)
+	}
+	git(t, info.Path, "fsck", "--connectivity-only", "--no-progress")
+
+	// Trunk moves; the checkout catches up from its own directory, with no record to read.
+	tip := r.advance(t, "later.txt", "later\n")
+	res, err := SyncDir(ctx, info.Path, "", "")
+	if err != nil || res.Status != FastForward || res.Base != tip {
+		t.Errorf("sync: %+v %v", res, err)
+	}
+	if path, agent, err := l.Lookup("w"); err != nil || path != info.Path || agent != "w" {
+		t.Errorf("lookup: %q %q %v", path, agent, err)
+	}
+	if err := l.Destroy(ctx, "w"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(info.Path); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
+	}
+}

@@ -1,0 +1,30 @@
+run             setup  agents  pass  land  wall s  throttle s  cpu s  input  cache w  cache r  output  tok/landed  wasted  cost   confl  red  broken  regr  blocked  5h %
+--------------  -----  ------  ----  ----  ------  ----------  -----  -----  -------  -------  ------  ----------  ------  -----  -----  ---  ------  ----  -------  ----
+real-S0-2tasks  S0     1       2/2   2/2   108.3   0.0         60.3   24     18.3k    163.5k   3.8k    92.8k       0       $0.13  0      0    0       0     0        1.0 
+real-S2-2x2     S2     2       2/2   2/2   106.0   0.0         77.1   32     19.3k    219.9k   4.8k    122.0k      0       $0.15  1      0    0       0     0        1.0 
+real-S3-2x2     S3     2       2/2   2/2   133.8   0.0         95.6   30     19.0k    209.3k   4.3k    116.3k      0       $0.14  0      0    0       0     0        2.0 
+real-S3-4x4     S3     4       4/4   4/4   305.1   0.0         235.7  64     33.5k    459.3k   8.9k    125.5k      0       $0.27  0      1    0       0     0        3.0 
+* = fake agent, synthetic tokens
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 2 common task(s)
+task             hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+print-empty-end  1.00            1.00            +0.00             104.9k     87.1k      -17.8k       0.06     0.06     -0.00      0.00           0.00           +0.00          
+tty-interactive  1.00            1.00            +0.00             80.7k      157.0k     +76.3k       0.07     0.09     +0.02      0.00           1.00           +1.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +29221.500; one run per setup, so no interval
+  list-price cost, $: mean paired difference +0.010; one run per setup, so no interval
+  rejections: mean paired difference +0.500; one run per setup, so no interval
+
+S3 - S0: 1 vs 2 run(s), 2 common task(s)
+task             hidden_pass S0  hidden_pass S3  hidden_pass diff  tokens S0  tokens S3  tokens diff  cost S0  cost S3  cost diff  rejections S0  rejections S3  rejections diff
+print-empty-end  1.00            1.00            +0.00             104.9k     127.9k     +23.0k       0.06     0.07     +0.01      0.00           0.50           +0.50          
+tty-interactive  1.00            1.00            +0.00             80.7k      124.9k     +44.2k       0.07     0.07     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000, 95% paired bootstrap [+0.000, +0.000] (resampling tasks, then runs within each setup)
+  tokens: mean paired difference +33602.250, 95% paired bootstrap [+17580.500, +48965.250] (resampling tasks, then runs within each setup)
+  list-price cost, $: mean paired difference +0.005, 95% paired bootstrap [-0.001, +0.012] (resampling tasks, then runs within each setup)
+  rejections: mean paired difference +0.250, 95% paired bootstrap [+0.000, +0.750] (resampling tasks, then runs within each setup)
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed'), ('S3', 'fixed')]
+

@@ -172,7 +172,7 @@ func (s *State) Apply(ev Event) error {
 		return s.move(ev.LeaseID, Active, ev.ExpiresAt)
 	case LeaseExpired:
 		return s.move(ev.LeaseID, Expired, time.Time{})
-	case LeaseDenied, EditChecked:
+	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed:
 		// Nothing changes; the record is the point (the benchmark counts denials and edits).
 	case WaitStarted:
 		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns}

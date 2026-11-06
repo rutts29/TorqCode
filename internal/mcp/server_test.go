@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -56,10 +57,15 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := &http.Server{Handler: api.Handler(eng, discard, func(context.Context) (string, error) { return "", nil })}
+	repo := filepath.Join(dir, "repo")
+	opts := api.Options{
+		TrunkTip: func(context.Context) (string, error) { return "", nil },
+		// The rig's one repository is a workspace whose name is its owner's.
+		Workspace: func(name string) (string, string, error) { return repo, name, nil },
+	}
+	srv := &http.Server{Handler: api.Handler(eng, discard, opts)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close(); _ = log.Close() })
-	repo := filepath.Join(dir, "repo")
 	r := &rig{t: t, eng: eng, socket: socket, repo: repo}
 	r.git("init", "-q", "-b", "main", repo)
 	r.write("a.py", "x = 1\n")
@@ -112,7 +118,7 @@ type session struct {
 
 func (r *rig) session(c *api.Client, sync Syncer) *session {
 	r.t.Helper()
-	return startSession(r.t, NewServer(c, r.repo, sync, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	return startSession(r.t, NewServer(c, r.repo, "a1", sync, slog.New(slog.NewTextHandler(io.Discard, nil))))
 }
 
 func startSession(t *testing.T, srv *Server) *session {
@@ -709,5 +715,35 @@ func TestWorkspaceSync(t *testing.T) {
 	data, bad = r.session(c, noSync).call("workspace_sync", nil)
 	if bad || data["status"] != string(workspace.UpToDate) {
 		t.Errorf("up to date: %v", data)
+	}
+}
+
+// land_submit sends the session's workspace name, and fleetd checks it is the
+// caller's own. A path from an agent goes nowhere unless the config allows it.
+func TestLandSubmitOnlyNamesYourOwnWorkspace(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.eng.Do(ctx, engine.NewKey(), queue.ObserveTrunk{Tip: r.git("rev-parse", "HEAD")}, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.agent("a1")
+	c := r.agent("a2")
+	// The rig's workspaces are owned by the agent they are named after, and this session says a1.
+	s := startSession(t, NewServer(c, r.repo, "a1", noSync, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if _, bad := s.call("lease_acquire", map[string]any{"goal": "g", "paths": []string{"a.py"}}); bad {
+		t.Fatal("grant")
+	}
+	r.write("a.py", "x = 2\n")
+	r.git("add", "-A")
+	r.git("commit", "-qm", "change")
+	data, bad := s.call("land_submit", map[string]any{"lease_id": "L1"})
+	if !bad || !strings.Contains(data["text"].(string), `belongs to "a1"`) {
+		t.Errorf("someone else's workspace: %v", data)
+	}
+	var res engine.Result
+	code, err := c.Call(ctx, "POST", "/v1/land", "", api.SubmitRequest{LeaseID: "L1", Workspace: r.repo, Candidate: r.git("rev-parse", "HEAD")}, &res)
+	var refused *api.Error
+	if !errors.As(err, &refused) || code != http.StatusForbidden {
+		t.Errorf("the path form must be refused without allow_path_landing: %d %v", code, err)
 	}
 }

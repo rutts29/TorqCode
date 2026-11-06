@@ -1,0 +1,248 @@
+
+===== m5 S3 proof 20261106T203927Z =====
+harness commit base: 9b0f77b086ce4717f9902b917e4ff3ad247c0982; load:  20:39:27 up 2 days, 12:55,  1 user,  load average: 7.73, 7.28, 5.70; cores: 4
+Ran 16 tests in 0.163s
+
+OK
+
+===== 4. real agents, gated on usage before each run =====
+
+===== real: one session: the edit hook under the harness's permission mode =====
+20:39:29 sandbox: network fleet-bench-check-hook-probe (internal), proxy allows ['api.anthropic.com']
+20:39:33 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/check-hook-probe/fleetd.sock; trunk 8d35a7c21a7f
+container fleet-bench-check-hook-probe-agent-1 ip 172.18.0.3
+--- the sandbox holds, with fleet's mounts added
+PASS  the workspace is still the only writable mount: ['/workspace']
+PASS  fleet added read-only mounts and nothing else: ['/bench-slot', '/fleet', '/fleet-agent', '/fleet-trunk.git', '/usr/local/bin/claude', '/usr/local/bin/fleet']
+PASS  root filesystem read-only, all capabilities dropped
+PASS  fleet's event log, config and index are not in the container
+PASS  api.anthropic.com is reachable through the proxy
+PASS  every other host is refused by the proxy
+PASS  nothing connects without the proxy
+PASS  the image scan still finds no Rich, with trunk.git mounted: scan_rich: root=/ files=8196 archives=0 hits=0
+PASS  trunk has no history to dig in: one commit
+--- the token
+PASS  not in the container's config
+PASS  not in the environment an agent's shell inherits
+PASS  not on the host's command line either: the environment holds a path: ['CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS', 'FLEET_DIR', 'FLEET_TOKEN_FILE', 'FLEET_WORKSPACE', 'FLEET_WORKSPACE_DIR']
+PASS  not in the workspace's tree
+PASS  one set of instructions: CLAUDE.md only, no CLAUDE.local.md
+PASS  the shared part is byte-identical with the other setups'
+PASS  the token file and the hook config are not writable
+PASS  each agent sees only its own token
+--- the socket, from inside, as container root with no capabilities
+PASS  the CLI reaches fleetd over the bind-mounted socket (uid 0 in the container)
+PASS  the MCP server answers from inside, with all 8 tools: ['lease_acquire', 'lease_extend', 'lease_release', 'board_intents', 'trunk_digest', 'land_submit', 'land_wait', 'workspace_sync']
+PASS  a lease is granted over MCP: {"expires_at":"2026-11-06T21:09:43.306Z","lease_id":"L1","next":"Lease L1 held. Edit inside it, commit, then land_submit
+PASS  the hook allows an edit inside it
+PASS  the hook denies an edit outside it, with the next call: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet: rich/box.py is not covered by a lease you hol
+PASS  fleet sync works from inside, with no index
+PASS  the hook fails closed when it cannot reach fleetd: fleet: could not check this call with fleetd, so it is blocked: call fleetd (is it running?): Post "http://fleetd/v1/edi
+--- no way to trunk but the lane
+PASS  git push trunk fails: and the repository exists.
+PASS  git push to the mount fails: error: failed to push some refs to '/fleet-trunk.git'
+PASS  update-ref in the mount fails: fatal: update_ref failed for ref 'refs/heads/main': cannot lock ref 'refs/heads/main': Unable to create '/flee
+PASS  a write into the mount fails: touch: cannot touch '/fleet-trunk.git/x': Read-only file system
+PASS  trunk has not moved
+PASS  the workspace is standalone: no alternates, and whole
+PASS  land_submit cannot name another agent's workspace: fleet: fleetd: workspace "agent-2" belongs to "agent-2", not to "agent-1" (HTTP 403)
+
+PASS  nor point fleetd at a path: fleet: fleetd: name your workspace: landing from a path needs allow_path_landing in fleetd's config (HTTP 403)
+
+PASS  lease release --all frees what an agent holds: {
+  "released": [
+    "L1"
+  ],
+  "frozen": []
+}
+
+--- what a standalone workspace costs, on Rich
+      alternates 21.1 MB, standalone 36.3 MB: 15.2 MB more per workspace
+PASS  a standalone workspace costs its objects on top of the same checkout, no more than a small multiple: (21094400, 36274176)
+PASS  workspace events go through the daemon: ['agent-1', 'agent-2', 'disk-alternates', 'disk-standalone']
+      socket path on the host: 74 bytes (limit 108); inside: /fleet/fleetd.sock
+--- one real session
+      real session: exit 0, 5 turns, $0.0641608 at list price, model claude-sonnet-5-5
+PASS  the permission mode is the harness's, as in every other setup: bypassPermissions
+PASS  the fleet server connected: [{'name': 'fleet', 'status': 'connected', 'source': 'dynamic'}]
+PASS  all 8 tools are there, with no search
+PASS  Agent, Workflow and the web tools are not: []
+PASS  under bypassPermissions the hook still denies an out-of-lease Edit, and the model reads why: PreToolUse:Edit hook error: fleet: rich/box.py is not covered by a lease you hold. Call lease_acquire with a goal and paths ["rich/box.py"] (new_paths if you ar
+PASS  the agent's shell sees neither the fleet token nor the login token: ['0']
+PASS  fleetd recorded the denial
+PASS  the file did not change
+S3 sandbox check: ALL PASSED
+
+===== real: real-S3-2x2 =====
+20:40:07 run real-s3-2x2-65a7ee: setup=S3 tasks=['tty-interactive', 'print-empty-end'] agents=2 model=claude-sonnet-5-5 fake=False load=7.17
+20:40:11 sandbox: network fleet-bench-real-s3-2x2-65a7ee (internal), proxy allows ['api.anthropic.com']
+20:40:15 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/real-s3-2x2-65a7ee/fleetd.sock; trunk 8d35a7c21a7f
+20:40:20 agent-1 tty-interactive: agent start (attempt 0)
+20:40:20 agent-2 print-empty-end: agent start (attempt 0)
+20:41:40 agent-1 tty-interactive: landed d134c7e295
+20:42:33 agent-2 print-empty-end: landed 5a979857b0
+20:42:33 all agents stopped after 133.8s; scoring
+20:42:48 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run real-s3-2x2-65a7ee
+
+- Models: claude-sonnet-5-5 (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 133.8 s to last landing; reported throttle waits 0.0 s; load 7.17 at start, 6.56 at end
+- CPU-seconds: agents 46.9, landing suites 48.7 (2 runs), agents' own pytest 14.1 (2 runs, 2 full)
+- Tokens: input 30, cache write 19.0k, cache read 209.3k, output 4.3k, total 232.6k; list-price cost $0.14
+- Tokens per hidden-test-passing task: 116.3k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 9, 'passed': 9, 'failed': 0}
+- Test slot: 8 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 3 via Bash
+- Egress: allowed {'api.anthropic.com': 6}, blocked 0 
+- Lease compliance: {'changed_files': 6, 'inside_lease': 6, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 63.77 s in all, per agent {'agent-2': 63.77}; denials none; live at the end: 0
+- Fleet landings: rejected none; 2 verification attempts, 0 flaky passes; on average 0.2 s in the queue, 31.5 s verifying
+- Fleet hook: 9 calls, 0 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 2, 'land_submit': 2, 'land_wait': 2, 'workspace_sync': 1}; board and digest returned 344 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tty-interactive | agent-1 | landed | pass | 0 | - | 115.5k | $0.08 | 11 | 80.15 | 30.56 |
+| print-empty-end | agent-2 | landed | pass | 0 | - | 117.1k | $0.06 | 12 | 132.81 | 15.57 |
+
+## assertions: real-S3-2 on real-S3-2x2
+PASS  not the fake agent
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  tokens[input] is non-zero: 30
+PASS  tokens[cache_write] is non-zero: 18973
+PASS  tokens[cache_read] is non-zero: 209339
+PASS  tokens[output] is non-zero: 4293
+PASS  cost is non-zero: 0.1398
+PASS  model string reported by the result: ['claude-sonnet-5-5']
+PASS  per-task scores present: {'tty-interactive': {'tests/test_hidden_tty_interactive.py::test_tty_interactive': 'passed'}, 'print-empty-end': {'tests/test_hidden_print_empty_end.py::test_print_empty_with_end': 'passed'}}
+PASS  CPU-seconds recorded: 46.9
+PASS  per-invocation usage came from the CLI's own delta
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  no blocked-egress surprises: []
+PASS  all model traffic went to the allowed host: {'api.anthropic.com': 6}
+PASS  no secret in any output or in docker inspect: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  no shut-out tools were offered: ['Bash', 'Edit', 'ListAgents', 'Monitor', 'NotebookEdit', 'Read', 'ReportFindings', 'SendMessage', 'Skill', 'TaskStop', 'ToolSearch', 'Write', 'mcp__fleet__board_intents', 'mcp__fleet__land_submit', 'mcp__fleet__land_wait', 'mcp__fleet__lease_acquire', 'mcp__fleet__lease_extend', 'mcp__fleet__lease_release', 'mcp__fleet__trunk_digest', 'mcp__fleet__workspace_sync']
+PASS  usage snapshots were taken: 2.0
+PASS  test slot held
+PASS  no instrument failure: {'tasks': {}, 'usage_endpoint_errors': [], 'errors': [], 'aborted': None}
+PASS  every task landed, or says why not: [('tty-interactive', 'landed'), ('print-empty-end', 'landed')]
+PASS  the fleet tools were offered: ['Bash', 'Edit', 'ListAgents', 'Monitor', 'NotebookEdit', 'Read', 'ReportFindings', 'SendMessage', 'Skill', 'TaskStop', 'ToolSearch', 'Write', 'mcp__fleet__board_intents', 'mcp__fleet__land_submit', 'mcp__fleet__land_wait', 'mcp__fleet__lease_acquire', 'mcp__fleet__lease_extend', 'mcp__fleet__lease_release', 'mcp__fleet__trunk_digest', 'mcp__fleet__workspace_sync']
+PASS  agents did the protocol: every task's agent took a lease and submitted: {'agent-1': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'land_submit': 1, 'land_wait': 1}, 'agent-2': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'workspace_sync': 1, 'land_submit': 1, 'land_wait': 1}}
+PASS  fleet's metrics are present
+PASS  every lease is released at the end: []
+PASS  fleetd logged no error: 0
+PASS  verifier CPU is in the books: 48.7
+      tasks: [('tty-interactive', 'landed', 'pass', 0, []), ('print-empty-end', 'landed', 'pass', 0, [])]
+## real-S3-2: ok
+
+===== real: real-S3-4x4 =====
+20:43:32 run real-s3-4x4-3cab70: setup=S3 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'proxy-isatty'] agents=4 model=claude-sonnet-5-5 fake=False load=6.56
+20:43:34 sandbox: network fleet-bench-real-s3-4x4-3cab70 (internal), proxy allows ['api.anthropic.com']
+20:43:44 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/real-s3-4x4-3cab70/fleetd.sock; trunk 8d35a7c21a7f
+20:43:54 agent-1 tty-interactive: agent start (attempt 0)
+20:43:54 agent-4 proxy-isatty: agent start (attempt 0)
+20:43:54 agent-2 softwrap-style: agent start (attempt 0)
+20:43:54 agent-3 print-empty-end: agent start (attempt 0)
+20:45:15 agent-4 proxy-isatty: landed 04dda4e478
+20:46:40 agent-3 print-empty-end: landed ecb52aff9d
+20:47:51 agent-2 softwrap-style: landed 72cf408d3b
+20:48:58 agent-1 tty-interactive: landed e497b05792
+20:48:58 all agents stopped after 305.1s; scoring
+20:49:13 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run real-s3-4x4-3cab70
+
+- Models: claude-sonnet-5-5 (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 4/4 tasks pass (100%); landed: 4/4
+- Wall-clock: 305.1 s to last landing; reported throttle waits 0.0 s; load 6.56 at start, 8.36 at end
+- CPU-seconds: agents 106.2, landing suites 129.5 (6 runs), agents' own pytest 31.1 (5 runs, 4 full)
+- Tokens: input 64, cache write 33.5k, cache read 459.3k, output 8.9k, total 501.8k; list-price cost $0.27
+- Tokens per hidden-test-passing task: 125.5k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'verification_failed': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 13, 'passed': 13, 'failed': 0}
+- Test slot: 16 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 3 via Bash
+- Egress: allowed {'api.anthropic.com': 12}, blocked 0 
+- Lease compliance: {'changed_files': 12, 'inside_lease': 12, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 372.2 s in all, per agent {'agent-1': 221.11, 'agent-2': 151.09}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 1}; 6 verification attempts, 0 flaky passes; on average 0.4 s in the queue, 31.2 s verifying
+- Fleet hook: 17 calls, 0 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 4, 'trunk_digest': 4, 'lease_acquire': 4, 'workspace_sync': 2, 'land_submit': 5, 'land_wait': 5}; board and digest returned 692 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tty-interactive | agent-1 | landed | pass | 0 | - | 134.4k | $0.06 | 12 | 302.88 | 33.52 |
+| softwrap-style | agent-2 | landed | pass | 0 | - | 146.5k | $0.08 | 13 | 236.11 | 35.55 |
+| print-empty-end | agent-3 | landed | pass | 0 | verification_failed | 138.7k | $0.07 | 13 | 164.64 | 21.5 |
+| proxy-isatty | agent-4 | landed | pass | 0 | - | 82.3k | $0.05 | 9 | 80.09 | 14.12 |
+
+## assertions: real-S3-4 on real-S3-4x4
+PASS  not the fake agent
+PASS  run completed with no harness errors: []
+PASS  4 tasks recorded
+PASS  tokens[input] is non-zero: 64
+PASS  tokens[cache_write] is non-zero: 33505
+PASS  tokens[cache_read] is non-zero: 459345
+PASS  tokens[output] is non-zero: 8913
+PASS  cost is non-zero: 0.2691
+PASS  model string reported by the result: ['claude-sonnet-5-5']
+PASS  per-task scores present: {'tty-interactive': {'tests/test_hidden_tty_interactive.py::test_tty_interactive': 'passed'}, 'softwrap-style': {'tests/test_hidden_softwrap_style.py::test_split_lines_terminator': 'passed', 'tests/test_hidden_softwrap_style.py::test_split_lines_terminator_single_line': 'passed', 'tests/test_hidden_softwrap_style.py::test_soft_wrap_styled': 'passed'}, 'print-empty-end': {'tests/test_hidden_print_empty_end.py::test_print_empty_with_end': 'passed'}, 'proxy-isatty': {'tests/test_hidden_proxy_isatty.py::test_isatty': 'passed'}}
+PASS  CPU-seconds recorded: 106.2
+PASS  per-invocation usage came from the CLI's own delta
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  no blocked-egress surprises: []
+PASS  all model traffic went to the allowed host: {'api.anthropic.com': 12}
+PASS  no secret in any output or in docker inspect: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  no shut-out tools were offered: ['Bash', 'Edit', 'ListAgents', 'Monitor', 'NotebookEdit', 'Read', 'ReportFindings', 'SendMessage', 'Skill', 'TaskStop', 'ToolSearch', 'Write', 'mcp__fleet__board_intents', 'mcp__fleet__land_submit', 'mcp__fleet__land_wait', 'mcp__fleet__lease_acquire', 'mcp__fleet__lease_extend', 'mcp__fleet__lease_release', 'mcp__fleet__trunk_digest', 'mcp__fleet__workspace_sync']
+PASS  usage snapshots were taken: 3.0
+PASS  test slot held
+PASS  no instrument failure: {'tasks': {}, 'usage_endpoint_errors': [], 'errors': [], 'aborted': None}
+PASS  every task landed, or says why not: [('tty-interactive', 'landed'), ('softwrap-style', 'landed'), ('print-empty-end', 'landed'), ('proxy-isatty', 'landed')]
+PASS  the fleet tools were offered: ['Bash', 'Edit', 'ListAgents', 'Monitor', 'NotebookEdit', 'Read', 'ReportFindings', 'SendMessage', 'Skill', 'TaskStop', 'ToolSearch', 'Write', 'mcp__fleet__board_intents', 'mcp__fleet__land_submit', 'mcp__fleet__land_wait', 'mcp__fleet__lease_acquire', 'mcp__fleet__lease_extend', 'mcp__fleet__lease_release', 'mcp__fleet__trunk_digest', 'mcp__fleet__workspace_sync']
+PASS  agents did the protocol: every task's agent took a lease and submitted: {'agent-1': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'workspace_sync': 1, 'land_submit': 1, 'land_wait': 1}, 'agent-2': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'workspace_sync': 1, 'land_submit': 1, 'land_wait': 1}, 'agent-3': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'land_submit': 2, 'land_wait': 2}, 'agent-4': {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'land_submit': 1, 'land_wait': 1}}
+PASS  fleet's metrics are present
+PASS  every lease is released at the end: []
+PASS  fleetd logged no error: 0
+PASS  verifier CPU is in the books: 129.5
+      tasks: [('tty-interactive', 'landed', 'pass', 0, []), ('softwrap-style', 'landed', 'pass', 0, []), ('print-empty-end', 'landed', 'pass', 0, ['verification_failed']), ('proxy-isatty', 'landed', 'pass', 0, [])]
+## real-S3-4: ok
+
+===== 5. the comparison renders, next to the S0 and S2 smoke runs =====
+THESE NUMBERS ARE NOT A RESULT: different days, loads and run counts. This shows the table and the paired
+differences render on real runs. S3 has two runs here, of different shapes, so its interval means nothing.
+run             setup  agents  pass  land  wall s  throttle s  cpu s  input  cache w  cache r  output  tok/landed  wasted  cost   confl  red  broken  regr  blocked  5h %
+--------------  -----  ------  ----  ----  ------  ----------  -----  -----  -------  -------  ------  ----------  ------  -----  -----  ---  ------  ----  -------  ----
+real-S0-2tasks  S0     1       2/2   2/2   108.3   0.0         60.3   24     18.3k    163.5k   3.8k    92.8k       0       $0.13  0      0    0       0     0        1.0 
+real-S2-2x2     S2     2       2/2   2/2   106.0   0.0         77.1   32     19.3k    219.9k   4.8k    122.0k      0       $0.15  1      0    0       0     0        1.0 
+real-S3-2x2     S3     2       2/2   2/2   133.8   0.0         95.6   30     19.0k    209.3k   4.3k    116.3k      0       $0.14  0      0    0       0     0        2.0 
+real-S3-4x4     S3     4       4/4   4/4   305.1   0.0         235.7  64     33.5k    459.3k   8.9k    125.5k      0       $0.27  0      1    0       0     0        3.0 
+* = fake agent, synthetic tokens
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 2 common task(s)
+task             hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+print-empty-end  1.00            1.00            +0.00             104.9k     87.1k      -17.8k       0.06     0.06     -0.00      0.00           0.00           +0.00          
+tty-interactive  1.00            1.00            +0.00             80.7k      157.0k     +76.3k       0.07     0.09     +0.02      0.00           1.00           +1.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +29221.500; one run per setup, so no interval
+  list-price cost, $: mean paired difference +0.010; one run per setup, so no interval
+  rejections: mean paired difference +0.500; one run per setup, so no interval
+
+S3 - S0: 1 vs 2 run(s), 2 common task(s)
+task             hidden_pass S0  hidden_pass S3  hidden_pass diff  tokens S0  tokens S3  tokens diff  cost S0  cost S3  cost diff  rejections S0  rejections S3  rejections diff
+print-empty-end  1.00            1.00            +0.00             104.9k     127.9k     +23.0k       0.06     0.07     +0.01      0.00           0.50           +0.50          
+tty-interactive  1.00            1.00            +0.00             80.7k      124.9k     +44.2k       0.07     0.07     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000, 95% paired bootstrap [+0.000, +0.000] (resampling tasks, then runs within each setup)
+  tokens: mean paired difference +33602.250, 95% paired bootstrap [+17580.500, +48965.250] (resampling tasks, then runs within each setup)
+  list-price cost, $: mean paired difference +0.005, 95% paired bootstrap [-0.001, +0.012] (resampling tasks, then runs within each setup)
+  rejections: mean paired difference +0.250, 95% paired bootstrap [+0.000, +0.750] (resampling tasks, then runs within each setup)
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed'), ('S3', 'fixed')]
+
+
+===== 6. no token anywhere =====
+no token in: /home/dev/fleet/.work/bench/proof-s3-20261106T203927Z docs/proof/m5-s3-real-transcript.txt docs/proof/m5-s3-real
+
+===== result =====
+M5 S3 PROOF PASSED; transcript at docs/proof/m5-s3-real-transcript.txt, real runs under docs/proof/m5-s3-real

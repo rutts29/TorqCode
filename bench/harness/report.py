@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import time
 from pathlib import Path
@@ -101,9 +102,22 @@ def slot_audit(sandbox, agent_tests: dict) -> dict:
     return {"full_suite_runs": len(intervals), "overlaps": len(overlaps), "overlap_pairs": overlaps[:10]}
 
 
+# A task with one of these says nothing about the agent or the setup: the harness, the login or the run failed.
+INSTRUMENT_STATUSES = ("harness_error", "token_refused", "rate_limited", "not_started")
+
+
+def instrument_failures(rows: list[dict], errors: list[str], aborted: str | None, usage_before: dict, usage_after: dict) -> dict:
+    """Reported apart from task failures and left out of the pass-rate denominator (eval notes, item 6)."""
+    usage_errors = [u["error"] for u in (usage_before, usage_after) if "error" in u]
+    return {"tasks": {r["id"]: r["status"] for r in rows if r["status"] in INSTRUMENT_STATUSES},
+            "usage_endpoint_errors": usage_errors, "errors": errors, "aborted": aborted}
+
+
 def lease_compliance(rows: list[dict], extras: dict) -> dict | None:
     """S4: share of files in a task's landed diff that it had recorded a lease on. From the diff, not from
-    tool calls, because real agents edit through Bash as well."""
+    tool calls, because real agents edit through Bash as well. S3 computes its own from fleet's log."""
+    if "fleet" in extras:
+        return extras["fleet"]["lease_compliance"]
     if "acquired" not in extras:
         return None
     acquired = {tuple(a) for a in extras["acquired"]}
@@ -124,7 +138,8 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         if not r["landed"]:
             wasted = add_tokens(wasted, r["tokens"])
             wasted_cost += r["cost_usd"]
-    n = len(rows)
+    instrument = instrument_failures(rows, errors, aborted, usage_before, usage_after)
+    n = len(rows) - len(instrument["tasks"])
     n_pass = sum(r["hidden_pass"] for r in rows)
     reasons: dict[str, int] = {}
     for r in rows:
@@ -150,7 +165,8 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
             "model_requested": cfg.model, "effort": cfg.effort, "max_turns": cfg.max_turns, "agents": len(agents),
             "task_timeout_s": cfg.task_timeout_s, "suite_timeout_s": cfg.suite_timeout_s,
             "max_fix_rounds": cfg.max_fix_rounds, "union_changelog": cfg.union_changelog, "seed": cfg.seed,
-            "tasks": [t["id"] for t in tasks],
+            "tasks": [t["id"] for t in tasks], "order": cfg.order, "order_resolved": cfg.order_resolved,
+            "setup_position": cfg.setup_position, "invocation_timeout_s": setup.invocation_timeout(),
         },
         "environment": {**env, "load_start": round(load_start[0], 2), "load_end": round(os.getloadavg()[0], 2),
                         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_at))},
@@ -158,7 +174,9 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "tools_offered": next((i["init"].get("tools") for rec in records.values() for i in rec["invocations"] if i.get("init")), None),
         "accounting_mismatches": [r["id"] for r in rows if not r["accounting_ok"]],
         "pass_rate": round(n_pass / n, 4) if n else 0,
-        "tasks_total": n,
+        "tasks_total": len(rows),
+        "tasks_scored": n,
+        "instrument_failures": instrument,
         "tasks_landed": sum(r["landed"] for r in rows),
         "tasks_hidden_pass": n_pass,
         "wall": {"run_s": round(run_s, 1), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1)},
@@ -181,8 +199,9 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "rework_tokens": rework,
         "rework_tokens_total": tokens_total(rework),
         "rework_rounds": sum(r["fix_rounds"] for r in rows),
-        "merge_conflicts": reasons.get("conflict", 0),
-        "red_suites": reasons.get("red_suite", 0),
+        # S3's names for the same two events: fleet rejects with its own fixed vocabulary.
+        "merge_conflicts": reasons.get("conflict", 0) + reasons.get("rebase_conflict", 0),
+        "red_suites": reasons.get("red_suite", 0) + reasons.get("verification_failed", 0),
         "rejections_by_reason": reasons,
         "broken_trunk_events": scored["broken_trunk_events"],
         "regressions_count": scored["regressions_count"],
@@ -205,20 +224,26 @@ def secret_scan(run_dir: Path, setup) -> dict:
     """Search everything the run wrote for a Claude token, redact any hit, report only where. Worktrees and
     git stores are skipped, except that the final trunk tree is grepped."""
     files, hits = [], 0
-    skip = {"trunk.git", "ws", "landing", "score"}
+    secrets = setup.secrets()
+    # cache and tmp hold fleet's dependency tree and verifier scratch: third-party code and trunk exports.
+    skip = {"trunk.git", "ws", "landing", "score", "cache", "tmp", "scratch"}
     for d, dirs, names in os.walk(run_dir):
         dirs[:] = [x for x in dirs if x not in skip and x != ".git"]
         for name in names:
             path = Path(d) / name
             data = path.read_bytes()
-            found = SECRET.findall(data)
+            found = len(SECRET.findall(data)) + sum(data.count(s) for s in secrets)
             if found:
-                hits += len(found)
+                hits += found
                 files.append(str(path.relative_to(run_dir)))
-                path.write_bytes(SECRET.sub(b"<REDACTED>", data))
+                data = SECRET.sub(b"<REDACTED>", data)
+                for s in secrets:
+                    data = data.replace(s, b"<REDACTED>")
+                path.write_bytes(data)
     from common import git
-    grep = git(setup.trunk, "grep", "-c", "sk-ant-", "main", check=False)
-    in_trunk = grep.stdout.strip().splitlines()
+    in_trunk: list[str] = []
+    for needle in ["sk-ant-", *(s.decode() for s in secrets)]:
+        in_trunk += git(setup.trunk, "grep", "-c", needle, "main", check=False).stdout.strip().splitlines()
     return {"hits": hits + len(in_trunk), "files": files + in_trunk}
 
 
@@ -249,6 +274,12 @@ def summary(run: dict) -> str:
         lines.append(f"- Lease compliance: {run['lease_compliance']}")
     if run["errors"] or run["aborted"]:
         lines.append(f"- INCOMPLETE: aborted={run['aborted']} errors={run['errors']}")
+    instrument = run.get("instrument_failures") or {}
+    if instrument.get("tasks") or instrument.get("usage_endpoint_errors"):
+        lines.append(f"- Instrument failures (not task failures, not in the pass-rate denominator): {instrument['tasks']}; usage endpoint: {instrument['usage_endpoint_errors']}")
+    fleet = run.get("extras", {}).get("fleet")
+    if fleet:
+        lines += _fleet_summary(fleet)
     lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |",
               "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in run["tasks"]:
@@ -256,6 +287,97 @@ def summary(run: dict) -> str:
         lines.append(f"| {r['id']} | {r['agent']} | {r['status']} | {'pass' if r['hidden_pass'] else 'FAIL'} | {r['fix_rounds']} | {rej} | "
                      f"{_k(r['tokens_total'])} | ${r['cost_usd']:.2f} | {r['turns']} | {r['phases'].get('agent_s', 0)} | {r['cpu_s']} |")
     return "\n".join(lines) + "\n"
+
+
+def _fleet_summary(f: dict) -> list[str]:
+    done = [l for l in f["landings"] if l["state"] == "landed"]
+    mean = lambda key: round(sum(l[key] or 0 for l in done) / len(done), 1) if done else 0
+    tools: dict[str, int] = {}
+    for u in f["tool_usage"].values():
+        for k, v in u["tools"].items():
+            tools[k] = tools.get(k, 0) + v
+    board_bytes = sum(d["board_intents"]["bytes"] + d["trunk_digest"]["bytes"] for d in f["digest_and_board"].values())
+    return [
+        f"- Fleet leases: waited {f['lease_wait_total_s']} s in all, per agent { {a: w['total_s'] for a, w in f['lease_waits'].items()} }; denials {f['lease_denials_by_reason'] or 'none'}; live at the end: {len(f['leases_live_at_end'])}",
+        f"- Fleet landings: rejected {f['landings_rejected_by_reason'] or 'none'}; {f['verification_attempts']} verification attempts, {f['flaky_passes']} flaky passes; on average {mean('queue_wait_s')} s in the queue, {mean('verify_s')} s verifying",
+        f"- Fleet hook: {f['hook_calls']} calls, {f['edit_checks']} edit checks, {f['edit_denials']} denied; needs-human: {f['human_interventions']} (each one a human intervention, rejected automatically)",
+        f"- Fleet tools: {tools or 'none'}; board and digest returned {board_bytes} bytes in all",
+    ]
+
+
+def _bootstrap_ci(pairs_a: dict[str, list[float]], pairs_b: dict[str, list[float]], draws: int = 4000, seed: int = 20261106) -> tuple[float, float]:
+    """95% interval of the mean paired difference (B - A). Resampling unit: tasks, with replacement; inside
+    each drawn task, that setup's runs, with replacement, separately for each setup. Runs of one setup
+    on one task are grouped, so repeats never pass for more tasks."""
+    rng = random.Random(seed)
+    tasks = sorted(pairs_a)
+    means = []
+    for _ in range(draws):
+        total = 0.0
+        for _ in tasks:
+            t = rng.choice(tasks)
+            a, b = pairs_a[t], pairs_b[t]
+            total += sum(rng.choice(b) for _ in b) / len(b) - sum(rng.choice(a) for _ in a) / len(a)
+        means.append(total / len(tasks))
+    means.sort()
+    return means[int(0.025 * draws)], means[int(0.975 * draws)]
+
+
+PAIRED_METRICS = (("hidden_pass", lambda t: float(t["hidden_pass"]), "hidden tests pass (1/0)"),
+                  ("tokens", lambda t: float(t["tokens_total"]), "tokens"),
+                  ("cost", lambda t: float(t["cost_usd"]), "list-price cost, $"),
+                  ("rejections", lambda t: float(len(t["rejections"])), "rejections"))
+
+
+def paired(runs: list[dict]) -> str:
+    """Per-task paired differences of each later setup against the first, runs grouped within setup. Tasks an
+    instrument failure touched are left out of the pair and named."""
+    by_setup: dict[str, list[dict]] = {}
+    for r in runs:
+        by_setup.setdefault(r["setup"], []).append(r)
+    if len(by_setup) < 2:
+        return ""
+    setups = list(by_setup)
+    base = setups[0]
+    out = ["", f"Paired per-task differences against {base}, mean over each setup's runs (B - {base}):"]
+    for other in setups[1:]:
+        a_runs, b_runs = by_setup[base], by_setup[other]
+        tasks = sorted(set.intersection(*[{t["id"] for t in r["tasks"]} for r in a_runs + b_runs]))
+        excluded = sorted({i for r in a_runs + b_runs for i in (r.get("instrument_failures") or {}).get("tasks", {})} & set(tasks))
+        tasks = [t for t in tasks if t not in excluded]
+        out.append(f"\n{other} - {base}: {len(a_runs)} vs {len(b_runs)} run(s), {len(tasks)} common task(s)" + (f"; left out for instrument failures: {excluded}" if excluded else ""))
+        if not tasks:
+            continue
+        rows = [["task", *[f"{key} {side}" for key, _, _ in PAIRED_METRICS for side in (base, other, "diff")]]]
+        collected: dict[str, tuple[dict, dict]] = {}
+        for key, get, _ in PAIRED_METRICS:
+            collected[key] = ({t: [get(next(x for x in r["tasks"] if x["id"] == t)) for r in a_runs] for t in tasks},
+                              {t: [get(next(x for x in r["tasks"] if x["id"] == t)) for r in b_runs] for t in tasks})
+        fmt = lambda key, v: _k(int(v)) if key == "tokens" else f"{v:.2f}"
+        for t in tasks:
+            row = [t]
+            for key, _, _ in PAIRED_METRICS:
+                a, b = collected[key][0][t], collected[key][1][t]
+                ma, mb = sum(a) / len(a), sum(b) / len(b)
+                row += [fmt(key, ma), fmt(key, mb), ("+" if mb >= ma else "-") + fmt(key, abs(mb - ma))]
+            rows.append(row)
+        widths = [max(len(str(x)) for x in col) for col in zip(*rows)]
+        out += ["  ".join(str(x).ljust(w) for x, w in zip(row, widths)) for row in rows]
+        for key, _, label in PAIRED_METRICS:
+            a, b = collected[key]
+            diffs = [sum(b[t]) / len(b[t]) - sum(a[t]) / len(a[t]) for t in tasks]
+            mean = sum(diffs) / len(diffs)
+            if max(len(a_runs), len(b_runs)) > 1:
+                lo, hi = _bootstrap_ci(a, b)
+                out.append(f"  {label}: mean paired difference {mean:+.3f}, 95% paired bootstrap [{lo:+.3f}, {hi:+.3f}] (resampling tasks, then runs within each setup)")
+            else:
+                out.append(f"  {label}: mean paired difference {mean:+.3f}; one run per setup, so no interval")
+    instrument = [(Path(r["run_id"]).name, r["instrument_failures"]) for r in runs if (r.get("instrument_failures") or {}).get("tasks") or (r.get("instrument_failures") or {}).get("usage_endpoint_errors")]
+    if instrument:
+        out += ["", "Instrument failures, not counted as task failures:"] + [f"  {name}: {inst['tasks']} usage endpoint: {inst['usage_endpoint_errors']}" for name, inst in instrument]
+    orders = sorted({(r["setup"], (r["config"].get("order") or "fixed")) for r in runs})
+    out += ["", f"Task order per setup: {orders}"]
+    return "\n".join(out) + "\n"
 
 
 def compare(run_dirs: list[Path]) -> str:
@@ -276,4 +398,4 @@ def compare(run_dirs: list[Path]) -> str:
         ])
     widths = [max(len(str(x)) for x in col) for col in zip(cols, *rows)]
     fmt = lambda row: "  ".join(str(x).ljust(w) for x, w in zip(row, widths))
-    return "\n".join([fmt(cols), fmt(["-" * w for w in widths]), *map(fmt, rows)]) + "\n* = fake agent, synthetic tokens\n"
+    return "\n".join([fmt(cols), fmt(["-" * w for w in widths]), *map(fmt, rows)]) + "\n* = fake agent, synthetic tokens\n" + paired(runs)

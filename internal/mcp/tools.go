@@ -33,6 +33,7 @@ type Syncer func(ctx context.Context) (workspace.SyncResult, error)
 type Server struct {
 	client *api.Client
 	cwd    string // where the session runs: the default workspace
+	name   string // the workspace's name, which land_submit sends; "" reads it from cwd's git config
 	sync   Syncer
 	log    *slog.Logger
 
@@ -41,8 +42,8 @@ type Server struct {
 }
 
 // NewServer returns a server for one session.
-func NewServer(client *api.Client, cwd string, sync Syncer, log *slog.Logger) *Server {
-	return &Server{client: client, cwd: cwd, sync: sync, log: log}
+func NewServer(client *api.Client, cwd, name string, sync Syncer, log *slog.Logger) *Server {
+	return &Server{client: client, cwd: cwd, name: name, sync: sync, log: log}
 }
 
 // toolDef is one entry of tools/list. Every byte here is paid on every request
@@ -458,8 +459,16 @@ func (s *Server) landSubmit(ctx context.Context, raw json.RawMessage) (answer, e
 	if err != nil {
 		return answer{}, fmt.Errorf("commit %q: %w", commit, err)
 	}
+	// fleetd finds the checkout from this name and refuses a workspace that is not
+	// this agent's, so it does not matter that the name comes from the agent's side.
+	name := s.name
+	if name == "" {
+		if name, err = gitx.Run(ctx, top, "config", "--get", "fleet.workspace"); err != nil || name == "" {
+			return answer{}, errors.New("this session is not running in a fleet workspace (no FLEET_WORKSPACE, and no fleet.workspace in the repository's git config)")
+		}
+	}
 	var res engine.Result
-	if _, err := s.client.Call(ctx, "POST", "/v1/land", engine.NewKey(), api.SubmitRequest{LeaseID: a.LeaseID, Workspace: top, Candidate: sha}, &res); err != nil {
+	if _, err := s.client.Call(ctx, "POST", "/v1/land", engine.NewKey(), api.SubmitRequest{LeaseID: a.LeaseID, WorkspaceName: name, Candidate: sha}, &res); err != nil {
 		return answer{}, err
 	}
 	if res.Denial != nil {

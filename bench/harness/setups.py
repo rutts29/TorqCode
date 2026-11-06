@@ -8,7 +8,7 @@ and the scorer are identical everywhere and a setup can only differ in what it i
     finish      return the final trunk SHA when every agent has stopped
     teardown    release anything prepare created
 
-S3 (fleet) plugs in here by implementing the same methods; see bench/README.md.
+S3 (fleet) implements the same methods, in s3.py.
 """
 from __future__ import annotations
 
@@ -83,6 +83,7 @@ class Outcome:
     detail: dict = field(default_factory=dict)
     feedback: str | None = None
     phases: dict = field(default_factory=dict)
+    in_session: list[dict] = field(default_factory=list)  # rejections the agent already dealt with in its session (S3)
 
 
 class Setup(abc.ABC):
@@ -146,11 +147,26 @@ class Setup(abc.ABC):
     @abc.abstractmethod
     def finish(self) -> str: ...
 
+    def invocation_timeout(self) -> int:
+        """Seconds one agent invocation may run."""
+        return self.cfg.task_timeout_s
+
+    def after_failure(self, agent: Agent, task: dict) -> Outcome | None:
+        """A session died. Did its work land anyway? Only S3 lands inside a session."""
+        return None
+
+    def end_task(self, agent: Agent, task: dict) -> None:
+        """A task is over, however it ended."""
+
     def teardown(self) -> None:
         pass
 
     def extras(self) -> dict:
         return {}
+
+    def secrets(self) -> list[bytes]:
+        """Values besides the login token that must not appear in any output."""
+        return []
 
 
 class LaneSetup(Setup):
@@ -397,23 +413,5 @@ class S1SameBranch(Setup):
         return {c["task"] for c in self.trunk_commits}
 
 
-class S3Fleet(Setup):
-    """fleet: leases, queue, verifier gate, intent board and digests. Implemented with fleetd."""
-
-    name = "S3"
-
-    def prepare(self) -> None:
-        raise NotImplementedError("S3 is not wired yet: fleetd's MCP server and landing queue plug in here "
-                                  "(see 'What S3 needs' in bench/README.md)")
-
-    def workspace_for(self, agent_name: str) -> Path:
-        raise NotImplementedError("S3 not wired yet")
-
-    def accept(self, agent: Agent, task: dict) -> Outcome:
-        raise NotImplementedError("S3 not wired yet")
-
-    def finish(self) -> str:
-        raise NotImplementedError("S3 not wired yet")
-
-
-SETUPS: dict[str, type[Setup]] = {"S0": S0Serial, "S1": S1SameBranch, "S2": S2GitHub, "S3": S3Fleet, "S4": S4FifoLeases}
+# S3 adds itself: bench/harness/s3.py.
+SETUPS: dict[str, type[Setup]] = {"S0": S0Serial, "S1": S1SameBranch, "S2": S2GitHub, "S4": S4FifoLeases}
