@@ -1,0 +1,65 @@
+{
+  "id": "tty-interactive",
+  "order": 1,
+  "title": "TTY_INTERACTIVE environment variable overrides interactive-mode detection",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 3777,
+    "url": "https://github.com/Textualize/rich/pull/3777",
+    "title": "TTY_INTERACTIVE env var",
+    "merged_at": "2025-06-23T16:02:53Z",
+    "merge_commit": "3b70db5a2997de191f7db3e422dbe4da35ca1c95",
+    "issue": null
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py",
+      "rich/diagnose.py"
+    ],
+    "tests": [
+      "tests/test_console.py"
+    ],
+    "docs": [
+      "docs/source/console.rst"
+    ],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "docs/source/console.rst",
+    "rich/console.py",
+    "rich/diagnose.py"
+  ],
+  "dropped_from_upstream_diff": [
+    "rich/console.py hunk 1 (typing import consolidation; cosmetic)"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_tty_interactive.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_tty_interactive.py::test_tty_interactive",
+        "expect_on_trunk": "assert False(.|\\n)*is_interactive"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "environment variable TTY_INTERACTIVE ('0' / '1' / other)",
+    "Console(..., _environ=...) mapping is honoured",
+    "Console.is_interactive"
+  ],
+  "leak_check": [
+    {
+      "token": "TTY_INTERACTIVE",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 9,
+    "solution_patch_lines": 65,
+    "hidden_test_lines": 28,
+    "estimate": "S"
+  }
+}

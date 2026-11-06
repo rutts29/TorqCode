@@ -1,0 +1,28 @@
+diff --git a/tests/test_hidden_prompt_case.py b/tests/test_hidden_prompt_case.py
+new file mode 100644
+index 00000000..aae6e166
+--- /dev/null
++++ b/tests/test_hidden_prompt_case.py
+@@ -0,0 +1,22 @@
++import io
++
++from rich.console import Console
++from rich.prompt import Prompt
++
++
++def test_prompt_str_case_insensitive():
++    INPUT = "egg\nFoO"
++    console = Console(file=io.StringIO())
++    name = Prompt.ask(
++        "what is your name",
++        console=console,
++        choices=["foo", "bar"],
++        default="baz",
++        case_sensitive=False,
++        stream=io.StringIO(INPUT),
++    )
++    assert name == "foo"
++    expected = "what is your name [foo/bar] (baz): Please select one of the available options\nwhat is your name [foo/bar] (baz): "
++    output = console.file.getvalue()
++    print(repr(output))
++    assert output == expected

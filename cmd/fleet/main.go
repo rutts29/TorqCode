@@ -1,0 +1,349 @@
+// Command fleet is the CLI for fleetd: set up a repo, register agents,
+// take and release leases, and read the board and the event log.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/rutts29/fleet/internal/api"
+	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/lease"
+)
+
+// Exit codes: 0 ok, 1 error, 2 denied.
+const (
+	exitOK     = 0
+	exitError  = 1
+	exitDenied = 2
+)
+
+const usage = `usage: fleet <command> [flags]
+
+  init [--repo DIR]                       set up .fleet/ and the trunk remote
+  agent register NAME                     mint an agent token (shown once)
+  lease acquire --goal G --path P [--path P ...] [--new-path P] [--check NODE=keep|establish] [--wait 30s]
+  lease extend ID --path P [--new-path P] [--wait 30s]
+  lease release ID
+  lease list                              your live leases (needs FLEET_TOKEN)
+  board                                   live intents: who holds what, for which goal, until when
+  events [--since N]                      the event log
+  status                                  daemon summary
+
+Common flags: --dir (or FLEET_DIR, or found by walking up), --json.
+Agent calls read their token from FLEET_TOKEN.`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, out io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, usage)
+		return exitError
+	}
+	cmd, rest := args[0], args[1:]
+	if (cmd == "agent" || cmd == "lease") && len(rest) > 0 {
+		cmd, rest = cmd+" "+rest[0], rest[1:]
+	}
+	c := &cli{ctx: ctx, out: out, fs: flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)}
+	c.fs.StringVar(&c.dir, "dir", os.Getenv("FLEET_DIR"), "the .fleet directory")
+	c.fs.BoolVar(&c.json, "json", false, "print JSON")
+	var err error
+	switch cmd {
+	case "init":
+		err = c.initRepo(rest)
+	case "agent register":
+		err = c.register(rest)
+	case "lease acquire", "lease extend":
+		err = c.acquireOrExtend(cmd == "lease extend", rest)
+	case "lease release", "lease freeze", "lease unfreeze":
+		err = c.transition(strings.TrimPrefix(cmd, "lease "), rest)
+	case "lease list", "board":
+		err = c.board(cmd == "lease list", rest)
+	case "events":
+		err = c.events(rest)
+	case "status":
+		err = c.status(rest)
+	case "help", "-h", "--help":
+		if _, err := fmt.Fprintln(out, usage); err != nil {
+			return exitError
+		}
+		return exitOK
+	default:
+		fmt.Fprintf(os.Stderr, "fleet: unknown command %q\n%s\n", cmd, usage)
+		return exitError
+	}
+	var denied *deniedError
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.As(err, &denied):
+		return exitDenied
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK
+	}
+	fmt.Fprintln(os.Stderr, "fleet:", err)
+	return exitError
+}
+
+type cli struct {
+	ctx  context.Context
+	out  io.Writer
+	fs   *flag.FlagSet
+	dir  string
+	json bool
+}
+
+type deniedError struct{ reason lease.Reason }
+
+func (d *deniedError) Error() string { return "denied: " + string(d.reason) }
+
+// parse parses flags, allowing one positional argument before or among them.
+func (c *cli) parse(args []string, positional string) (string, error) {
+	if err := c.fs.Parse(args); err != nil {
+		return "", err
+	}
+	if positional == "" {
+		if c.fs.NArg() > 0 {
+			return "", fmt.Errorf("unexpected argument %q", c.fs.Arg(0))
+		}
+		return "", nil
+	}
+	if c.fs.NArg() == 0 {
+		return "", fmt.Errorf("missing %s", positional)
+	}
+	val := c.fs.Arg(0)
+	if err := c.fs.Parse(c.fs.Args()[1:]); err != nil {
+		return "", err
+	}
+	if c.fs.NArg() > 0 {
+		return "", fmt.Errorf("unexpected argument %q", c.fs.Arg(0))
+	}
+	return val, nil
+}
+
+// client finds the .fleet directory: --dir, $FLEET_DIR, or the nearest
+// .fleet above the working directory.
+func (c *cli) client() (*api.Client, error) {
+	if c.dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("find .fleet: %w", err)
+		}
+		for d := wd; ; d = filepath.Dir(d) {
+			if st, err := os.Stat(filepath.Join(d, ".fleet")); err == nil && st.IsDir() {
+				c.dir = filepath.Join(d, ".fleet")
+				break
+			}
+			if filepath.Dir(d) == d {
+				return nil, errors.New("no .fleet directory here or above; run `fleet init` or pass --dir")
+			}
+		}
+	}
+	return api.NewClient(api.SocketPath(c.dir), os.Getenv("FLEET_TOKEN")), nil
+}
+
+// call runs one request with a fresh idempotency key, so a transport retry
+// of this invocation is safe, and prints the reply.
+func (c *cli) call(method, path string, in, out any, human func(*printer)) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	code, err := cl.Call(c.ctx, method, path, engine.NewKey(), in, out)
+	if err != nil {
+		return err
+	}
+	if err := c.print(out, human); err != nil {
+		return fmt.Errorf("print: %w", err)
+	}
+	if res, ok := out.(*engine.Result); ok && code == 409 && res.Denial != nil {
+		return &deniedError{reason: res.Denial.Reason}
+	}
+	return nil
+}
+
+func (c *cli) register(args []string) error {
+	name, err := c.parse(args, "NAME")
+	if err != nil {
+		return err
+	}
+	var res api.RegisterResponse
+	return c.call("POST", "/v1/agents", api.RegisterRequest{Name: name}, &res, func(p *printer) {
+		p.printf("registered %s (the token is shown once; the log keeps only its SHA-256)\nexport FLEET_TOKEN=%s\n", res.Agent, res.Token)
+	})
+}
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+func (c *cli) acquireOrExtend(extend bool, args []string) error {
+	var req api.LeaseRequest
+	var paths, newPaths, checks multi
+	var wait time.Duration
+	c.fs.StringVar(&req.Goal, "goal", "", "what this lease is for (shown to other agents)")
+	c.fs.Var(&paths, "path", "path, directory or glob to lease (repeatable)")
+	c.fs.Var(&newPaths, "new-path", "file or glob you will create (repeatable)")
+	c.fs.Var(&checks, "check", "pytest node id with =keep or =establish (repeatable)")
+	c.fs.DurationVar(&wait, "wait", 0, "block up to this long if the paths are held")
+	c.fs.BoolVar(&req.HumanApproved, "human-approved", false, "allow a root glob (needs a terminal)")
+	positional := ""
+	if extend {
+		positional = "lease ID"
+	}
+	id, err := c.parse(args, positional)
+	if err != nil {
+		return err
+	}
+	if req.HumanApproved {
+		if err := confirmOnTTY(fmt.Sprintf("approve %s for %v", strings.Join(paths, " "), req.Goal)); err != nil {
+			return err
+		}
+	}
+	req.Paths, req.NewPaths = paths, newPaths
+	if wait > 0 {
+		req.Wait = wait.String()
+	}
+	for _, ch := range checks {
+		node, mode, ok := strings.Cut(ch, "=")
+		if !ok || (mode != string(lease.Keep) && mode != string(lease.Establish)) {
+			return fmt.Errorf("--check %q: want NODE=keep or NODE=establish", ch)
+		}
+		req.Checks = append(req.Checks, lease.Check{Node: node, Mode: lease.CheckMode(mode)})
+	}
+	path := "/v1/leases"
+	if extend {
+		path += "/" + url.PathEscape(id) + "/extend"
+	}
+	var res engine.Result
+	return c.call("POST", path, req, &res, func(p *printer) { p.result(res) })
+}
+
+func (c *cli) transition(action string, args []string) error {
+	id, err := c.parse(args, "lease ID")
+	if err != nil {
+		return err
+	}
+	var res engine.Result
+	return c.call("POST", "/v1/leases/"+url.PathEscape(id)+"/"+action, nil, &res, func(p *printer) { p.result(res) })
+}
+
+func (p *printer) result(res engine.Result) {
+	if d := res.Denial; d != nil {
+		p.printf("denied (%s): %s\n", d.Reason, strings.Join(d.Paths, " "))
+		for _, b := range d.Blockers {
+			until := "its landing resolves (frozen)"
+			if !b.FreeAt.IsZero() {
+				until = b.FreeAt.Local().Format(time.RFC3339)
+			}
+			p.printf("  held by %s in %s for goal %q until %s: %s\n", b.Agent, b.LeaseID, b.Goal, until, strings.Join(b.Paths, " "))
+		}
+		if d.Reason == lease.Deadlock {
+			p.printf("  waiting would deadlock: release or land what you hold, then retry\n")
+		}
+		return
+	}
+	if l := res.Lease; l != nil {
+		p.printf("%s %s epoch %d %s until %s: %s\n", l.ID, l.Status, l.Epoch, l.Agent, l.ExpiresAt.Local().Format(time.RFC3339), strings.Join(l.Patterns(), " "))
+	}
+	for _, d := range res.Dropped {
+		p.printf("  %s is a hot file: not leased, handled by union-merge at landing\n", d)
+	}
+}
+
+func (c *cli) board(mine bool, args []string) error {
+	if _, err := c.parse(args, ""); err != nil {
+		return err
+	}
+	path := "/v1/board"
+	if mine {
+		if os.Getenv("FLEET_TOKEN") == "" {
+			return errors.New("lease list needs FLEET_TOKEN")
+		}
+		path += "?mine=1"
+	}
+	var b api.Board
+	return c.call("GET", path, nil, &b, func(p *printer) {
+		p.printf("LEASE\tAGENT\tEPOCH\tSTATUS\tUNTIL\tGOAL\tPATHS\n")
+		for _, l := range b.Leases {
+			p.printf("%s\t%s\t%d\t%s\t%s\t%s\t%s\n", l.ID, l.Agent, l.Epoch, l.Status, l.ExpiresAt.Local().Format(time.TimeOnly), l.Goal, strings.Join(l.Patterns(), " "))
+		}
+		for _, w := range b.Waits {
+			p.printf("-\t%s\t-\twaiting\t-\t-\t%s\n", w.Agent, strings.Join(w.Patterns, " "))
+		}
+	})
+}
+
+func (c *cli) events(args []string) error {
+	since := c.fs.Int64("since", 0, "only events after this id")
+	if _, err := c.parse(args, ""); err != nil {
+		return err
+	}
+	var evs []struct {
+		ID             int64           `json:"id"`
+		Type           string          `json:"type"`
+		SchemaVersion  int             `json:"schema_version"`
+		IdempotencyKey string          `json:"idempotency_key"`
+		Actor          string          `json:"actor"`
+		Payload        json.RawMessage `json:"payload"`
+		CreatedAt      time.Time       `json:"created_at"`
+	}
+	return c.call("GET", fmt.Sprintf("/v1/events?since=%d&limit=10000", *since), nil, &evs, func(p *printer) {
+		p.printf("ID\tTIME\tTYPE\tACTOR\tPAYLOAD\n")
+		for _, e := range evs {
+			payload := string(e.Payload)
+			if len(payload) > 110 {
+				payload = payload[:107] + "..."
+			}
+			p.printf("%d\t%s\t%s\t%s\t%s\n", e.ID, e.CreatedAt.Local().Format("15:04:05.000"), e.Type, e.Actor, payload)
+		}
+	})
+}
+
+func (c *cli) status(args []string) error {
+	if _, err := c.parse(args, ""); err != nil {
+		return err
+	}
+	var st api.Status
+	return c.call("GET", "/v1/status", nil, &st, func(p *printer) {
+		p.printf("fleetd on %s\n  events %d, epoch %d, live leases %d, waiting %d\n  agents %s\n  lease TTL %s (renew step %s), max %d patterns, hot files %s\n",
+			c.dir, st.LastEventID, st.Epoch, st.LiveLeases, st.Waiting, strings.Join(st.Agents, " "), st.LeaseTTL, st.RenewStep, st.MaxPatterns, strings.Join(st.HotFiles, " "))
+	})
+}
+
+// confirmOnTTY asks on the controlling terminal, not stdin, so an agent
+// piping into the CLI cannot approve its own root glob. It is a speed bump,
+// not a security boundary: anything running as the user can reach a tty.
+func confirmOnTTY(what string) error {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("--human-approved needs a human at a terminal: %w", err)
+	}
+	defer func() { _ = tty.Close() }()
+	if _, err := fmt.Fprintf(tty, "fleet: %s? type yes: ", what); err != nil {
+		return fmt.Errorf("prompt: %w", err)
+	}
+	line, err := bufio.NewReader(tty).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "yes" {
+		return errors.New("--human-approved: not confirmed")
+	}
+	return nil
+}

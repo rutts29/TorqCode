@@ -1,0 +1,41 @@
+diff --git a/tests/test_hidden_live_empty.py b/tests/test_hidden_live_empty.py
+new file mode 100644
+index 00000000..8ca671da
+--- /dev/null
++++ b/tests/test_hidden_live_empty.py
+@@ -0,0 +1,35 @@
++from typing import Optional
++
++from rich.console import Console
++from rich.live import Live
++
++
++def create_capture_console(
++    *, width: int = 60, height: int = 80, force_terminal: Optional[bool] = True
++) -> Console:
++    return Console(
++        width=width,
++        height=height,
++        force_terminal=force_terminal,
++        legacy_windows=False,
++        color_system=None,  # use no color system to reduce complexity of output,
++        _environ={},
++    )
++
++
++def test_live_empty() -> None:
++    """Regression test for https://github.com/Textualize/rich/issues/3796
++
++    No NL should be written if there was nothing rendered.
++    """
++
++    from rich.console import Group
++
++    console = create_capture_console(width=20, height=5)
++    console.begin_capture()
++    with Live(Group(), console=console, transient=True):
++        pass
++    result = console.end_capture()
++    print(repr(result))
++    assert "\n" not in result
++    assert result == "\x1b[?25l\r\x1b[2K\x1b[?25h\r"

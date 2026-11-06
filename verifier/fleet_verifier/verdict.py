@@ -1,0 +1,88 @@
+"""Turn run outcomes and static findings into evidence, reasons and one verdict.
+
+Precedence: error > fail > needs_human > pass. A baseline-passing test that did not report
+(deselected, collection error, process killed) counts as failed, never as absent.
+"""
+from .runner import PASS
+
+MSG = 600
+CAP = 200
+
+
+def ids_for(key, outcomes):
+    """Runtime ids of a static test key `file::[Class::]func`; parametrised variants ride along."""
+    return {i: o for i, o in outcomes.items() if i == key or i.startswith(key + "[")}
+
+
+def pass_to_pass(baseline, run):
+    """Every test that passed on trunk must pass in tree A (trunk's tests on the candidate's source)."""
+    failed = []
+    for nid, was in baseline.items():
+        if was in PASS and run.outcomes.get(nid) not in PASS:
+            failed.append({"id": nid, "baseline": was, "candidate": run.outcomes.get(nid, "missing"),
+                           "message": run.messages.get(nid, "")[:MSG]})
+    counts = {}
+    for o in run.outcomes.values():
+        counts[o] = counts.get(o, 0) + 1
+    return {"baseline_passed": sum(o in PASS for o in baseline.values()), "executed": len(run.outcomes), "counts": counts,
+            "failed": failed[:CAP], "failed_total": len(failed), "collect_errors": {k: v[:MSG] for k, v in run.collect_errors.items()}}
+
+
+def fail_to_pass(keys, status, on_trunk, on_cand):
+    """New tests must fail on trunk and pass on the candidate. Changed tests are reported; only new ones can fail."""
+    rows = []
+    for key in keys:
+        t, c = ids_for(key, on_trunk.outcomes), ids_for(key, on_cand.outcomes)
+        fails_before = not t or any(o not in PASS and o != "skipped" for o in t.values())
+        rows.append({"test": key, "status": status[key], "trunk": t, "candidate": c, "fails_on_trunk": fails_before,
+                     "passes_on_candidate": bool(c) and all(o in PASS for o in c.values()),
+                     "messages": {i: on_cand.messages[i][:MSG] for i in c if i in on_cand.messages}})
+    return rows
+
+
+def declared(checks, baseline, a_run, f2p):
+    out, by_key = [], {r["test"]: r for r in f2p}
+    for chk in checks:
+        nid, kind = chk["node_id"], chk["kind"]
+        key = nid.split("[")[0]
+        if kind == "keep":
+            base = ids_for(key, baseline) if "[" not in nid else {nid: baseline.get(nid)}
+            ok, why = bool(base) and all(o in PASS for o in base.values()), "missing on trunk"
+            if base:
+                why = "failed on trunk" if not all(o in PASS for o in base.values()) else "not passing on candidate"
+                ok = ok and all(a_run.outcomes.get(i) in PASS for i in base)
+        else:
+            row = by_key.get(key)
+            ok = bool(row and row["fails_on_trunk"] and row["passes_on_candidate"])
+            why = "not new or changed in the candidate" if not row else "passes on trunk" if not row["fails_on_trunk"] else "fails on candidate"
+        out.append({"node_id": nid, "kind": kind, "ok": ok, **({} if ok else {"why": why})})
+    return out
+
+
+def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished):
+    """Return (verdict, reasons)."""
+    fail, human = [], []
+    if p2p["failed_total"]:
+        fail.append({"code": "pass_to_pass_failed", "message": f"{p2p['failed_total']} test(s) that passed on trunk do not pass on the candidate",
+                     "tests": [f["id"] for f in p2p["failed"]]})
+    if not a_finished:
+        fail.append({"code": "candidate_run_crashed", "message": "pytest did not finish on the candidate (killed or interpreter exit)"})
+    for code, pred, text in (
+        ("new_test_passes_on_trunk", lambda r: r["status"] == "new" and not r["fails_on_trunk"], "new test already passes on trunk"),
+        ("new_test_fails_on_candidate", lambda r: r["status"] == "new" and not r["passes_on_candidate"], "new test does not pass on the candidate"),
+    ):
+        tests = [r["test"] for r in f2p if pred(r)]
+        if tests:
+            fail.append({"code": code, "message": text, "tests": tests})
+    if vacuous:
+        fail.append({"code": "vacuous_test", "message": "new test only checks existence or asserts nothing",
+                     "tests": [f"{v['file']}:{v['line']} {v['test']} ({v['rule']})" for v in vacuous]})
+    bad = [d for d in declared_rows if not d["ok"]]
+    if bad:
+        fail.append({"code": "declared_check_unsatisfied", "message": "declared checks not satisfied",
+                     "tests": [f"{d['node_id']} ({d['kind']}: {d['why']})" for d in bad]})
+    for rule in dict.fromkeys(f["rule"] for f in flags if f["level"] == "needs_human"):
+        hits = [f for f in flags if f["rule"] == rule]
+        human.append({"code": rule, "message": "a person must approve this change to tests or harness",
+                      "tests": [f"{f['file']}:{f['line'] or '-'} {f['detail']}" for f in hits][:CAP]})
+    return ("fail" if fail else "needs_human" if human else "pass"), fail + human

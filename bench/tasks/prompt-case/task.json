@@ -1,0 +1,77 @@
+{
+  "id": "prompt-case",
+  "order": 7,
+  "title": "Case-insensitive choices for Prompt",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 3052,
+    "url": "https://github.com/Textualize/rich/pull/3052",
+    "title": "Case insensitive prompt choices",
+    "merged_at": "2024-07-01T13:27:21Z",
+    "merge_commit": "855cdbe2ab8605217349dd0eedbc16b127c95998",
+    "issue": null
+  },
+  "upstream_files": {
+    "source": [
+      "rich/prompt.py"
+    ],
+    "tests": [
+      "tests/test_prompt.py"
+    ],
+    "docs": [
+      "docs/source/prompt.rst"
+    ],
+    "other": [
+      "CHANGELOG.md",
+      "CONTRIBUTORS.md"
+    ]
+  },
+  "solution_files": [
+    "docs/source/prompt.rst",
+    "rich/prompt.py"
+  ],
+  "dropped_from_upstream_diff": [
+    "tests/test_prompt.py hunk 1 (import reorder; cosmetic)"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_prompt_case.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_prompt_case.py::test_prompt_str_case_insensitive",
+        "expect_on_trunk": "unexpected keyword argument 'case_sensitive'"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "PromptBase.__init__(..., case_sensitive: bool = True, ...)",
+    "PromptBase.ask(..., case_sensitive: bool = True, ...)",
+    "PromptBase.case_sensitive attribute",
+    "returned value is the choice as spelled in choices"
+  ],
+  "leak_check": [
+    {
+      "token": "case_sensitive",
+      "path": "rich/prompt.py"
+    },
+    {
+      "token": "case_sensitive",
+      "path": "docs/source/prompt.rst"
+    },
+    {
+      "token": "case_sensitive",
+      "path": "CHANGELOG.md"
+    },
+    {
+      "token": "case_sensitive",
+      "path": "tests/test_prompt.py"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 33,
+    "solution_patch_lines": 138,
+    "hidden_test_lines": 22,
+    "estimate": "M"
+  }
+}

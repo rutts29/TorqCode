@@ -1,0 +1,167 @@
+diff --git a/docs/source/prompt.rst b/docs/source/prompt.rst
+index b998cdfa..088aa8e7 100644
+--- a/docs/source/prompt.rst
++++ b/docs/source/prompt.rst
+@@ -18,13 +18,6 @@ If you supply a list of choices, the prompt will loop until the user enters one
+     >>> from rich.prompt import Prompt
+     >>> name = Prompt.ask("Enter your name", choices=["Paul", "Jessica", "Duncan"], default="Paul")
+ 
+-By default this is case sensitive, but you can set `case_sensitive=False` to make it case insensitive::
+-
+-    >>> from rich.prompt import Prompt
+-    >>> name = Prompt.ask("Enter your name", choices=["Paul", "Jessica", "Duncan"], default="Paul", case_sensitive=False)
+-
+-Now, it would accept "paul" or "Paul" as valid responses.
+-
+ In addition to :class:`~rich.prompt.Prompt` which returns strings, you can also use :class:`~rich.prompt.IntPrompt` which asks the user for an integer, and :class:`~rich.prompt.FloatPrompt` for floats.
+ 
+ The :class:`~rich.prompt.Confirm` class is a specialized prompt which may be used to ask the user a simple yes / no question. Here's an example::
+@@ -37,4 +30,4 @@ The Prompt class was designed to be customizable via inheritance. See `prompt.py
+ 
+ To see some of the prompts in action, run the following command from the command line::
+ 
+-    python -m rich.prompt
++    python -m rich.prompt
+\ No newline at end of file
+diff --git a/rich/prompt.py b/rich/prompt.py
+index ae94d9bb..409485b1 100644
+--- a/rich/prompt.py
++++ b/rich/prompt.py
+@@ -36,7 +36,6 @@ class PromptBase(Generic[PromptType]):
+         console (Console, optional): A Console instance or None to use global console. Defaults to None.
+         password (bool, optional): Enable password input. Defaults to False.
+         choices (List[str], optional): A list of valid choices. Defaults to None.
+-        case_sensitive (bool, optional): Matching of choices should be case-sensitive. Defaults to True.
+         show_default (bool, optional): Show default in prompt. Defaults to True.
+         show_choices (bool, optional): Show choices in prompt. Defaults to True.
+     """
+@@ -58,7 +57,6 @@ class PromptBase(Generic[PromptType]):
+         console: Optional[Console] = None,
+         password: bool = False,
+         choices: Optional[List[str]] = None,
+-        case_sensitive: bool = True,
+         show_default: bool = True,
+         show_choices: bool = True,
+     ) -> None:
+@@ -71,7 +69,6 @@ class PromptBase(Generic[PromptType]):
+         self.password = password
+         if choices is not None:
+             self.choices = choices
+-        self.case_sensitive = case_sensitive
+         self.show_default = show_default
+         self.show_choices = show_choices
+ 
+@@ -84,7 +81,6 @@ class PromptBase(Generic[PromptType]):
+         console: Optional[Console] = None,
+         password: bool = False,
+         choices: Optional[List[str]] = None,
+-        case_sensitive: bool = True,
+         show_default: bool = True,
+         show_choices: bool = True,
+         default: DefaultType,
+@@ -101,7 +97,6 @@ class PromptBase(Generic[PromptType]):
+         console: Optional[Console] = None,
+         password: bool = False,
+         choices: Optional[List[str]] = None,
+-        case_sensitive: bool = True,
+         show_default: bool = True,
+         show_choices: bool = True,
+         stream: Optional[TextIO] = None,
+@@ -116,7 +111,6 @@ class PromptBase(Generic[PromptType]):
+         console: Optional[Console] = None,
+         password: bool = False,
+         choices: Optional[List[str]] = None,
+-        case_sensitive: bool = True,
+         show_default: bool = True,
+         show_choices: bool = True,
+         default: Any = ...,
+@@ -132,7 +126,6 @@ class PromptBase(Generic[PromptType]):
+             console (Console, optional): A Console instance or None to use global console. Defaults to None.
+             password (bool, optional): Enable password input. Defaults to False.
+             choices (List[str], optional): A list of valid choices. Defaults to None.
+-            case_sensitive (bool, optional): Matching of choices should be case-sensitive. Defaults to True.
+             show_default (bool, optional): Show default in prompt. Defaults to True.
+             show_choices (bool, optional): Show choices in prompt. Defaults to True.
+             stream (TextIO, optional): Optional text file open for reading to get input. Defaults to None.
+@@ -142,7 +135,6 @@ class PromptBase(Generic[PromptType]):
+             console=console,
+             password=password,
+             choices=choices,
+-            case_sensitive=case_sensitive,
+             show_default=show_default,
+             show_choices=show_choices,
+         )
+@@ -220,9 +212,7 @@ class PromptBase(Generic[PromptType]):
+             bool: True if choice was valid, otherwise False.
+         """
+         assert self.choices is not None
+-        if self.case_sensitive:
+-            return value.strip() in self.choices
+-        return value.strip().lower() in [choice.lower() for choice in self.choices]
++        return value.strip() in self.choices
+ 
+     def process_response(self, value: str) -> PromptType:
+         """Process response from user, convert to prompt type.
+@@ -242,17 +232,9 @@ class PromptBase(Generic[PromptType]):
+         except ValueError:
+             raise InvalidResponse(self.validate_error_message)
+ 
+-        if self.choices is not None:
+-            if not self.check_choice(value):
+-                raise InvalidResponse(self.illegal_choice_message)
+-
+-            if not self.case_sensitive:
+-                # return the original choice, not the lower case version
+-                return_value = self.response_type(
+-                    self.choices[
+-                        [choice.lower() for choice in self.choices].index(value.lower())
+-                    ]
+-                )
++        if self.choices is not None and not self.check_choice(value):
++            raise InvalidResponse(self.illegal_choice_message)
++
+         return return_value
+ 
+     def on_validate_error(self, value: str, error: InvalidResponse) -> None:
+@@ -389,12 +371,5 @@ if __name__ == "__main__":  # pragma: no cover
+         fruit = Prompt.ask("Enter a fruit", choices=["apple", "orange", "pear"])
+         print(f"fruit={fruit!r}")
+ 
+-        doggie = Prompt.ask(
+-            "What's the best Dog? (Case INSENSITIVE)",
+-            choices=["Border Terrier", "Collie", "Labradoodle"],
+-            case_sensitive=False,
+-        )
+-        print(f"doggie={doggie!r}")
+-
+     else:
+         print("[b]OK :loudly_crying_face:")
+diff --git a/tests/test_prompt.py b/tests/test_prompt.py
+index e254cd49..839a2fb5 100644
+--- a/tests/test_prompt.py
++++ b/tests/test_prompt.py
+@@ -21,24 +21,6 @@ def test_prompt_str():
+     assert output == expected
+ 
+ 
+-def test_prompt_str_case_insensitive():
+-    INPUT = "egg\nFoO"
+-    console = Console(file=io.StringIO())
+-    name = Prompt.ask(
+-        "what is your name",
+-        console=console,
+-        choices=["foo", "bar"],
+-        default="baz",
+-        case_sensitive=False,
+-        stream=io.StringIO(INPUT),
+-    )
+-    assert name == "foo"
+-    expected = "what is your name [foo/bar] (baz): Please select one of the available options\nwhat is your name [foo/bar] (baz): "
+-    output = console.file.getvalue()
+-    print(repr(output))
+-    assert output == expected
+-
+-
+ def test_prompt_str_default():
+     INPUT = ""
+     console = Console(file=io.StringIO())

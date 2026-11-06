@@ -1,0 +1,53 @@
+diff --git a/rich/progress.py b/rich/progress.py
+index c2de125a..880cc897 100644
+--- a/rich/progress.py
++++ b/rich/progress.py
+@@ -1172,10 +1172,9 @@ class Progress(JupyterMixin):
+ 
+     def stop(self) -> None:
+         """Stop the progress display."""
+-        if not self.disable:
+-            self.live.stop()
+-            if not self.console.is_interactive and not self.console.is_jupyter:
+-                self.console.print()
++        self.live.stop()
++        if not self.console.is_interactive and not self.console.is_jupyter:
++            self.console.print()
+ 
+     def __enter__(self) -> Self:
+         self.start()
+diff --git a/tests/test_progress.py b/tests/test_progress.py
+index 20f426a4..0be683c3 100644
+--- a/tests/test_progress.py
++++ b/tests/test_progress.py
+@@ -565,30 +565,6 @@ def test_no_output_if_progress_is_disabled() -> None:
+     assert result == expected
+ 
+ 
+-def test_no_output_if_progress_is_disabled_non_interactive() -> None:
+-    console = Console(
+-        file=io.StringIO(),
+-        force_interactive=False,
+-        width=60,
+-        color_system="truecolor",
+-        legacy_windows=False,
+-        _environ={},
+-    )
+-    progress = Progress(
+-        console=console,
+-        disable=True,
+-    )
+-    test = ["foo", "bar", "baz"]
+-    expected_values = iter(test)
+-    with progress:
+-        for value in progress.track(test, description="test"):
+-            assert value == next(expected_values)
+-    result = console.file.getvalue()
+-    print(repr(result))
+-    expected = ""
+-    assert result == expected
+-
+-
+ def test_open() -> None:
+     console = Console(
+         file=io.StringIO(),

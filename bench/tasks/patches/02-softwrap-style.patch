@@ -1,0 +1,119 @@
+diff --git a/rich/console.py b/rich/console.py
+index 3e550357..6cf36c1b 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -1722,16 +1722,12 @@ class Console:
+                 for renderable in renderables:
+                     extend(render(renderable, render_options))
+             else:
+-                render_style = self.get_style(style)
+-                new_line = Segment.line()
+                 for renderable in renderables:
+-                    for line, add_new_line in Segment.split_lines_terminator(
+-                        render(renderable, render_options)
+-                    ):
+-                        extend(Segment.apply_style(line, render_style))
+-                        if add_new_line:
+-                            new_segments.append(new_line)
+-
++                    extend(
++                        Segment.apply_style(
++                            render(renderable, render_options), self.get_style(style)
++                        )
++                    )
+             if new_line_start:
+                 if (
+                     len("".join(segment.text for segment in new_segments).splitlines())
+diff --git a/rich/segment.py b/rich/segment.py
+index dd1e8c2a..632ea6a7 100644
+--- a/rich/segment.py
++++ b/rich/segment.py
+@@ -272,37 +272,6 @@ class Segment(NamedTuple):
+         if line:
+             yield line
+ 
+-    @classmethod
+-    def split_lines_terminator(
+-        cls, segments: Iterable["Segment"]
+-    ) -> Iterable[Tuple[List["Segment"], bool]]:
+-        """Split a sequence of segments in to a list of lines and a boolean to indicate if there was a new line.
+-
+-        Args:
+-            segments (Iterable[Segment]): Segments potentially containing line feeds.
+-
+-        Yields:
+-            Iterable[List[Segment]]: Iterable of segment lists, one per line.
+-        """
+-        line: List[Segment] = []
+-        append = line.append
+-
+-        for segment in segments:
+-            if "\n" in segment.text and not segment.control:
+-                text, style, _ = segment
+-                while text:
+-                    _text, new_line, text = text.partition("\n")
+-                    if _text:
+-                        append(cls(_text, style))
+-                    if new_line:
+-                        yield (line, True)
+-                        line = []
+-                        append = line.append
+-            else:
+-                append(segment)
+-        if line:
+-            yield (line, False)
+-
+     @classmethod
+     def split_and_crop_lines(
+         cls,
+diff --git a/tests/test_segment.py b/tests/test_segment.py
+index 60a7a9d5..2264dbe5 100644
+--- a/tests/test_segment.py
++++ b/tests/test_segment.py
+@@ -34,21 +34,6 @@ def test_split_lines():
+     assert list(Segment.split_lines(lines)) == [[Segment("Hello")], [Segment("World")]]
+ 
+ 
+-def test_split_lines_terminator():
+-    lines = [Segment("Hello\nWorld")]
+-    assert list(Segment.split_lines_terminator(lines)) == [
+-        ([Segment("Hello")], True),
+-        ([Segment("World")], False),
+-    ]
+-
+-
+-def test_split_lines_terminator_single_line():
+-    lines = [Segment("Hello")]
+-    assert list(Segment.split_lines_terminator(lines)) == [
+-        ([Segment("Hello")], False),
+-    ]
+-
+-
+ def test_split_and_crop_lines():
+     assert list(
+         Segment.split_and_crop_lines([Segment("Hello\nWorld!\n"), Segment("foo")], 4)
+diff --git a/tests/test_text.py b/tests/test_text.py
+index b6d39f59..b528608a 100644
+--- a/tests/test_text.py
++++ b/tests/test_text.py
+@@ -1110,20 +1110,3 @@ def test_soft_wrap() -> None:
+     print(repr(output))
+     expected = "\x1b[37;44m Hello World \x1b[0m\n"
+     assert output == expected
+-
+-
+-def test_soft_wrap_styled() -> None:
+-    """Regression test for https://github.com/Textualize/rich/issues/3838
+-
+-    If soft_wrap is True and a style is set, we don't want to style the new lines.
+-    """
+-    console = Console(color_system="standard", width=80, force_terminal=True)
+-    with console.capture() as capture:
+-        console.print("soft wrap is on", style="blue on white", soft_wrap=True)
+-        console.print("Next line")
+-
+-    output = capture.get()
+-    print(repr(output))
+-    # Background is reset before \n
+-    expected = "\x1b[34;47msoft wrap is on\x1b[0m\nNext line\n"
+-    assert output == expected

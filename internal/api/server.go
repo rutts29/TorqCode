@@ -1,0 +1,318 @@
+// Package api is fleetd's local HTTP API over a unix socket, and the small
+// client the CLI (and later the hook and MCP server) uses to call it.
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/lease"
+)
+
+// Request and response bodies.
+type (
+	RegisterRequest  struct{ Name string }
+	RegisterResponse struct {
+		Agent string `json:"agent"`
+		Token string `json:"token"`
+	}
+	LeaseRequest struct {
+		Goal          string        `json:"goal,omitempty"`
+		Paths         []string      `json:"paths,omitempty"`
+		NewPaths      []string      `json:"new_paths,omitempty"`
+		Checks        []lease.Check `json:"checks,omitempty"`
+		HumanApproved bool          `json:"human_approved,omitempty"`
+		Wait          string        `json:"wait,omitempty"` // Go duration, e.g. "30s"
+	}
+	Board struct {
+		Leases []lease.Lease `json:"leases"`
+		Waits  []WaitView    `json:"waits"`
+	}
+	WaitView struct {
+		Agent    string          `json:"agent"`
+		Patterns []string        `json:"patterns"`
+		Victim   bool            `json:"victim,omitempty"`
+		Blockers []lease.Blocker `json:"blockers"`
+	}
+	Status struct {
+		Epoch       uint64    `json:"epoch"`
+		LastEventID int64     `json:"last_event_id"`
+		Agents      []string  `json:"agents"`
+		LiveLeases  int       `json:"live_leases"`
+		Waiting     int       `json:"waiting"`
+		LeaseTTL    string    `json:"lease_ttl"`
+		RenewStep   string    `json:"renew_step"`
+		MaxPatterns int       `json:"max_patterns"`
+		HotFiles    []string  `json:"hot_files"`
+		Now         time.Time `json:"now"`
+	}
+	errorBody struct {
+		Error string `json:"error"`
+	}
+)
+
+type server struct {
+	e   *engine.Engine
+	log *slog.Logger
+}
+
+// Handler routes the v1 API to the engine.
+func Handler(e *engine.Engine, log *slog.Logger) http.Handler {
+	s := &server{e: e, log: log}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/agents", s.register)
+	mux.HandleFunc("POST /v1/leases", s.lease)
+	mux.HandleFunc("POST /v1/leases/{id}/{action}", s.lease)
+	mux.HandleFunc("GET /v1/board", s.board)
+	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("GET /v1/events", s.events)
+	return mux
+}
+
+func (s *server) register(w http.ResponseWriter, r *http.Request) {
+	var req RegisterRequest
+	key, ok := s.decode(w, r, &req)
+	if !ok {
+		return
+	}
+	if !validName(req.Name) {
+		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("agent name %q: use 1-64 of [A-Za-z0-9._-]", req.Name))
+		return
+	}
+	// The log keeps only the token's SHA-256, so the token is shown once
+	// and a replayed request cannot show it again.
+	token := engine.NewKey() + engine.NewKey()
+	res, err := s.e.Do(r.Context(), key, lease.Register{Agent: req.Name, TokenSHA256: hashToken(token)}, 0)
+	if err == nil && res.Replayed {
+		err = errors.New("this request already registered the agent; its token is shown only once")
+	}
+	if err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, RegisterResponse{Agent: res.Agent, Token: token})
+}
+
+// lease serves acquire (no id) and extend/release/freeze/unfreeze on an id.
+func (s *server) lease(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.auth(w, r, true)
+	if !ok {
+		return
+	}
+	var req LeaseRequest
+	key, ok := s.decode(w, r, &req)
+	if !ok {
+		return
+	}
+	var wait time.Duration
+	if req.Wait != "" {
+		var err error
+		if wait, err = time.ParseDuration(req.Wait); err != nil || wait < 0 {
+			s.fail(w, r, http.StatusBadRequest, fmt.Errorf("wait %q: not a duration", req.Wait))
+			return
+		}
+	}
+	id := r.PathValue("id")
+	var cmd lease.Command
+	switch r.PathValue("action") {
+	case "":
+		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: req.HumanApproved}
+	case "extend":
+		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: req.HumanApproved}
+	case "release":
+		cmd = lease.Release{Agent: agent, LeaseID: id}
+	case "freeze": // the landing queue's job from milestone 2; exposed now for proofs
+		cmd = lease.Freeze{Agent: agent, LeaseID: id}
+	case "unfreeze":
+		cmd = lease.Unfreeze{Agent: agent, LeaseID: id}
+	default:
+		s.fail(w, r, http.StatusNotFound, fmt.Errorf("unknown lease action %q", r.PathValue("action")))
+		return
+	}
+	res, err := s.e.Do(r.Context(), key, cmd, wait)
+	switch {
+	case err != nil:
+		s.fail(w, r, errStatus(err), err)
+	case res.Denial != nil:
+		s.reply(w, r, http.StatusConflict, res)
+	default:
+		s.reply(w, r, http.StatusOK, res)
+	}
+}
+
+func (s *server) board(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.auth(w, r, false)
+	if !ok {
+		return
+	}
+	mine := r.URL.Query().Get("mine") != ""
+	b := Board{Leases: []lease.Lease{}, Waits: []WaitView{}}
+	s.e.View(func(st *lease.State, now time.Time, _ int64) {
+		for _, l := range st.Leases {
+			if l.Live(now) && (!mine || l.Agent == me) {
+				b.Leases = append(b.Leases, l)
+			}
+		}
+		for agent, wt := range st.Waits {
+			if mine && agent != me {
+				continue
+			}
+			b.Waits = append(b.Waits, WaitView{Agent: agent, Patterns: wt.Patterns, Victim: wt.Victim, Blockers: st.Blockers(agent, now)})
+		}
+	})
+	sort.Slice(b.Leases, func(i, j int) bool { return b.Leases[i].Epoch < b.Leases[j].Epoch })
+	sort.Slice(b.Waits, func(i, j int) bool { return b.Waits[i].Agent < b.Waits[j].Agent })
+	s.reply(w, r, http.StatusOK, b)
+}
+
+func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.auth(w, r, false); !ok {
+		return
+	}
+	var st Status
+	s.e.View(func(ls *lease.State, now time.Time, lastID int64) {
+		p := ls.Policy
+		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
+			LeaseTTL: p.TTL.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
+		for a := range ls.Agents {
+			st.Agents = append(st.Agents, a)
+		}
+		for _, l := range ls.Leases {
+			if l.Live(now) {
+				st.LiveLeases++
+			}
+		}
+	})
+	sort.Strings(st.Agents)
+	s.reply(w, r, http.StatusOK, st)
+}
+
+func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	since, err1 := strconv.ParseInt(cmpOr(r.URL.Query().Get("since"), "0"), 10, 64)
+	limit, err2 := strconv.Atoi(cmpOr(r.URL.Query().Get("limit"), "1000"))
+	if err := errors.Join(err1, err2); err != nil || limit < 1 || limit > 10000 {
+		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("since/limit: %w", err))
+		return
+	}
+	evs, err := s.e.Events(r.Context(), since, limit)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	if evs == nil {
+		s.reply(w, r, http.StatusOK, []any{})
+		return
+	}
+	s.reply(w, r, http.StatusOK, evs)
+}
+
+// auth resolves the bearer token. Any authenticated call renews the
+// agent's leases (review A4): writes renew inside their own decision, reads
+// renew here. A call without a token is the human's view and renews nothing.
+func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (string, bool) {
+	tok, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !has && !required {
+		return "", true
+	}
+	agent, ok := "", false
+	s.e.View(func(st *lease.State, _ time.Time, _ int64) {
+		h := hashToken(tok)
+		for name, sum := range st.Agents {
+			if sum == h {
+				agent, ok = name, true
+			}
+		}
+	})
+	if !ok {
+		s.fail(w, r, http.StatusUnauthorized, errors.New("missing or unknown agent token (set FLEET_TOKEN)"))
+		return "", false
+	}
+	if r.Method == http.MethodGet {
+		if _, err := s.e.Do(r.Context(), engine.NewKey(), lease.Touch{Agent: agent}, 0); err != nil {
+			s.fail(w, r, errStatus(err), err)
+			return "", false
+		}
+	}
+	return agent, true
+}
+
+// decode reads the JSON body and the idempotency key. fleetd makes the key
+// unless the client sends one; models never choose keys (review A15).
+func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) (string, bool) {
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		key = engine.NewKey()
+	}
+	if len(key) > 128 || strings.Contains(key, "#") {
+		s.fail(w, r, http.StatusBadRequest, errors.New("Idempotency-Key: at most 128 bytes, no '#'"))
+		return "", false
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+			s.fail(w, r, http.StatusBadRequest, fmt.Errorf("request body: %w", err))
+			return "", false
+		}
+	}
+	return key, true
+}
+
+func (s *server) reply(w http.ResponseWriter, r *http.Request, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		s.log.Warn("write reply", "path", r.URL.Path, "err", err)
+	}
+	s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", code)
+}
+
+func (s *server) fail(w http.ResponseWriter, r *http.Request, code int, err error) {
+	s.reply(w, r, code, errorBody{Error: err.Error()})
+}
+
+func errStatus(err error) int {
+	switch {
+	case errors.Is(err, lease.ErrUnknownLease):
+		return http.StatusNotFound
+	case errors.Is(err, lease.ErrUnknownAgent):
+		return http.StatusUnauthorized
+	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths):
+		return http.StatusBadRequest
+	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting), errors.Is(err, engine.ErrInProgress):
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
+
+func hashToken(t string) string {
+	sum := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(sum[:])
+}
+
+func validName(n string) bool {
+	if n == "" || len(n) > 64 || n == "fleetd" {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._-", c)) {
+			return false
+		}
+	}
+	return true
+}
+
+func cmpOr(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}

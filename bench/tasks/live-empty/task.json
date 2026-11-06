@@ -1,0 +1,64 @@
+{
+  "id": "live-empty",
+  "order": 4,
+  "title": "Live that rendered nothing must not leave a blank line",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 3934,
+    "url": "https://github.com/Textualize/rich/pull/3934",
+    "title": "empty live",
+    "merged_at": "2026-01-22T17:03:12Z",
+    "merge_commit": "e9a5680682e0dbaf9e0f3f0fc2a771612307bc3d",
+    "issue": "https://github.com/Textualize/rich/issues/3796"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/live.py",
+      "rich/live_render.py"
+    ],
+    "tests": [
+      "tests/test_live.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/live.py",
+    "rich/live_render.py"
+  ],
+  "dropped_from_upstream_diff": [
+    "rich/live_render.py hunk 1 (typing import reorder; cosmetic)"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_live_empty.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_live_empty.py::test_live_empty",
+        "expect_on_trunk": "assert '\\\\n' not in"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Live(renderable, console=..., transient=True) context manager output"
+  ],
+  "leak_check": [
+    {
+      "token": "last_render_height",
+      "path": null
+    },
+    {
+      "token": "nothing rendered",
+      "path": "CHANGELOG.md"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 17,
+    "solution_patch_lines": 39,
+    "hidden_test_lines": 35,
+    "estimate": "M"
+  }
+}

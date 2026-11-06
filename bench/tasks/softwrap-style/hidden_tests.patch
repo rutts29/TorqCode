@@ -1,0 +1,42 @@
+diff --git a/tests/test_hidden_softwrap_style.py b/tests/test_hidden_softwrap_style.py
+new file mode 100644
+index 00000000..1b687f49
+--- /dev/null
++++ b/tests/test_hidden_softwrap_style.py
+@@ -0,0 +1,36 @@
++from rich.console import Console
++from rich.segment import Segment
++
++
++def test_split_lines_terminator():
++    lines = [Segment("Hello\nWorld")]
++    assert list(Segment.split_lines_terminator(lines)) == [
++        ([Segment("Hello")], True),
++        ([Segment("World")], False),
++    ]
++
++
++def test_split_lines_terminator_single_line():
++    lines = [Segment("Hello")]
++    assert list(Segment.split_lines_terminator(lines)) == [
++        ([Segment("Hello")], False),
++    ]
++
++
++
++
++def test_soft_wrap_styled() -> None:
++    """Regression test for https://github.com/Textualize/rich/issues/3838
++
++    If soft_wrap is True and a style is set, we don't want to style the new lines.
++    """
++    console = Console(color_system="standard", width=80, force_terminal=True)
++    with console.capture() as capture:
++        console.print("soft wrap is on", style="blue on white", soft_wrap=True)
++        console.print("Next line")
++
++    output = capture.get()
++    print(repr(output))
++    # Background is reset before \n
++    expected = "\x1b[34;47msoft wrap is on\x1b[0m\nNext line\n"
++    assert output == expected

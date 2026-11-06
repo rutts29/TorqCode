@@ -1,0 +1,59 @@
+{
+  "id": "progress-disabled",
+  "order": 5,
+  "title": "Disabled Progress on a non-interactive console must print nothing",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 3905,
+    "url": "https://github.com/Textualize/rich/pull/3905",
+    "title": "Update progress.py",
+    "merged_at": "2026-01-23T10:36:23Z",
+    "merge_commit": "fe55a131c2780fa856464ad04d7d6dc8a1079b72",
+    "issue": null
+  },
+  "upstream_files": {
+    "source": [
+      "rich/progress.py"
+    ],
+    "tests": [
+      "tests/test_progress.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md",
+      "CONTRIBUTORS.md"
+    ]
+  },
+  "solution_files": [
+    "rich/progress.py"
+  ],
+  "dropped_from_upstream_diff": [],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_progress_disabled.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_progress_disabled.py::test_no_output_if_progress_is_disabled_non_interactive",
+        "expect_on_trunk": "assert '\\\\n' == ''"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Progress(console=..., disable=True)",
+    "Progress.track",
+    "Progress.stop"
+  ],
+  "leak_check": [
+    {
+      "token": "disabled `Progress`",
+      "path": "CHANGELOG.md"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 7,
+    "solution_patch_lines": 18,
+    "hidden_test_lines": 28,
+    "estimate": "S"
+  }
+}

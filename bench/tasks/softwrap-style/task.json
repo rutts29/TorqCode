@@ -1,0 +1,72 @@
+{
+  "id": "softwrap-style",
+  "order": 2,
+  "title": "Print style must not bleed past the newline when soft_wrap=True",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 3938,
+    "url": "https://github.com/Textualize/rich/pull/3938",
+    "title": "fix background style with soft wrap",
+    "merged_at": "2026-01-23T15:33:08Z",
+    "merge_commit": "3286095ff8b70e093dbbc4136ff7ba7d51944bec",
+    "issue": "https://github.com/Textualize/rich/issues/3838"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py",
+      "rich/segment.py"
+    ],
+    "tests": [
+      "tests/test_segment.py",
+      "tests/test_text.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/console.py",
+    "rich/segment.py"
+  ],
+  "dropped_from_upstream_diff": [],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_softwrap_style.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_softwrap_style.py::test_split_lines_terminator",
+        "expect_on_trunk": "has no attribute 'split_lines_terminator'"
+      },
+      {
+        "node": "tests/test_hidden_softwrap_style.py::test_split_lines_terminator_single_line",
+        "expect_on_trunk": "has no attribute 'split_lines_terminator'"
+      },
+      {
+        "node": "tests/test_hidden_softwrap_style.py::test_soft_wrap_styled",
+        "expect_on_trunk": "AssertionError: assert .*34;47msoft wrap is on"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Segment.split_lines_terminator(segments) classmethod yielding (List[Segment], bool)",
+    "Console.print(..., style=..., soft_wrap=True) output format"
+  ],
+  "leak_check": [
+    {
+      "token": "split_lines_terminator",
+      "path": null
+    },
+    {
+      "token": "soft_wrap = True and a print style",
+      "path": "CHANGELOG.md"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 45,
+    "solution_patch_lines": 68,
+    "hidden_test_lines": 36,
+    "estimate": "M"
+  }
+}

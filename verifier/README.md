@@ -1,0 +1,92 @@
+# fleet-verifier
+
+The checker that runs inside the verification container. fleetd launches one container per landing candidate and reads one JSON document from its stdout. The agents whose code it checks are semi-trusted and may game the checks, so the container trusts nothing in the candidate tree beyond running its code.
+
+Python 3.12 (`python:3.12-slim`, pinned by digest). The checker is standard library only; the image's only third-party code is pytest 7.4.4 and its three pure-Python dependencies, installed by hash from `requirements.txt`.
+
+## Three steps, three containers
+
+1. **Image.** `docker build -t fleet-verifier:dev verifier/` (checker image, runs as uid 10001). `docker build --target deps -t fleet-verifier-deps:dev verifier/` adds `uv` and is used only by step 2.
+2. **Dependencies (networked).** `verifier/build-deps.sh <trunk tree> <out dir>` reads **trunk's** `poetry.lock` and `pyproject.toml`, and installs runtime plus test dependencies with `uv pip install --require-hashes --only-binary :all: --no-deps --target`. Wheels only, so no build script runs. Lint and format tools (black, mypy, pre-commit, pytest-cov, ...) and the packages the image already provides (pytest, pluggy, iniconfig, packaging) are left out, and optional extras are skipped. Without a lockfile it resolves from `pyproject.toml` and warns that nothing is pinned. fleetd runs this once per trunk lockfile and mounts the result read-only.
+3. **Check (no network).**
+
+```
+docker run --rm --network none --read-only --tmpfs /tmp --tmpfs /work \
+  --cpus N --memory M --pids-limit P --user <non-root uid> \
+  -v <trunk tree>:/trunk:ro -v <candidate tree>:/cand:ro \
+  -v <deps dir>:/deps:ro -v <spec.json>:/spec.json:ro \
+  fleet-verifier:<tag> check          # or: baseline  (mounts /trunk, /deps, /spec.json only)
+```
+
+Mounted trees and files must be readable by the uid you pass (o+r). `/work` needs room for about three copies of the project, so size the tmpfs for it (`--tmpfs /work:size=...`; tmpfs counts against `--memory`). Exit code 0 whenever a verdict was produced, including `error` from a timeout. Non-zero (1, or 2 for a bad spec) only when the checker itself broke; the JSON is still printed.
+
+## spec.json
+
+```
+{"test_paths": ["tests"],
+ "declared_checks": [{"node_id": "tests/test_x.py::test_y", "kind": "keep|establish"}],
+ "harness_patterns": ["conftest.py", "..."],   // optional, replaces the default list
+ "timeout_seconds": 900,                      // whole check, all runs
+ "baseline": null | {...},                    // the "baseline" object of a baseline-mode result
+ "pythonpath": ["."], "pytest_plugins": [], "env": {}   // optional; see below
+}
+```
+
+`env` overrides the pinned environment. The default environment has `TERM=dumb`, `TZ=UTC`, `C.UTF-8`, `PYTHONHASHSEED=0` and no `COLUMNS`/`LINES`: Rich's own suite has tests that fail when those are set, so they are deliberately unset rather than pinned. `pytest_plugins` are passed as `-p` (plugin autoload is off). A plugin must be importable from `/deps`; it runs against the image's pytest.
+
+## What runs
+
+| Run | Tree | Tests | Used for |
+|---|---|---|---|
+| T | trunk | all of `test_paths` | baseline (skipped when `spec.baseline` is given, and in `check` it is echoed back in `baseline`) |
+| A | candidate source; every file under `test_paths` and every `conftest.py` taken from trunk; candidate-only conftests removed | all of `test_paths` | PASS_TO_PASS |
+| B | trunk source + candidate's tests and conftests | files holding new or changed tests | FAIL_TO_PASS (must fail) |
+| C | candidate as given | same files | FAIL_TO_PASS (must pass) |
+
+B and C are skipped when nothing is new or changed. Test discovery for B and C is by file, and results are matched back to `file::[Class::]func` (parametrised ids ride along).
+
+pytest always runs as `python -s -P launch.py` with `-c /fleet/pytest.ini --rootdir <tree> --confcutdir <tree> -p no:cacheprovider --import-mode=append --continue-on-collection-errors`, an environment built from nothing, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, and a per-run `HOME`/`TMPDIR`. The repo's `addopts`, `pytest.ini`, `tox.ini`, `setup.cfg` and `pyproject.toml` are never read. `sys.path` is built by `launch.py` after `site` has run: the image's site-packages, then `/deps`, then `/fleet`, then the tree. So no `sitecustomize.py` or `.pth` in `/deps` or the tree is processed, and the tree cannot shadow pytest or the stdlib.
+
+A baseline-passing test that does not report (deselected, collection error, process killed) counts as **failed** (`missing` or `incomplete`), so deselection, `os._exit` and conftest filtering cannot hide anything.
+
+## Result JSON (schema_version 1)
+
+```
+verdict     "pass" | "fail" | "needs_human" | "error"      precedence: error > fail > needs_human > pass
+reasons[]   {code, message, tests[]}                       every reason that applies, fail-level first
+flags[]     {rule, level: "needs_human"|"info", file, line, detail}   every static finding
+evidence
+  pass_to_pass   {baseline_passed, executed, counts{outcome:n}, failed[{id,baseline,candidate,message}], failed_total, collect_errors}
+  fail_to_pass   [{test, status: new|changed, trunk{id:outcome}, candidate{id:outcome}, fails_on_trunk, passes_on_candidate, messages{id:text}}]
+  anti_vacuity   [{test, file, line, rule}]
+  declared_checks [{node_id, kind, ok, why?}]
+baseline    present when computed inline: {outcomes{id:outcome}, collect_errors, seconds, python, pytest, finished}
+timings     {total_seconds, baseline_seconds?, tree_a_seconds, fail_to_pass_trunk_seconds?, fail_to_pass_candidate_seconds?}
+versions    {python, pytest}
+```
+
+Outcomes: `passed failed error skipped xfailed xpassed incomplete` (`xpassed` counts as a pass). `baseline` mode prints the same envelope with `mode: "baseline"`, `verdict: "pass"` and `baseline`; fleetd stores `.baseline` per trunk SHA and passes it back as `spec.baseline`.
+
+Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk`, `new_test_fails_on_candidate`, `vacuous_test`, `declared_check_unsatisfied`, `candidate_run_crashed`. Needs a human (a person, not a lease, approves weakening): `harness_modified`, `existing_test_modified`, `assertion_removed`, `test_removed`, `test_file_removed`, `skip_added`, `test_support_modified`, `test_data_modified`. Error: `timeout`, `baseline_unusable`, `bad_input`, `checker_error`. Info flags: `assertion_added`, `test_support_added`, `weak_assertion`, `changed_test_passes_on_trunk`, `lockfile_changed`, `syntax_error`.
+
+## Rules in brief
+
+- **PASS_TO_PASS**: every baseline-passing test passes in tree A.
+- **FAIL_TO_PASS**: tests are compared with `ast` at function granularity (decorators and parametrisation included; docstrings ignored). A *new* test must fail on trunk and pass on the candidate. A *changed* existing test is reported but only flagged if it passes on trunk (a strengthened test may legitimately do so). Declared `establish` checks must be in this set and satisfy it; `keep` checks must pass on trunk and in tree A.
+- **Anti-vacuity** (new tests only): rejected when the only checks are `assert True`, `hasattr`, `callable`, `isinstance` on a name, `is not None` on an imported name, a bare name, a bare import, or no assertion at all. A `pytest.raises`/`warns`, an `assert*`/`check*`/`verify*`/`expect*`/`validate*` call, or a call to a helper in the same file that asserts counts as a real check. Borderline cases (`assert result is not None` on a local, `not hasattr`, `isinstance` of a call result) are `weak_assertion` flags, never failures.
+- **Tamper flags**: in existing test files, removed asserts, removed tests or files, added skip/skipif/xfail/importorskip, changed fixtures or helpers (added imports and helpers are only info), and any changed harness file (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, the pytest tables of `pyproject.toml`, `sitecustomize.py`, `*.pth`, CI config) all need a human unless everything still passes and the only change is added assertions or added tests.
+
+## Known gaps (stated, not hidden)
+
+- **Code under test runs in the same process as the reporting plugin.** Candidate source or a test can patch `_pytest`, the plugin, or write to the result pipe and forge outcomes. The `missing`-counts-as-failure rule and the collected-versus-reported check narrow this; they do not close it. Closing it needs the reporter outside the process under test (for example a second container that only runs `pytest --collect-only`, plus per-test process isolation), which is out of scope for v0. Container isolation still bounds the damage: no network, nothing writable but tmpfs, no credentials or event log mounted.
+- **Runs share the container's `/tmp` and uid.** Each run gets fresh trees and a per-run `HOME`/`TMPDIR` that are deleted afterwards, but a test could leave a process or a file in `/tmp` for a later run. Processes are killed by process group at the end of every run.
+- **Tamper analysis is static.** Test behaviour changed through helpers outside `test_paths`, monkeypatching, or generated test names is not seen by the `ast` comparison; the trunk-test rerun (rule 1) still catches regressions.
+- **Dependencies come from trunk's lockfile.** A candidate that needs a new or bumped dependency fails imports until a human lands the lockfile change; `lockfile_changed` explains why.
+- **The image's pytest (7.4.4) is used for every project**, not the project's locked pytest. Projects that need other pytest versions or plugins that pin one need a different image tag.
+- **One timeout for the whole check, no per-test timeout.** A hanging test makes the check `error` rather than failing that one test.
+- **Retrying flaky failures is fleetd's job.** The checker is deterministic (hash seed, TERM, TZ, locale, no randomisation plugins) and reports exactly which tests failed.
+- tmpfs size for `/work` and the container memory limit are fleetd's to choose; a tree larger than `/work` makes the checker fail with `checker_error`.
+
+## Tests
+
+`cd verifier && uv run --no-project --with pytest==7.4.4 python -m pytest -q tests` (unit tests for the diff, vacuity and verdict logic, plus end-to-end runs of the real launcher on a toy project). The container proof on a real Rich checkout is `scripts/proof/verifier.sh`.

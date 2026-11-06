@@ -1,0 +1,62 @@
+{
+  "id": "print-empty-end",
+  "order": 3,
+  "title": "Console.print() with no objects must honour end=",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 4075,
+    "url": "https://github.com/Textualize/rich/pull/4075",
+    "title": "empty with end",
+    "merged_at": "2026-04-11T09:34:48Z",
+    "merge_commit": "9cb198944f8184df92217efc8b20d3fffa4b4fa0",
+    "issue": null
+  },
+  "upstream_files": {
+    "source": [
+      "rich/console.py"
+    ],
+    "tests": [
+      "tests/test_console.py"
+    ],
+    "docs": [],
+    "other": [
+      ".github/workflows/pythonpackage.yml",
+      "CHANGELOG.md",
+      "pyproject.toml"
+    ]
+  },
+  "solution_files": [
+    "rich/console.py"
+  ],
+  "dropped_from_upstream_diff": [
+    "rich/console.py hunks 1-2 (moves `from os import PathLike`; cosmetic)",
+    "rich/console.py hunk 4 (reformats save_text signature; cosmetic)",
+    "pyproject.toml and CI workflow (drops Python 3.8; unrelated to the behaviour)"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_print_empty_end.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_print_empty_end.py::test_print_empty_with_end",
+        "expect_on_trunk": "assert '\\\\n' == '!'"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Console.print(*objects, end=...)"
+  ],
+  "leak_check": [
+    {
+      "token": "empty print ignoring",
+      "path": "CHANGELOG.md"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 5,
+    "solution_patch_lines": 16,
+    "hidden_test_lines": 9,
+    "estimate": "XS"
+  }
+}

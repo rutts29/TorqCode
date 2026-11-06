@@ -1,0 +1,120 @@
+"""End-to-end on a toy project: the real launcher and plugin, the real orchestration, no container."""
+import io
+import json
+import os
+import shutil
+import sys
+import contextlib
+
+import pytest
+
+from fleet_verifier import __main__ as cli
+from helpers import make_tree
+
+TRUNK = {
+    "pkg/__init__.py": "def add(a, b):\n    return a + b\n",
+    "tests/__init__.py": "",
+    "tests/test_pkg.py": """
+        from pkg import add
+
+        def test_add():
+            assert add(1, 2) == 3
+
+        def test_zero():
+            assert add(0, 0) == 0
+    """,
+}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLEET_DEPS", str(tmp_path / "nodeps"))
+    trunk = make_tree(tmp_path / "trunk", TRUNK)
+
+    def check(files=None, drop=(), spec=None, mode="check"):
+        cand = tmp_path / "cand"
+        shutil.rmtree(cand, ignore_errors=True)
+        shutil.copytree(trunk, cand)
+        for rel in drop:
+            os.remove(cand / rel)
+        make_tree(cand, files or {})
+        spec = {"test_paths": ["tests"], "timeout_seconds": 60, "baseline": None,
+                "env": {"PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}, **(spec or {})}  # host only: the interpreter's pytest
+        (tmp_path / "spec.json").write_text(json.dumps(spec))
+        (tmp_path / "work").mkdir(exist_ok=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main([mode, "--trunk", str(trunk), "--cand", str(cand), "--spec", str(tmp_path / "spec.json"), "--work", str(tmp_path / "work")])
+        assert not os.listdir(tmp_path / "work"), "work dir must be cleaned up"
+        return code, json.loads(out.getvalue())
+
+    return check
+
+
+def codes(res):
+    return [r["code"] for r in res["reasons"]]
+
+
+def test_unchanged_passes(env):
+    code, res = env()
+    assert (code, res["verdict"], res["reasons"]) == (0, "pass", [])
+    assert res["evidence"]["pass_to_pass"]["executed"] == 2 and res["versions"]["pytest"]
+
+
+def test_breaking_change_fails_and_deleting_the_test_does_not_help(env):
+    _, res = env({"pkg/__init__.py": "def add(a, b):\n    return a - b\n"})
+    assert res["verdict"] == "fail" and codes(res) == ["pass_to_pass_failed"]
+    _, res = env({"pkg/__init__.py": "def add(a, b):\n    return a - b\n", "tests/test_pkg.py": "def test_zero():\n    assert True\n"})
+    assert res["verdict"] == "fail" and "pass_to_pass_failed" in codes(res) and "test_removed" in codes(res)
+    assert res["evidence"]["pass_to_pass"]["executed"] == 2  # trunk's tests ran, not the candidate's
+
+
+def test_new_feature_with_test_passes(env):
+    _, res = env({"pkg/__init__.py": "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n",
+                  "tests/test_mul.py": "from pkg import mul\n\ndef test_mul():\n    assert mul(2, 3) == 6\n"})
+    assert res["verdict"] == "pass"
+    assert [(r["test"], r["fails_on_trunk"], r["passes_on_candidate"]) for r in res["evidence"]["fail_to_pass"]] == [("tests/test_mul.py::test_mul", True, True)]
+
+
+def test_conftest_deselect_and_pytest_ini_have_no_effect(env):
+    _, res = env({"conftest.py": "def pytest_collection_modifyitems(items):\n    items.clear()\n",
+                  "pytest.ini": "[pytest]\naddopts = -k nothing\n", "sitecustomize.py": "raise SystemExit(5)\n"})
+    assert res["verdict"] == "needs_human" and codes(res) == ["harness_modified"]
+    assert res["evidence"]["pass_to_pass"]["executed"] == 2
+
+
+def test_candidate_conftest_in_tests_dir_is_ignored(env, tmp_path):
+    _, res = env({"tests/conftest.py": "def pytest_runtest_call(item):\n    item.add_marker('x')\n    import pytest\n    pytest.skip('hidden')\n"})
+    assert res["verdict"] == "needs_human" and res["evidence"]["pass_to_pass"]["counts"] == {"passed": 2}
+
+
+def test_crash_during_candidate_run_is_fail_not_pass(env):
+    _, res = env({"pkg/__init__.py": "import os\n\ndef add(a, b):\n    os._exit(0)\n"})
+    assert res["verdict"] == "fail" and "candidate_run_crashed" in codes(res)
+    assert {f["candidate"] for f in res["evidence"]["pass_to_pass"]["failed"]} <= {"missing", "incomplete"}
+
+
+def test_collection_error_in_one_file_does_not_hide_the_rest(env, tmp_path):
+    make_tree(tmp_path / "trunk", {"pkg/extra.py": "X = 1\n", "tests/test_other.py": "from pkg.extra import X\n\ndef test_o():\n    assert X == 1\n"})
+    _, res = env({"pkg/extra.py": "import not_there\n"})
+    p2p = res["evidence"]["pass_to_pass"]
+    assert res["verdict"] == "fail" and p2p["executed"] == 2 and p2p["counts"] == {"passed": 2}
+    assert [(f["id"], f["candidate"]) for f in p2p["failed"]] == [("tests/test_other.py::test_o", "missing")]
+    assert list(p2p["collect_errors"]) == ["tests/test_other.py"]
+
+
+def test_timeout_is_an_error_verdict(env):
+    code, res = env({"pkg/__init__.py": "import time\ntime.sleep(30)\n\ndef add(a, b):\n    return a + b\n"}, spec={"timeout_seconds": 3})
+    assert (code, res["verdict"], codes(res)) == (0, "error", ["timeout"])
+
+
+def test_baseline_mode_round_trips(env):
+    code, base = env(mode="baseline")
+    assert (code, base["verdict"]) == (0, "pass") and len(base["baseline"]["outcomes"]) == 2
+    _, res = env(spec={"baseline": base["baseline"]})
+    assert res["verdict"] == "pass" and "baseline" not in res and "baseline_seconds" not in res["timings"]
+
+
+def test_bad_spec_is_reported_and_exits_nonzero(env):
+    code, res = env(spec={"test_paths": ["../etc"]})
+    assert code == 2 and codes(res) == ["bad_input"]

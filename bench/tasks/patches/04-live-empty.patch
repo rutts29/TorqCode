@@ -1,0 +1,65 @@
+diff --git a/rich/live.py b/rich/live.py
+index 2fd893b0..cc3a39bd 100644
+--- a/rich/live.py
++++ b/rich/live.py
+@@ -166,11 +166,7 @@ class Live(JupyterMixin, RenderHook):
+                 finally:
+                     self._disable_redirect_io()
+                     self.console.pop_render_hook()
+-                    if (
+-                        not self._alt_screen
+-                        and self.console.is_terminal
+-                        and self._live_render.last_render_height
+-                    ):
++                    if not self._alt_screen and self.console.is_terminal:
+                         self.console.line()
+                     self.console.show_cursor(True)
+                     if self._alt_screen:
+diff --git a/rich/live_render.py b/rich/live_render.py
+index e7ec970a..d230a770 100644
+--- a/rich/live_render.py
++++ b/rich/live_render.py
+@@ -29,17 +29,6 @@ class LiveRender:
+         self.vertical_overflow = vertical_overflow
+         self._shape: Optional[Tuple[int, int]] = None
+ 
+-    @property
+-    def last_render_height(self) -> int:
+-        """The number of lines in the last render (may be 0 if nothing was rendered).
+-
+-        Returns:
+-            Height in lines
+-        """
+-        if self._shape is None:
+-            return 0
+-        return self._shape[1]
+-
+     def set_renderable(self, renderable: RenderableType) -> None:
+         """Set a new renderable.
+ 
+diff --git a/tests/test_live.py b/tests/test_live.py
+index 15a4e439..16658b44 100644
+--- a/tests/test_live.py
++++ b/tests/test_live.py
+@@ -167,21 +167,3 @@ def test_live_screen() -> None:
+     print(repr(result))
+     expected = "\x1b[?1049h\x1b[H\x1b[?25l\x1b[Hfoo                 \n                    \n                    \n                    \n                    \x1b[Hfoo                 \n                    \n                    \n                    \n                    \x1b[?25h\x1b[?1049l"
+     assert result == expected
+-
+-
+-def test_live_empty() -> None:
+-    """Regression test for https://github.com/Textualize/rich/issues/3796
+-
+-    No NL should be written if there was nothing rendered.
+-    """
+-
+-    from rich.console import Group
+-
+-    console = create_capture_console(width=20, height=5)
+-    console.begin_capture()
+-    with Live(Group(), console=console, transient=True):
+-        pass
+-    result = console.end_capture()
+-    print(repr(result))
+-    assert "\n" not in result
+-    assert result == "\x1b[?25l\r\x1b[2K\x1b[?25h\r"

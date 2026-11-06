@@ -1,0 +1,88 @@
+$ python3 bench/tasks/amdahl.py --tasks-dir bench/tasks --repo <trunk> --landing-s 9.5 --leases src
+# tasks (8): live-empty, panel-title-bg, print-empty-end, progress-disabled, prompt-case, proxy-isatty, softwrap-style, tty-interactive
+# agents=4 landing=9.5s leases cover: src
+
+## pairs with non-zero overlap or import adjacency
+pair                                   J(src)  J(src+tests)  shared files            imports
+live-empty        x panel-title-bg      0.00         0.00  -                       live.py~>panel.py
+live-empty        x print-empty-end     0.00         0.00  -                       console.py~>live.py,live.py->console.py,live_render.py->console.py
+live-empty        x progress-disabled   0.00         0.00  -                       progress.py->live.py
+live-empty        x proxy-isatty        0.00         0.00  -                       live.py->file_proxy.py
+live-empty        x softwrap-style      0.00         0.00  -                       console.py~>live.py,live.py->console.py,live_render.py->console.py,live_render.py->segment.py
+live-empty        x tty-interactive     0.00         0.00  -                       console.py~>live.py,live.py->console.py,live_render.py->console.py
+panel-title-bg    x print-empty-end     0.00         0.00  -                       panel.py~>console.py
+panel-title-bg    x progress-disabled   0.00         0.00  -                       progress.py~>panel.py
+panel-title-bg    x softwrap-style      0.00         0.00  -                       panel.py->segment.py,panel.py~>console.py
+panel-title-bg    x tty-interactive     0.00         0.00  -                       diagnose.py->panel.py,panel.py~>console.py
+print-empty-end   x progress-disabled   0.00         0.00  -                       progress.py->console.py
+print-empty-end   x prompt-case         0.00         0.00  -                       prompt.py->console.py
+print-empty-end   x proxy-isatty        0.00         0.00  -                       file_proxy.py~>console.py
+print-empty-end   x softwrap-style      0.50         0.20  rich/console.py         console.py->segment.py,segment.py~>console.py
+print-empty-end   x tty-interactive     0.50         0.67  rich/console.py,tests/test_console.py  diagnose.py->console.py
+progress-disabled x softwrap-style      0.00         0.00  -                       progress.py->console.py
+progress-disabled x tty-interactive     0.00         0.00  -                       progress.py->console.py
+prompt-case       x softwrap-style      0.00         0.00  -                       prompt.py->console.py
+prompt-case       x tty-interactive     0.00         0.00  -                       prompt.py->console.py
+proxy-isatty      x softwrap-style      0.00         0.00  -                       file_proxy.py~>console.py
+proxy-isatty      x tty-interactive     0.00         0.00  -                       file_proxy.py~>console.py
+softwrap-style    x tty-interactive     0.33         0.17  rich/console.py         console.py->segment.py,diagnose.py->console.py,segment.py~>console.py
+
+lease-contending pairs (src): [('print-empty-end', 'softwrap-style'), ('print-empty-end', 'tty-interactive'), ('softwrap-style', 'tty-interactive')]
+tasks with no lease conflict: ['live-empty', 'panel-title-bg', 'progress-disabled', 'prompt-case', 'proxy-isatty']
+
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     41.3      15.5    2.67x              3.82x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            10     81.3      30.5    2.67x              3.91x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            20    161.3      60.5    2.67x              3.95x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+affine              5     41.3      17.3    2.38x              3.19x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+affine             10     81.3      34.2    2.38x              3.18x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+affine             20    161.3      67.9    2.37x              3.17x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+linear              5     41.3      19.2    2.15x              2.65x  panel-title-bg progress-disabled proxy-isatty tty-interactive print-empty-end live-empty prompt-case softwrap-style
+linear             10     81.3      37.9    2.14x              2.64x  panel-title-bg progress-disabled proxy-isatty tty-interactive print-empty-end live-empty prompt-case softwrap-style
+linear             20    161.3      75.4    2.14x              2.63x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+
+$ ... --leases src+tests
+lease-contending pairs (src+tests): [('print-empty-end', 'softwrap-style'), ('print-empty-end', 'tty-interactive'), ('softwrap-style', 'tty-interactive')]
+tasks with no lease conflict: ['live-empty', 'panel-title-bg', 'progress-disabled', 'prompt-case', 'proxy-isatty']
+
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     41.3      15.5    2.67x              3.82x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            10     81.3      30.5    2.67x              3.91x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            20    161.3      60.5    2.67x              3.95x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+affine              5     41.3      17.3    2.38x              3.19x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+affine             10     81.3      34.2    2.38x              3.18x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+affine             20    161.3      67.9    2.37x              3.17x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+linear              5     41.3      19.2    2.15x              2.65x  panel-title-bg progress-disabled proxy-isatty tty-interactive print-empty-end live-empty prompt-case softwrap-style
+linear             10     81.3      37.9    2.14x              2.64x  panel-title-bg progress-disabled proxy-isatty tty-interactive print-empty-end live-empty prompt-case softwrap-style
+linear             20    161.3      75.4    2.14x              2.63x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+
+$ ... --landing-s 60 (containerised verifier, estimate)
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     48.0      18.0    2.67x              3.20x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            10     88.0      33.0    2.67x              3.52x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+uniform            20    168.0      63.0    2.67x              3.73x  print-empty-end live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive
+affine              5     48.0      19.9    2.42x              3.28x  live-empty panel-title-bg prompt-case softwrap-style print-empty-end progress-disabled proxy-isatty tty-interactive
+affine             10     88.0      36.7    2.40x              3.23x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case tty-interactive proxy-isatty print-empty-end
+affine             20    168.0      70.5    2.38x              3.20x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+linear              5     48.0      21.7    2.21x              2.49x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case tty-interactive proxy-isatty print-empty-end
+linear             10     88.0      40.5    2.17x              2.62x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+linear             20    168.0      77.9    2.16x              2.67x  live-empty panel-title-bg progress-disabled softwrap-style prompt-case proxy-isatty tty-interactive print-empty-end
+
+$ alternative selection B: python3 bench/tasks/amdahl.py --select tty-interactive,softwrap-style,prompt-case,prompt-markup,live-empty,progress-disabled,proxy-isatty,panel-title-bg
+lease-contending pairs (src): [('prompt-case', 'prompt-markup'), ('softwrap-style', 'tty-interactive')]
+tasks with no lease conflict: ['live-empty', 'progress-disabled', 'proxy-isatty', 'panel-title-bg']
+
+## Amdahl ceiling (best case; minutes)
+weighting      T/task   serial  parallel  speedup  no-conflict bound  best start order
+uniform             5     41.3      10.8    3.82x              3.82x  tty-interactive prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg
+uniform            10     81.3      20.8    3.91x              3.91x  tty-interactive prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg
+uniform            20    161.3      40.8    3.95x              3.95x  tty-interactive prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg
+affine              5     41.3      14.1    2.93x              3.18x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive
+affine             10     81.3      27.9    2.92x              3.17x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive
+affine             20    161.3      55.4    2.91x              3.17x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive
+linear              5     41.3      17.9    2.31x              2.65x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive
+linear             10     81.3      35.4    2.29x              2.63x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive
+linear             20    161.3      70.6    2.29x              2.62x  prompt-case live-empty progress-disabled softwrap-style prompt-markup proxy-isatty panel-title-bg tty-interactive

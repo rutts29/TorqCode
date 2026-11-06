@@ -1,0 +1,25 @@
+diff --git a/tests/test_hidden_proxy_isatty.py b/tests/test_hidden_proxy_isatty.py
+new file mode 100644
+index 00000000..4e4fdcfd
+--- /dev/null
++++ b/tests/test_hidden_proxy_isatty.py
+@@ -0,0 +1,19 @@
++from rich.console import Console
++from rich.file_proxy import FileProxy
++
++
++def test_isatty():
++    """Check isatty is proxied
++
++    Regression test for https://github.com/Textualize/rich/issues/4041
++
++    """
++
++    class TTYFile:
++        def isatty(self) -> bool:
++            return True
++
++    file = TTYFile()
++    console = Console()
++    file_proxy = FileProxy(console, file)
++    assert file_proxy.isatty()

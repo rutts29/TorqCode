@@ -1,0 +1,33 @@
+diff --git a/rich/console.py b/rich/console.py
+index 6cf36c1b..42575f03 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -1679,10 +1679,7 @@ class Console:
+             new_line_start (bool, False): Insert a new line at the start if the output contains more than one line. Defaults to ``False``.
+         """
+         if not objects:
+-            if end == "\n":
+-                objects = (NewLine(),)
+-            else:
+-                objects = ("",)
++            objects = (NewLine(),)
+ 
+         if soft_wrap is None:
+             soft_wrap = self.soft_wrap
+diff --git a/tests/test_console.py b/tests/test_console.py
+index 66ff7905..84e76ad6 100644
+--- a/tests/test_console.py
++++ b/tests/test_console.py
+@@ -192,12 +192,6 @@ def test_print() -> None:
+     assert console.file.getvalue() == "foo\n"
+ 
+ 
+-def test_print_empty_with_end() -> None:
+-    console = Console(file=io.StringIO(), color_system="truecolor")
+-    console.print(end="!")
+-    assert console.file.getvalue() == "!"
+-
+-
+ def test_print_multiple() -> None:
+     console = Console(file=io.StringIO(), color_system="truecolor")
+     console.print("foo", "bar")

@@ -1,0 +1,74 @@
+$ bench/tasks/validate.sh
+# validate.sh  2026-11-06T16:58:23Z
+# upstream 9d8f9a372cc5916fd4781fec207ced7ddac2f08f  python 3.13.16  pytest 7.4.4
+# tasks: tty-interactive softwrap-style print-empty-end live-empty progress-disabled proxy-isatty prompt-case panel-title-bg
+## 1. trunk build
+reproducible: built twice, same SHA
+trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+PASS  trunk SHA equals TRUNK_SHA (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+PASS  trunk parent is the pin
+## 2. trunk full suite
+  passed=945 skipped=25
+PASS  trunk full suite: zero failures
+## 3. leak check on trunk
+  ok  live-empty: 'last_render_height' absent from .
+  ok  live-empty: 'nothing rendered' absent from CHANGELOG.md
+  ok  panel-title-bg: 'title missing the panel background' absent from CHANGELOG.md
+  ok  print-empty-end: 'empty print ignoring' absent from CHANGELOG.md
+  ok  progress-disabled: 'disabled `Progress`' absent from CHANGELOG.md
+  ok  prompt-case: 'case_sensitive' absent from rich/prompt.py
+  ok  prompt-case: 'case_sensitive' absent from docs/source/prompt.rst
+  ok  prompt-case: 'case_sensitive' absent from CHANGELOG.md
+  ok  prompt-case: 'case_sensitive' absent from tests/test_prompt.py
+  ok  proxy-isatty: 'def isatty' absent from rich/file_proxy.py
+  ok  proxy-isatty: 'FileProxy.isatty' absent from .
+  ok  softwrap-style: 'split_lines_terminator' absent from .
+  ok  softwrap-style: 'soft_wrap = True and a print style' absent from CHANGELOG.md
+  ok  tty-interactive: 'TTY_INTERACTIVE' absent from .
+PASS  no feature token from any task present in trunk
+## 4. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+  ok  live-empty         F2P fails on trunk: test_live_empty: AssertionError: assert '\n' not in '\x1b[?25l\r...n\x1b[?25h\r'
+  ok  panel-title-bg     F2P fails on trunk: test_title_text_with_panel_background: AssertionError: assert '\x1b[44m╭─\x...4m─╯\x1b[0m\n' == '\x1b[44m╭─\x...4m─╯\x1b[0m\n'
+  ok  panel-title-bg     P2P passes on trunk: test_title_text_with_border_color
+  ok  print-empty-end    F2P fails on trunk: test_print_empty_with_end: AssertionError: assert '\n' == '!'
+  ok  progress-disabled  F2P fails on trunk: test_no_output_if_progress_is_disabled_non_interactive: AssertionError: assert '\n' == ''
+  ok  prompt-case        F2P fails on trunk: test_prompt_str_case_insensitive: TypeError: PromptBase.ask() got an unexpected keyword argument 'case_sensitive'
+  ok  proxy-isatty       F2P fails on trunk: test_isatty: assert False
+  ok  softwrap-style     F2P fails on trunk: test_split_lines_terminator: AttributeError: type object 'Segment' has no attribute 'split_lines_terminator'
+  ok  softwrap-style     F2P fails on trunk: test_split_lines_terminator_single_line: AttributeError: type object 'Segment' has no attribute 'split_lines_terminator'
+  ok  softwrap-style     F2P fails on trunk: test_soft_wrap_styled: AssertionError: assert '\x1b[34;47ms...0mNext line\n' == '\x1b[34;47ms...\nNext line\n'
+  ok  tty-interactive    F2P fails on trunk: test_tty_interactive: assert False
+  failed=10 passed=1
+PASS  FAIL_TO_PASS fail for the right reason; PASS_TO_PASS pass
+## 5. each solution alone
+  failed=9 passed=947 skipped=25
+PASS  tty-interactive: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=7 passed=949 skipped=25
+PASS  softwrap-style: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  print-empty-end: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  live-empty: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  progress-disabled: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  proxy-isatty: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  prompt-case: own hidden tests pass, full suite passes, other tasks' F2P still fail
+  failed=9 passed=947 skipped=25
+PASS  panel-title-bg: own hidden tests pass, full suite passes, other tasks' F2P still fail
+## 6. all solutions, several orders
+PASS  forward order (tty-interactive softwrap-style print-empty-end live-empty progress-disabled proxy-isatty prompt-case panel-title-bg): all solution patches apply
+  passed=956 skipped=25
+PASS  forward order: full suite incl. all hidden tests passes
+PASS  reverse order (panel-title-bg prompt-case proxy-isatty progress-disabled live-empty print-empty-end softwrap-style tty-interactive ): all solution patches apply
+  passed=956 skipped=25
+PASS  reverse order: full suite incl. all hidden tests passes
+PASS  shuffle order (live-empty progress-disabled print-empty-end prompt-case proxy-isatty softwrap-style panel-title-bg tty-interactive): all solution patches apply
+  passed=956 skipped=25
+PASS  shuffle order: full suite incl. all hidden tests passes
+PASS  forward/reverse/shuffle produce the same tree
+## result
+ALL CHECKS PASSED
+exit=0

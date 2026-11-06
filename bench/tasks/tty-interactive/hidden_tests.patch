@@ -1,0 +1,34 @@
+diff --git a/tests/test_hidden_tty_interactive.py b/tests/test_hidden_tty_interactive.py
+new file mode 100644
+index 00000000..1b113c6a
+--- /dev/null
++++ b/tests/test_hidden_tty_interactive.py
+@@ -0,0 +1,28 @@
++import io
++
++from rich.console import Console
++
++
++def test_tty_interactive() -> None:
++    """Check TTY_INTERACTIVE environment var."""
++
++    # Bytes file, not interactive
++    console = Console(file=io.BytesIO())
++    assert not console.is_interactive
++
++    # Bytes file, force interactive
++    console = Console(file=io.BytesIO(), _environ={"TTY_INTERACTIVE": "1"})
++    assert console.is_interactive
++
++    # Force tty compatible, should be interactive
++    console = Console(file=io.BytesIO(), _environ={"TTY_COMPATIBLE": "1"})
++    assert console.is_interactive
++
++    # Force tty compatible, force not interactive
++    console = Console(
++        file=io.BytesIO(), _environ={"TTY_COMPATIBLE": "1", "TTY_INTERACTIVE": "0"}
++    )
++
++    # Bytes file, Unknown value of TTY_INTERACTIVE should still auto-detect
++    console = Console(file=io.BytesIO(), _environ={"TTY_INTERACTIVE": "foo"})
++    assert not console.is_interactive

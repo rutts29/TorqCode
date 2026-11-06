@@ -1,0 +1,60 @@
+{
+  "id": "proxy-isatty",
+  "order": 6,
+  "title": "FileProxy.isatty() must delegate to the wrapped file",
+  "upstream": {
+    "repo": "Textualize/rich",
+    "pr": 4077,
+    "url": "https://github.com/Textualize/rich/pull/4077",
+    "title": "proxy isatty",
+    "merged_at": "2026-04-12T04:11:19Z",
+    "merge_commit": "19c67b9a3479841e9133bea94607c89ee931d3fc",
+    "issue": "https://github.com/Textualize/rich/issues/4041"
+  },
+  "upstream_files": {
+    "source": [
+      "rich/file_proxy.py"
+    ],
+    "tests": [
+      "tests/test_file_proxy.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "rich/file_proxy.py"
+  ],
+  "dropped_from_upstream_diff": [],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_proxy_isatty.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_proxy_isatty.py::test_isatty",
+        "expect_on_trunk": "assert False(.|\\n)*isatty"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rich.file_proxy.FileProxy(console, file).isatty() -> bool"
+  ],
+  "leak_check": [
+    {
+      "token": "def isatty",
+      "path": "rich/file_proxy.py"
+    },
+    {
+      "token": "FileProxy.isatty",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 3,
+    "solution_patch_lines": 11,
+    "hidden_test_lines": 19,
+    "estimate": "XS"
+  }
+}
