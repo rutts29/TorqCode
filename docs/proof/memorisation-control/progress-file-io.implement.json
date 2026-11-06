@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): a file object that advances a progress bar as it is read, so that third-party code such as json.load shows progress with no change, for both a path and an already open binary file.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:31:47Z",
+ "answer": {
+  "duration_api_ms": 24149,
+  "stop_reason": "end_turn",
+  "session_id": "982c6664-d0a3-493a-8a61-3c9840c7301c",
+  "total_cost_usd": 0.043410899999999995,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 459,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4146,
+   "output_tokens_details": {
+    "thinking_tokens": 757
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 459,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4146,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 459,
+    "webSearchRequests": 0,
+    "costUSD": 0.043410899999999995,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 757,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 459,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Rich already ships this in `rich/progress.py` as `wrap_file` and `open` (from memory, so the details may differ slightly from the current source). Here is the implementation.\n\n**`rich/progress.py`**\n\n```python\nimport io\nimport os\nfrom io import RawIOBase, UnsupportedOperation\nfrom typing import BinaryIO, Optional, Union, TextIO, Literal, Iterable, List\nfrom os import PathLike\n\nfrom .console import Console\n\n\nclass _Reader(RawIOBase, BinaryIO):\n    \"\"\"A binary file wrapper that advances a progress task as it is read.\"\"\"\n\n    def __init__(\n        self,\n        handle: BinaryIO,\n        progress: \"Progress\",\n        task: TaskID,\n        close_handle: bool = True,\n    ) -> None:\n        self.handle = handle\n        self.progress = progress\n        self.task = task\n        self.close_handle = close_handle\n        self._closed = False\n\n    def __enter__(self) -> \"_Reader\":\n        self.handle.__enter__()\n        return self\n\n    def __exit__(self, exc_type, exc_val, exc_tb) -> None:\n        self.close()\n\n    def __iter__(self) -> \"_Reader\":\n        return self\n\n    def __next__(self) -> bytes:\n        line = next(self.handle)\n        self.progress.advance(self.task, advance=len(line))\n        return line\n\n    @property\n    def closed(self) -> bool:\n        return self._closed\n\n    def fileno(self) -> int:\n        return self.handle.fileno()\n\n    def isatty(self) -> bool:\n        return self.handle.isatty()\n\n    @property\n    def mode(self) -> str:\n        return self.handle.mode\n\n    @property\n    def name(self) -> str:\n        return self.handle.name\n\n    def readable(self) -> bool:\n        return self.handle.readable()\n\n    def seekable(self) -> bool:\n        return self.handle.seekable()\n\n    def writable(self) -> bool:\n        return False\n\n    def read(self, size: int = -1) -> bytes:\n        block = self.handle.read(size)\n        self.progress.advance(self.task, advance=len(block))\n        return block\n\n    def readinto(self, b) -> int:  # type: ignore[override]\n        n = self.handle.readinto(b)  # type: ignore[attr-defined]\n        self.progress.advance(self.task, advance=n)\n        return n\n\n    def readline(self, size: int = -1) -> bytes:  # type: ignore[override]\n        line = self.handle.readline(size)\n        self.progress.advance(self.task, advance=len(line))\n        return line\n\n    def readlines(self, hint: int = -1) -> List[bytes]:\n        lines = self.handle.readlines(hint)\n        self.progress.advance(self.task, advance=sum(map(len, lines)))\n        return lines\n\n    def close(self) -> None:\n        if self.close_handle:\n            self.handle.close()\n        self._closed = True\n\n    def seek(self, offset: int, whence: int = 0) -> int:\n        pos = self.handle.seek(offset, whence)\n        self.progress.update(self.task, completed=pos)\n        return pos\n\n    def tell(self) -> int:\n        return self.handle.tell()\n\n    def write(self, s) -> int:\n        raise UnsupportedOperation(\"write\")\n\n    def writelines(self, lines) -> None:\n        raise UnsupportedOperation(\"writelines\")\n```\n\nMethods added to `Progress`:\n\n```python\nclass Progress(JupyterMixin):\n    ...\n\n    def wrap_file(\n        self,\n        file: BinaryIO,\n        total: Optional[int] = None,\n        *,\n        task_id: Optional[TaskID] = None,\n        description: str = \"Reading...\",\n    ) -> BinaryIO:\n        \"\"\"Wrap an already-open binary file so reading it advances a task.\n\n        The file is not closed when the wrapper is closed; the caller owns it.\n        If total is None, the size is taken from the task (if task_id is given).\n        \"\"\"\n        if total is None:\n            if task_id is None:\n                raise ValueError(\"total or task_id must be specified\")\n            total = self.tasks[task_id].total  # may be None\n        if task_id is None:\n            task_id = self.add_task(description, total=total)\n        else:\n            self.update(task_id, total=total)\n        return _Reader(file, self, task_id, close_handle=False)  # type: ignore[return-value]\n\n    def open(\n        self,\n        file: Union[str, \"PathLike[str]\", bytes],\n        mode: str = \"rb\",\n        buffering: int = -1,\n        encoding: Optional[str] = None,\n        errors: Optional[str] = None,\n        newline: Optional[str] = None,\n        *,\n        total: Optional[int] = None,\n        task_id: Optional[TaskID] = None,\n        description: str = \"Reading...\",\n    ) -> Union[BinaryIO, TextIO]:\n        \"\"\"Open a file for reading; reading it advances a task.\n\n        Closing the returned file closes the underlying file.\n        \"\"\"\n        if not set(mode) <= set(\"rbt\") or \"r\" not in mode:\n            raise ValueError(f\"invalid mode {mode!r}; only reading is supported\")\n        binary = \"b\" in mode\n        if binary and (encoding or errors or newline):\n            raise ValueError(\"binary mode doesn't take encoding, errors or newline\")\n\n        if total is None:\n            total = os.stat(file).st_size\n        if task_id is None:\n            task_id = self.add_task(description, total=total)\n        else:\n            self.update(task_id, total=total)\n\n        raw = io.open(file, \"rb\", buffering=buffering)\n        reader = _Reader(raw, self, task_id, close_handle=True)\n        if binary:\n            return reader  # type: ignore[return-value]\n        return io.TextIOWrapper(\n            io.BufferedReader(reader),\n            encoding=encoding,\n            errors=errors,\n            newline=newline,\n        )\n```\n\nModule-level helpers:\n\n```python\ndef wrap_file(\n    file: BinaryIO,\n    total: int,\n    *,\n    description: str = \"Reading...\",\n    auto_refresh: bool = True,\n    console: Optional[Console] = None,\n    transient: bool = False,\n    get_time=None,\n    refresh_per_second: float = 10,\n    style=\"bar.back\",\n    complete_style=\"bar.complete\",\n    finished_style=\"bar.finished\",\n    pulse_style=\"bar.pulse\",\n    disable: bool = False,\n) -> ContextManager[BinaryIO]:\n    \"\"\"Read bytes from a file while tracking progress (file is not closed on exit).\"\"\"\n    columns: List[\"ProgressColumn\"] = (\n        [TextColumn(\"[progress.description]{task.description}\")] if description else []\n    )\n    columns.extend(\n        (\n            BarColumn(\n                style=style,\n                complete_style=complete_style,\n                finished_style=finished_style,\n                pulse_style=pulse_style,\n            ),\n            TaskProgressColumn(show_speed=True),\n            TimeRemainingColumn(elapsed_when_finished=True),\n        )\n    )\n    progress = Progress(\n        *columns,\n        auto_refresh=auto_refresh,\n        console=console,\n        transient=transient,\n        get_time=get_time,\n        refresh_per_second=refresh_per_second or 10,\n        disable=disable,\n    )\n    reader = progress.wrap_file(file, total=total, description=description)\n    return _ReadContext(progress, reader)\n\n\ndef open(\n    file: Union[str, \"PathLike[str]\", bytes],\n    mode: str = \"rb\",\n    buffering: int = -1,\n    encoding: Optional[str] = None,\n    errors: Optional[str] = None,\n    newline: Optional[str] = None,\n    *,\n    total: Optional[int] = None,\n    description: str = \"Reading...\",\n    auto_refresh: bool = True,\n    console: Optional[Console] = None,\n    transient: bool = False,\n    get_time=None,\n    refresh_per_second: float = 10,\n    style=\"bar.back\",\n    complete_style=\"bar.complete\",\n    finished_style=\"bar.finished\",\n    pulse_style=\"bar.pulse\",\n    disable: bool = False,\n) -> ContextManager[Union[BinaryIO, TextIO]]:\n    \"\"\"Open a path for reading with a progress bar; closes the file on exit.\"\"\"\n    columns: List[\"ProgressColumn\"] = (\n        [TextColumn(\"[progress.description]{task.description}\")] if description else []\n    )\n    columns.extend(\n        (\n            BarColumn(\n                style=style,\n                complete_style=complete_style,\n                finished_style=finished_style,\n                pulse_style=pulse_style,\n            ),\n            TaskProgressColumn(show_speed=True),\n            TimeRemainingColumn(elapsed_when_finished=True),\n        )\n    )\n    progress = Progress(\n        *columns,\n        auto_refresh=auto_refresh,\n        console=console,\n        transient=transient,\n        get_time=get_time,\n        refresh_per_second=refresh_per_second or 10,\n        disable=disable,\n    )\n    f = progress.open(\n        file,\n        mode=mode,\n        buffering=buffering,\n        encoding=encoding,\n        errors=errors,\n        newline=newline,\n        total=total,\n        description=description,\n    )\n    return _ReadContext(progress, f)\n\n\nclass _ReadContext:\n    \"\"\"Starts the progress display on enter and stops it on exit.\"\"\"\n\n    def __init__(self, progress: Progress, reader) -> None:\n        self.progress = progress\n        self.reader = reader\n\n    def __enter__(self):\n        self.progress.start()\n        return self.reader.__enter__()\n\n    def __exit__(self, exc_type, exc_val, exc_tb) -> None:\n        self.progress.stop()\n        self.reader.__exit__(exc_type, exc_val, exc_tb)\n```\n\nUsage:\n\n```python\nimport json\nfrom rich.progress import open as rich_open, wrap_file\n\nwith rich_open(\"data.json\", \"rb\", description=\"Loading...\") as f:\n    data = json.load(f)\n\nwith open(\"data.json\", \"rb\") as raw, wrap_file(raw, total=os.path.getsize(\"data.json\")) as f:\n    data = json.load(f)\n```",
+  "ttft_ms": 7310,
+  "type": "result",
+  "duration_ms": 24362,
+  "uuid": "864c650c-45c1-4030-a49e-b5ba910eef06",
+  "ttft_stream_ms": 1727,
+  "time_to_request_ms": 247,
+  "first_content_frame_ms": 1728,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

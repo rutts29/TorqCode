@@ -10,6 +10,9 @@
 # Prints the trunk SHA on the last line and leaves branch `trunk` checked out.
 # Builds twice (the second time in a scratch clone) and fails if the SHAs differ.
 set -euo pipefail
+# build() runs in $(...), and bash clears -e in a command substitution unless told otherwise.
+# Without this a patch that fails to apply is skipped silently and the build carries on.
+shopt -s inherit_errexit
 
 PIN=9d8f9a372cc5916fd4781fec207ced7ddac2f08f
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,8 +30,7 @@ build() { # <dest>; prints trunk SHA
 	git clone -q --no-checkout "$src" "$dest"
 	git -C "$dest" checkout -q -b trunk "$PIN"
 	for p in "$here"/patches/*.patch; do
-		# explicit: set -e does not apply inside the $(build ...) command substitution below
-		git -C "$dest" apply --index --whitespace=nowarn "$p" || { echo "build_trunk.sh: $p failed to apply" >&2; exit 1; }
+		git -C "$dest" apply --index --whitespace=nowarn "$p"
 	done
 	git -C "$dest" commit -q --no-verify -m "Benchmark trunk: Rich ${PIN:0:8} with 8 features removed
 

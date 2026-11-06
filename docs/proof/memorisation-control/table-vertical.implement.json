@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): aligning shorter cells to the middle or the bottom of a tall table row, per column and per cell, with the helper routines on the low-level rendered-text class that pad a block of lines to a height.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:32:03Z",
+ "answer": {
+  "duration_api_ms": 27994,
+  "stop_reason": "end_turn",
+  "session_id": "ee38f403-496b-4a5c-9ba1-c38967afe8cb",
+  "total_cost_usd": 0.0396109,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 474,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3760,
+   "output_tokens_details": {
+    "thinking_tokens": 1386
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 474,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3760,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 474,
+    "webSearchRequests": 0,
+    "costUSD": 0.0396109,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1386,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 474,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Answered from memory, so check the details against your checkout. Recent Rich releases may already ship similar `Segment.align_*` helpers and a `vertical` option, in which case this duplicates them.\n\n### `rich/segment.py`\n\n```python\n# New classmethods on Segment; also extend set_shape.\n\n    @classmethod\n    def _blank_lines(\n        cls, count: int, width: int, style: Optional[Style], new_lines: bool\n    ) -> List[List[\"Segment\"]]:\n        line = [cls(\" \" * width, style)]\n        if new_lines:\n            line.append(cls.line())\n        return [line] * count\n\n    @classmethod\n    def align_top(\n        cls,\n        lines: List[List[\"Segment\"]],\n        width: int,\n        height: int,\n        style: Optional[Style] = None,\n        new_lines: bool = False,\n    ) -> List[List[\"Segment\"]]:\n        \"\"\"Pad (or crop) lines to `height`, keeping content at the top.\"\"\"\n        extra = height - len(lines)\n        if extra <= 0:\n            return lines[:height]\n        return lines + cls._blank_lines(extra, width, style, new_lines)\n\n    @classmethod\n    def align_middle(\n        cls,\n        lines: List[List[\"Segment\"]],\n        width: int,\n        height: int,\n        style: Optional[Style] = None,\n        new_lines: bool = False,\n    ) -> List[List[\"Segment\"]]:\n        \"\"\"Pad lines to `height`, centering content vertically (extra row goes below).\"\"\"\n        extra = height - len(lines)\n        if extra <= 0:\n            return lines[:height]\n        top = extra // 2\n        return (\n            cls._blank_lines(top, width, style, new_lines)\n            + lines\n            + cls._blank_lines(extra - top, width, style, new_lines)\n        )\n\n    @classmethod\n    def align_bottom(\n        cls,\n        lines: List[List[\"Segment\"]],\n        width: int,\n        height: int,\n        style: Optional[Style] = None,\n        new_lines: bool = False,\n    ) -> List[List[\"Segment\"]]:\n        \"\"\"Pad lines to `height`, keeping content at the bottom.\"\"\"\n        extra = height - len(lines)\n        if extra <= 0:\n            return lines[-height:] if height > 0 else []\n        return cls._blank_lines(extra, width, style, new_lines) + lines\n\n    @classmethod\n    def set_shape(\n        cls,\n        lines: Iterable[List[\"Segment\"]],\n        width: int,\n        height: Optional[int] = None,\n        style: Optional[Style] = None,\n        new_lines: bool = False,\n        vertical: Literal[\"top\", \"middle\", \"bottom\"] = \"top\",\n    ) -> List[List[\"Segment\"]]:\n        \"\"\"Set each line to `width` and, if given, the block to `height`,\n        aligning content vertically per `vertical`.\"\"\"\n        _height = height or 0\n        adjust = cls.adjust_line_length\n        shaped = [adjust(line, width, style=style) for line in lines]\n        if new_lines:\n            shaped = [line + [cls.line()] for line in shaped]\n        if height is None:\n            return shaped\n        align = {\n            \"top\": cls.align_top,\n            \"middle\": cls.align_middle,\n            \"bottom\": cls.align_bottom,\n        }[vertical]\n        return align(shaped, width, _height, style, new_lines)\n```\n\n### `rich/table.py`\n\n```python\nfrom typing import Literal, Optional, Sequence\n\nVerticalAlign = Literal[\"top\", \"middle\", \"bottom\"]\n\n\n@dataclass\nclass Column:\n    # ... existing fields ...\n    vertical: VerticalAlign = \"top\"\n    \"\"\"Default vertical alignment of cells in this column.\"\"\"\n\n\n@dataclass\nclass Row:\n    style: Optional[StyleType] = None\n    end_section: bool = False\n    vertical: Optional[Sequence[Optional[VerticalAlign]]] = None\n    \"\"\"Per-cell vertical overrides for this row (None = use column default).\"\"\"\n\n\nclass _Cell(NamedTuple):\n    style: StyleType\n    renderable: \"RenderableType\"\n    vertical: VerticalAlign\n\n\nclass Table(JupyterMixin):\n    def add_column(self, header: \"RenderableType\" = \"\", footer: \"RenderableType\" = \"\",\n                   *, vertical: VerticalAlign = \"top\", **kwargs: Any) -> None:\n        # existing signature extended; pass through:\n        column = Column(_index=len(self.columns), header=header, footer=footer,\n                        vertical=vertical, **kwargs)\n        self.columns.append(column)\n\n    def add_row(\n        self,\n        *renderables: Optional[\"RenderableType\"],\n        style: Optional[StyleType] = None,\n        end_section: bool = False,\n        vertical: Optional[Sequence[Optional[VerticalAlign]]] = None,\n    ) -> None:\n        \"\"\"As before, plus `vertical`: per-cell alignment overriding the column's.\"\"\"\n        # ... existing column padding / cell collection ...\n        self.rows.append(Row(style=style, end_section=end_section, vertical=vertical))\n\n    def _get_cells(\n        self, console: \"Console\", column_index: int, column: Column\n    ) -> Iterable[_Cell]:\n        # Header / footer cells use the column's vertical setting.\n        # (existing style computation unchanged)\n        ...\n        if self.show_header:\n            yield _Cell(_Style.combine((header_style,)), column.header, column.vertical)\n        for row_index, cell in enumerate(column.cells):\n            row = self.rows[row_index] if row_index < len(self.rows) else None\n            override = None\n            if row is not None and row.vertical and column_index < len(row.vertical):\n                override = row.vertical[column_index]\n            yield _Cell(style, cell, override or column.vertical)\n        if self.show_footer:\n            yield _Cell(_Style.combine((footer_style,)), column.footer, column.vertical)\n```\n\nIn `Table._render`, replace the per-row shaping step:\n\n```python\nfor width, cell, column in zip(widths, row_cell, columns):\n    render_options = options.update(\n        width=width,\n        justify=column.justify,\n        no_wrap=column.no_wrap,\n        overflow=column.overflow,\n        height=None,\n    )\n    lines = console.render_lines(\n        cell.renderable, render_options, style=get_style(cell.style) + row_style\n    )\n    max_height = max(max_height, len(lines))\n    cells.append((lines, cell.vertical))\n\nrow_height = max_height\ncells[:] = [\n    _Segment.set_shape(lines, width, row_height, style=table_style, vertical=vertical)\n    for (lines, vertical), width in zip(cells, widths)\n]\n```\n\nUsage:\n\n```python\nt = Table(show_lines=True)\nt.add_column(\"A\", vertical=\"middle\")\nt.add_column(\"B\", vertical=\"bottom\")\nt.add_column(\"C\")\nt.add_row(\"short\", \"short\", \"line1\\nline2\\nline3\")\nt.add_row(\"x\", \"y\", \"1\\n2\\n3\", vertical=[None, \"top\", \"middle\"])  # per-cell override\n```",
+  "ttft_ms": 15388,
+  "type": "result",
+  "duration_ms": 28282,
+  "uuid": "a12d4034-9958-4cc8-9bd2-1545e375ebd4",
+  "ttft_stream_ms": 4408,
+  "time_to_request_ms": 287,
+  "first_content_frame_ms": 4409,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): a renderable that shows a side-by-side diff of two blocks of text in two aligned panels, with a shared scroll offset and collapsed runs of unchanged lines.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:33:02Z",
+ "answer": {
+  "duration_api_ms": 30148,
+  "stop_reason": "end_turn",
+  "session_id": "f5909ea9-24f8-4b08-814f-511e653463a7",
+  "total_cost_usd": 0.045950899999999996,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 469,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4396,
+   "output_tokens_details": {
+    "thinking_tokens": 1497
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 469,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4396,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 469,
+    "webSearchRequests": 0,
+    "costUSD": 0.045950899999999996,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1497,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 469,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "**`rich/diff.py`** (new module)\n\n```python\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom difflib import SequenceMatcher\nfrom typing import Iterator, List, Optional, Union\n\nfrom .console import Console, ConsoleOptions, RenderResult\nfrom .panel import Panel\nfrom .style import StyleType\nfrom .table import Table\nfrom .text import Text\n\n__all__ = [\"Diff\"]\n\n\n@dataclass(frozen=True)\nclass _Row:\n    kind: str  # \"equal\" | \"delete\" | \"insert\" | \"replace\" | \"collapsed\"\n    left_no: Optional[int] = None\n    left: Optional[str] = None\n    right_no: Optional[int] = None\n    right: Optional[str] = None\n    count: int = 0  # number of hidden lines for \"collapsed\"\n\n\ndef _split(value: Union[str, List[str]]) -> List[str]:\n    if isinstance(value, str):\n        return value.splitlines()\n    return [line.rstrip(\"\\n\") for line in value]\n\n\nclass Diff:\n    \"\"\"Side-by-side diff of two blocks of text in two aligned panels.\n\n    Both panels render exactly the same number of rows and share a single\n    scroll ``offset``. Long runs of unchanged lines are collapsed into a\n    single marker row.\n\n    Args:\n        old: Original text (a string or a list of lines).\n        new: Modified text (a string or a list of lines).\n        old_title: Title of the left panel.\n        new_title: Title of the right panel.\n        context: Unchanged lines kept around each change. ``None`` disables\n            collapsing.\n        offset: Index of the first visible row (shared by both panels).\n        height: Number of visible body rows. ``None`` shows every row.\n        line_numbers: Show a line-number gutter.\n        tab_size: Tab expansion width.\n        delete_style: Style for removed lines.\n        insert_style: Style for added lines.\n        border_style: Style for the panel borders.\n    \"\"\"\n\n    def __init__(\n        self,\n        old: Union[str, List[str]],\n        new: Union[str, List[str]],\n        *,\n        old_title: str = \"Old\",\n        new_title: str = \"New\",\n        context: Optional[int] = 3,\n        offset: int = 0,\n        height: Optional[int] = None,\n        line_numbers: bool = True,\n        tab_size: int = 4,\n        delete_style: StyleType = \"red\",\n        insert_style: StyleType = \"green\",\n        border_style: StyleType = \"none\",\n    ) -> None:\n        if context is not None and context < 0:\n            raise ValueError(\"context must be >= 0 or None\")\n        self.old_lines = _split(old)\n        self.new_lines = _split(new)\n        self.old_title = old_title\n        self.new_title = new_title\n        self.context = context\n        self.offset = offset\n        self.height = height\n        self.line_numbers = line_numbers\n        self.tab_size = tab_size\n        self.delete_style = delete_style\n        self.insert_style = insert_style\n        self.border_style = border_style\n        self._rows: Optional[List[_Row]] = None\n\n    # ------------------------------------------------------------------\n    @property\n    def rows(self) -> List[_Row]:\n        \"\"\"Aligned rows, with unchanged runs collapsed (cached).\"\"\"\n        if self._rows is None:\n            self._rows = list(self._build_rows())\n        return self._rows\n\n    @property\n    def total_rows(self) -> int:\n        return len(self.rows)\n\n    def scroll(self, delta: int) -> None:\n        \"\"\"Scroll both panels together by ``delta`` rows.\"\"\"\n        self.offset = self._clamp(self.offset + delta)\n\n    def _clamp(self, offset: int) -> int:\n        visible = self.height if self.height is not None else self.total_rows\n        return max(0, min(offset, max(0, self.total_rows - visible)))\n\n    # ------------------------------------------------------------------\n    def _build_rows(self) -> Iterator[_Row]:\n        old, new = self.old_lines, self.new_lines\n        ops = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()\n        last_op = len(ops) - 1\n\n        for idx, (tag, i1, i2, j1, j2) in enumerate(ops):\n            if tag == \"equal\":\n                n = i2 - i1\n                rows = [\n                    _Row(\"equal\", i1 + k + 1, old[i1 + k], j1 + k + 1, new[j1 + k])\n                    for k in range(n)\n                ]\n                if self.context is None:\n                    yield from rows\n                    continue\n                head = 0 if idx == 0 else self.context\n                tail = 0 if idx == last_op else self.context\n                hidden = n - head - tail\n                if hidden <= 1:  # collapsing a single line saves nothing\n                    yield from rows\n                else:\n                    yield from rows[:head]\n                    yield _Row(\"collapsed\", count=hidden)\n                    if tail:\n                        yield from rows[n - tail :]\n                continue\n\n            left_n, right_n = i2 - i1, j2 - j1\n            for k in range(max(left_n, right_n)):\n                has_l, has_r = k < left_n, k < right_n\n                yield _Row(\n                    tag,\n                    i1 + k + 1 if has_l else None,\n                    old[i1 + k] if has_l else None,\n                    j1 + k + 1 if has_r else None,\n                    new[j1 + k] if has_r else None,\n                )\n\n    # ------------------------------------------------------------------\n    def _render_side(self, rows: List[_Row], side: str, gutter: int) -> Text:\n        style = self.delete_style if side == \"left\" else self.insert_style\n        lines: List[Text] = []\n        for row in rows:\n            if row.kind == \"collapsed\":\n                lines.append(\n                    Text(f\"\u22ef {row.count} unchanged lines\", style=\"dim italic\")\n                )\n                continue\n            number = row.left_no if side == \"left\" else row.right_no\n            content = row.left if side == \"left\" else row.right\n            line = Text(no_wrap=True, overflow=\"ellipsis\")\n            if self.line_numbers:\n                label = \"\" if number is None else str(number)\n                line.append(f\"{label:>{gutter}} \", style=\"dim\")\n            if content is not None:\n                changed = row.kind != \"equal\"\n                line.append(\n                    content.expandtabs(self.tab_size),\n                    style=style if changed else \"\",\n                )\n            elif row.kind != \"equal\":\n                line.append(\"\", style=\"\")\n            lines.append(line)\n\n        body = Text(\"\\n\", no_wrap=True, overflow=\"ellipsis\").join(lines)\n        body.no_wrap = True\n        body.overflow = \"ellipsis\"\n        return body\n\n    def __rich_console__(\n        self, console: Console, options: ConsoleOptions\n    ) -> RenderResult:\n        rows = self.rows\n        total = len(rows)\n        visible = self.height if self.height is not None else total\n        offset = self._clamp(self.offset)\n        window = rows[offset : offset + visible]\n\n        numbers = [\n            n\n            for r in rows\n            for n in (r.left_no, r.right_no)\n            if n is not None\n        ]\n        gutter = len(str(max(numbers))) if numbers else 1\n\n        subtitle = None\n        if total > visible:\n            subtitle = f\"rows {offset + 1}\u2013{offset + len(window)} of {total}\"\n\n        # Pad to a fixed height so panels don't jump while scrolling.\n        panel_height = (visible + 2) if self.height is not None else None\n\n        left = Panel(\n            self._render_side(window, \"left\", gutter),\n            title=self.old_title,\n            subtitle=subtitle,\n            border_style=self.border_style,\n            height=panel_height,\n        )\n        right = Panel(\n            self._render_side(window, \"right\", gutter),\n            title=self.new_title,\n            border_style=self.border_style,\n            height=panel_height,\n        )\n\n        grid = Table.grid(expand=True)\n        grid.add_column(ratio=1)\n        grid.add_column(ratio=1)\n        grid.add_row(left, right)\n        yield grid\n```\n\n**Usage**\n\n```python\nfrom rich import print\nfrom rich.diff import Diff\n\nprint(Diff(old_text, new_text, old_title=\"a.py\", new_title=\"b.py\",\n           context=2, height=20, offset=5))\n```\n\nNotes:\n- Both panels are built from the same sliced `rows` window, so they always have the same line count and scroll together.\n- `no_wrap` plus ellipsis overflow keeps one row per line, which keeps the panels aligned.\n- To expose it at the top level, optionally add a `Diff` import in the docs or `rich/__init__.py`. I haven't done this.",
+  "ttft_ms": 15926,
+  "type": "result",
+  "duration_ms": 30970,
+  "uuid": "38029ea2-d0f5-453c-a009-b8761d09d213",
+  "ttft_stream_ms": 2869,
+  "time_to_request_ms": 1074,
+  "first_content_frame_ms": 2869,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

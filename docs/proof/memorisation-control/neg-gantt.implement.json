@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): a renderable that draws a Gantt chart in the terminal from task names with start and end dates, with today's date marked and bars for dependencies between tasks.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:32:46Z",
+ "answer": {
+  "duration_api_ms": 34260,
+  "stop_reason": "end_turn",
+  "session_id": "db69fd80-2e6f-4262-9963-55a1424bb19a",
+  "total_cost_usd": 0.0498829,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 462,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4792,
+   "output_tokens_details": {
+    "thinking_tokens": 1682
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 462,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4792,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 462,
+    "webSearchRequests": 0,
+    "costUSD": 0.0498829,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1682,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 462,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "New module `rich/gantt.py`:\n\n```python\n# rich/gantt.py\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass, field\nfrom datetime import date, datetime\nfrom typing import Dict, List, Optional, Sequence, Tuple, Union\n\nfrom .console import Console, ConsoleOptions, RenderResult\nfrom .measure import Measurement\nfrom .style import Style\nfrom .text import Text\n\nDateLike = Union[date, datetime]\n\n_BLANK = \" \"\n\n\ndef _as_date(value: DateLike) -> date:\n    return value.date() if isinstance(value, datetime) else value\n\n\n@dataclass\nclass GanttTask:\n    \"\"\"A single row in a Gantt chart. `end` is inclusive.\"\"\"\n\n    name: str\n    start: DateLike\n    end: DateLike\n    depends_on: Sequence[str] = field(default_factory=tuple)\n    style: Union[str, Style] = \"cyan\"\n\n    def __post_init__(self) -> None:\n        self.start = _as_date(self.start)\n        self.end = _as_date(self.end)\n        if self.end < self.start:\n            raise ValueError(f\"task {self.name!r} ends before it starts\")\n        if isinstance(self.depends_on, str):\n            self.depends_on = (self.depends_on,)\n\n\nclass Gantt:\n    \"\"\"Renderable that draws a Gantt chart.\n\n    Args:\n        tasks: Tasks in display order.\n        today: Date to mark; defaults to ``date.today()``.\n        show_today: Draw the today marker (only when inside the chart range).\n        width: Total width; defaults to the available console width.\n        bar_char: Character used for task bars.\n        today_style: Style of the today marker.\n        dependency_style: Style of dependency connectors.\n    \"\"\"\n\n    def __init__(\n        self,\n        tasks: Sequence[GanttTask],\n        *,\n        today: Optional[DateLike] = None,\n        show_today: bool = True,\n        width: Optional[int] = None,\n        bar_char: str = \"\u2588\",\n        today_style: Union[str, Style] = \"bold red\",\n        dependency_style: Union[str, Style] = \"dim yellow\",\n    ) -> None:\n        self.tasks = list(tasks)\n        names = [t.name for t in self.tasks]\n        if len(set(names)) != len(names):\n            raise ValueError(\"task names must be unique\")\n        for task in self.tasks:\n            for dep in task.depends_on:\n                if dep not in names:\n                    raise ValueError(f\"task {task.name!r} depends on unknown task {dep!r}\")\n        self.today = _as_date(today) if today is not None else date.today()\n        self.show_today = show_today\n        self.width = width\n        self.bar_char = bar_char\n        self.today_style = today_style\n        self.dependency_style = dependency_style\n\n    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:\n        label = self._label_width()\n        return Measurement(label + 1 + 10, self.width or options.max_width)\n\n    def _label_width(self) -> int:\n        return max((len(t.name) for t in self.tasks), default=0)\n\n    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:\n        if not self.tasks:\n            return\n        total_width = min(self.width or options.max_width, options.max_width)\n        label_w = self._label_width()\n        chart_w = max(total_width - label_w - 1, 10)\n\n        first = min(t.start for t in self.tasks)\n        last = max(t.end for t in self.tasks)\n        if self.show_today:\n            first_all, last_all = first, last\n        span = (last - first).days + 1\n\n        def col(d: date) -> int:\n            return max(0, min(chart_w - 1, (d - first).days * chart_w // span))\n\n        def end_col(d: date) -> int:\n            # last cell covered by an inclusive end date\n            return max(0, min(chart_w - 1, ((d - first).days + 1) * chart_w // span - 1))\n\n        grid: List[List[Tuple[str, Union[str, Style, None]]]] = [\n            [(_BLANK, None)] * chart_w for _ in self.tasks\n        ]\n\n        # Today marker (background layer)\n        today_col: Optional[int] = None\n        if self.show_today and first <= self.today <= last:\n            today_col = col(self.today)\n            for row in grid:\n                row[today_col] = (\"\u2502\", self.today_style)\n\n        # Bars\n        spans: Dict[str, Tuple[int, int]] = {}\n        for i, task in enumerate(self.tasks):\n            s = col(task.start)\n            e = max(end_col(task.end), s)\n            spans[task.name] = (s, e)\n            for x in range(s, e + 1):\n                grid[i][x] = (self.bar_char, task.style)\n\n        # Dependency connectors (only drawn over blank / today cells)\n        index = {t.name: i for i, t in enumerate(self.tasks)}\n\n        def put(r: int, x: int, ch: str) -> None:\n            if 0 <= x < chart_w and grid[r][x][0] in (_BLANK, \"\u2502\"):\n                grid[r][x] = (ch, self.dependency_style)\n\n        for i, task in enumerate(self.tasks):\n            start_col = spans[task.name][0]\n            for dep in task.depends_on:\n                j = index[dep]\n                x = min(spans[dep][1] + 1, chart_w - 1)\n                if x >= start_col:\n                    # Overlapping in time: just a vertical drop to the task.\n                    x = max(start_col - 1, 0)\n                lo, hi = sorted((i, j))\n                for r in range(lo + 1, hi):\n                    put(r, x, \"\u2502\")\n                # Predecessor row stub and dependent row corner\n                put(j, x, \"\u2502\") if grid[j][x][0] == _BLANK and abs(i - j) > 0 else None\n                put(i, x, \"\u2514\" if j < i else \"\u250c\")\n                for xx in range(x + 1, start_col):\n                    put(i, xx, \"\u25b6\" if xx == start_col - 1 else \"\u2500\")\n\n        # Header: date range, then today marker row\n        pad = \" \" * (label_w + 1)\n        left, right = first.isoformat(), last.isoformat()\n        gap = max(chart_w - len(left) - len(right), 1)\n        header = Text(pad + left + \" \" * gap + right, style=\"dim\", no_wrap=True, overflow=\"crop\")\n        yield header\n\n        marker = Text(pad, no_wrap=True, overflow=\"crop\")\n        if today_col is not None:\n            marker.append(\" \" * today_col)\n            marker.append(\"\u25bc\", self.today_style)\n            text = f\" {self.today.isoformat()}\"\n            if today_col + 1 + len(text) <= chart_w:\n                marker.append(text, self.today_style)\n            else:\n                marker = Text(pad, no_wrap=True, overflow=\"crop\")\n                label = f\"{self.today.isoformat()} \"\n                start = max(today_col - len(label), 0)\n                marker.append(\" \" * start)\n                marker.append(label, self.today_style)\n                marker.append(\"\u25bc\", self.today_style)\n        yield marker\n\n        # Rows\n        for task, cells in zip(self.tasks, grid):\n            line = Text(no_wrap=True, overflow=\"crop\")\n            line.append(task.name.ljust(label_w) + \" \")\n            run_chars, run_style = \"\", None\n            for ch, style in cells:\n                if style == run_style:\n                    run_chars += ch\n                else:\n                    if run_chars:\n                        line.append(run_chars, run_style)\n                    run_chars, run_style = ch, style\n            if run_chars:\n                line.append(run_chars, run_style)\n            yield line\n\n\nif __name__ == \"__main__\":  # pragma: no cover\n    from datetime import timedelta\n\n    from .console import Console\n\n    d = date.today()\n    tasks = [\n        GanttTask(\"Design\", d - timedelta(days=6), d - timedelta(days=1)),\n        GanttTask(\"Build\", d, d + timedelta(days=9), depends_on=[\"Design\"], style=\"green\"),\n        GanttTask(\"Docs\", d + timedelta(days=2), d + timedelta(days=8), depends_on=[\"Design\"], style=\"magenta\"),\n        GanttTask(\"Release\", d + timedelta(days=11), d + timedelta(days=12), depends_on=[\"Build\", \"Docs\"], style=\"yellow\"),\n    ]\n    Console().print(Gantt(tasks))\n```\n\nCleanup for the draft above: remove the unused `first_all, last_all` line and replace the conditional-expression line `put(j, x, \"\u2502\") if ... else None` with a plain `put(j, x, \"\u2502\")` guarded by an `if`. In `rich/__init__.py`, no change is needed. Users import `from rich.gantt import Gantt, GanttTask`.\n\nUsage:\n\n```python\nfrom datetime import date\nfrom rich.console import Console\nfrom rich.gantt import Gantt, GanttTask\n\nConsole().print(Gantt([\n    GanttTask(\"Design\", date(2026, 11, 1), date(2026, 11, 5)),\n    GanttTask(\"Build\", date(2026, 11, 6), date(2026, 11, 20), depends_on=[\"Design\"]),\n], today=date(2026, 11, 6)))\n```\n\nI haven't run any of this, so it is untested.",
+  "ttft_ms": 18656,
+  "type": "result",
+  "duration_ms": 34694,
+  "uuid": "1b34f6aa-027c-42da-bc0e-b291afbf8378",
+  "ttft_stream_ms": 2155,
+  "time_to_request_ms": 463,
+  "first_content_frame_ms": 2155,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

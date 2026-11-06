@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): sending everything printed inside a with block to the system's pager program, such as less, when the block ends, optionally keeping styles and links.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:31:18Z",
+ "answer": {
+  "duration_api_ms": 16487,
+  "stop_reason": "end_turn",
+  "session_id": "35867484-7f4d-4c5f-99f1-9e76bfa586ec",
+  "total_cost_usd": 0.021320900000000004,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 454,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 1939,
+   "output_tokens_details": {
+    "thinking_tokens": 719
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 454,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 1939,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 454,
+    "webSearchRequests": 0,
+    "costUSD": 0.021320900000000004,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 719,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 454,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Rich already ships this as `Console.pager()`. This is the implementation as I remember it.\n\n`rich/pager.py`\n```python\nfrom abc import ABC, abstractmethod\nfrom typing import Any\n\n\nclass Pager(ABC):\n    \"\"\"Base class for a pager.\"\"\"\n\n    @abstractmethod\n    def show(self, content: str) -> None:\n        \"\"\"Show content in pager.\n\n        Args:\n            content (str): Content to be displayed.\n        \"\"\"\n\n\nclass SystemPager(Pager):\n    \"\"\"Uses the pager installed on the system (via pydoc).\"\"\"\n\n    def _pager(self, content: str) -> Any:  # pragma: no cover\n        return __import__(\"pydoc\").pager(content)\n\n    def show(self, content: str) -> None:\n        \"\"\"Use the same pager used by pydoc.\"\"\"\n        self._pager(content)\n\n\nif __name__ == \"__main__\":  # pragma: no cover\n    from .__main__ import make_test_card\n    from .console import Console\n\n    console = Console()\n    with console.pager(styles=True):\n        console.print(make_test_card())\n```\n\n`rich/console.py` (new/changed parts)\n```python\nfrom typing import Optional\n\nfrom .pager import Pager, SystemPager\nfrom .segment import Segment\n\n\nclass PagerContext:\n    \"\"\"A context manager that 'pages' content. See :meth:`~rich.console.Console.pager` for usage.\"\"\"\n\n    def __init__(\n        self,\n        console: \"Console\",\n        pager: Optional[Pager] = None,\n        styles: bool = False,\n        links: bool = False,\n    ) -> None:\n        self._console = console\n        self.pager = SystemPager() if pager is None else pager\n        self.styles = styles\n        self.links = links\n\n    def __enter__(self) -> \"PagerContext\":\n        self._console._enter_buffer()\n        return self\n\n    def __exit__(self, exc_type, exc_val, exc_tb) -> None:\n        if exc_type is None:\n            with self._console._lock:\n                buffer = self._console._buffer[:]\n                del self._console._buffer[:]\n                segments = buffer\n                if not self.styles:\n                    segments = Segment.strip_styles(segments)\n                elif not self.links:\n                    segments = Segment.strip_links(segments)\n                content = self._console._render_buffer(segments)\n            self.pager.show(content)\n        self._console._exit_buffer()\n\n\nclass Console:\n    ...\n\n    def pager(\n        self,\n        pager: Optional[Pager] = None,\n        styles: bool = False,\n        links: bool = False,\n    ) -> PagerContext:\n        \"\"\"A context manager to display anything printed within a \"pager\". The pager application\n        is defined by the system and will typically support at least pressing a key to scroll.\n\n        Args:\n            pager (Pager, optional): A pager object, or None to use :class:`~rich.pager.SystemPager`. Defaults to None.\n            styles (bool, optional): Show styles in pager. Defaults to False.\n            links (bool, optional): Show links in pager (only applies when ``styles`` is True). Defaults to False.\n\n        Example:\n            >>> from rich.console import Console\n            >>> from rich.__main__ import make_test_card\n            >>> console = Console()\n            >>> with console.pager():\n            ...     console.print(make_test_card())\n\n        Returns:\n            PagerContext: A context manager.\n        \"\"\"\n        return PagerContext(self, pager=pager, styles=styles, links=links)\n```\n\nNotes:\n- Output is discarded if the block raises, so the pager is only shown on a clean exit.\n- With `styles=False`, styles and links are both stripped. With `styles=True, links=False`, only links are stripped.\n- Pass a custom `Pager` subclass to use something other than `pydoc.pager`.",
+  "ttft_ms": 10050,
+  "type": "result",
+  "duration_ms": 17316,
+  "uuid": "75d82bad-320e-4f83-aa41-75a04c1ded79",
+  "ttft_stream_ms": 5567,
+  "time_to_request_ms": 848,
+  "first_content_frame_ms": 5567,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

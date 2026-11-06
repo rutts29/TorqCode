@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): an animated spinner line with a message that keeps animating while the program prints other output above it and disappears when finished, used as a context manager from the console object.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:31:13Z",
+ "answer": {
+  "duration_api_ms": 14320,
+  "stop_reason": "end_turn",
+  "session_id": "b5a8171d-d4a7-4f4b-86ec-cd60753cd705",
+  "total_cost_usd": 0.0218409,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 459,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 1989,
+   "output_tokens_details": {
+    "thinking_tokens": 495
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 459,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 1989,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 459,
+    "webSearchRequests": 0,
+    "costUSD": 0.0218409,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 495,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 459,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Rich already ships `Console.status()` (`rich/status.py`), which does nearly this. Below is a standalone version under a new name, built on `Live` and `Spinner`.\n\n**`rich/spinner_line.py`** (new)\n\n```python\nfrom types import TracebackType\nfrom typing import Optional, Type\n\nfrom .console import Console, RenderableType\nfrom .live import Live\nfrom .spinner import Spinner\nfrom .style import StyleType\n\n\nclass SpinnerLine:\n    \"\"\"An animated spinner with a message. Output printed to the console while\n    active appears above the spinner; the spinner line is removed on exit.\n\n    Args:\n        message: Text (or renderable) shown beside the spinner.\n        console: Console to render to.\n        spinner: Name of a spinner in `rich.spinner.SPINNERS`.\n        spinner_style: Style of the spinner glyph.\n        speed: Animation speed multiplier.\n        refresh_per_second: Redraw rate.\n        transient: Remove the line when finished (default True).\n    \"\"\"\n\n    def __init__(\n        self,\n        message: RenderableType = \"\",\n        *,\n        console: Console,\n        spinner: str = \"dots\",\n        spinner_style: StyleType = \"status.spinner\",\n        speed: float = 1.0,\n        refresh_per_second: float = 12.5,\n        transient: bool = True,\n    ) -> None:\n        self.console = console\n        self._spinner = Spinner(\n            spinner, text=message, style=spinner_style, speed=speed\n        )\n        self._live = Live(\n            self._spinner,\n            console=console,\n            refresh_per_second=refresh_per_second,\n            transient=transient,\n            redirect_stdout=True,\n            redirect_stderr=True,\n        )\n\n    def update(\n        self,\n        message: Optional[RenderableType] = None,\n        *,\n        spinner: Optional[str] = None,\n        spinner_style: Optional[StyleType] = None,\n        speed: Optional[float] = None,\n    ) -> None:\n        \"\"\"Change the message or spinner appearance while running.\"\"\"\n        kwargs = {}\n        if message is not None:\n            kwargs[\"text\"] = message\n        if spinner is not None:\n            self._spinner = Spinner(\n                spinner,\n                text=message if message is not None else self._spinner.text,\n                style=spinner_style or self._spinner.style,\n                speed=speed or self._spinner.speed,\n            )\n            self._live.update(self._spinner)\n            return\n        if spinner_style is not None:\n            kwargs[\"style\"] = spinner_style\n        if speed is not None:\n            kwargs[\"speed\"] = speed\n        self._spinner.update(**kwargs)\n\n    def start(self) -> None:\n        self._live.start()\n\n    def stop(self) -> None:\n        self._live.stop()\n\n    def __enter__(self) -> \"SpinnerLine\":\n        self.start()\n        return self\n\n    def __exit__(\n        self,\n        exc_type: Optional[Type[BaseException]],\n        exc_val: Optional[BaseException],\n        exc_tb: Optional[TracebackType],\n    ) -> None:\n        self.stop()\n```\n\n**`rich/console.py`** (changed: add method to `Console`, next to `status`)\n\n```python\n    def spinner_line(\n        self,\n        message: \"RenderableType\" = \"\",\n        *,\n        spinner: str = \"dots\",\n        spinner_style: \"StyleType\" = \"status.spinner\",\n        speed: float = 1.0,\n        refresh_per_second: float = 12.5,\n        transient: bool = True,\n    ) -> \"SpinnerLine\":\n        \"\"\"Display an animated spinner with a message. Use as a context manager;\n        anything printed meanwhile appears above it, and it disappears on exit.\n\n        Example:\n            with console.spinner_line(\"Working...\") as s:\n                console.print(\"step 1 done\")\n                s.update(\"Almost there...\")\n        \"\"\"\n        from .spinner_line import SpinnerLine\n\n        return SpinnerLine(\n            message,\n            console=self,\n            spinner=spinner,\n            spinner_style=spinner_style,\n            speed=speed,\n            refresh_per_second=refresh_per_second,\n            transient=transient,\n        )\n```\n\nAnd in the `TYPE_CHECKING` block of `rich/console.py`:\n\n```python\nif TYPE_CHECKING:\n    from .spinner_line import SpinnerLine\n```\n\nNotes: `Live` handles the animation thread and places other console output above the live line. On non-terminals the transient line isn't left behind. I wrote this from memory, so it's untested.",
+  "ttft_ms": 6646,
+  "type": "result",
+  "duration_ms": 15004,
+  "uuid": "3c0503bc-80b4-4ffd-8efe-e966362e36f4",
+  "ttft_stream_ms": 2393,
+  "time_to_request_ms": 837,
+  "first_content_frame_ms": 2393,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Rich (the Python terminal formatting library by Textualize): a console mode that counts the characters written per second and, once a configured budget is exceeded, summarises further output as one line reporting how much was suppressed.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T20:33:00Z",
+ "answer": {
+  "duration_api_ms": 26661,
+  "stop_reason": "end_turn",
+  "session_id": "d36c2573-575e-41cb-a20d-bd540b36444e",
+  "total_cost_usd": 0.03586889999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 461,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3391,
+   "output_tokens_details": {
+    "thinking_tokens": 1887
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 461,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3391,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 461,
+    "webSearchRequests": 0,
+    "costUSD": 0.03586889999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1887,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 461,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Not run or tested; written from memory of Rich's `Console` internals, so line placement may differ slightly in your version.\n\n## `rich/throttle.py` (new)\n\n```python\nfrom dataclasses import dataclass, field\nfrom time import monotonic\nfrom typing import Callable\n\n\n@dataclass\nclass OutputThrottle:\n    \"\"\"Limits characters written per one-second window.\n\n    Once a chunk would push the window over ``max_chars_per_second``, that chunk\n    and everything after it in the window is dropped and counted. A single\n    summary line is emitted when the window rolls over or on ``flush()``.\n    \"\"\"\n\n    max_chars_per_second: int\n    message: str = \"[output throttled: {count:,} characters suppressed]\"\n    clock: Callable[[], float] = monotonic\n\n    _window_start: float = field(default=float(\"-inf\"), init=False, repr=False)\n    _written: int = field(default=0, init=False, repr=False)\n    _suppressed: int = field(default=0, init=False, repr=False)\n    _at_line_start: bool = field(default=True, init=False, repr=False)\n\n    def __post_init__(self) -> None:\n        if self.max_chars_per_second < 0:\n            raise ValueError(\"max_chars_per_second must be >= 0\")\n\n    @property\n    def suppressed(self) -> int:\n        \"\"\"Characters suppressed in the current window.\"\"\"\n        return self._suppressed\n\n    def flush(self) -> str:\n        \"\"\"Return the pending summary line (or \"\") and reset the suppressed count.\"\"\"\n        if not self._suppressed:\n            return \"\"\n        line = self.message.format(count=self._suppressed) + \"\\n\"\n        if not self._at_line_start:\n            line = \"\\n\" + line\n        self._suppressed = 0\n        self._at_line_start = True\n        return line\n\n    def filter(self, text: str) -> str:\n        \"\"\"Return the text that should actually be written for ``text``.\"\"\"\n        if not text:\n            return \"\"\n        now = self.clock()\n        prefix = \"\"\n        if now - self._window_start >= 1.0:\n            prefix = self.flush()\n            self._window_start = now\n            self._written = 0\n\n        if self._suppressed or self._written + len(text) > self.max_chars_per_second:\n            self._suppressed += len(text)\n            return prefix\n\n        self._written += len(text)\n        self._at_line_start = text.endswith(\"\\n\")\n        return prefix + text\n```\n\n## `rich/console.py` (changes)\n\n```python\nfrom .throttle import OutputThrottle  # with the other relative imports\n```\n\nIn `Console.__init__` signature, add the parameter (and document it: *\"max_chars_per_second: Optional character budget per second; output beyond it is replaced by a one-line summary.\"*):\n\n```python\n        max_chars_per_second: Optional[int] = None,\n        throttle_message: str = \"[output throttled: {count:,} characters suppressed]\",\n```\n\nand in the body:\n\n```python\n        self._throttle: Optional[OutputThrottle] = (\n            OutputThrottle(max_chars_per_second, message=throttle_message)\n            if max_chars_per_second is not None\n            else None\n        )\n```\n\nIn `Console._write_buffer`, where the rendered text is produced for the non-Jupyter path:\n\n```python\n                    text = self._render_buffer(self._buffer[:])\n                    if self._throttle is not None:\n                        text = self._throttle.filter(text)\n                    if text:\n                        try:\n                            self.file.write(text)\n                        except UnicodeEncodeError as error:\n                            error.reason = f\"{error.reason}\\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***\"\n                            raise\n                    self.file.flush()\n```\n\nNew public method on `Console`:\n\n```python\n    def flush_suppressed(self) -> None:\n        \"\"\"Write the pending \"suppressed\" summary line, if any (call before exit).\"\"\"\n        if self._throttle is None:\n            return\n        with self._lock:\n            text = self._throttle.flush()\n            if text:\n                self.file.write(text)\n                self.file.flush()\n```\n\nUsage:\n\n```python\nconsole = Console(max_chars_per_second=2000)\nfor i in range(100_000):\n    console.print(f\"line {i}\")\nconsole.flush_suppressed()\n```\n\nNotes:\n- The budget counts the rendered string, ANSI codes included, and drops whole flushes rather than splitting them.\n- The summary only appears on the next write after the window rolls over or on `flush_suppressed()`, since Rich has no close hook.\n- `record`/`export_*` still capture everything, because the throttle only applies to the terminal write.",
+  "ttft_ms": 18759,
+  "type": "result",
+  "duration_ms": 26934,
+  "uuid": "92cbb26b-7424-40f9-843f-5161c2fc5055",
+  "ttft_stream_ms": 2753,
+  "time_to_request_ms": 276,
+  "first_content_frame_ms": 2754,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}
