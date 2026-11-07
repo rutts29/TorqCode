@@ -18,6 +18,8 @@ Fallbacks: modelcontextprotocol/python-sdk for the MCP slot only; `libs/core` fo
 
 Commands exactly as in `reviews/benchmark-repos-v3-review.md`, "Verifier scope per repo". No egress (dspy needs loopback for its fake OpenAI server). `uv` lock and wheel cache per repo, `uv` on PATH. No provider keys, no `LANGSMITH_*`/`LANGCHAIN_*` variables. `TZ=UTC`, `LANG=C.UTF-8`, fixed `PYTHONHASHSEED`, isolated `HOME`.
 
+Two decisions taken on 2026-11-07 after the gates, recorded as departures from the review's commands: fastmcp's verifier runs with `--timeout=30` instead of upstream's 5 s in every setup, because on 4 shared vCPUs with agents running a 5 s per-test limit measures the machine (tests failed at random on the untouched pin under load); and in every setup the landing lane reruns the full suite once before rejecting a change on test failures, which is the rule fleet's queue already applies, so all setups pay the same for a flaky failure. Tests that measure the machine (wall-clock assertions that fail on the untouched pin) are quarantined per workload with their reason recorded, and the quarantine is deselected in landing runs, scoring and the verifier alike.
+
 Gate before a repo is accepted: 5 serial and 5 `-n 2` suite runs; any test that is not 5/5 is quarantined; a full run takes at most about 5 minutes on 4 vCPU with agents idle; peak RSS recorded.
 
 ## Tasks
