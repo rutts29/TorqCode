@@ -101,7 +101,7 @@ func run(log *slog.Logger) error {
 	// Handlers inherit ctx, so a blocked --wait request ends (and records
 	// its wait as cancelled) when we are told to stop.
 	trunkTip := func(ctx context.Context) (string, error) { return lander.TrunkTip(ctx, lander.TrunkRepo(*dir)) }
-	index, err := workspace.NewLocal(*dir, "")
+	index, err := workspace.Open(*dir, "")
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}

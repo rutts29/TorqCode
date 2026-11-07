@@ -80,12 +80,12 @@ func (c *cli) wsFleetDir() (string, error) {
 	return "", errors.New("no .fleet directory here or above, and this is not a fleet workspace; run `fleet init` or pass --dir")
 }
 
-func (c *cli) wsProvider(root string) (*workspace.Local, error) {
+func (c *cli) wsProvider(root string) (workspace.Backend, error) {
 	dir, err := c.wsFleetDir()
 	if err != nil {
 		return nil, err
 	}
-	return workspace.NewLocal(dir, root)
+	return workspace.Open(dir, root)
 }
 
 func (c *cli) wsCreate(args []string) error {

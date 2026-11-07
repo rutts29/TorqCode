@@ -1,0 +1,57 @@
+== host
+date 2026-11-06T21:24:12+00:00; kernel 7.0.0-42-generic; Ubuntu 26.04.1 LTS; fs of volume: ext4, uid 1000
+fuse-overlayfs: fusermount3 version: 3.18.2 fuse-overlayfs: version 1.13-dev FUSE library version 3.18.2 using FUSE kernel interface version 7.45 
+bubblewrap: bubblewrap 0.11.1
+sudo -n: sudo: interactive authentication is required
+kernel.apparmor_restrict_unprivileged_userns = 1
+fs.mount-max = 100000; mount_max in /etc/fuse.conf: not set (fusermount3 default 1000)
+
+== 1. kernel overlay directly on the host: refused
+mount: /mnt/bench/fleet-bench/m4/mech/mnt: must be superuser to use mount.
+unshare: write failed /proc/self/uid_map: Operation not permitted
+
+== 2. fuse-overlayfs on the host: works, inode and mtime pass through (git's stat check depends on it)
+/mnt/bench/fleet-bench/m4/mech/mnt shared:249 - fuse.fuse-overlayfs fuse-overlayfs rw,user_id=1000,group_id=1000,default_permissions
+/mnt/bench/fleet-bench/m4/mech/lower/d/a dev=2064 ino=2532310 mtime=1794000252 mode=664
+/mnt/bench/fleet-bench/m4/mech/mnt/d/a dev=230 ino=2532310 mtime=1794000252 mode=664
+merged: hello world ; lower: hello
+helper: RSS 1664 KB, 1 thread
+
+== 3. a plain read-only lower (chmod a-w) makes the merged view read-only too
+scripts/bench/mechanisms.sh: line 42: /mnt/bench/fleet-bench/m4/mech/mnt/d/a: Permission denied
+scripts/bench/mechanisms.sh: line 42: /mnt/bench/fleet-bench/m4/mech/mnt/d/new: Permission denied
+
+== 4. the same, with the real mode in user.fuseoverlayfs.override_stat and xattr_permissions=2: disk read-only, merged view writable
+/mnt/bench/fleet-bench/m4/mech/lower/d/a mode=444
+/mnt/bench/fleet-bench/m4/mech/mnt/d/a mode=644
+scripts/bench/mechanisms.sh: line 58: /mnt/bench/fleet-bench/m4/mech/lower/d/a: Permission denied
+scripts/bench/mechanisms.sh: line 59: /mnt/bench/fleet-bench/m4/mech/lower/d/no: Permission denied
+writes through merged ok; lower still: hello; merged: HI x ; direct writes to the lower refused
+
+== 5. a killed helper: stat lies (attributes are cached), a real request says ENOTCONN, fusermount3 -u cleans up
+stat after kill: ok, mode 775
+ls: unknown io error: '/mnt/bench/fleet-bench/m4/mech/mnt', 'Os { code: 107, kind: NotConnected, message: "Transport endpoint is not connected" }'
+still in mountinfo: 1
+after fusermount3 -u: 0
+
+== 6. kernel overlay inside a rootless container (--cap-add SYS_ADMIN): works; the mount lives only in the container's namespace
+         0       1000          1
+/mnt/bench/fleet-bench/m4/mech/mnt - overlay overlay rw,lowerdir=/mnt/bench/fleet-bench/m4/mech/lower,upperdir=/mnt/bench/fleet-bench/m4/mech/upper,workdir=/mnt/bench/fleet-bench/m4/mech/work,redirect_dir=nofollow,uuid=on,userxattr
+merged: hello w lower: hello
+on the host: mnt holds 0 entries
+
+== 7. kernel overlay on the host through bubblewrap's own --overlay: works, because AppArmor's bwrap profile lets bwrap make a namespace
+bwrap-userns-restrict glycin.bwrap 
+1000
+/mnt/bench/fleet-bench/m4/mech/mnt - overlay overlay rw,lowerdir=/oldroot/mnt/bench/fleet-bench/m4/mech/lower,up
+merged: hello w lower: hello
+merged ino=2794430
+lower  ino=2794430
+on the host afterwards: mnt holds 0 entries, mounts 0
+
+== 8. ...but a process inside bwrap cannot mount: the profile denies its children capabilities, even with --cap-add
+CapEff:	0000000000200000
+mount() = -1 Operation not permitted
+bwrap//&unpriv_bwrap (enforce)
+
+ALL EXPECTATIONS HELD

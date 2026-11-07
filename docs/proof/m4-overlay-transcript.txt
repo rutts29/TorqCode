@@ -1,0 +1,184 @@
+
+== environment
+git 2.53.0, uv 0.13.7 (x86_64-unknown-linux-gnu), fuse-overlayfs: version 1.13-dev, 4 cores, Linux 7.0.0-42-generic
+filesystem of .work: ext4, load: 3.32 3.45 3.51
+
+== fresh copy of Rich at 9d8f9a37, fleet init
+553 tracked files
+fleet set up in /home/dev/fleet/.work/m4-overlay/proof/rich/.fleet
+  trunk /home/dev/fleet/.work/m4-overlay/proof/rich/.fleet/trunk.git (main 9d8f9a372cc5)
+   ok: trunk main is Rich HEAD (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: the mechanism on this host (overlay/fuse-overlayfs)
+
+== create four overlay workspaces on one base
+   w1 created in 1.574s
+   w2 created in 0.066s
+   w3 created in 0.071s
+   w4 created in 0.067s
+   ok: w1 is mounted, by the kernel's own table (fuse.fuse-overlayfs)
+   ok: w1 helper's lower layer is the base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w1 HEAD is trunk's tip (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w1 branch (agent/agent1)
+   ok: w1 remotes: trunk only, no origin (trunk )
+   ok: w1 push URL is disabled
+   ok: w1 alternates point at trunk's objects, outside any overlay (/home/dev/fleet/.work/m4-overlay/proof/rich/.fleet/trunk.git/objects)
+   ok: w1 .git is a file in the upper layer (gitdir: /home/dev/fleet/.work/m4-overlay/proof/overlay/layer/w1/git)
+   ok: w1 tracked files (553)
+   ok: w1 stat data matches the index (nothing to re-hash) (0)
+   ok: w1 git status is clean ()
+   ok: w1 own layers: 188416 bytes allocated (61440 of them the shared index; the checkout is 20934656)
+   ok: w2 is mounted, by the kernel's own table (fuse.fuse-overlayfs)
+   ok: w2 helper's lower layer is the base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w2 HEAD is trunk's tip (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w2 branch (agent/agent2)
+   ok: w2 remotes: trunk only, no origin (trunk )
+   ok: w2 push URL is disabled
+   ok: w2 alternates point at trunk's objects, outside any overlay (/home/dev/fleet/.work/m4-overlay/proof/rich/.fleet/trunk.git/objects)
+   ok: w2 .git is a file in the upper layer (gitdir: /home/dev/fleet/.work/m4-overlay/proof/overlay/layer/w2/git)
+   ok: w2 tracked files (553)
+   ok: w2 stat data matches the index (nothing to re-hash) (0)
+   ok: w2 git status is clean ()
+   ok: w2 own layers: 188416 bytes allocated (61440 of them the shared index; the checkout is 20934656)
+   ok: w3 is mounted, by the kernel's own table (fuse.fuse-overlayfs)
+   ok: w3 helper's lower layer is the base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w3 HEAD is trunk's tip (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w3 branch (agent/agent3)
+   ok: w3 remotes: trunk only, no origin (trunk )
+   ok: w3 push URL is disabled
+   ok: w3 alternates point at trunk's objects, outside any overlay (/home/dev/fleet/.work/m4-overlay/proof/rich/.fleet/trunk.git/objects)
+   ok: w3 .git is a file in the upper layer (gitdir: /home/dev/fleet/.work/m4-overlay/proof/overlay/layer/w3/git)
+   ok: w3 tracked files (553)
+   ok: w3 stat data matches the index (nothing to re-hash) (0)
+   ok: w3 git status is clean ()
+   ok: w3 own layers: 188416 bytes allocated (61440 of them the shared index; the checkout is 20934656)
+   ok: w4 is mounted, by the kernel's own table (fuse.fuse-overlayfs)
+   ok: w4 helper's lower layer is the base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w4 HEAD is trunk's tip (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w4 branch (agent/agent4)
+   ok: w4 remotes: trunk only, no origin (trunk )
+   ok: w4 push URL is disabled
+   ok: w4 alternates point at trunk's objects, outside any overlay (/home/dev/fleet/.work/m4-overlay/proof/rich/.fleet/trunk.git/objects)
+   ok: w4 .git is a file in the upper layer (gitdir: /home/dev/fleet/.work/m4-overlay/proof/overlay/layer/w4/git)
+   ok: w4 tracked files (553)
+   ok: w4 stat data matches the index (nothing to re-hash) (0)
+   ok: w4 git status is clean ()
+   ok: w4 own layers: 188416 bytes allocated (61440 of them the shared index; the checkout is 20934656)
+   ok: one base (1)
+   ok: four mounts (4)
+   base 9d8f9a372cc5916fd4781fec207ced7ddac2f08f hashes to 903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053
+
+== the base refuses writes; the merged view takes them
+   ok: appending to a base file is refused
+   ok: creating a file in the base is refused
+   ok: base mode on disk (444)
+   ok: the same file through the merged view is writable
+   (same uid can chmod the base back: a speed bump for ordinary writes, as with the uv cache. An agent in a container sees only the merged view.)
+
+== a slice of Rich's real test suite, inside w1, with a venv built in the workspace
+/home/dev/fleet/.work/m4-overlay/proof/overlay/mnt/w1/rich/__init__.py 3.12.15
+   ok: rich is imported from the workspace itself
+222 passed in 1.44s
+   ok: pytest passed
+   ok: git status in w1 still clean (.venv and caches excluded) ()
+   ok: w2 has no venv: w1's 12M stayed in w1's upper layer
+   ok: base unchanged after pytest and a venv in the merged view (903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053)
+
+== commit in one workspace: the others and the base are unchanged
+   ok: w2 committed 351cf1d0: one edit, one delete, one new directory
+   ok: trunk main after the commit (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w1 HEAD (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w1 status ()
+   ok: w3 HEAD (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w3 status ()
+   ok: w4 HEAD (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w4 status ()
+   ok: base unchanged after w2's commit (903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053)
+   ok: w2 status after its own commit ()
+   ok: w2's history reaches the base commit (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+
+== three ways to move trunk from inside w2: each fails or has no effect
+   ok: (1) git update-ref refs/heads/main in the workspace: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok:     ...it moved only the workspace's own main (351cf1d04755b4f8ce51d25c5dbbf2ae1c2399f4)
+   ok:     git push . HEAD:main: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: (2) git push trunk HEAD:main is refused with a reason
+   ok:     trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok:     forced: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: (3) git push <path to trunk.git> HEAD:main is refused by trunk's pre-receive hook
+   ok:     trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok:     forced: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+
+== advance trunk by hand from a separate admin clone
+   ok: trunk advanced 9d8f9a372cc5916fd4781fec207ced7ddac2f08f -> 3be3d766acfd92f5d57eb48d0dbde2fd32639881
+
+== a fifth workspace gets a new base; the first four keep the old one, byte for byte
+   ok: w5 Base (3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: w5 is on the new base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: w5's helper's lower layer (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: w1 record stays on the old base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w1 helper's lower layer (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w2 record stays on the old base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w2 helper's lower layer (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w3 record stays on the old base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w3 helper's lower layer (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w4 record stays on the old base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: w4 helper's lower layer (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: two bases (2)
+   ok: old base byte-for-byte unchanged (903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053)
+   ok: w5 status clean ()
+   ok: new base built, old base and its four workspaces untouched
+
+== sync old workspaces onto the new trunk: the branch moves, the mount does not
+   ok: w4 (no own commits): fast-forward
+   ok: w4 HEAD (3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: w4 status clean after sync ()
+   ok: w4 still on the old base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: the landed file sits in w4's upper layer
+   ok: w2's own commit sits on trunk's tip (3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: w2 (own commit): rebased
+   ok: w3 (uncommitted changes): sync refuses
+   ok: old base still byte-for-byte unchanged after sync (903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053)
+   ok: trunk after all syncs (3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+
+== destroy the first four: the old base goes with the last of them, and nothing is left mounted
+   ok: destroyed w1: old base stays, 4 mounts remain
+   ok: destroyed w2: old base stays, 3 mounts remain
+   ok: destroyed w3: old base stays, 2 mounts remain
+   ok: old base unchanged until the end (903363f62f5ed42a2ab94acabd42f0d9c9873eb69aad59e0fb46fdd598b91053)
+   ok: destroying w4, the last user, collected the old base and its index
+   ok: only w5 is mounted (/home/dev/fleet/.work/m4-overlay/proof/overlay/mnt/w5)
+   ok: fuse-overlayfs helpers still running (1)
+   ok: w5 unaffected ()
+   ok: destroying a gone or unknown name is not an error
+
+== kill a mount helper mid-life: cleanup and destroy still work, and no committed work is lost
+   ok: the mount is dead: access fails
+   ok: the kernel still lists it (this is the stale mount) (/home/dev/fleet/.work/m4-overlay/proof/overlay/mnt/w5)
+{
+  "stale_unmounted": [
+    "w5"
+  ],
+  "orphans_removed": null,
+  "bases_removed": null
+}
+   ok: after cleanup nothing is mounted (0)
+   ok: next use remounted w5 from its layers
+   ok: committed work survived (c14e1060a0462af83271362ae44a2bdb91c259dc)
+   ok: uncommitted work in the upper layer survived (uncommitted)
+   ok: still on its base (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: destroy with a dead helper leaves nothing mounted (0)
+   ok: destroy works with the helper already dead
+   ok: a mount and layers with no record (a crash at the worst moment) are removed
+   ok: destroy of a mount a process is parked in leaves nothing mounted (0)
+
+== the end state
+   ok: fuse-overlayfs helpers still running (0)
+   ok: list is empty ([])
+   ok: no records (0)
+   ok: no layers (0)
+   ok: no mount points (0)
+   ok: the newest base stays for the next create (/home/dev/fleet/.work/m4-overlay/proof/overlay/base/3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: trunk.git passes fsck
+   ok: trunk main at the end (3be3d766acfd92f5d57eb48d0dbde2fd32639881)
+   ok: upstream clone untouched (0)
+
+M4 OVERLAY PROOF PASSED

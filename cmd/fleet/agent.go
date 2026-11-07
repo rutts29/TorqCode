@@ -161,7 +161,7 @@ func (c *cli) loadWorkspace(name string) (workspace.Info, string, error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return workspace.Info{}, "", err
 	}
-	l, err := workspace.NewLocal(dir, "")
+	l, err := workspace.Open(dir, "")
 	if err != nil {
 		return workspace.Info{}, "", err
 	}
@@ -211,14 +211,14 @@ func syncHere(ctx context.Context, dir, cwd string) (workspace.SyncResult, error
 	if err != nil || name == "" {
 		return workspace.SyncResult{}, errors.New("this is not a fleet workspace (no fleet.workspace in the repository's git config)")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "workspaces")); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(workspace.IndexDir(dir)); errors.Is(err, os.ErrNotExist) {
 		top, err := gitx.Run(ctx, cwd, "rev-parse", "--show-toplevel")
 		if err != nil {
 			return workspace.SyncResult{}, err
 		}
 		return workspace.SyncDir(ctx, top, "", "")
 	}
-	l, err := workspace.NewLocal(dir, "")
+	l, err := workspace.Open(dir, "")
 	if err != nil {
 		return workspace.SyncResult{}, err
 	}
@@ -254,7 +254,7 @@ func (c *cli) uninstall(args []string) error {
 		if err := refuseIfRunning(dir); err != nil {
 			return err
 		}
-		l, err := workspace.NewLocal(dir, "")
+		l, err := workspace.Open(dir, "")
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,122 @@
+== load: 9.29 10.01 10.15
+== 1. subprocess timings, one create each (GIT_TRACE2_PERF)
+--- clone: every process and its exit time, then regions over 0.1 s
+d0 | main                     | start        |     |  0.000910 |           |              | git init --quiet --template= --initial-branch=agent/p1 /mn
+d0 | main                     | exit         |     |  0.010310 |           |              | code:0
+d0 | main                     | start        |     |  0.000659 |           |              | git --git-dir /mnt/bench/fleet-bench/m4/benc
+d0 | main                     | exit         |     |  0.016715 |           |              | code:0
+d0 | main                     | start        |     |  0.000808 |           |              | git update-ref refs/remotes/trunk/main 62266e76fcd5ad5ec52
+d0 | main                     | exit         |     |  0.032674 |           |              | code:0
+d0 | main                     | start        |     |  0.001059 |           |              | git checkout --quiet -b agent/p1 refs/remotes/trunk/main
+d0 | main                     | exit         |     | 27.527489 |           |              | code:0
+ d0 |27.4139| unpack_trees | label:unpack_trees
+ d0 |4.3103| unpack_trees | ..label:traverse_trees
+ d0 |0.330039| cache_tree   | ..label:update
+--- wt: every process and its exit time, then regions over 0.1 s
+d0 | main                     | start        |     |  0.000584 |           |              | git -C /mnt/bench/fleet-bench/m4/bench/linux
+d0 | main                     | child_start  |     |  0.017198 |           |              | [ch0] class:? argv:[git branch --quiet pwt main]
+d1 | main                     | start        |     |  0.004479 |           |              | /usr/lib/git-core/git branch --quiet pwt main
+d1 | main                     | exit         |     |  0.019084 |           |              | code:0
+d0 | main                     | child_exit   |     |  0.040251 |  0.023053 |              | [ch0] pid:2193231 code:0
+d0 | main                     | child_start  |     |  0.045671 |           |              | [ch1] class:? argv:[git reset --hard --no-recurse-submodul
+d1 | main                     | start        |     |  0.000587 |           |              | /usr/lib/git-core/git reset --hard --no-recurse-submodules
+d1 | main                     | exit         |     | 33.006299 |           |              | code:0
+d0 | main                     | child_exit   |     | 33.128177 | 33.082506 |              | [ch1] pid:2193232 code:0
+d0 | main                     | exit         |     | 33.128840 |           |              | code:0
+ d1 |31.9032| unpack_trees | label:unpack_trees
+ d1 |4.52481| unpack_trees | ..label:traverse_trees
+ d1 |0.880455| cache-tree   | label:prime_cache_tree
+ d1 |0.185757| index        | label:do_write_index /mnt/bench/fleet-bench/m4/bench/linux.host.git/worktree
+== 2. syscall counts, one create each (strace -c -f)
+--- clone
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+  2.05    4.484036          10    408364    304604 openat
+  1.59    3.470962          10    323865    213938 newfstatat
+  1.25    2.721826          15    172091           write
+  0.30    0.646254           6    103790           close
+  0.23    0.505061           5     97390           fstat
+ 60.55  132.176278        3671     36003      4474 futex
+  1.06    2.313582          75     30835         1 nanosleep
+  0.23    0.498399          38     12815           getdents64
+  0.14    0.297712          46      6354           mkdir
+ 10.23   22.335123        8190      2727           epoll_pwait
+  0.06    0.141795         195       727           sched_yield
+  0.01    0.026151          40       650           getpid
+------ ----------- ----------- --------- --------- ------------------
+100.00  218.308635         182   1198984    523141 total
+--- wt
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 11.86    2.840539          14    201021    103654 openat
+ 10.63    2.544331          14    172059           write
+  4.12    0.985752           8    110089    103784 newfstatat
+  2.09    0.500184           5     97380           close
+  1.89    0.451763           4     97345           fstat
+  1.11    0.266682          42      6342           mkdir
+  0.01    0.003187          10       306           brk
+  0.00    0.000632           4       148         4 rt_sigaction
+  0.01    0.001241           9       125           read
+  0.01    0.001413          13       106           symlink
+  0.01    0.001438          14        98           mmap
+  0.00    0.000514           9        52        29 access
+------ ----------- ----------- --------- --------- ----------------
+100.00   23.945496          34    685292    207496 total
+== 3. what do the path syscalls look for? (one create each; openat, newfstatat, access)
+--- clone: failed path syscalls, by last two directories
+408652 objects/XX
+3058 include/asm
+1793 include/linux
+1159 bpf/progs
+780 dts/freescale
+764 dts/qcom
+741 soc/codecs
+692 uapi/linux
+total failed: 518574; total: 732867
+--- wt: failed path syscalls, by last two directories
+97658 objects/XX
+3058 include/asm
+1793 include/linux
+1159 bpf/progs
+780 dts/freescale
+764 dts/qcom
+741 soc/codecs
+692 uapi/linux
+total failed: 207467; total: 311167
+== 4. factors, 5 alternating untraced runs (load noted)
+# rep 1 load 11.05
+fleet-clone 42.44
+worktree-own-pack 23.66
+checkout-alternates 19.82
+checkout-own-pack 23.59
+worktree-on-alternates 36.18
+# rep 2 load 11.14
+fleet-clone 28.52
+worktree-own-pack 27.08
+checkout-alternates 27.18
+checkout-own-pack 39.82
+worktree-on-alternates 31.71
+# rep 3 load 10.42
+fleet-clone 24.52
+worktree-own-pack 26.74
+checkout-alternates 23.20
+checkout-own-pack 29.32
+worktree-on-alternates 31.56
+# rep 4 load 11.72
+fleet-clone 34.91
+worktree-own-pack 37.29
+checkout-alternates 71.81
+checkout-own-pack 36.17
+worktree-on-alternates 28.34
+# rep 5 load 12.19
+fleet-clone 39.46
+worktree-own-pack 48.45
+checkout-alternates 32.07
+checkout-own-pack 33.73
+worktree-on-alternates 27.20
+--- medians
+checkout-alternates median 27.18 range 19.82-71.81
+worktree-own-pack median 27.08 range 23.66-48.45
+worktree-on-alternates median 31.56 range 27.20-36.18
+checkout-own-pack median 33.73 range 23.59-39.82
+fleet-clone median 34.91 range 24.52-42.44
