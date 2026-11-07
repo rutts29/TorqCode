@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): saving and loading the library's global settings to a file in a safe format that cannot run code when loaded, with the model reconstructed without its API key, its endpoint settings ignored unless the caller trusts the file, and the adapter restored only from a fixed set of built-in classes.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-07T00:07:05Z",
+ "answer": {
+  "duration_api_ms": 24434,
+  "stop_reason": "end_turn",
+  "session_id": "bfeffacc-b439-4c7b-b4dd-ba4708f0e8fa",
+  "total_cost_usd": 0.042028899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 501,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3991,
+   "output_tokens_details": {
+    "thinking_tokens": 943
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 501,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3991,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 501,
+    "webSearchRequests": 0,
+    "costUSD": 0.042028899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 943,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 501,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "### `dspy/dsp/utils/settings_io.py` (new)\n\n```python\n\"\"\"Safe (JSON-only) persistence for DSPy global settings.\n\nNothing here uses pickle/cloudpickle/eval/importlib. Loading only builds:\n  * `dspy.LM` (exact class), without credentials\n  * adapters from a fixed allowlist of built-in classes\n  * JSON primitives for a fixed allowlist of plain settings\n\"\"\"\nimport json\nimport os\nimport tempfile\nfrom typing import Any\n\nFORMAT_VERSION = 1\n\n# Plain scalar settings that may be persisted.\n_SCALAR_SETTINGS = {\n    \"async_max_workers\": int,\n    \"track_usage\": bool,\n    \"provide_traceback\": bool,\n    \"max_errors\": int,\n    \"disable_history\": bool,\n}\n\n# Never written, never read: credentials / auth material.\n_SECRET_MARKERS = (\"key\", \"token\", \"secret\", \"password\", \"authorization\", \"credential\", \"header\", \"auth\")\n# Written to a separate \"endpoint\" section; applied on load only if trusted.\n_ENDPOINT_KEYS = {\"api_base\", \"base_url\", \"api_version\", \"azure_endpoint\", \"endpoint\"}\n\n_LM_FIELDS = {\"model_type\": str, \"cache\": bool, \"num_retries\": int}\n\n\ndef _is_secret(name: str) -> bool:\n    n = name.lower()\n    return any(m in n for m in _SECRET_MARKERS)\n\n\ndef _is_json_scalar(v: Any) -> bool:\n    return v is None or isinstance(v, (bool, int, float, str))\n\n\ndef _allowed_adapters() -> dict[str, type]:\n    import dspy\n\n    names = [\"ChatAdapter\", \"JSONAdapter\", \"XMLAdapter\", \"TwoStepAdapter\", \"BAMLAdapter\"]\n    return {n: getattr(dspy, n) for n in names if hasattr(dspy, n)}\n\n\ndef _dump_lm(lm) -> dict[str, Any]:\n    import dspy\n\n    if type(lm) is not dspy.LM:\n        raise ValueError(f\"Only dspy.LM can be saved, got {type(lm).__name__}.\")\n    out: dict[str, Any] = {\"class\": \"LM\", \"model\": lm.model, \"kwargs\": {}, \"endpoint\": {}}\n    for f in _LM_FIELDS:\n        v = getattr(lm, f, None)\n        if v is not None:\n            out[f] = v\n    for k, v in (getattr(lm, \"kwargs\", None) or {}).items():\n        if k in _ENDPOINT_KEYS:\n            if isinstance(v, str):\n                out[\"endpoint\"][k] = v\n        elif _is_secret(k) or not _is_json_scalar(v):\n            continue\n        else:\n            out[\"kwargs\"][k] = v\n    return out\n\n\ndef _dump_adapter(adapter) -> dict[str, Any]:\n    allowed = _allowed_adapters()\n    name = type(adapter).__name__\n    if allowed.get(name) is not type(adapter):\n        raise ValueError(f\"Adapter {name!r} is not a built-in adapter and cannot be saved.\")\n    args = {}\n    for k in (\"use_native_function_calling\",):\n        if hasattr(adapter, k) and isinstance(getattr(adapter, k), bool):\n            args[k] = getattr(adapter, k)\n    return {\"class\": name, \"args\": args}\n\n\ndef settings_to_dict(config: dict[str, Any]) -> dict[str, Any]:\n    data: dict[str, Any] = {\"version\": FORMAT_VERSION}\n    if config.get(\"lm\") is not None:\n        data[\"lm\"] = _dump_lm(config[\"lm\"])\n    if config.get(\"adapter\") is not None:\n        data[\"adapter\"] = _dump_adapter(config[\"adapter\"])\n    for k in _SCALAR_SETTINGS:\n        if config.get(k) is not None:\n            data[k] = config[k]\n    return data\n\n\ndef _load_lm(spec: Any, trusted: bool):\n    import dspy\n\n    if not isinstance(spec, dict) or spec.get(\"class\") != \"LM\" or not isinstance(spec.get(\"model\"), str):\n        raise ValueError(\"Invalid 'lm' entry.\")\n    kwargs: dict[str, Any] = {}\n    for k, v in (spec.get(\"kwargs\") or {}).items():\n        if _is_secret(k) or k in _ENDPOINT_KEYS or not _is_json_scalar(v):\n            continue  # defensive: ignore anything suspicious in the file\n        kwargs[k] = v\n    for f, t in _LM_FIELDS.items():\n        if f in spec:\n            if not isinstance(spec[f], t):\n                raise ValueError(f\"Invalid type for lm.{f}.\")\n            kwargs[f] = spec[f]\n    if trusted:\n        for k, v in (spec.get(\"endpoint\") or {}).items():\n            if k in _ENDPOINT_KEYS and isinstance(v, str):\n                kwargs[k] = v\n    return dspy.LM(spec[\"model\"], **kwargs)  # no api_key: caller supplies via env/configure\n\n\ndef _load_adapter(spec: Any):\n    if not isinstance(spec, dict) or not isinstance(spec.get(\"class\"), str):\n        raise ValueError(\"Invalid 'adapter' entry.\")\n    cls = _allowed_adapters().get(spec[\"class\"])\n    if cls is None:\n        raise ValueError(f\"Adapter {spec['class']!r} is not an allowed built-in adapter.\")\n    args = spec.get(\"args\") or {}\n    if not isinstance(args, dict):\n        raise ValueError(\"Invalid adapter args.\")\n    safe = {k: v for k, v in args.items() if k == \"use_native_function_calling\" and isinstance(v, bool)}\n    return cls(**safe)\n\n\ndef dict_to_settings(data: Any, trusted: bool = False) -> dict[str, Any]:\n    if not isinstance(data, dict) or data.get(\"version\") != FORMAT_VERSION:\n        raise ValueError(\"Unsupported or malformed settings file.\")\n    cfg: dict[str, Any] = {}\n    if \"lm\" in data:\n        cfg[\"lm\"] = _load_lm(data[\"lm\"], trusted)\n    if \"adapter\" in data:\n        cfg[\"adapter\"] = _load_adapter(data[\"adapter\"])\n    for k, t in _SCALAR_SETTINGS.items():\n        if k in data:\n            v = data[k]\n            if not isinstance(v, t) or (t is int and isinstance(v, bool)):\n                raise ValueError(f\"Invalid type for {k}.\")\n            cfg[k] = v\n    return cfg\n\n\ndef save_settings(config: dict[str, Any], path: str) -> None:\n    data = settings_to_dict(config)\n    path = os.fspath(path)\n    d = os.path.dirname(os.path.abspath(path))\n    fd, tmp = tempfile.mkstemp(dir=d, suffix=\".tmp\")\n    try:\n        with os.fdopen(fd, \"w\", encoding=\"utf-8\") as f:\n            json.dump(data, f, indent=2, sort_keys=True)\n        os.replace(tmp, path)\n    except BaseException:\n        if os.path.exists(tmp):\n            os.unlink(tmp)\n        raise\n\n\ndef load_settings(path: str, trusted: bool = False) -> dict[str, Any]:\n    with open(os.fspath(path), \"r\", encoding=\"utf-8\") as f:\n        data = json.load(f)\n    return dict_to_settings(data, trusted=trusted)\n```\n\n### `dspy/dsp/utils/settings.py` (changed: add methods to `Settings`)\n\n```python\n    def save(self, path: str) -> None:\n        \"\"\"Save LM (no credentials), adapter and plain settings to a JSON file.\"\"\"\n        from dspy.dsp.utils.settings_io import save_settings\n\n        save_settings(dict(self.config), path)\n\n    def load(self, path: str, trust: bool = False) -> None:\n        \"\"\"Load settings from a JSON file written by `save`.\n\n        Endpoint settings (api_base, base_url, ...) are ignored unless `trust=True`.\n        The API key is never stored; provide it via environment or a new `dspy.LM`.\n        \"\"\"\n        from dspy.dsp.utils.settings_io import load_settings\n\n        self.configure(**load_settings(path, trusted=trust))\n```\n\n### `dspy/__init__.py` (changed)\n\n```python\ndef save_settings(path):\n    settings.save(path)\n\n\ndef load_settings(path, trust=False):\n    settings.load(path, trust=trust)\n```\n\nUsage:\n\n```python\ndspy.configure(lm=dspy.LM(\"openai/gpt-4o-mini\", temperature=0.2), adapter=dspy.JSONAdapter())\ndspy.save_settings(\"settings.json\")\ndspy.load_settings(\"settings.json\")              # endpoint ignored, no api key\ndspy.load_settings(\"settings.json\", trust=True)  # also applies api_base etc.\n```",
+  "ttft_ms": 8861,
+  "type": "result",
+  "duration_ms": 24711,
+  "uuid": "384b4901-039c-4c55-92d5-d21914e7b4fd",
+  "ttft_stream_ms": 1471,
+  "time_to_request_ms": 250,
+  "first_content_frame_ms": 1472,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

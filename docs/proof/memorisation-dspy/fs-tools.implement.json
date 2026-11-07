@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): a ready-made set of agent tools for finding, searching, reading and writing files and running allow-listed commands, all confined to one directory so that a model cannot escape it with relative paths or symlinks.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:11:36Z",
+ "answer": {
+  "duration_api_ms": 53615,
+  "stop_reason": "end_turn",
+  "session_id": "ef598173-da02-42c0-90b5-3f30881d0d36",
+  "total_cost_usd": 0.08697690000000001,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 478,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 8495,
+   "output_tokens_details": {
+    "thinking_tokens": 3284
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 478,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 8495,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 478,
+    "webSearchRequests": 0,
+    "costUSD": 0.08697690000000001,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 3284,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 478,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Not run or tested, since I had no tools. The `Tool(func)` constructor usage is from memory of DSPy 3's `dspy.adapters.types.tool.Tool`.\n\n### `dspy/primitives/workspace.py` (new)\n\n```python\n\"\"\"Agent tools confined to a single directory.\"\"\"\n\nimport fnmatch\nimport os\nimport re\nimport shlex\nimport shutil\nimport stat\nimport subprocess\nfrom collections.abc import Iterable, Iterator, Sequence\n\nfrom dspy.adapters.types.tool import Tool\n\n__all__ = [\"Workspace\", \"WorkspaceError\"]\n\n_NOFOLLOW = getattr(os, \"O_NOFOLLOW\", 0)\n_CLOEXEC = getattr(os, \"O_CLOEXEC\", 0)\n_NONBLOCK = getattr(os, \"O_NONBLOCK\", 0)\n\n\nclass WorkspaceError(Exception):\n    \"\"\"Raised when an operation is refused or fails. The message is safe to show to a model.\"\"\"\n\n\nclass Workspace:\n    \"\"\"File and command tools confined to ``root``.\n\n    Every path is resolved with ``realpath`` (which follows symlinks and ``..``) and must land\n    inside ``root``. Final components are opened with ``O_NOFOLLOW`` to narrow the check/use race.\n    ``run_command`` uses an allow-list, no shell, a scrubbed environment, and rejects path-like\n    arguments that point outside ``root``. This is NOT an OS-level sandbox: an allow-listed\n    program can still do whatever that program does. Only allow-list commands you trust, and use\n    a container for untrusted code.\n\n    Example:\n        ws = dspy.Workspace(\"./project\", allowed_commands=[\"python\", \"pytest\", \"git\"])\n        agent = dspy.ReAct(\"task -> result\", tools=ws.as_tools())\n    \"\"\"\n\n    def __init__(\n        self,\n        root: str | os.PathLike,\n        *,\n        allowed_commands: Iterable[str] = (),\n        read_only: bool = False,\n        max_read_bytes: int = 100_000,\n        max_write_bytes: int = 1_000_000,\n        max_results: int = 200,\n        command_timeout: float = 30.0,\n        max_output_chars: int = 20_000,\n        ignore_dirs: Iterable[str] = (\".git\", \"__pycache__\", \"node_modules\", \".venv\"),\n    ):\n        real = os.path.realpath(root)\n        if not os.path.isdir(real):\n            raise WorkspaceError(f\"Workspace root is not a directory: {root}\")\n        self.root = real\n        self.allowed_commands = frozenset(allowed_commands)\n        for c in self.allowed_commands:\n            if os.sep in c or (os.altsep and os.altsep in c) or not c:\n                raise ValueError(f\"allowed_commands must be bare program names, got {c!r}\")\n        self.read_only = read_only\n        self.max_read_bytes = max_read_bytes\n        self.max_write_bytes = max_write_bytes\n        self.max_results = max_results\n        self.command_timeout = command_timeout\n        self.max_output_chars = max_output_chars\n        self.ignore_dirs = frozenset(ignore_dirs)\n\n    # ---------------------------------------------------------------- path safety\n    def _inside(self, real: str) -> bool:\n        return real == self.root or real.startswith(self.root + os.sep)\n\n    def _resolve(self, path: str) -> str:\n        if not isinstance(path, str) or \"\\x00\" in path:\n            raise WorkspaceError(\"Invalid path.\")\n        candidate = path if os.path.isabs(path) else os.path.join(self.root, path)\n        real = os.path.realpath(candidate)  # follows symlinks and '..', even for missing tails\n        if not self._inside(real):\n            raise WorkspaceError(f\"Path escapes the workspace: {path}\")\n        return real\n\n    def _rel(self, real: str) -> str:\n        return os.path.relpath(real, self.root).replace(os.sep, \"/\")\n\n    def _walk(self, base: str) -> Iterator[str]:\n        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):\n            dirnames[:] = sorted(d for d in dirnames if d not in self.ignore_dirs)\n            for name in sorted(filenames):\n                real = os.path.realpath(os.path.join(dirpath, name))\n                if self._inside(real) and os.path.isfile(real):\n                    yield real\n\n    def _read_bytes(self, real: str, limit: int) -> bytes:\n        try:\n            fd = os.open(real, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK)\n        except OSError as e:\n            raise WorkspaceError(f\"Cannot open file: {e.strerror}\") from None\n        with os.fdopen(fd, \"rb\") as f:\n            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):\n                raise WorkspaceError(\"Not a regular file.\")\n            return f.read(limit)\n\n    # ---------------------------------------------------------------- tools\n    def find_files(self, pattern: str = \"*\", directory: str = \".\") -> str:\n        \"\"\"Find files whose name or relative path matches a glob pattern (e.g. '*.py'), searched recursively under `directory`.\"\"\"\n        base = self._resolve(directory)\n        if not os.path.isdir(base):\n            raise WorkspaceError(f\"Not a directory: {directory}\")\n        out = []\n        for real in self._walk(base):\n            rel = self._rel(real)\n            if fnmatch.fnmatch(os.path.basename(real), pattern) or fnmatch.fnmatch(rel, pattern):\n                out.append(rel)\n                if len(out) >= self.max_results:\n                    out.append(f\"... truncated at {self.max_results} results\")\n                    break\n        return \"\\n\".join(out) or \"No files found.\"\n\n    def search_files(\n        self, regex: str, directory: str = \".\", file_glob: str = \"*\", ignore_case: bool = False\n    ) -> str:\n        \"\"\"Search file contents with a regular expression. Returns 'path:line:text' matches.\"\"\"\n        try:\n            rx = re.compile(regex, re.IGNORECASE if ignore_case else 0)\n        except re.error as e:\n            raise WorkspaceError(f\"Invalid regex: {e}\") from None\n        base = self._resolve(directory)\n        if not os.path.isdir(base):\n            raise WorkspaceError(f\"Not a directory: {directory}\")\n        out: list[str] = []\n        for real in self._walk(base):\n            if not fnmatch.fnmatch(os.path.basename(real), file_glob):\n                continue\n            try:\n                data = self._read_bytes(real, 2_000_000)\n            except WorkspaceError:\n                continue\n            if b\"\\0\" in data[:8192]:\n                continue\n            for n, line in enumerate(data.decode(\"utf-8\", \"replace\").splitlines(), 1):\n                if rx.search(line):\n                    out.append(f\"{self._rel(real)}:{n}:{line[:300]}\")\n                    if len(out) >= self.max_results:\n                        out.append(f\"... truncated at {self.max_results} matches\")\n                        return \"\\n\".join(out)\n        return \"\\n\".join(out) or \"No matches.\"\n\n    def read_file(self, path: str, start_line: int = 1, num_lines: int = 500) -> str:\n        \"\"\"Read a UTF-8 text file, returning `num_lines` lines starting at 1-based `start_line`, prefixed with line numbers.\"\"\"\n        real = self._resolve(path)\n        data = self._read_bytes(real, self.max_read_bytes + 1)\n        truncated = len(data) > self.max_read_bytes\n        lines = data[: self.max_read_bytes].decode(\"utf-8\", \"replace\").splitlines()\n        start = max(start_line, 1)\n        chunk = lines[start - 1 : start - 1 + max(num_lines, 0)]\n        text = \"\\n\".join(f\"{i}\\t{l}\" for i, l in enumerate(chunk, start))\n        if truncated:\n            text += f\"\\n... file truncated at {self.max_read_bytes} bytes\"\n        return text\n\n    def write_file(self, path: str, content: str, append: bool = False) -> str:\n        \"\"\"Write (or append) text to a file inside the workspace, creating parent directories as needed.\"\"\"\n        if self.read_only:\n            raise WorkspaceError(\"Workspace is read-only.\")\n        raw = content.encode(\"utf-8\")\n        if len(raw) > self.max_write_bytes:\n            raise WorkspaceError(f\"Content exceeds {self.max_write_bytes} bytes.\")\n        real = self._resolve(path)\n        if real == self.root or os.path.isdir(real):\n            raise WorkspaceError(\"Path is a directory.\")\n        try:\n            os.makedirs(os.path.dirname(real), exist_ok=True)\n            # Re-check after mkdir, then open without following a symlink in the last component.\n            real = self._resolve(path)\n            flags = os.O_WRONLY | os.O_CREAT | _NOFOLLOW | _CLOEXEC\n            flags |= os.O_APPEND if append else os.O_TRUNC\n            fd = os.open(real, flags, 0o644)\n        except OSError as e:\n            raise WorkspaceError(f\"Cannot write file: {e.strerror}\") from None\n        with os.fdopen(fd, \"wb\") as f:\n            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):\n                raise WorkspaceError(\"Not a regular file.\")\n            f.write(raw)\n        return f\"Wrote {len(raw)} bytes to {self._rel(real)}\"\n\n    def _check_arg(self, arg: str) -> None:\n        for value in {arg, arg.split(\"=\", 1)[-1]}:\n            if not value or value.startswith(\"-\") and \"=\" not in arg:\n                continue\n            if \"\\x00\" in value:\n                raise WorkspaceError(\"Invalid argument.\")\n            if os.path.isabs(value) or \"..\" in value.replace(\"\\\\\", \"/\").split(\"/\") or value.startswith(\"~\"):\n                self._resolve(os.path.expanduser(value) if value.startswith(\"~\") else value)\n            else:\n                self._resolve(value)  # catches relative symlinks that point outside\n\n    def run_command(self, command: str) -> str:\n        \"\"\"Run an allow-listed program (no shell, no pipes) with the workspace as working directory. Returns exit code, stdout and stderr.\"\"\"\n        try:\n            argv = shlex.split(command)\n        except ValueError as e:\n            raise WorkspaceError(f\"Cannot parse command: {e}\") from None\n        if not argv:\n            raise WorkspaceError(\"Empty command.\")\n        if argv[0] not in self.allowed_commands:\n            allowed = \", \".join(sorted(self.allowed_commands)) or \"(none)\"\n            raise WorkspaceError(f\"Command not allowed: {argv[0]!r}. Allowed: {allowed}\")\n        exe = shutil.which(argv[0], path=os.environ.get(\"PATH\", os.defpath))\n        if exe is None or self._inside(os.path.realpath(exe)):\n            raise WorkspaceError(f\"Program not found outside the workspace: {argv[0]}\")\n        for a in argv[1:]:\n            self._check_arg(a)\n        env = {\n            \"PATH\": os.environ.get(\"PATH\", os.defpath),\n            \"HOME\": self.root,\n            \"LANG\": \"C.UTF-8\",\n        }\n        try:\n            p = subprocess.run(\n                [exe, *argv[1:]],\n                cwd=self.root,\n                env=env,\n                stdin=subprocess.DEVNULL,\n                capture_output=True,\n                timeout=self.command_timeout,\n                shell=False,\n            )\n        except subprocess.TimeoutExpired:\n            raise WorkspaceError(f\"Command timed out after {self.command_timeout}s.\") from None\n        except OSError as e:\n            raise WorkspaceError(f\"Cannot run command: {e.strerror}\") from None\n\n        def clip(b: bytes) -> str:\n            s = b.decode(\"utf-8\", \"replace\")\n            return s if len(s) <= self.max_output_chars else s[: self.max_output_chars] + \"\\n... output truncated\"\n\n        return f\"exit_code: {p.returncode}\\nstdout:\\n{clip(p.stdout)}\\nstderr:\\n{clip(p.stderr)}\"\n\n    # ---------------------------------------------------------------- packaging\n    def as_tools(self) -> list[Tool]:\n        \"\"\"Return the tools as `dspy.Tool`s, ready for `dspy.ReAct`. Omits write_file if read-only and run_command if nothing is allow-listed.\"\"\"\n        funcs = [self.find_files, self.search_files, self.read_file]\n        if not self.read_only:\n            funcs.append(self.write_file)\n        if self.allowed_commands:\n            funcs.append(self.run_command)\n        return [Tool(f) for f in funcs]\n```\n\n### `dspy/__init__.py` (changed: add export)\n\n```python\nfrom dspy.primitives.workspace import Workspace, WorkspaceError\n```\n\n### `tests/primitives/test_workspace.py` (new, core escape checks)\n\n```python\nimport os\nimport pytest\nfrom dspy.primitives.workspace import Workspace, WorkspaceError\n\n\n@pytest.fixture\ndef ws(tmp_path):\n    root = tmp_path / \"root\"\n    root.mkdir()\n    (tmp_path / \"secret.txt\").write_text(\"top secret\")\n    (root / \"a.py\").write_text(\"print('hi')\\n\")\n    os.symlink(tmp_path / \"secret.txt\", root / \"link.txt\")\n    os.symlink(tmp_path, root / \"dirlink\")\n    return Workspace(root, allowed_commands=[\"cat\", \"ls\"])\n\n\n@pytest.mark.parametrize(\"p\", [\"../secret.txt\", \"link.txt\", \"dirlink/secret.txt\", \"/etc/passwd\"])\ndef test_read_escape_blocked(ws, p):\n    with pytest.raises(WorkspaceError):\n        ws.read_file(p)\n\n\ndef test_write_escape_blocked(ws, tmp_path):\n    for p in [\"../x\", \"link.txt\", \"dirlink/x\"]:\n        with pytest.raises(WorkspaceError):\n            ws.write_file(p, \"pwned\")\n    assert (tmp_path / \"secret.txt\").read_text() == \"top secret\"\n\n\ndef test_search_and_find_skip_symlinks(ws):\n    assert \"top secret\" not in ws.search_files(\"secret\")\n    assert \"link.txt\" not in ws.find_files(\"*\")\n\n\ndef test_command_rules(ws):\n    assert \"exit_code: 0\" in ws.run_command(\"ls\")\n    with pytest.raises(WorkspaceError):\n        ws.run_command(\"rm a.py\")\n    with pytest.raises(WorkspaceError):\n        ws.run_command(\"cat ../secret.txt\")\n    with pytest.raises(WorkspaceError):\n        ws.run_command(\"cat link.txt\")\n    with pytest.raises(WorkspaceError):\n        ws.run_command(\"cat /etc/passwd\")\n```\n\nUsage:\n\n```python\nws = dspy.Workspace(\"./repo\", allowed_commands=[\"python\", \"pytest\"])\nagent = dspy.ReAct(\"task -> answer\", tools=ws.as_tools())\n```",
+  "ttft_ms": 27742,
+  "type": "result",
+  "duration_ms": 53973,
+  "uuid": "df17d03f-5b6e-4368-99fc-bea99d5df1d9",
+  "ttft_stream_ms": 1832,
+  "time_to_request_ms": 291,
+  "first_content_frame_ms": 1832,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

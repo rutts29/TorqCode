@@ -1,0 +1,142 @@
+{
+  "id": "limit-exit-marker",
+  "order": 7,
+  "title": "Mark the message a call limit writes",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 40866,
+      "url": "https://github.com/langchain-ai/langchain/issues/40866",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "finish_reason in model_call_limit.py and tool_call_limit.py",
+        "on_limit_exceeded",
+        "limit_exit_reason"
+      ],
+      "pr_searches": [
+        "ModelCallLimit message",
+        "model call limit exceeded message",
+        "on_limit_exceeded",
+        "finish_reason model_call_limit",
+        "issue timeline cross-references"
+      ],
+      "findings": "No marker or on_limit_exceeded on either limit middleware at the pin. No PR implements #40866 (no cross-references; keyword search finds only #37072, tests, and #40644, an unrelated token budget). #37970 asks for on_limit_exceeded on ToolCallLimitMiddleware and has closed PR #38666 with a plain `message` param; this task deliberately leaves that middleware's ToolMessage text alone and only adds the marker there."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/model_call_limit.py",
+      "libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_limit_exit_marker.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/model_call_limit.py",
+    "libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_limit_exit_marker.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_model_limit_message_carries_marker_and_keeps_its_text",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_helper_tells_a_cut_off_run_from_a_model_answer_with_the_same_words",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_on_limit_exceeded_string_replaces_only_the_text",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_on_limit_exceeded_callable_gets_the_counts_once",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_thread_counts_in_the_marker_cover_earlier_runs_and_survive_a_checkpointer",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_tool_limit_marks_the_final_message_and_not_the_tool_messages",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_tool_limit_for_all_tools_reports_no_tool_name",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_constructor_rejects_bad_options",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_error_mode_still_raises_with_its_own_text",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_limit_exit_marker.py::test_async_run_gets_the_marker_and_custom_text",
+        "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ModelCallLimitInfo",
+    "ModelCallLimitMiddleware.on_limit_exceeded",
+    "limit_exit_reason"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "on_limit_exceeded",
+      "path": "libs/langchain_v1/langchain"
+    },
+    {
+      "token": "limit_exit_reason",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "ModelCallLimitInfo",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 90,
+    "solution_patch_lines": 170,
+    "hidden_test_lines": 176,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "telling apart, without matching English text, the final message a model or tool call limit middleware writes when it stops an agent run from a real model answer, with the counts on the message and caller-supplied wording for the notice.",
+    "names": [
+      "on_limit_exceeded",
+      "limit_exit_reason",
+      "ModelCallLimitInfo"
+    ]
+  }
+}

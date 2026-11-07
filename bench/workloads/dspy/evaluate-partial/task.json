@@ -1,0 +1,151 @@
+{
+  "id": "evaluate-partial",
+  "order": 2,
+  "title": "Keep partial results when dspy.Evaluate is stopped early",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8559,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8559",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "partial_results",
+        "interrupted",
+        "KeyboardInterrupt"
+      ],
+      "pr_searches": [
+        "evaluate partial results interrupt",
+        "evaluate keyboardinterrupt",
+        "partial evaluation results",
+        "evaluate intermediate results",
+        "keyboard interrupt evaluate results",
+        "evaluate checkpoint resume"
+      ],
+      "findings": "At the pin a KeyboardInterrupt or max_errors stop raises and loses the results; tests/evaluate/test_evaluate.py only asserts the raise. PR hits (#9328 main-thread sequential evaluation, #9772 timeout, #10092 bootstrap tracing refactor) do not return partial results."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/evaluate/evaluate.py",
+      "dspy/utils/exceptions.py",
+      "dspy/utils/parallelizer.py"
+    ],
+    "tests": [
+      "tests/test_hidden_evaluate_partial.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/evaluate/evaluate.py",
+    "dspy/utils/exceptions.py",
+    "dspy/utils/parallelizer.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_evaluate_partial.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_sequential_interrupt_returns_the_finished_rows",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_without_the_option_an_interrupt_still_raises",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_call_argument_overrides_the_constructor",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_real_sigint_during_a_threaded_run_keeps_what_finished",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_reaching_max_errors_returns_partial_results_sequentially",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_reaching_max_errors_returns_partial_results_on_threads",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_without_the_option_max_errors_still_raises",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_failed_examples_before_the_stop_have_a_failure_row",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_stop_before_anything_finished_scores_zero",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_other_exceptions_still_propagate_in_this_mode",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_saved_files_hold_the_partial_rows",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_partial.py::test_complete_runs_report_themselves_as_complete",
+        "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Evaluate partial_results",
+    "EvaluationResult.interrupted",
+    "EvaluationResult.completed",
+    "EvaluationResult.total"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "partial_results",
+      "path": "dspy/evaluate"
+    },
+    {
+      "token": "partial_results",
+      "path": "dspy/utils/parallelizer.py"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 149,
+    "solution_patch_lines": 310,
+    "hidden_test_lines": 214,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "getting back the score and the rows finished so far when an evaluation over a dataset is interrupted with Ctrl-C or stopped by reaching the error limit, instead of the run raising and losing everything.",
+    "names": [
+      "partial_results",
+      "interrupted",
+      "completed",
+      "total"
+    ]
+  }
+}

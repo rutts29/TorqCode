@@ -1,0 +1,96 @@
+# validate langchain_v1 2026-11-07T03:18:06Z
+# pin 98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf; tasks: fork-agent final-response-stream middleware-errors early-return hitl-decision-ids hitl-decision-record limit-exit-marker pii-pseudonymize; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (98e4a0bd185c)
+## 2. trunk full suite
+  1308 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   fork-agent: 'fork_agent'
+  ok   fork-agent: 'ForkDepthExceededError'
+  ok   final-response-stream: 'final_response'
+  ok   middleware-errors: 'MiddlewareError'
+  ok   middleware-errors: 'middleware_errors'
+  ok   early-return: 'EarlyReturnMiddleware'
+  ok   early-return: 'return_tool_output'
+  ok   early-return: 'early_return'
+  ok   hitl-decision-record: '"hitl"'
+  ok   limit-exit-marker: 'on_limit_exceeded'
+  ok   limit-exit-marker: 'limit_exit_reason'
+  ok   limit-exit-marker: 'ModelCallLimitInfo'
+  ok   pii-pseudonymize: 'pseudonymize'
+  ok   pii-pseudonymize: '<EMAIL_1>'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  early-return: 15 tests
+  ok  final-response-stream: 12 tests
+  ok  fork-agent: 13 tests
+  ok  hitl-decision-ids: 12 tests
+  ok  hitl-decision-record: 11 tests
+  ok  limit-exit-marker: 10 tests
+  ok  middleware-errors: 14 tests
+  ok  pii-pseudonymize: 15 tests
+PASS  check_tests.py
+  ok  early-return: 16 in prompt, 12 already on trunk, 4 stdlib or pytest
+  ok  final-response-stream: 16 in prompt, 24 already on trunk, 8 stdlib or pytest
+  ok  fork-agent: 23 in prompt, 18 already on trunk, 9 stdlib or pytest
+  ok  hitl-decision-ids: 8 in prompt, 11 already on trunk, 6 stdlib or pytest
+  ok  hitl-decision-record: 11 in prompt, 14 already on trunk, 1 stdlib or pytest
+  ok  limit-exit-marker: 19 in prompt, 8 already on trunk, 2 stdlib or pytest
+  ok  middleware-errors: 13 in prompt, 15 already on trunk, 2 stdlib or pytest
+  ok  pii-pseudonymize: 17 in prompt, 13 already on trunk, 5 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 102 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  fork-agent: solution.patch applies on trunk
+PASS  fork-agent: own hidden pass, others still fail, full suite otherwise green
+PASS  final-response-stream: solution.patch applies on trunk
+PASS  final-response-stream: own hidden pass, others still fail, full suite otherwise green
+PASS  middleware-errors: solution.patch applies on trunk
+PASS  middleware-errors: own hidden pass, others still fail, full suite otherwise green
+PASS  early-return: solution.patch applies on trunk
+PASS  early-return: own hidden pass, others still fail, full suite otherwise green
+PASS  hitl-decision-ids: solution.patch applies on trunk
+PASS  hitl-decision-ids: own hidden pass, others still fail, full suite otherwise green
+PASS  hitl-decision-record: solution.patch applies on trunk
+PASS  hitl-decision-record: own hidden pass, others still fail, full suite otherwise green
+PASS  limit-exit-marker: solution.patch applies on trunk
+PASS  limit-exit-marker: own hidden pass, others still fail, full suite otherwise green
+PASS  pii-pseudonymize: solution.patch applies on trunk
+PASS  pii-pseudonymize: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (fork-agent final-response-stream middleware-errors early-return hitl-decision-ids hitl-decision-record limit-exit-marker pii-pseudonymize): all apply
+  1410 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (pii-pseudonymize limit-exit-marker hitl-decision-record hitl-decision-ids early-return middleware-errors final-response-stream fork-agent): all apply
+  1410 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (early-return hitl-decision-ids middleware-errors limit-exit-marker hitl-decision-record final-response-stream pii-pseudonymize fork-agent): all apply
+  1410 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  fork-agent: 132 lines, 3 files
+  final-response-stream: 119 lines, 2 files
+  middleware-errors: 180 lines, 3 files
+  early-return: 185 lines, 2 files
+  hitl-decision-ids: 87 lines, 1 files
+  hitl-decision-record: 82 lines, 1 files
+  limit-exit-marker: 90 lines, 2 files
+  pii-pseudonymize: 168 lines, 2 files
+PASS  every solution is 60-400 lines
+44.1    1.82x        1.82x
+affine       10    120.0      48.2    2.49x        2.49x
+affine       20    200.0      78.1    2.56x        3.23x
+linear        5     80.0      43.1    1.85x        1.85x
+linear       10    120.0      48.9    2.45x        2.59x
+linear       20    200.0      81.1    2.47x        3.16x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+ALL CHECKS PASSED
+exit=0

@@ -1,0 +1,170 @@
+{
+  "id": "parallel-rate-limit",
+  "order": 3,
+  "title": "Rate limiting for parallel execution",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 1795,
+      "url": "https://github.com/stanfordnlp/dspy/issues/1795",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "RateLimiter",
+        "rate_limit",
+        "per_second",
+        "throttle"
+      ],
+      "pr_searches": [
+        "rate limit parallel",
+        "rate limiter",
+        "requests per minute",
+        "throttle",
+        "rpm parallel",
+        "ParallelExecutor progress callback"
+      ],
+      "findings": "No rate limit in parallelizer.py, parallel.py or evaluate.py; hits for the terms at the pin are provider retry handling. PR hits (#10389 LM timeout, #10813 BAML, #8999 parallel tools) add no limiter. Also related: issue #2048 Rate Limiting."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/evaluate/evaluate.py",
+      "dspy/predict/parallel.py",
+      "dspy/utils/parallelizer.py"
+    ],
+    "tests": [
+      "tests/test_hidden_parallel_rate_limit.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/evaluate/evaluate.py",
+    "dspy/predict/parallel.py",
+    "dspy/utils/parallelizer.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_parallel_rate_limit.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_limiter_spaces_grants_across_threads",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_limiter_first_grant_is_immediate_and_rejects_bad_rates",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_idle_time_is_not_saved_up",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_cancelled_acquire_returns_false_promptly",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_executor_paces_task_starts_sequentially",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_executor_paces_task_starts_on_threads",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_executor_rejects_a_bad_rate",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_executors_can_share_one_limiter",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_waiting_tasks_do_not_start_after_cancellation",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_waiting_for_a_grant_does_not_count_as_straggling",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_a_resubmitted_straggler_takes_a_grant",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_parallel_passes_the_limit_to_its_executor",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_evaluate_passes_the_limit_to_its_executor",
+        "expect_on_trunk": ">= \\(\\(0\\.85",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_parallel_rate_limit.py::test_evaluate_call_argument_overrides_the_constructor",
+        "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "RateLimiter",
+    "RateLimiter.acquire",
+    "RateLimiter.per_second",
+    "ParallelExecutor rate_limit",
+    "Parallel rate_limit",
+    "Evaluate rate_limit"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "RateLimiter",
+      "path": "dspy/utils/parallelizer.py"
+    },
+    {
+      "token": "rate_limit",
+      "path": "dspy/utils/parallelizer.py"
+    },
+    {
+      "token": "rate_limit",
+      "path": "dspy/predict/parallel.py"
+    },
+    {
+      "token": "rate_limit",
+      "path": "dspy/evaluate/evaluate.py"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 65,
+    "solution_patch_lines": 222,
+    "hidden_test_lines": 248,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "limiting how many tasks per second the parallel runner may start across its worker threads, with a limiter object that several runs can share, and an option on the parallel module and the evaluator to use it.",
+    "names": [
+      "RateLimiter",
+      "rate_limit",
+      "per_second",
+      "acquire"
+    ]
+  }
+}

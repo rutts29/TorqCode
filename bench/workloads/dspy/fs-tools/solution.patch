@@ -1,0 +1,216 @@
+diff --git a/dspy/utils/__init__.py b/dspy/utils/__init__.py
+index 5dd889d..d0771e2 100644
+--- a/dspy/utils/__init__.py
++++ b/dspy/utils/__init__.py
+@@ -7,6 +7,7 @@ from dspy.utils import exceptions
+ from dspy.utils.annotation import experimental
+ from dspy.utils.callback import BaseCallback, with_callbacks
+ from dspy.utils.dummies import DummyLM, DummyVectorizer, dummy_rm
++from dspy.utils.file_tools import FileToolError, make_file_tools
+ from dspy.utils.inspect_history import pretty_print_history
+ from dspy.utils.syncify import syncify
+ 
+@@ -28,6 +29,8 @@ __all__ = [
+     "exceptions",
+     "BaseCallback",
+     "with_callbacks",
++    "FileToolError",
++    "make_file_tools",
+     "DummyLM",
+     "DummyVectorizer",
+     "dummy_rm",
+diff --git a/dspy/utils/file_tools.py b/dspy/utils/file_tools.py
+new file mode 100644
+index 0000000..36f7a25
+--- /dev/null
++++ b/dspy/utils/file_tools.py
+@@ -0,0 +1,189 @@
++"""Agent tools for files and allow-listed commands, confined to one directory."""
++
++import fnmatch
++import os
++import re
++import shlex
++import subprocess
++import time
++from collections.abc import Iterator, Sequence
++from pathlib import Path
++
++from dspy.adapters.types.tool import Tool
++
++_SHELL_OPERATORS = {"|", "||", "&", "&&", ";", ">", ">>", "<"}
++_OUTPUT_MODES = ("content", "files", "count")
++
++
++class FileToolError(ValueError):
++    """A file tool refused a request or could not complete it."""
++
++
++class _Sandbox:
++    def __init__(self, root: str | os.PathLike, timeout: float, max_output_chars: int) -> None:
++        self.root = Path(root).resolve()
++        if not self.root.is_dir():
++            raise FileToolError(f"{root} is not an existing directory")
++        self.timeout = timeout
++        self.max_output_chars = max_output_chars
++
++    def resolve(self, path: str) -> Path:
++        """The real location of a user-supplied path, which must be inside the root."""
++        real = (self.root / path).resolve()
++        if not real.is_relative_to(self.root):
++            raise FileToolError(f"{path} is outside the sandbox")
++        return real
++
++    def contains(self, path: Path) -> bool:
++        return path.resolve().is_relative_to(self.root)
++
++    def display(self, path: str | Path) -> str:
++        """A path relative to the root, as tools report it, without resolving symlinks."""
++        return Path(os.path.relpath(os.path.normpath(self.root / path), self.root)).as_posix()
++
++    def truncate(self, text: str) -> str:
++        if len(text) > self.max_output_chars:
++            return text[: self.max_output_chars] + "\n[truncated]"
++        return text
++
++    def files_under(self, path: str) -> Iterator[str]:
++        """Each file below `path` that really is inside the root, as a display path, in path order."""
++        real = self.resolve(path)
++        if real.is_file():
++            yield self.display(path)
++            return
++        start = self.root / path
++        found = []
++        for directory, _, names in os.walk(start):
++            for name in names:
++                candidate = Path(directory) / name
++                if candidate.is_file() and self.contains(candidate):
++                    found.append(self.display(candidate))
++        yield from sorted(found)
++
++
++def make_file_tools(
++    root: str | os.PathLike,
++    *,
++    allow_write: bool = False,
++    commands: Sequence[str] = (),
++    timeout: float = 10.0,
++    max_output_chars: int = 20_000,
++) -> list[Tool]:
++    """Build agent tools confined to one directory.
++
++    Args:
++        root: The directory the tools may touch. Paths leading outside it, by any route, raise `FileToolError`.
++        allow_write: Whether to include `write_to_file`.
++        commands: The commands `run_command` may run. It is included only if this is not empty.
++        timeout: The seconds `grep_search` and `run_command` may take.
++        max_output_chars: The longest output of `read_file` and `run_command` before it is cut.
++
++    Returns:
++        The tools, ready to pass to `dspy.ReAct`.
++    """
++    sandbox = _Sandbox(root, timeout, max_output_chars)
++    allowed = set(commands)
++
++    def glob_search(pattern: str, path: str = ".") -> list[str]:
++        """Find files by glob pattern, where ** crosses directories. Newest first."""
++        real = sandbox.resolve(path)
++        if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
++            raise FileToolError(f"{pattern} leads outside the sandbox")
++        matches = [m for m in (sandbox.root / path).glob(pattern) if m.is_file() and sandbox.contains(m)] if real.is_dir() else []
++        return [sandbox.display(m) for m in sorted(matches, key=lambda m: (-m.stat().st_mtime, sandbox.display(m)))]
++
++    def grep_search(
++        pattern: str, path: str = ".", include: str | None = None, output_mode: str = "content"
++    ) -> list[str] | dict[str, int]:
++        """Search file contents by regular expression. output_mode is content, files or count."""
++        if output_mode not in _OUTPUT_MODES:
++            raise FileToolError(f"Unknown output_mode {output_mode}; use one of {', '.join(_OUTPUT_MODES)}")
++        try:
++            regex = re.compile(pattern)
++        except re.error as err:
++            raise FileToolError(f"Invalid regular expression {pattern}: {err}") from err
++
++        deadline = time.monotonic() + timeout
++        lines: list[str] = []
++        counts: dict[str, int] = {}
++        for shown in sandbox.files_under(path):
++            if include is not None and not fnmatch.fnmatch(Path(shown).name, include):
++                continue
++            try:
++                text = (sandbox.root / shown).read_text(encoding="utf-8")
++            except (UnicodeDecodeError, OSError):
++                continue
++            for number, line in enumerate(text.split("\n"), start=1):
++                if time.monotonic() > deadline:
++                    raise FileToolError(f"The search took longer than {timeout} seconds")
++                if regex.search(line):
++                    lines.append(f"{shown}:{number}:{line}")
++                    counts[shown] = counts.get(shown, 0) + 1
++            if time.monotonic() > deadline:
++                raise FileToolError(f"The search took longer than {timeout} seconds")
++        if output_mode == "content":
++            return lines
++        return list(counts) if output_mode == "files" else counts
++
++    def read_file(path: str, offset: int = 1, limit: int | None = None) -> str:
++        """Read a text file, from 1-based line offset, at most limit lines."""
++        real = sandbox.resolve(path)
++        if offset < 1:
++            raise FileToolError(f"offset must be at least 1, got {offset}")
++        try:
++            with open(real, encoding="utf-8", newline="") as f:
++                lines = f.readlines()
++        except (OSError, UnicodeDecodeError) as err:
++            raise FileToolError(f"Cannot read {path}: {err}") from err
++        end = None if limit is None else offset - 1 + limit
++        return sandbox.truncate("".join(lines[offset - 1 : end]))
++
++    def write_to_file(path: str, content: str) -> str:
++        """Write text to a file, creating parent directories and replacing any existing file."""
++        real = sandbox.resolve(path)
++        if real.is_dir():
++            raise FileToolError(f"{path} is a directory")
++        try:
++            real.parent.mkdir(parents=True, exist_ok=True)
++            with open(real, "w", encoding="utf-8", newline="") as f:
++                f.write(content)
++        except OSError as err:
++            raise FileToolError(f"Cannot write {path}: {err}") from err
++        return f"Wrote {len(content)} characters to {sandbox.display(path)}"
++
++    def run_command(command: str) -> str:
++        """Run one allow-listed command in the working directory. No shell: pipes and redirects are refused."""
++        try:
++            words = shlex.split(command)
++        except ValueError as err:
++            raise FileToolError(f"Cannot parse the command: {err}") from err
++        if not words or words[0] not in allowed:
++            raise FileToolError(f"Only these commands may run: {', '.join(sorted(allowed))}")
++        for word in words[1:]:
++            if word in _SHELL_OPERATORS:
++                raise FileToolError(f"Shell operators are not allowed: {word}")
++            # A bare word can name a symlink that leads outside, so anything in the root is checked too.
++            if not word.startswith("-") and ("/" in word or word == ".." or os.path.lexists(sandbox.root / word)):
++                sandbox.resolve(word)
++        try:
++            done = subprocess.run(
++                words, cwd=sandbox.root, capture_output=True, text=True, errors="replace",
++                timeout=timeout, stdin=subprocess.DEVNULL,
++            )
++        except subprocess.TimeoutExpired as err:
++            raise FileToolError(f"The command took longer than {timeout} seconds") from err
++        except OSError as err:
++            raise FileToolError(f"Cannot run the command: {err}") from err
++        output = sandbox.truncate(done.stdout + done.stderr)
++        if done.returncode != 0:
++            separator = "" if not output or output.endswith("\n") else "\n"
++            output = f"{output}{separator}exit status {done.returncode}"
++        return output
++
++    tools = [Tool(glob_search), Tool(grep_search), Tool(read_file)]
++    if allow_write:
++        tools.append(Tool(write_to_file))
++    if allowed:
++        tools.append(Tool(run_command))
++    return tools

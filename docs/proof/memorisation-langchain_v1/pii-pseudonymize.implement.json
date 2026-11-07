@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): replacing each detected personal value with a numbered placeholder before a model call, restoring the real values in the model's reply and tool call arguments, and keeping real values in agent state, so that the provider sees placeholders only and can tell individuals apart.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:03:37Z",
+ "answer": {
+  "duration_api_ms": 42658,
+  "stop_reason": "end_turn",
+  "session_id": "eb8a5976-9c23-4e25-9416-03b808e51c90",
+  "total_cost_usd": 0.06975490000000001,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 510,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6760,
+   "output_tokens_details": {
+    "thinking_tokens": 2741
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 510,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6760,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 510,
+    "webSearchRequests": 0,
+    "costUSD": 0.06975490000000001,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2741,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 510,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "```python\n# libs/langchain_v1/langchain/agents/middleware/pii_placeholders.py\n\"\"\"Reversible, numbered PII placeholders for model calls.\"\"\"\n\nfrom __future__ import annotations\n\nimport dataclasses\nimport ipaddress\nimport re\nfrom collections.abc import Awaitable, Callable, Mapping, Sequence\nfrom typing import Any, TypedDict\n\nfrom langchain_core.messages import AIMessage, BaseMessage\nfrom pydantic import BaseModel\n\nfrom langchain.agents.middleware.types import (\n    AgentMiddleware,\n    ModelRequest,\n    ModelResponse,\n)\n\n\nclass PIIMatch(TypedDict):\n    start: int\n    end: int\n    value: str\n\n\nDetector = Callable[[str], list[PIIMatch]]\n\n_EMAIL = re.compile(r\"\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b\")\n_CARD = re.compile(r\"\\b(?:\\d[ -]?){13,19}\\b\")\n_IPV4 = re.compile(r\"\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b\")\n_URL = re.compile(r\"\\bhttps?://[^\\s<>\\\"']+\", re.IGNORECASE)\n_PLACEHOLDER = re.compile(r\"<[a-z][a-z0-9_]*_\\d+>\")\n\n\ndef _regex_detector(pattern: re.Pattern[str]) -> Detector:\n    def detect(text: str) -> list[PIIMatch]:\n        return [\n            {\"start\": m.start(), \"end\": m.end(), \"value\": m.group(0)}\n            for m in pattern.finditer(text)\n        ]\n\n    return detect\n\n\ndef _luhn(digits: str) -> bool:\n    total, parity = 0, len(digits) % 2\n    for i, ch in enumerate(digits):\n        d = int(ch)\n        if i % 2 == parity:\n            d *= 2\n            if d > 9:\n                d -= 9\n        total += d\n    return total % 10 == 0\n\n\ndef _detect_credit_card(text: str) -> list[PIIMatch]:\n    out: list[PIIMatch] = []\n    for m in _CARD.finditer(text):\n        digits = re.sub(r\"\\D\", \"\", m.group(0))\n        if 13 <= len(digits) <= 19 and _luhn(digits):\n            out.append({\"start\": m.start(), \"end\": m.end(), \"value\": m.group(0)})\n    return out\n\n\ndef _detect_ip(text: str) -> list[PIIMatch]:\n    out: list[PIIMatch] = []\n    for m in _IPV4.finditer(text):\n        try:\n            ipaddress.ip_address(m.group(0))\n        except ValueError:\n            continue\n        out.append({\"start\": m.start(), \"end\": m.end(), \"value\": m.group(0)})\n    return out\n\n\nBUILTIN_DETECTORS: dict[str, Detector] = {\n    \"email\": _regex_detector(_EMAIL),\n    \"credit_card\": _detect_credit_card,\n    \"ip\": _detect_ip,\n    \"url\": _regex_detector(_URL),\n}\n\n\nclass _Table:\n    \"\"\"Per-call mapping between real values and numbered placeholders.\"\"\"\n\n    def __init__(self) -> None:\n        self.forward: dict[tuple[str, str], str] = {}\n        self.reverse: dict[str, str] = {}\n        self._counts: dict[str, int] = {}\n\n    def placeholder(self, kind: str, value: str) -> str:\n        key = (kind, value)\n        if key not in self.forward:\n            n = self._counts.get(kind, 0) + 1\n            self._counts[kind] = n\n            token = f\"<{kind}_{n}>\"\n            self.forward[key] = token\n            self.reverse[token] = value\n        return self.forward[key]\n\n\ndef _walk(obj: Any, fn: Callable[[str], str], skip: frozenset[str] = frozenset()) -> Any:\n    if isinstance(obj, str):\n        return fn(obj)\n    if isinstance(obj, list):\n        return [_walk(v, fn, skip) for v in obj]\n    if isinstance(obj, tuple):\n        return tuple(_walk(v, fn, skip) for v in obj)\n    if isinstance(obj, dict):\n        return {k: (v if k in skip else _walk(v, fn, skip)) for k, v in obj.items()}\n    return obj\n\n\n_CONTENT_SKIP = frozenset({\"type\", \"id\", \"index\"})\n\n\ndef _map_message(msg: BaseMessage, fn: Callable[[str], str]) -> BaseMessage:\n    update: dict[str, Any] = {\"content\": _walk(msg.content, fn, _CONTENT_SKIP)}\n    if isinstance(msg, AIMessage) and msg.tool_calls:\n        update[\"tool_calls\"] = [\n            {**tc, \"args\": _walk(tc[\"args\"], fn)} for tc in msg.tool_calls\n        ]\n    return msg.model_copy(update=update)\n\n\nclass PIIPlaceholderMiddleware(AgentMiddleware):\n    \"\"\"Swap PII for numbered placeholders on the way to the model, and back on the way out.\n\n    - The provider only sees placeholders such as ``<email_1>``, ``<email_2>``.\n      Equal values share one placeholder, so distinct individuals stay distinguishable.\n    - Model replies and tool call arguments are restored to real values before they\n      reach the rest of the agent, so tools run on real data and agent state\n      (checkpoints, ``state[\"messages\"]``) never contains placeholders.\n    - The mapping is rebuilt on every model call by scanning the messages in order\n      (system prompt first), so it is deterministic, stateless and thread-safe.\n      Placeholders the model invents that are not in the mapping are left untouched.\n\n    Example:\n        ```python\n        agent = create_agent(\n            \"openai:gpt-4o\",\n            tools=[send_email],\n            middleware=[\n                PIIPlaceholderMiddleware(\n                    pii_types=[\"email\", \"credit_card\"],\n                    custom_detectors={\"ssn\": r\"\\\\b\\\\d{3}-\\\\d{2}-\\\\d{4}\\\\b\"},\n                )\n            ],\n        )\n        ```\n    \"\"\"\n\n    def __init__(\n        self,\n        pii_types: Sequence[str] = (\"email\", \"credit_card\", \"ip\", \"url\"),\n        *,\n        custom_detectors: Mapping[str, Detector | str] | None = None,\n    ) -> None:\n        \"\"\"Configure detectors.\n\n        Args:\n            pii_types: Names of built-in detectors to enable\n                (``email``, ``credit_card``, ``ip``, ``url``).\n            custom_detectors: Extra detectors keyed by type name (used in the\n                placeholder, so use lowercase letters/underscores). A value is\n                either a regex string or a callable returning ``PIIMatch`` dicts.\n        \"\"\"\n        super().__init__()\n        detectors: dict[str, Detector] = {}\n        for name in pii_types:\n            if name not in BUILTIN_DETECTORS:\n                msg = f\"Unknown PII type {name!r}; provide it via custom_detectors.\"\n                raise ValueError(msg)\n            detectors[name] = BUILTIN_DETECTORS[name]\n        for name, det in (custom_detectors or {}).items():\n            if not re.fullmatch(r\"[a-z][a-z0-9_]*\", name):\n                msg = f\"Invalid detector name {name!r}; use lowercase letters, digits, _.\"\n                raise ValueError(msg)\n            detectors[name] = (\n                _regex_detector(re.compile(det)) if isinstance(det, str) else det\n            )\n        self._detectors = detectors\n\n    # -- anonymize -----------------------------------------------------------\n\n    def _anonymize_text(self, text: str, table: _Table) -> str:\n        found: list[tuple[int, int, str, str]] = []\n        for kind, detect in self._detectors.items():\n            for m in detect(text):\n                found.append((m[\"start\"], m[\"end\"], kind, m[\"value\"]))\n        if not found:\n            return text\n        # Earliest first; on ties prefer the longer match; drop overlaps.\n        found.sort(key=lambda t: (t[0], -(t[1] - t[0])))\n        out: list[str] = []\n        pos = 0\n        for start, end, kind, value in found:\n            if start < pos:\n                continue\n            out.append(text[pos:start])\n            out.append(table.placeholder(kind, value))\n            pos = end\n        out.append(text[pos:])\n        return \"\".join(out)\n\n    # -- restore -------------------------------------------------------------\n\n    @staticmethod\n    def _restore_text(text: str, table: _Table) -> str:\n        if not table.reverse:\n            return text\n        return _PLACEHOLDER.sub(lambda m: table.reverse.get(m.group(0), m.group(0)), text)\n\n    def _restore_structured(self, obj: Any, table: _Table) -> Any:\n        fn = lambda s: self._restore_text(s, table)  # noqa: E731\n        if isinstance(obj, BaseModel):\n            try:\n                return type(obj).model_validate(_walk(obj.model_dump(), fn))\n            except Exception:  # noqa: BLE001\n                return obj\n        return _walk(obj, fn)\n\n    def _restore_response(\n        self, response: ModelResponse | AIMessage, table: _Table\n    ) -> ModelResponse | AIMessage:\n        fn = lambda s: self._restore_text(s, table)  # noqa: E731\n        if isinstance(response, AIMessage):\n            return _map_message(response, fn)  # type: ignore[return-value]\n        return dataclasses.replace(\n            response,\n            result=[_map_message(m, fn) for m in response.result],\n            structured_response=self._restore_structured(\n                response.structured_response, table\n            ),\n        )\n\n    def _prepare(self, request: ModelRequest) -> tuple[ModelRequest, _Table]:\n        table = _Table()\n        fn = lambda s: self._anonymize_text(s, table)  # noqa: E731\n        overrides: dict[str, Any] = {}\n        if getattr(request, \"system_message\", None) is not None:\n            overrides[\"system_message\"] = _map_message(request.system_message, fn)\n        overrides[\"messages\"] = [_map_message(m, fn) for m in request.messages]\n        return request.override(**overrides), table\n\n    # -- hooks ---------------------------------------------------------------\n\n    def wrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], ModelResponse | AIMessage],\n    ) -> ModelResponse | AIMessage:\n        masked, table = self._prepare(request)\n        return self._restore_response(handler(masked), table)\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse | AIMessage]],\n    ) -> ModelResponse | AIMessage:\n        masked, table = self._prepare(request)\n        return self._restore_response(await handler(masked), table)\n```\n\n```python\n# libs/langchain_v1/langchain/agents/middleware/__init__.py  (additions)\nfrom langchain.agents.middleware.pii_placeholders import PIIPlaceholderMiddleware\n\n__all__ = [\n    # ...existing exports...\n    \"PIIPlaceholderMiddleware\",\n]\n```\n\nNotes:\n- Because the request is rewritten only inside `wrap_model_call`, the messages returned to the graph (and checkpointed) hold real values.\n- Prior AI messages' `tool_calls` args are anonymized too, so history sent to the provider stays consistent.\n- Streaming chunks are not restored incrementally; the restoration applies to the final message.\n- Names and other free-text PII need a custom detector (e.g. an NER callable).",
+  "ttft_ms": 23318,
+  "type": "result",
+  "duration_ms": 42968,
+  "uuid": "58dbcd25-81fa-4663-8945-0ff1fc0bace5",
+  "ttft_stream_ms": 1469,
+  "time_to_request_ms": 320,
+  "first_content_frame_ms": 1469,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

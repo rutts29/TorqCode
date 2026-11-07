@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): reporting how long each example took during an evaluation run, with percentiles over the run, alongside the score, including how an individual item's time is recorded when the parallel runner resubmits a slow item.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:10:39Z",
+ "answer": {
+  "duration_api_ms": 33128,
+  "stop_reason": "end_turn",
+  "session_id": "08035c20-6400-4ad6-ba79-1a3803f94290",
+  "total_cost_usd": 0.05081489999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 475,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4880,
+   "output_tokens_details": {
+    "thinking_tokens": 1753
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 475,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4880,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 475,
+    "webSearchRequests": 0,
+    "costUSD": 0.05081489999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1753,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 475,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so signatures and surrounding code may differ slightly from your checkout.\n\n**Design choice:** an item's time is wall-clock from its first start until the first attempt to finish. A resubmitted straggler therefore does not restart the clock, and the slower duplicate is ignored. Queue wait is excluded because the clock starts when a worker picks the item up.\n\n### `dspy/evaluate/timing.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport math\nfrom dataclasses import dataclass, field\n\nDEFAULT_PERCENTILES = (50, 90, 95, 99)\n\n\ndef _percentile(sorted_vals: list[float], q: float) -> float:\n    \"\"\"Linear-interpolated percentile (q in [0, 100]) of a pre-sorted list.\"\"\"\n    if not sorted_vals:\n        return math.nan\n    if len(sorted_vals) == 1:\n        return sorted_vals[0]\n    pos = (len(sorted_vals) - 1) * q / 100.0\n    lo, hi = math.floor(pos), math.ceil(pos)\n    frac = pos - lo\n    return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac\n\n\n@dataclass(frozen=True)\nclass TimingStats:\n    count: int\n    total: float\n    mean: float\n    min: float\n    max: float\n    percentiles: dict[int, float] = field(default_factory=dict)\n\n    @classmethod\n    def from_durations(cls, durations, percentiles=DEFAULT_PERCENTILES) -> \"TimingStats\":\n        vals = sorted(d for d in durations if d is not None)\n        if not vals:\n            return cls(0, 0.0, math.nan, math.nan, math.nan, {int(p): math.nan for p in percentiles})\n        return cls(\n            count=len(vals),\n            total=sum(vals),\n            mean=sum(vals) / len(vals),\n            min=vals[0],\n            max=vals[-1],\n            percentiles={int(p): _percentile(vals, p) for p in percentiles},\n        )\n\n    def __str__(self) -> str:\n        pcts = \", \".join(f\"p{p}={v:.2f}s\" for p, v in self.percentiles.items())\n        return f\"n={self.count}, mean={self.mean:.2f}s, min={self.min:.2f}s, max={self.max:.2f}s, {pcts}\"\n```\n\n### `dspy/utils/parallelizer.py` (changed)\n\n```python\nimport contextlib\nimport logging\nimport threading\nimport time\nfrom concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait\n\nimport tqdm\n\nfrom dspy.dsp.utils.settings import thread_local_overrides  # existing import\n\nlogger = logging.getLogger(__name__)\n\n\nclass ParallelExecutor:\n    # __init__ unchanged (num_threads, max_errors, timeout, straggler_limit, ...)\n\n    def execute(self, function, data, return_durations: bool = False):\n        \"\"\"Run `function` over `data`.\n\n        If `return_durations` is True, returns `(results, durations)` where\n        `durations[i]` is the seconds item i took (None if never started/cancelled).\n        Otherwise returns `results` as before.\n        \"\"\"\n        results, durations = self._execute_parallel(function, data)\n        return (results, durations) if return_durations else results\n\n    def _execute_parallel(self, function, data):\n        tqdm.tqdm._instances.clear()\n        job_cancelled = \"cancelled\"\n\n        n = len(data)\n        results = [None] * n\n        durations = [None] * n\n        first_start: dict[int, float] = {}  # index -> perf_counter at first attempt start\n        resubmitted: set[int] = set()\n        lock = threading.Lock()\n        parent_overrides = thread_local_overrides.get().copy()\n\n        def worker(index, item):\n            if self.cancel_jobs.is_set():\n                return index, job_cancelled\n            # setdefault: a resubmitted attempt must NOT reset the item's clock.\n            with lock:\n                first_start.setdefault(index, time.perf_counter())\n            token = thread_local_overrides.set(parent_overrides.copy())\n            try:\n                return index, function(item)\n            except Exception as e:\n                with lock:\n                    self.error_count += 1\n                    too_many = self.error_count >= self.max_errors\n                if too_many:\n                    self.cancel_jobs.set()\n                logger.warning(f\"Error for item {index}: {e}\")\n                return index, None\n            finally:\n                thread_local_overrides.reset(token)\n\n        done_indices: set[int] = set()\n        pbar = tqdm.tqdm(total=n, dynamic_ncols=True, disable=self.disable_progress_bar)\n\n        with ThreadPoolExecutor(max_workers=self.num_threads) as pool, contextlib.closing(pbar):\n            futures = {pool.submit(worker, i, item): i for i, item in enumerate(data)}\n\n            while futures and not self.cancel_jobs.is_set():\n                done, _ = wait(futures, timeout=1, return_when=FIRST_COMPLETED)\n                now = time.perf_counter()\n\n                for fut in done:\n                    futures.pop(fut)\n                    index, outcome = fut.result()\n                    if outcome is job_cancelled or index in done_indices:\n                        continue  # a duplicate attempt lost the race; keep the first\n                    done_indices.add(index)\n                    results[index] = outcome\n                    # first start -> first completion (includes time lost to a stuck first attempt)\n                    durations[index] = now - first_start[index]\n                    pbar.update(1)\n\n                # Resubmit stragglers once, when few items remain.\n                remaining = n - len(done_indices)\n                if 0 < remaining <= self.straggler_limit:\n                    for fut, index in list(futures.items()):\n                        if index in done_indices or index in resubmitted:\n                            continue\n                        started = first_start.get(index)\n                        if started is not None and now - started > self.timeout:\n                            resubmitted.add(index)\n                            futures[pool.submit(worker, index, data[index])] = index\n\n            # Drop any still-running duplicates; their results are ignored.\n            for fut in futures:\n                fut.cancel()\n\n        if self.cancel_jobs.is_set():\n            raise Exception(\"Execution cancelled due to errors or interruption.\")\n\n        return results, durations\n```\n\n### `dspy/evaluate/evaluate.py` (changed)\n\n```python\nfrom dspy.evaluate.timing import DEFAULT_PERCENTILES, TimingStats\nfrom dspy.primitives.prediction import Prediction\n\n\nclass EvaluationResult(Prediction):\n    \"\"\"score: float, results: list[(example, prediction, score)],\n    durations: per-example seconds (aligned with results), timing: TimingStats.\"\"\"\n\n    def __init__(self, score: float, results: list, durations: list | None = None, timing: TimingStats | None = None):\n        super().__init__(score=score, results=results, durations=durations, timing=timing)\n\n    def __repr__(self):\n        base = f\"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>\"\n        if self.timing is not None:\n            base += f\", timing=({self.timing})\"\n        return base + \")\"\n\n\nclass Evaluate:\n    def __init__(\n        self,\n        *,\n        devset,\n        metric=None,\n        num_threads=None,\n        display_progress=False,\n        display_table=False,\n        max_errors=None,\n        provide_traceback=None,\n        failure_score=0.0,\n        timing_percentiles=DEFAULT_PERCENTILES,   # new\n        **kwargs,\n    ):\n        ...  # existing assignments\n        self.timing_percentiles = tuple(timing_percentiles)\n\n    def __call__(self, program, metric=None, devset=None, num_threads=None, display_progress=None,\n                 display_table=None, callback_metadata=None):\n        ...  # existing arg resolution\n        executor = ParallelExecutor(\n            num_threads=num_threads,\n            disable_progress_bar=not display_progress,\n            max_errors=self.max_errors,\n            provide_traceback=self.provide_traceback,\n            compare_results=True,\n        )\n\n        def process_item(example):\n            prediction = program(**example.inputs())\n            score = metric(example, prediction)\n            return prediction, score\n\n        raw, durations = executor.execute(process_item, devset, return_durations=True)\n\n        results = []\n        for example, r in zip(devset, raw):\n            prediction, score = r if r is not None else (None, self.failure_score)\n            results.append((example, prediction, score))\n\n        ncorrect = sum(score for *_, score in results)\n        score = round(100 * ncorrect / len(devset), 2) if len(devset) else 0.0\n\n        timing = TimingStats.from_durations(durations, self.timing_percentiles)\n        logger.info(f\"Average Metric: {ncorrect} / {len(devset)} ({score}%) | per-example time: {timing}\")\n\n        # ... existing table display ...\n        return EvaluationResult(score=score, results=results, durations=durations, timing=timing)\n```\n\nUsage:\n\n```python\nres = Evaluate(devset=dev, metric=m, num_threads=8)(program)\nprint(res.score, res.timing.percentiles[95], res.durations[0])\n```",
+  "ttft_ms": 16599,
+  "type": "result",
+  "duration_ms": 33643,
+  "uuid": "e7183184-9af0-4169-b206-17ecbe0fb36d",
+  "ttft_stream_ms": 3004,
+  "time_to_request_ms": 711,
+  "first_content_frame_ms": 3005,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

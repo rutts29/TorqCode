@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): letting an approval UI reorder human-in-the-loop action requests in the batched interrupt and answer each by the original tool call's identifier, with duplicate, unknown, missing and mixed answers refused before any tool runs.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:39Z",
+ "answer": {
+  "duration_api_ms": 22755,
+  "stop_reason": "end_turn",
+  "session_id": "c52906d9-ebc4-4c57-9a22-9f764abc5005",
+  "total_cost_usd": 0.03889089999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 504,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3676,
+   "output_tokens_details": {
+    "thinking_tokens": 1538
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 504,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3676,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 504,
+    "webSearchRequests": 0,
+    "costUSD": 0.03889089999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1538,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 504,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Module: `libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py`. This is written from memory, so existing names and imports may differ slightly.\n\n**1. Types: `id` on action requests and on decisions**\n\n```python\n# Changed: ActionRequest gains `id`\nclass ActionRequest(TypedDict):\n    name: str\n    args: dict[str, Any]\n    description: NotRequired[str]\n    id: NotRequired[str]\n    \"\"\"Originating tool call id. Decisions may reference it via their own `id`.\"\"\"\n\n\n# Changed: each decision gains an optional `id`\nclass ApproveDecision(TypedDict):\n    type: Literal[\"approve\"]\n    id: NotRequired[str]\n\n\nclass EditDecision(TypedDict):\n    type: Literal[\"edit\"]\n    edited_action: Action\n    id: NotRequired[str]\n\n\nclass RejectDecision(TypedDict):\n    type: Literal[\"reject\"]\n    message: NotRequired[str]\n    id: NotRequired[str]\n```\n\n`HITLResponse` is unchanged. A response is either:\n- **Positional:** no decision has an `id`, and decisions follow the order of the original tool calls (existing behavior).\n- **By id:** every decision has an `id`, in any order, matching `ActionRequest[\"id\"]`.\n\n**2. Request builder: populate `id`**\n\n```python\ndef _create_action_and_config(self, tool_call, config, state, runtime):\n    ...\n    action_request = ActionRequest(\n        name=tool_name,\n        args=tool_args,\n        description=description,\n    )\n    if tool_call.get(\"id\") is not None:\n        action_request[\"id\"] = tool_call[\"id\"]\n    ...\n```\n\n**3. Validation helper (module level)**\n\n```python\ndef _resolve_decisions(\n    decisions: Sequence[Decision],\n    interrupted_tool_calls: Sequence[ToolCall],\n) -> list[Decision]:\n    \"\"\"Return decisions aligned to `interrupted_tool_calls` order.\n\n    Raises ValueError, before any tool runs, on a length mismatch in positional\n    mode, or on mixed, duplicate, unknown or missing ids in id mode.\n    \"\"\"\n    if not isinstance(decisions, (list, tuple)):\n        msg = f\"Expected 'decisions' to be a list, got {type(decisions).__name__}.\"\n        raise ValueError(msg)  # noqa: TRY004\n\n    with_id = [d for d in decisions if isinstance(d, dict) and d.get(\"id\") is not None]\n\n    if not with_id:  # positional mode\n        if len(decisions) != len(interrupted_tool_calls):\n            msg = (\n                f\"Number of human decisions ({len(decisions)}) does not match \"\n                f\"number of hanging tool calls ({len(interrupted_tool_calls)}).\"\n            )\n            raise ValueError(msg)\n        return list(decisions)\n\n    if len(with_id) != len(decisions):\n        msg = (\n            \"Mixed decisions: either every decision must carry an 'id' \"\n            \"or none may.\"\n        )\n        raise ValueError(msg)\n\n    expected_ids = [tc.get(\"id\") for tc in interrupted_tool_calls]\n    if any(i is None for i in expected_ids) or len(set(expected_ids)) != len(expected_ids):\n        msg = (\n            \"Cannot answer by id: interrupted tool calls have missing or \"\n            \"duplicate ids. Respond positionally instead.\"\n        )\n        raise ValueError(msg)\n\n    by_id: dict[str, Decision] = {}\n    duplicates: list[str] = []\n    for d in decisions:\n        did = d[\"id\"]  # type: ignore[typeddict-item]\n        if did in by_id:\n            duplicates.append(did)\n        by_id[did] = d\n    if duplicates:\n        msg = f\"Duplicate decisions for tool call id(s): {sorted(set(duplicates))}.\"\n        raise ValueError(msg)\n\n    expected = set(expected_ids)\n    unknown = sorted(set(by_id) - expected)\n    if unknown:\n        msg = f\"Decisions reference unknown tool call id(s): {unknown}.\"\n        raise ValueError(msg)\n\n    missing = [i for i in expected_ids if i not in by_id]\n    if missing:\n        msg = f\"Missing decisions for tool call id(s): {missing}.\"\n        raise ValueError(msg)\n\n    return [by_id[i] for i in expected_ids]  # type: ignore[index]\n```\n\n**4. `after_model`: validate everything first, then apply**\n\n```python\n        hitl_request = HITLRequest(\n            action_requests=action_requests,\n            review_configs=review_configs,\n        )\n\n        raw_decisions = interrupt(hitl_request)[\"decisions\"]\n\n        # Validate (and reorder) before touching any tool call.\n        decisions = _resolve_decisions(\n            raw_decisions,\n            [last_ai_msg.tool_calls[i] for i in interrupt_indices],\n        )\n\n        revised_tool_calls: list[ToolCall] = []\n        artificial_tool_messages: list[ToolMessage] = []\n\n        # Process every decision into a staging list; nothing is returned\n        # (so no tool can run) if any decision is invalid for its config.\n        decision_idx = 0\n        for idx, tool_call in enumerate(last_ai_msg.tool_calls):\n            if idx in interrupt_indices:\n                config = self.interrupt_on[tool_call[\"name\"]]\n                decision = decisions[decision_idx]\n                decision_idx += 1\n\n                revised_tool_call, tool_message = self._process_decision(\n                    decision, tool_call, config\n                )\n                if revised_tool_call is not None:\n                    revised_tool_calls.append(revised_tool_call)\n                if tool_message is not None:\n                    artificial_tool_messages.append(tool_message)\n            else:\n                revised_tool_calls.append(tool_call)\n\n        last_ai_msg.tool_calls = revised_tool_calls\n        return {\"messages\": [last_ai_msg, *artificial_tool_messages]}\n```\n\nAdd `from collections.abc import Sequence` to the imports if it is not already there.\n\n**Usage**\n\n```python\nrequest = interrupt_payload[\"action_requests\"]          # UI may reorder freely\nresume = {\"decisions\": [\n    {\"id\": ar[\"id\"], \"type\": \"approve\"} for ar in reversed(request)\n]}\n```",
+  "ttft_ms": 11962,
+  "type": "result",
+  "duration_ms": 23092,
+  "uuid": "630dc65d-dcbc-4f15-ad47-4da3aea44c21",
+  "ttft_stream_ms": 1563,
+  "time_to_request_ms": 361,
+  "first_content_frame_ms": 1563,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

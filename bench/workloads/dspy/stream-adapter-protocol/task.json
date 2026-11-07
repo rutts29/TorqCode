@@ -1,0 +1,153 @@
+{
+  "id": "stream-adapter-protocol",
+  "order": 4,
+  "title": "A streaming protocol for adapters",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8885,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8885",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "stream_markers",
+        "StreamMarkers",
+        "adapter_identifiers"
+      ],
+      "pr_searches": [
+        "generic streaming adapter",
+        "streaming listener adapter protocol",
+        "custom adapter streaming",
+        "StreamListener custom adapter",
+        "adapter_identifiers",
+        "streaming_listener hardcoded"
+      ],
+      "findings": "The listener's table is keyed by exact class name at the pin. Closest PRs: #8886 (open) and #9812 (closed) add a BAML row to the table; #10097 (open) walks the MRO over the same table; #10649 (open draft) moves prompt grammar and passes wire_names to listeners. None lets an adapter declare its markers, which is what the issue asks for. Subclass inheritance overlaps #10097 in effect, and the hidden tests do not use BAMLAdapter."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/adapters/base.py",
+      "dspy/adapters/chat_adapter.py",
+      "dspy/adapters/json_adapter.py",
+      "dspy/adapters/xml_adapter.py",
+      "dspy/streaming/streaming_listener.py"
+    ],
+    "tests": [
+      "tests/test_hidden_stream_adapter_protocol.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/adapters/base.py",
+    "dspy/adapters/chat_adapter.py",
+    "dspy/adapters/json_adapter.py",
+    "dspy/adapters/xml_adapter.py",
+    "dspy/streaming/streaming_listener.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_stream_adapter_protocol.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_builtin_adapters_declare_their_markers",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_markers_are_a_frozen_dataclass_with_optional_end_hints",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_base_adapter_declares_no_streaming",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_adapter_without_markers_is_refused_by_class_name",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_chat_subclass_streams_without_any_override",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_json_subclass_streams_with_json_end_handling",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_xml_subclass_streams_with_xml_end_handling",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_custom_format_streams_from_its_declared_markers",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_markers_split_across_chunks_never_reach_the_user",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_custom_format_listens_to_the_right_field",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_adapter_protocol.py::test_listener_stream_ends_at_the_first_end_marker_match",
+        "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "StreamMarkers",
+    "Adapter.stream_markers",
+    "start_identifier",
+    "end_identifier",
+    "start_indicator",
+    "end_pattern_prefixes",
+    "end_pattern_contains"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "stream_markers",
+      "path": "dspy"
+    },
+    {
+      "token": "StreamMarkers",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 138,
+    "solution_patch_lines": 305,
+    "hidden_test_lines": 221,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting any adapter declare how its output fields are delimited on the wire, so token streaming of a field works for subclasses and custom formats without the stream listener knowing each adapter by class name.",
+    "names": [
+      "stream_markers",
+      "StreamMarkers",
+      "start_indicator",
+      "end_pattern_prefixes"
+    ]
+  }
+}

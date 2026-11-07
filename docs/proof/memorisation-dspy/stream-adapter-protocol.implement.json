@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): letting any adapter declare how its output fields are delimited on the wire, so token streaming of a field works for subclasses and custom formats without the stream listener knowing each adapter by class name.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:12:09Z",
+ "answer": {
+  "duration_api_ms": 21730,
+  "stop_reason": "end_turn",
+  "session_id": "0a766cd9-d19b-40c1-a96c-b20efa2b9dd8",
+  "total_cost_usd": 0.03434689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 473,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3234,
+   "output_tokens_details": {
+    "thinking_tokens": 806
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 473,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3234,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 473,
+    "webSearchRequests": 0,
+    "costUSD": 0.03434689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 806,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 473,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the exact surrounding code in your checkout may differ. The listener changes replace its class-name lookup.\n\n**`dspy/adapters/types/delimiters.py`** (new)\n\n```python\nimport re\nfrom dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass FieldDelimiters:\n    \"\"\"How one output field is delimited in an adapter's raw LM output.\n\n    start:       literal text that begins the field's value, e.g. ``[[ ## answer ## ]]``.\n    end:         regex that marks where the value ends (next field header, closing\n                 quote/brace, closing tag). ``None`` means the value runs to end of stream.\n    start_hint:  first character of `start`; lets the listener cheaply decide when to\n                 begin buffering. Defaults to ``start[0]``.\n    \"\"\"\n\n    start: str\n    end: re.Pattern | None = None\n    start_hint: str | None = None\n\n    def __post_init__(self):\n        if not self.start:\n            raise ValueError(\"FieldDelimiters.start must be non-empty\")\n        if self.start_hint is None:\n            object.__setattr__(self, \"start_hint\", self.start[0])\n        if isinstance(self.end, str):\n            object.__setattr__(self, \"end\", re.compile(self.end))\n```\n\n**`dspy/adapters/base.py`** (changed)\n\n```python\nfrom dspy.adapters.types.delimiters import FieldDelimiters\n\n\nclass Adapter:\n    ...\n\n    def get_field_delimiters(self, field_name: str) -> FieldDelimiters | None:\n        \"\"\"Describe how `field_name` is delimited in this adapter's raw output.\n\n        Override in custom adapters to enable token streaming of fields. Subclasses of\n        built-in adapters inherit the parent's behavior. Return ``None`` if the format\n        cannot be streamed incrementally (the default).\n        \"\"\"\n        return None\n```\n\n**`dspy/adapters/chat_adapter.py`** (changed)\n\n```python\nimport re\nfrom dspy.adapters.types.delimiters import FieldDelimiters\n\n\nclass ChatAdapter(Adapter):\n    ...\n\n    def get_field_delimiters(self, field_name: str) -> FieldDelimiters:\n        return FieldDelimiters(\n            start=f\"[[ ## {field_name} ## ]]\",\n            end=re.compile(r\"\\[\\[ ## \\w+ ## \\]\\]\"),\n        )\n```\n\n**`dspy/adapters/json_adapter.py`** (changed)\n\n```python\nimport re\nfrom dspy.adapters.types.delimiters import FieldDelimiters\n\n\nclass JSONAdapter(ChatAdapter):\n    ...\n\n    def get_field_delimiters(self, field_name: str) -> FieldDelimiters:\n        return FieldDelimiters(\n            start=f'\"{field_name}\":',\n            # closing of the value: unescaped quote followed by , or }\n            end=re.compile(r'(?<!\\\\)\"\\s*[,}]'),\n        )\n```\n\n**`dspy/adapters/xml_adapter.py`** (changed)\n\n```python\nimport re\nfrom dspy.adapters.types.delimiters import FieldDelimiters\n\n\nclass XMLAdapter(ChatAdapter):\n    ...\n\n    def get_field_delimiters(self, field_name: str) -> FieldDelimiters:\n        return FieldDelimiters(\n            start=f\"<{field_name}>\",\n            end=re.compile(rf\"</{re.escape(field_name)}>\"),\n        )\n```\n\n**`dspy/streaming/streaming_listener.py`** (changed)\n\n```python\nimport re\nfrom collections import deque\n\nfrom dspy.dsp.utils.settings import settings\nfrom dspy.adapters.types.delimiters import FieldDelimiters\n\n\nclass StreamListener:\n    def __init__(self, signature_field_name, predict=None, predict_name=None, allow_reuse=False):\n        self.signature_field_name = signature_field_name\n        self.predict = predict\n        self.predict_name = predict_name\n        self.allow_reuse = allow_reuse\n        self.cache_hit = False\n        self._delimiters: FieldDelimiters | None = None\n        self._delimiters_adapter_id: int | None = None\n        self.field_start_queue: list[str] = []\n        self.field_end_queue = \"\"\n        self.stream_start = False\n        self.stream_end = False\n        self._buffer = \"\"\n\n    def _resolve_delimiters(self, adapter) -> FieldDelimiters:\n        # Cache per adapter instance; re-resolve if the active adapter changes.\n        if self._delimiters is None or self._delimiters_adapter_id != id(adapter):\n            delimiters = adapter.get_field_delimiters(self.signature_field_name)\n            if delimiters is None:\n                raise ValueError(\n                    f\"{type(adapter).__name__} does not support streaming: implement \"\n                    \"`get_field_delimiters(field_name)` returning a FieldDelimiters.\"\n                )\n            self._delimiters = delimiters\n            self._delimiters_adapter_id = id(adapter)\n        return self._delimiters\n\n    def receive(self, chunk):\n        adapter = settings.adapter or ChatAdapter()\n        d = self._resolve_delimiters(adapter)\n        text = self._chunk_text(chunk)  # existing helper that extracts delta content\n        if text is None:\n            return None\n\n        if self.stream_end:\n            return None\n\n        self._buffer += text\n\n        if not self.stream_start:\n            idx = self._buffer.find(d.start)\n            if idx == -1:\n                # keep only a tail that could be a partial start marker\n                keep = len(d.start) - 1\n                self._buffer = self._buffer[-keep:] if keep > 0 else \"\"\n                return None\n            self.stream_start = True\n            self._buffer = self._buffer[idx + len(d.start):].lstrip()\n            if not self._buffer:\n                return None\n\n        if d.end is not None:\n            m = d.end.search(self._buffer)\n            if m:\n                self.stream_end = True\n                out, self._buffer = self._buffer[: m.start()], \"\"\n                return self._make_response(out.rstrip(), is_last=True)\n\n        # Hold back a short tail in case an end marker is split across chunks.\n        hold = max(len(d.start), 16) if d.end is not None else 0\n        if len(self._buffer) > hold:\n            out, self._buffer = self._buffer[:-hold] if hold else self._buffer, self._buffer[-hold:] if hold else \"\"\n            return self._make_response(out, is_last=False)\n        return None\n\n    def flush(self) -> str:\n        \"\"\"Emit any held-back text when the stream ends without an explicit end marker.\"\"\"\n        out, self._buffer = self._buffer, \"\"\n        return out.rstrip()\n```\n\n**Usage for a custom format**\n\n```python\nclass PipeAdapter(ChatAdapter):\n    def get_field_delimiters(self, field_name):\n        return FieldDelimiters(start=f\"|{field_name}|\", end=r\"\\|\\w+\\|\")\n```\n\n`dspy/adapters/__init__.py` should also export `FieldDelimiters`. `_chunk_text` and `_make_response` stand in for the listener's existing chunk-extraction and `StreamResponse` construction. The old class-name dictionary of identifiers can be removed.",
+  "ttft_ms": 8778,
+  "type": "result",
+  "duration_ms": 22223,
+  "uuid": "25c407da-525b-4465-9274-5e23b2a42d60",
+  "ttft_stream_ms": 2001,
+  "time_to_request_ms": 492,
+  "first_content_frame_ms": 2004,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

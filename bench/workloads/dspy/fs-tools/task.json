@@ -1,0 +1,205 @@
+{
+  "id": "fs-tools",
+  "order": 7,
+  "title": "Sandboxed file and shell tools for agents",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 9170,
+      "url": "https://github.com/stanfordnlp/dspy/issues/9170",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "make_file_tools",
+        "file_tools",
+        "grep_search",
+        "write_to_file",
+        "glob_search"
+      ],
+      "pr_searches": [
+        "read_file write_file sandbox tool",
+        "grep_search",
+        "filesystem tool ReAct",
+        "filesystem tools shell tool"
+      ],
+      "findings": "No file or shell tools in dspy/utils at the pin. PR hits (#10300 RLM images, #10235 structured MCP results) are unrelated."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/utils/__init__.py",
+      "dspy/utils/file_tools.py"
+    ],
+    "tests": [
+      "tests/test_hidden_fs_tools.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/utils/__init__.py",
+    "dspy/utils/file_tools.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_fs_tools.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_only_the_tools_that_were_asked_for_are_returned",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_root_must_be_an_existing_directory",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_glob_finds_files_newest_first",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_glob_breaks_ties_by_path",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_grep_output_modes",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_grep_filters_and_skips_binary_files",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_grep_reports_bad_input",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_read_file_slices_by_line",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_read_file_errors",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_read_file_truncates_long_output",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_sandbox_refuses_relative_escapes",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_sandbox_refuses_absolute_paths_outside",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_symlinks_are_followed_only_inside_the_root",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_write_creates_parents_and_replaces",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_run_command_runs_allowed_commands_in_the_root",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_run_command_refuses_shell_operators",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_run_command_applies_the_sandbox_to_path_arguments",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_run_command_reports_status_and_truncates",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_run_command_times_out",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_grep_times_out",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_fs_tools.py::test_a_react_agent_can_use_the_tools_and_sees_sandbox_errors",
+        "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "make_file_tools",
+    "FileToolError",
+    "glob_search",
+    "grep_search",
+    "read_file",
+    "write_to_file",
+    "run_command",
+    "allow_write",
+    "commands",
+    "timeout",
+    "max_output_chars"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "dspy.utils.file_tools",
+    "file_tools"
+  ],
+  "leak_check": [
+    {
+      "token": "make_file_tools",
+      "path": "dspy"
+    },
+    {
+      "token": "FileToolError",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 169,
+    "solution_patch_lines": 216,
+    "hidden_test_lines": 243,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "a ready-made set of agent tools for finding, searching, reading and writing files and running allow-listed commands, all confined to one directory so that a model cannot escape it with relative paths or symlinks.",
+    "names": [
+      "make_file_tools",
+      "FileToolError",
+      "grep_search",
+      "write_to_file",
+      "run_command"
+    ]
+  }
+}

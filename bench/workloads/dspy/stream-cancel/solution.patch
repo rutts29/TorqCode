@@ -1,0 +1,291 @@
+diff --git a/dspy/streaming/messages.py b/dspy/streaming/messages.py
+index 97d4429..ffe079e 100644
+--- a/dspy/streaming/messages.py
++++ b/dspy/streaming/messages.py
+@@ -27,6 +27,8 @@ class StreamResponse:
+     signature_field_name: str
+     chunk: str
+     is_last_chunk: bool
++    # True only on the final chunk of a field that a cancelled stream cut short.
++    cancelled: bool = False
+ 
+ 
+ @dataclass
+diff --git a/dspy/streaming/streamify.py b/dspy/streaming/streamify.py
+index 1fd3576..867d084 100644
+--- a/dspy/streaming/streamify.py
++++ b/dspy/streaming/streamify.py
+@@ -10,7 +10,13 @@ import orjson
+ 
+ from dspy.dsp.utils.settings import settings
+ from dspy.primitives.prediction import Prediction
+-from dspy.streaming.messages import StatusMessage, StatusMessageProvider, StatusStreamingCallback, _StreamSignature
++from dspy.streaming.messages import (
++    StatusMessage,
++    StatusMessageProvider,
++    StatusStreamingCallback,
++    StreamResponse,
++    _StreamSignature,
++)
+ from dspy.streaming.streaming_listener import StreamListener, find_predictor_for_stream_listeners
+ from dspy.utils.asyncify import asyncify
+ from dspy.utils.lazy_import import require
+@@ -49,6 +55,140 @@ def _single_failure(exc: BaseException) -> BaseException | None:
+     return leaves[0] if len(leaves) == 1 else None
+ 
+ 
++# Queued by the producer of a cancelled stream, so that the consumer stops even if it is waiting for a value.
++_CANCELLED = object()
++
++
++# How long a cancelled stream keeps its event loop open for a sync program's worker thread to stop.
++_WORKER_STOP_TIMEOUT_S = 1.0
++
++
++class _Cancellation:
++    """The state one stream shares with whichever thread or task cancels it."""
++
++    def __init__(self):
++        self.lock = threading.Lock()
++        self.requested = False
++        self.finished = False
++        self.loop = None
++        self.scope = None
++        self.send_stream = None
++        self.worker_running = threading.Event()
++
++    def tracked(self, program: Callable) -> Callable:
++        """Wrap a sync program, so that the stream knows when its worker thread is done."""
++
++        def run(*args, **kwargs):
++            self.worker_running.set()
++            try:
++                return program(*args, **kwargs)
++            finally:
++                self.worker_running.clear()
++
++        return run
++
++    async def wait_for_worker(self) -> None:
++        """A worker that is sending a chunk when the event loop closes would never return, so let it stop first."""
++        with anyio.move_on_after(_WORKER_STOP_TIMEOUT_S):
++            while self.worker_running.is_set():
++                await anyio.sleep(0.01)
++
++    def attach(self, scope: "anyio.CancelScope", send_stream: "MemoryObjectSendStream") -> None:
++        """Called by the producer, on the event loop, when it starts."""
++        with self.lock:
++            self.loop = asyncio.get_running_loop()
++            self.scope = scope
++            self.send_stream = send_stream
++            requested = self.requested
++        if requested:
++            scope.cancel()
++
++    def cancel(self) -> bool:
++        with self.lock:
++            if self.requested or self.finished:
++                return False
++            self.requested = True
++            loop = self.loop
++        if loop is not None:
++            try:
++                loop.call_soon_threadsafe(self._stop_producer)
++            except RuntimeError:  # The event loop has already closed: nothing is left to stop.
++                pass
++        return True
++
++    def _stop_producer(self) -> None:
++        self.scope.cancel()
++        # A consumer waiting on an empty stream must wake up even if the producer has already returned.
++        try:
++            self.send_stream.send_nowait(_CANCELLED)
++        except (anyio.WouldBlock, anyio.BrokenResourceError, anyio.ClosedResourceError):
++            pass
++
++    def finish(self) -> None:
++        with self.lock:
++            self.finished = True
++
++
++class StreamHandle:
++    """The async stream a streamified program returns: iterate it, and `cancel()` it from anywhere."""
++
++    def __init__(self, start: Callable[[_Cancellation], AsyncGenerator]):
++        self._cancellation = _Cancellation()
++        self._stream = start(self._cancellation)
++
++    def __aiter__(self) -> "StreamHandle":
++        return self
++
++    async def __anext__(self) -> Any:
++        try:
++            return await self._stream.__anext__()
++        except BaseException:
++            self._cancellation.finish()
++            raise
++
++    async def aclose(self) -> None:
++        self._cancellation.finish()
++        await self._stream.aclose()
++
++    def cancel(self) -> bool:
++        """Stop the stream, from any thread or task. Returns False if it was already cancelled or had finished."""
++        return self._cancellation.cancel()
++
++    @property
++    def cancelled(self) -> bool:
++        return self._cancellation.requested
++
++
++class SyncStreamHandle:
++    """`StreamHandle` for `async_streaming=False`."""
++
++    def __init__(self, stream: StreamHandle):
++        self._stream = stream
++        self._values = apply_sync_streaming(stream)
++
++    def __iter__(self) -> "SyncStreamHandle":
++        return self
++
++    def __next__(self) -> Any:
++        while True:
++            value = next(self._values)
++            # Values the producer thread queued before a cancel are not delivered.
++            if not self.cancelled or (isinstance(value, StreamResponse) and value.cancelled):
++                return value
++
++    def close(self) -> None:
++        self._stream._cancellation.finish()
++        self._values.close()
++
++    def cancel(self) -> bool:
++        """Stop the stream, from any thread. Returns False if it was already cancelled or had finished."""
++        return self._stream.cancel()
++
++    @property
++    def cancelled(self) -> bool:
++        return self._stream.cancelled
++
++
+ def streamify(
+     program: "Module",
+     status_message_provider: StatusMessageProvider | None = None,
+@@ -81,7 +221,8 @@ def streamify(
+ 
+     Returns:
+         A function that takes the same arguments as the original program, but returns an async
+-            generator that yields the program's outputs incrementally.
++            iterable that yields the program's outputs incrementally. It has a `cancel()` method, safe to call from
++            any thread or task, which stops the program and ends the iteration without an exception.
+ 
+     Examples:
+ 
+@@ -181,25 +322,39 @@ def streamify(
+     else:
+         predict_id_to_listener = {}
+ 
++    needs_worker = False
+     if is_async_program:
+         program = program.acall
+     elif not iscoroutinefunction(program):
+-        program = asyncify(program)
++        needs_worker = True
+ 
+     callbacks = list(settings.callbacks)
+     status_streaming_callback = StatusStreamingCallback(status_message_provider)
+     if not any(isinstance(c, StatusStreamingCallback) for c in callbacks):
+         callbacks.append(status_streaming_callback)
+ 
+-    async def generator(args, kwargs, stream: "MemoryObjectSendStream"):
+-        with settings.context(send_stream=stream, callbacks=callbacks, stream_listeners=stream_listeners):
+-            prediction = await program(*args, **kwargs)
++    async def generator(args, kwargs, stream: "MemoryObjectSendStream", cancellation: _Cancellation):
++        with anyio.CancelScope() as scope:
++            cancellation.attach(scope, stream)
++            run = asyncify(cancellation.tracked(program)) if needs_worker else program
++            with settings.context(send_stream=stream, callbacks=callbacks, stream_listeners=stream_listeners):
++                prediction = await run(*args, **kwargs)
++
++            await stream.send(prediction)
+ 
+-        await stream.send(prediction)
++        if cancellation.requested:
++            with anyio.CancelScope(shield=True):
++                try:
++                    await stream.send(_CANCELLED)
++                except (anyio.BrokenResourceError, anyio.ClosedResourceError):
++                    pass
+ 
+-    async def async_streamer(*args, **kwargs):
++    def async_streamer(*args, **kwargs):
++        return StreamHandle(lambda cancellation: _unwrapped_stream(args, kwargs, cancellation))
++
++    async def _unwrapped_stream(args, kwargs, cancellation):
+         try:
+-            async for value in _stream_program(args, kwargs):
++            async for value in _stream_program(args, kwargs, cancellation):
+                 yield value
+         except BaseException as exc:
+             # The task group reports failures as an exception group. One
+@@ -210,12 +365,25 @@ def streamify(
+                 raise
+             raise leaf from None
+ 
+-    async def _stream_program(args, kwargs):
++    async def _stream_program(args, kwargs, cancellation):
++        if cancellation.requested:
++            return
+         send_stream, receive_stream = anyio.create_memory_object_stream(16)
+         async with anyio.create_task_group() as tg, send_stream, receive_stream:
+-            tg.start_soon(generator, args, kwargs, send_stream)
++            tg.start_soon(generator, args, kwargs, send_stream, cancellation)
+ 
+             async for value in receive_stream:
++                if value is _CANCELLED or (cancellation.requested and isinstance(value, Prediction)):
++                    for listener in stream_listeners:
++                        if final_chunk := listener.finalize_cancelled():
++                            yield final_chunk
++                        listener._reset()
++                    # A worker's next chunk now fails, which ends the program and closes the engine's stream.
++                    await send_stream.aclose()
++                    await cancellation.wait_for_worker()
++                    return
++                if cancellation.requested:
++                    continue
+                 if isinstance(value, _StreamSignature):
+                     for listener in predict_id_to_listener.get(value.predict_id, []):
+                         # A new predictor call also ends the previous one when the provider omitted its stop chunk.
+@@ -264,8 +432,7 @@ def streamify(
+     else:
+ 
+         def sync_streamer(*args, **kwargs):
+-            output = async_streamer(*args, **kwargs)
+-            return apply_sync_streaming(output)
++            return SyncStreamHandle(async_streamer(*args, **kwargs))
+ 
+         return sync_streamer
+ 
+diff --git a/dspy/streaming/streaming_listener.py b/dspy/streaming/streaming_listener.py
+index b4d97e6..f69547c 100644
+--- a/dspy/streaming/streaming_listener.py
++++ b/dspy/streaming/streaming_listener.py
+@@ -469,6 +469,18 @@ class StreamListener:
+                 )
+         return None
+ 
++    def finalize_cancelled(self) -> StreamResponse | None:
++        """The final chunk, marked `cancelled=True`, of a field that a cancelled stream cut short.
++
++        Returns:
++            A StreamResponse with any buffered text, even if there is none, or None if the field had not started
++            or had already ended.
++        """
++        if self.stream_end or not self.stream_start:
++            return None
++        self.stream_end = True
++        return StreamResponse(self.predict_name, self.signature_field_name, self.flush(), True, cancelled=True)
++
+     @property
+     def _output_type(self) -> type | None:
+         try:

@@ -1,0 +1,49 @@
+{
+  "title": "Save and load dspy.settings without pickle",
+  "issue": {
+    "number": 9164,
+    "url": "https://github.com/stanfordnlp/dspy/issues/9164",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "def save",
+      "cloudpickle",
+      ".json"
+    ],
+    "pr_searches": [
+      "safe save load settings",
+      "settings.save json",
+      "settings dump_state",
+      "settings json serialization",
+      "mlflow settings save"
+    ],
+    "findings": "Settings.save and load at the pin use cloudpickle only. Merged PRs #9165 and #9215 added exactly those pickle methods, which leaves the issue's safe form open; #9963 (open) fixes unregistering pickle-by-value. No PR writes settings as JSON."
+  },
+  "interface": [
+    "Settings.save",
+    "Settings.load",
+    "exclude_keys",
+    "modules_to_serialize",
+    "allow_pickle",
+    "use_native_function_calling",
+    "allow_unsafe_lm_state"
+  ],
+  "modules": [],
+  "leak": [],
+  "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "saving and loading the library's global settings to a file in a safe format that cannot run code when loaded, with the model reconstructed without its API key, its endpoint settings ignored unless the caller trusts the file, and the adapter restored only from a fixed set of built-in classes.",
+    "names": [
+      "save",
+      "load",
+      "dump_state",
+      "load_state",
+      "allow_unsafe_lm_state"
+    ]
+  }
+}

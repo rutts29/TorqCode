@@ -1,0 +1,21 @@
+{
+  "slug": "langchain_v1",
+  "clone": "langchain",
+  "url": "https://github.com/langchain-ai/langchain",
+  "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+  "pin_evidence": {
+    "upstream_ci": "https://github.com/langchain-ai/langchain/actions/runs/42064030430",
+    "note": "push to master; 14 libs/langchain_v1 jobs (test 3.10 and 3.14, test-pydantic, lint) ran and passed. Newer commits skip those jobs by path filter; nothing under libs/langchain_v1 or libs/core changed between this pin and d9caf083."
+  },
+  "workdir": "libs/langchain_v1",
+  "sync": "uv sync --frozen --group test --dev",
+  "verifier": "uv run --no-sync pytest tests/unit_tests --disable-socket --allow-unix-socket --benchmark-disable",
+  "parallel_args": "-n 2",
+  "serial_args": "-n 0",
+  "env": {"LANGGRAPH_TEST_FAST": "1"},
+  "hubs": ["libs/langchain_v1/langchain/agents/factory.py", "libs/langchain_v1/langchain/agents/middleware/types.py"],
+  "universal_imports": ["libs/langchain_v1/langchain/__init__.py", "libs/langchain_v1/langchain/agents/middleware/__init__.py"],
+  "package_roots": ["libs/langchain_v1"],
+  "test_path": "tests/unit_tests",
+  "library": "LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1)"
+}

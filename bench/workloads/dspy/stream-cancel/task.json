@@ -1,0 +1,165 @@
+{
+  "id": "stream-cancel",
+  "order": 5,
+  "title": "Cancel a running stream",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 9010,
+      "url": "https://github.com/stanfordnlp/dspy/issues/9010",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "cancel",
+        "cancelled"
+      ],
+      "pr_searches": [
+        "stream cancellation",
+        "cancel stream streamify",
+        "cancel"
+      ],
+      "findings": "No cancel in dspy/streaming at the pin. Adjacent open PRs fix closing a partly consumed stream: #10388 (aclose raises BaseExceptionGroup, issue #10380) and #10407 (abandoned sync stream keeps its producer running, issue #10406). Neither adds a cancel operation, a cross-thread stop, a cancelled state or a cut-short chunk. The hidden tests use only cancel(), not aclose() or close()."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/streaming/messages.py",
+      "dspy/streaming/streamify.py",
+      "dspy/streaming/streaming_listener.py"
+    ],
+    "tests": [
+      "tests/test_hidden_stream_cancel.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/streaming/messages.py",
+    "dspy/streaming/streamify.py",
+    "dspy/streaming/streaming_listener.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_stream_cancel.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_inside_the_loop_ends_it_and_closes_the_engine",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_a_sync_stream",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_from_another_thread_while_the_consumer_waits",
+        "expect_on_trunk": "assert \\[\\] == \\[True\\]",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_a_sync_stream_from_another_thread",
+        "expect_on_trunk": "assert \\[\\] == \\[True\\]",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_async_program_is_cancelled_at_its_await",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_listener_part_way_through_a_field_delivers_a_final_cut_short_chunk",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_listener_whose_field_had_not_started_delivers_nothing",
+        "expect_on_trunk": "AdapterParseError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_wrapper_can_be_called_again_after_a_cancel",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_wrapper_with_a_reusable_listener_can_be_called_again_after_a_cancel",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_before_iterating_never_calls_the_lm",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_before_iterating_a_sync_stream_never_calls_the_lm",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_second_cancel_returns_false",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_cancel_after_the_stream_finished_returns_false",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_program_error_before_a_cancel_still_reaches_the_consumer",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_returned_object_works_with_streaming_response",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stream_cancel.py::test_stream_response_field_is_last_and_defaults_to_false",
+        "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "cancel",
+    "cancelled",
+    "StreamResponse.cancelled"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "cancelled",
+      "path": "dspy/streaming"
+    },
+    {
+      "token": "def cancel",
+      "path": "dspy/streaming"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 172,
+    "solution_patch_lines": 291,
+    "hidden_test_lines": 389,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "stopping a token stream that is already running from another task or thread, so the provider stream is closed, the consumer's loop ends cleanly and the listener's partial field is marked as cut short.",
+    "names": [
+      "cancel",
+      "cancelled",
+      "StreamHandle"
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): an opt-in mode on agent creation in which an exception raised by a middleware hook reaches the caller wrapped with the middleware's name, the hook's name and a sanitised summary of the request, while errors from the wrapped tool or model and graph control flow pass through untouched.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:03:17Z",
+ "answer": {
+  "duration_api_ms": 33137,
+  "stop_reason": "end_turn",
+  "session_id": "63c741fa-5715-4348-9244-64a76a6a96f9",
+  "total_cost_usd": 0.0534449,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 520,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 5125,
+   "output_tokens_details": {
+    "thinking_tokens": 1888
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 520,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 5125,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 520,
+    "webSearchRequests": 0,
+    "costUSD": 0.0534449,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1888,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 520,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the integration point in `factory.py` is an approximation. The design keeps the factory change to one call: `create_agent` shallow-copies each middleware and shadows its hook methods with guarded versions on the instance. The factory's class-level override checks (`type(m).before_model is not AgentMiddleware.before_model`, `__can_jump_to__`) therefore still work.\n\n## `langchain/agents/middleware/errors.py` (new)\n\n```python\n\"\"\"Opt-in error wrapping for middleware hooks.\"\"\"\n\nfrom __future__ import annotations\n\nimport copy\nimport functools\nimport inspect\nfrom collections.abc import Awaitable, Callable, Sequence\nfrom typing import Any, TypeVar\n\nfrom langgraph.errors import GraphBubbleUp\n\nfrom langchain.agents.middleware.types import AgentMiddleware\n\n__all__ = [\"MiddlewareError\", \"guard_middleware\", \"guard_middlewares\", \"summarize_request\"]\n\nF = TypeVar(\"F\", bound=Callable[..., Any])\n\n_STATE_HOOKS = (\n    \"before_agent\", \"abefore_agent\",\n    \"before_model\", \"abefore_model\",\n    \"after_model\", \"aafter_model\",\n    \"after_agent\", \"aafter_agent\",\n)\n_WRAP_HOOKS = (\n    \"wrap_model_call\", \"awrap_model_call\",\n    \"wrap_tool_call\", \"awrap_tool_call\",\n)\n\n\nclass MiddlewareError(Exception):\n    \"\"\"An exception raised by a middleware hook (not by the wrapped model/tool).\n\n    The original exception is available as ``__cause__``.\n    \"\"\"\n\n    def __init__(self, middleware: str, hook: str, summary: str) -> None:\n        self.middleware = middleware\n        self.hook = hook\n        self.summary = summary\n        super().__init__(f\"Middleware '{middleware}' failed in hook '{hook}' ({summary})\")\n\n\n# ---------------------------------------------------------------- summaries\ndef summarize_request(obj: Any) -> str:\n    \"\"\"Summarise a request/state without including any message content or argument values.\"\"\"\n    try:\n        if isinstance(obj, dict):  # agent state, or a tool-call dict\n            if \"args\" in obj and \"name\" in obj:\n                return _summarize_tool_call(obj)\n            msgs = obj.get(\"messages\") or []\n            return f\"state_keys={sorted(map(str, obj))}, messages={len(msgs)}\"\n        if hasattr(obj, \"tool_call\"):  # ToolCallRequest\n            return _summarize_tool_call(obj.tool_call)\n        if hasattr(obj, \"messages\") and hasattr(obj, \"model\"):  # ModelRequest\n            tools = [getattr(t, \"name\", type(t).__name__) for t in (obj.tools or [])]\n            kinds = sorted({type(m).__name__ for m in obj.messages})\n            return (\n                f\"model={type(obj.model).__name__}, messages={len(obj.messages)}, \"\n                f\"message_types={kinds}, tools={tools}\"\n            )\n        return f\"type={type(obj).__name__}\"\n    except Exception:  # summary must never mask the real error\n        return f\"type={type(obj).__name__}\"\n\n\ndef _summarize_tool_call(call: Any) -> str:\n    get = call.get if isinstance(call, dict) else lambda k, d=None: getattr(call, k, d)\n    args = get(\"args\", {}) or {}\n    keys = sorted(map(str, args)) if isinstance(args, dict) else []\n    return f\"tool={get('name')}, tool_call_id={get('id')}, arg_keys={keys}\"\n\n\n# ---------------------------------------------------------------- guarding\ndef _passes_through(exc: BaseException) -> bool:\n    return isinstance(exc, (GraphBubbleUp, MiddlewareError))\n\n\ndef _raise_wrapped(exc: Exception, name: str, hook: str, subject: Any) -> None:\n    raise MiddlewareError(name, hook, summarize_request(subject)) from exc\n\n\ndef _guard_state_hook(fn: F, name: str, hook: str) -> F:\n    if inspect.iscoroutinefunction(fn):\n\n        @functools.wraps(fn)\n        async def async_wrapper(state: Any, *args: Any, **kwargs: Any) -> Any:\n            try:\n                return await fn(state, *args, **kwargs)\n            except Exception as exc:\n                if _passes_through(exc):\n                    raise\n                _raise_wrapped(exc, name, hook, state)\n\n        return async_wrapper  # type: ignore[return-value]\n\n    @functools.wraps(fn)\n    def wrapper(state: Any, *args: Any, **kwargs: Any) -> Any:\n        try:\n            return fn(state, *args, **kwargs)\n        except Exception as exc:\n            if _passes_through(exc):\n                raise\n            _raise_wrapped(exc, name, hook, state)\n\n    return wrapper  # type: ignore[return-value]\n\n\ndef _guard_wrap_hook(fn: F, name: str, hook: str) -> F:\n    \"\"\"Guard ``wrap_*_call`` hooks.\n\n    Exceptions coming out of ``handler`` (the model/tool or inner middleware)\n    are recorded and re-raised untouched; only others are wrapped.\n    \"\"\"\n    if inspect.iscoroutinefunction(fn):\n\n        @functools.wraps(fn)\n        async def async_wrapper(request: Any, handler: Callable[..., Awaitable[Any]], *a: Any, **kw: Any) -> Any:\n            from_handler: list[BaseException] = []\n\n            async def tracked(*h_args: Any, **h_kw: Any) -> Any:\n                try:\n                    return await handler(*h_args, **h_kw)\n                except BaseException as e:\n                    from_handler.append(e)\n                    raise\n\n            try:\n                return await fn(request, tracked, *a, **kw)\n            except Exception as exc:\n                if _passes_through(exc) or any(exc is e for e in from_handler):\n                    raise\n                _raise_wrapped(exc, name, hook, request)\n\n        return async_wrapper  # type: ignore[return-value]\n\n    @functools.wraps(fn)\n    def wrapper(request: Any, handler: Callable[..., Any], *a: Any, **kw: Any) -> Any:\n        from_handler: list[BaseException] = []\n\n        def tracked(*h_args: Any, **h_kw: Any) -> Any:\n            try:\n                return handler(*h_args, **h_kw)\n            except BaseException as e:\n                from_handler.append(e)\n                raise\n\n        try:\n            return fn(request, tracked, *a, **kw)\n        except Exception as exc:\n            if _passes_through(exc) or any(exc is e for e in from_handler):\n                raise\n            _raise_wrapped(exc, name, hook, request)\n\n    return wrapper  # type: ignore[return-value]\n\n\ndef guard_middleware(middleware: AgentMiddleware[Any, Any]) -> AgentMiddleware[Any, Any]:\n    \"\"\"Return a shallow copy of ``middleware`` whose overridden hooks wrap their errors.\"\"\"\n    cls = type(middleware)\n    guarded = copy.copy(middleware)\n    name = middleware.name\n\n    for hook in (*_STATE_HOOKS, *_WRAP_HOOKS):\n        base = getattr(AgentMiddleware, hook, None)\n        if base is None or getattr(cls, hook, None) is base:\n            continue  # not overridden; leave factory's override detection intact\n        bound = getattr(middleware, hook)\n        wrapper = _guard_wrap_hook if hook in _WRAP_HOOKS else _guard_state_hook\n        object.__setattr__(guarded, hook, wrapper(bound, name, hook))\n    return guarded\n\n\ndef guard_middlewares(\n    middleware: Sequence[AgentMiddleware[Any, Any]],\n) -> list[AgentMiddleware[Any, Any]]:\n    return [guard_middleware(m) for m in middleware]\n```\n\n## `langchain/agents/factory.py` (changed)\n\n```python\nfrom langchain.agents.middleware.errors import guard_middlewares\n\n\ndef create_agent(\n    model,\n    tools=None,\n    *,\n    system_prompt=None,\n    middleware: Sequence[AgentMiddleware[Any, Any]] = (),\n    # ... existing parameters unchanged ...\n    wrap_middleware_errors: bool = False,\n):\n    \"\"\"...\n\n    Args:\n        wrap_middleware_errors: If ``True``, exceptions raised by middleware\n            hooks are re-raised as `MiddlewareError` (original as ``__cause__``)\n            carrying the middleware name, hook name and a content-free request\n            summary. Errors from the wrapped model/tool call and LangGraph\n            control flow (interrupts, ``Command`` bubbling) pass through\n            unchanged. Defaults to ``False``.\n    \"\"\"\n    if wrap_middleware_errors:\n        middleware = guard_middlewares(middleware)  # must run before hooks are collected\n\n    # ... existing body: validate names, collect hooks, build nodes, compile ...\n```\n\n## `langchain/agents/middleware/__init__.py` (changed)\n\n```python\nfrom langchain.agents.middleware.errors import MiddlewareError\n\n__all__ = [*__all__, \"MiddlewareError\"]  # or add to the existing list\n```\n\nNotes:\n- Only `Exception` is caught, so `CancelledError` and `KeyboardInterrupt` are never wrapped.\n- Summaries include only counts, type names, tool names, ids and argument keys. They never include message text or argument values.",
+  "ttft_ms": 16791,
+  "type": "result",
+  "duration_ms": 33378,
+  "uuid": "049d2061-7f0f-4de2-9321-ac044ede35bd",
+  "ttft_stream_ms": 1591,
+  "time_to_request_ms": 229,
+  "first_content_frame_ms": 1591,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

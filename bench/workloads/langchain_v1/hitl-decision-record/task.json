@@ -1,0 +1,130 @@
+{
+  "id": "hitl-decision-record",
+  "order": 6,
+  "title": "Record the human's decision on the tool result",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 41569,
+      "url": "https://github.com/langchain-ai/langchain/issues/41569",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "\"hitl\" in human_in_the_loop.py",
+        "response_metadata in human_in_the_loop.py"
+      ],
+      "pr_searches": [
+        "ToolMessage human decision",
+        "hitl decision metadata",
+        "issue timeline cross-references"
+      ],
+      "findings": "No decision marker at the pin. The issue's only cross-reference is PR #41576 (closed within 37 seconds, 71 lines in libs/langchain/langchain_classic/agents/tool_calling_agent, does not touch libs/langchain_v1 or this behaviour); the same author's #41613 is the same thing in libs/core. Neither implements the feature. #37095 (merged) added the `respond` decision that this task records."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_hitl_decision_record.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_hitl_decision_record.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_approve_is_recorded_in_both_modes",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_edit_is_recorded_in_both_modes_and_the_call_still_runs_edited",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_edit_is_recorded_with_the_notice_turned_off",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_redirected_edit_is_recorded",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_reject_is_recorded_in_both_modes_and_stays_an_error",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_respond_is_recorded_in_both_modes_and_stays_a_success",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_calls_not_reviewed_in_the_same_turn_are_not_marked",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_decision_does_not_leak_to_a_later_call_of_the_same_tool",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_tool_returning_a_command_is_marked_and_keeps_its_metadata",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_failed_tool_turned_into_a_message_inside_the_chain_is_marked",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_record.py::test_async_runs_record_the_decision",
+        "expect_on_trunk": "hitl|assert",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ToolMessage.response_metadata hitl decision"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "\"hitl\"",
+      "path": "libs/langchain_v1/langchain"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 82,
+    "solution_patch_lines": 198,
+    "hidden_test_lines": 220,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "recording on each resulting tool message, in a machine-readable form, whether a human reviewer approved, edited, rejected or answered that gated tool call in the human-in-the-loop middleware.",
+    "names": [
+      "hitl"
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): running, from inside a tool, a child agent built with the parent agent's own construction arguments and starting from the parent's current messages, with selected arguments overridden and nesting depth limited.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:21Z",
+ "answer": {
+  "duration_api_ms": 39940,
+  "stop_reason": "end_turn",
+  "session_id": "8990a5d4-3667-4277-ae8c-8abcee15b438",
+  "total_cost_usd": 0.06192489999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 490,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 5985,
+   "output_tokens_details": {
+    "thinking_tokens": 2264
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 490,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 5985,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 490,
+    "webSearchRequests": 0,
+    "costUSD": 0.06192489999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2264,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 490,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## `langchain/agents/_spawn.py` (new)\n\n```python\n\"\"\"Run a child agent from inside a tool, reusing the parent's construction args.\"\"\"\n\nfrom __future__ import annotations\n\nimport uuid\nimport weakref\nfrom dataclasses import dataclass, field\nfrom typing import TYPE_CHECKING, Any, Mapping, Sequence\n\nfrom langchain_core.messages import AIMessage, AnyMessage, ToolMessage\n\nif TYPE_CHECKING:\n    from langchain.tools import ToolRuntime\n    from langgraph.graph.state import CompiledStateGraph\n\nAGENT_ID_KEY = \"lc_agent_id\"\nAGENT_DEPTH_KEY = \"lc_agent_depth\"\nDEFAULT_MAX_DEPTH = 3\n\n# Keys that tie a run to the parent's checkpoint/thread; must not leak to the child.\n_PARENT_ONLY_PREFIXES = (\"__pregel_\", \"checkpoint_\", \"__lc_\")\n_PARENT_ONLY_KEYS = {\"thread_id\", \"checkpoint_ns\", \"checkpoint_id\", \"checkpoint_map\"}\n\n_REGISTRY: \"weakref.WeakValueDictionary[str, AgentSpec]\" = weakref.WeakValueDictionary()\n\n\nclass AgentDepthError(RuntimeError):\n    \"\"\"Raised when spawning a child agent would exceed the allowed nesting depth.\"\"\"\n\n\n@dataclass(frozen=True)\nclass AgentSpec:\n    \"\"\"The exact keyword arguments a parent was built with via `create_agent`.\"\"\"\n\n    kwargs: Mapping[str, Any]\n    id: str = field(default_factory=lambda: uuid.uuid4().hex)\n\n    def build(self, **overrides: Any) -> \"CompiledStateGraph\":\n        from langchain.agents.factory import create_agent\n\n        merged = {**self.kwargs, **overrides}\n        return create_agent(**merged)\n\n\ndef attach_spec(graph: \"CompiledStateGraph\", spec: AgentSpec) -> \"CompiledStateGraph\":\n    \"\"\"Called by `create_agent` on its result. Makes the spec discoverable at run time.\"\"\"\n    _REGISTRY[spec.id] = spec\n    graph._agent_spec = spec  # strong ref keeps registry entry alive with the graph\n    base = dict(graph.config or {})\n    configurable = dict(base.get(\"configurable\") or {})\n    configurable[AGENT_ID_KEY] = spec.id\n    configurable.setdefault(AGENT_DEPTH_KEY, 0)\n    base[\"configurable\"] = configurable\n    graph.config = base\n    return graph\n\n\ndef get_agent_spec(runtime: \"ToolRuntime\") -> AgentSpec:\n    agent_id = (runtime.config.get(\"configurable\") or {}).get(AGENT_ID_KEY)\n    spec = _REGISTRY.get(agent_id) if agent_id else None\n    if spec is None:\n        raise LookupError(\n            \"No parent agent spec found; this tool is not running inside an agent \"\n            \"created by `create_agent`.\"\n        )\n    return spec\n\n\ndef current_depth(runtime: \"ToolRuntime\") -> int:\n    return int((runtime.config.get(\"configurable\") or {}).get(AGENT_DEPTH_KEY, 0))\n\n\ndef settled_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:\n    \"\"\"Drop the in-flight AI turn whose tool calls have no results yet.\n\n    Inside a tool, the parent's state ends with an AIMessage whose tool calls are\n    still pending; providers reject such histories.\n    \"\"\"\n    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}\n    for i in range(len(messages) - 1, -1, -1):\n        m = messages[i]\n        if isinstance(m, AIMessage) and any(\n            tc[\"id\"] not in answered for tc in (m.tool_calls or [])\n        ):\n            return list(messages[:i])\n    return list(messages)\n\n\ndef _child_config(runtime: \"ToolRuntime\", spec: AgentSpec, depth: int) -> dict[str, Any]:\n    parent = runtime.config\n    configurable = {\n        k: v\n        for k, v in (parent.get(\"configurable\") or {}).items()\n        if k not in _PARENT_ONLY_KEYS and not k.startswith(_PARENT_ONLY_PREFIXES)\n    }\n    configurable[AGENT_ID_KEY] = spec.id\n    configurable[AGENT_DEPTH_KEY] = depth\n    cfg: dict[str, Any] = {\"configurable\": configurable}\n    # Propagate tracing/callbacks so the child shows up under the parent's run.\n    for key in (\"callbacks\", \"tags\", \"metadata\", \"run_name\"):\n        if parent.get(key) is not None:\n            cfg[key] = parent[key]\n    if parent.get(\"recursion_limit\"):\n        cfg[\"recursion_limit\"] = parent[\"recursion_limit\"]\n    return cfg\n\n\ndef _prepare(\n    runtime: \"ToolRuntime\",\n    overrides: Mapping[str, Any] | None,\n    messages: Sequence[AnyMessage] | None,\n    extra_messages: Sequence[AnyMessage] | None,\n    max_depth: int,\n) -> tuple[\"CompiledStateGraph\", dict[str, Any], dict[str, Any]]:\n    depth = current_depth(runtime) + 1\n    if depth > max_depth:\n        raise AgentDepthError(\n            f\"Cannot spawn child agent at depth {depth}: max_depth={max_depth}.\"\n        )\n    spec = get_agent_spec(runtime)\n    overrides = dict(overrides or {})\n    # The child must not share the parent's persistence unless asked to.\n    overrides.setdefault(\"checkpointer\", None)\n    if \"name\" not in overrides and spec.kwargs.get(\"name\"):\n        overrides[\"name\"] = f\"{spec.kwargs['name']}_child\"\n\n    child = spec.build(**overrides)\n    base = list(messages) if messages is not None else settled_messages(\n        runtime.state.get(\"messages\", [])\n    )\n    state_in = {\"messages\": [*base, *(extra_messages or [])]}\n    return child, state_in, _child_config(runtime, spec, depth)\n\n\ndef run_child_agent(\n    runtime: \"ToolRuntime\",\n    *,\n    overrides: Mapping[str, Any] | None = None,\n    messages: Sequence[AnyMessage] | None = None,\n    extra_messages: Sequence[AnyMessage] | None = None,\n    context: Any = None,\n    max_depth: int = DEFAULT_MAX_DEPTH,\n) -> dict[str, Any]:\n    \"\"\"Run a child agent built from the parent's `create_agent` arguments.\n\n    Args:\n        runtime: The `ToolRuntime` injected into the calling tool.\n        overrides: `create_agent` kwargs to replace (e.g. `tools`, `model`,\n            `system_prompt`, `middleware`, `response_format`).\n        messages: History to start from. Defaults to the parent's current messages\n            minus any unresolved in-flight tool-call turn.\n        extra_messages: Appended after the history (e.g. the delegated task).\n        context: Runtime context for the child; defaults to the parent's context.\n        max_depth: Maximum nesting depth (the root agent is depth 0).\n\n    Raises:\n        AgentDepthError: If the child would exceed `max_depth`.\n    \"\"\"\n    child, state_in, cfg = _prepare(runtime, overrides, messages, extra_messages, max_depth)\n    return child.invoke(\n        state_in, cfg, context=context if context is not None else runtime.context\n    )\n\n\nasync def arun_child_agent(\n    runtime: \"ToolRuntime\",\n    *,\n    overrides: Mapping[str, Any] | None = None,\n    messages: Sequence[AnyMessage] | None = None,\n    extra_messages: Sequence[AnyMessage] | None = None,\n    context: Any = None,\n    max_depth: int = DEFAULT_MAX_DEPTH,\n) -> dict[str, Any]:\n    child, state_in, cfg = _prepare(runtime, overrides, messages, extra_messages, max_depth)\n    return await child.ainvoke(\n        state_in, cfg, context=context if context is not None else runtime.context\n    )\n```\n\n## `langchain/agents/factory.py` (changed)\n\n```python\nfrom langchain.agents._spawn import AgentSpec, attach_spec\n\ndef create_agent(\n    model, tools=None, *, system_prompt=None, middleware=(), response_format=None,\n    state_schema=None, context_schema=None, checkpointer=None, store=None,\n    interrupt_before=None, interrupt_after=None, debug=False, name=None, cache=None,\n):\n    # Capture construction args first, before any local reassignment/normalization.\n    _spec = AgentSpec(\n        kwargs=dict(\n            model=model, tools=tools, system_prompt=system_prompt,\n            middleware=tuple(middleware), response_format=response_format,\n            state_schema=state_schema, context_schema=context_schema,\n            checkpointer=checkpointer, store=store,\n            interrupt_before=interrupt_before, interrupt_after=interrupt_after,\n            debug=debug, name=name, cache=cache,\n        )\n    )\n\n    ...  # existing body unchanged, producing `compiled`\n\n    return attach_spec(compiled, _spec)   # was: return compiled\n```\n\n## `langchain/agents/__init__.py` (changed)\n\n```python\nfrom langchain.agents._spawn import (\n    AgentDepthError,\n    arun_child_agent,\n    run_child_agent,\n)\n\n__all__ = [..., \"AgentDepthError\", \"run_child_agent\", \"arun_child_agent\"]\n```\n\n## Usage\n\n```python\nfrom langchain.agents import create_agent, run_child_agent\nfrom langchain.tools import tool, ToolRuntime\nfrom langchain_core.messages import HumanMessage\n\n@tool\ndef delegate(task: str, runtime: ToolRuntime) -> str:\n    \"\"\"Hand a subtask to a focused child agent that sees the conversation so far.\"\"\"\n    out = run_child_agent(\n        runtime,\n        overrides={\"tools\": [search], \"system_prompt\": \"You are a researcher.\"},\n        extra_messages=[HumanMessage(task)],\n        max_depth=2,\n    )\n    return out[\"messages\"][-1].text\n\nagent = create_agent(\"anthropic:claude-sonnet-5-5\", tools=[delegate, search])\n```\n\nNotes:\n- The child's `checkpointer` defaults to `None` so it never writes to the parent's thread.\n- Depth travels in `configurable[\"lc_agent_depth\"]`, which holds only primitives and is therefore safe for checkpoint metadata.\n- Beyond `max_depth`, `AgentDepthError` is raised. The tool can catch it, or let `ToolNode` turn it into an error message.",
+  "ttft_ms": 20797,
+  "type": "result",
+  "duration_ms": 40236,
+  "uuid": "66d0cef3-6c5c-44d1-8462-6c27929a3628",
+  "ttft_stream_ms": 1552,
+  "time_to_request_ms": 294,
+  "first_content_frame_ms": 1552,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "Sandboxed file and shell tools for agents",
+  "issue": {"number": 9170, "url": "https://github.com/stanfordnlp/dspy/issues/9170", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["make_file_tools", "file_tools", "grep_search", "write_to_file", "glob_search"],
+              "pr_searches": ["read_file write_file sandbox tool", "grep_search", "filesystem tool ReAct", "filesystem tools shell tool"],
+              "findings": "No file or shell tools in dspy/utils at the pin. PR hits (#10300 RLM images, #10235 structured MCP results) are unrelated."},
+  "interface": ["make_file_tools", "FileToolError", "glob_search", "grep_search", "read_file", "write_to_file", "run_command", "allow_write", "commands", "timeout", "max_output_chars"],
+  "modules": ["dspy.utils.file_tools", "file_tools"],
+  "leak": [["make_file_tools", "dspy"], ["FileToolError", "dspy"]],
+  "expect_on_trunk": "No module named 'dspy.utils.file_tools'|cannot import name 'file_tools'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {"description": "a ready-made set of agent tools for finding, searching, reading and writing files and running allow-listed commands, all confined to one directory so that a model cannot escape it with relative paths or symlinks.",
+            "names": ["make_file_tools", "FileToolError", "grep_search", "write_to_file", "run_command"]}
+}

@@ -1,0 +1,20 @@
+{
+  "slug": "dspy",
+  "clone": "dspy",
+  "url": "https://github.com/stanfordnlp/dspy",
+  "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+  "pin_evidence": {
+    "upstream_ci": "https://github.com/stanfordnlp/dspy/actions/runs/42235973219",
+    "note": "push to main; 'Run Tests (3.13)' and the other versions ran and passed. After #10719 (341682f8), 2026-10-28."
+  },
+  "workdir": ".",
+  "sync": "uv sync --frozen --dev --extra dev",
+  "verifier": "uv run --no-sync pytest tests -m 'not extra and not deno' --ignore=tests/signatures/test_adapter_image.py --ignore=tests/examples",
+  "parallel_args": "-n 2 --dist worksteal",
+  "serial_args": "-n 0",
+  "env": {"LITELLM_LOCAL_MODEL_COST_MAP": "True"},
+  "hubs": ["dspy/evaluate/evaluate.py", "dspy/utils/parallelizer.py", "dspy/streaming/streaming_listener.py"],
+  "universal_imports": ["dspy/__init__.py", "dspy/dsp/utils/settings.py"],
+  "package_roots": ["."],
+  "library": "DSPy (stanfordnlp/dspy, version 3)"
+}

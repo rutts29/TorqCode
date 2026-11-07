@@ -1,0 +1,13 @@
+{
+  "title": "Stream only the agent's final response",
+  "issue": {"number": 34491, "url": "https://github.com/langchain-ai/langchain/issues/34491", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["final_response", "final_only", "final_answer"], "pr_searches": ["final only streaming", "stream final response", "final answer streaming agent", "final_response_only", "stream_final", "stream final answer in:title", "issue timeline cross-references"], "findings": "No such projection at the pin. Closest PR is #35225 (closed in a day, Feb 2026, unmerged, for issue #34885): an include_final_only flag on Runnable.astream_events in libs/core that filters by empty parent_ids. Different layer, different API, and it does not tell intermediate from final model turns. #38132 (open) only makes write_todos tool-only. Flagged to the coordinator: the README rule says no closed PR, read strictly."},
+  "interface": ["final_response"],
+  "modules": ["langchain.agents._final_response_transformer"],
+  "leak": [["final_response", "libs/langchain_v1"]],
+  "expect_on_trunk": "final_response",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "a streaming view for agents that yields only the text of the final model answer, leaving out text a model writes in turns that also call tools, sub-agent output and middleware messages.",
+            "names": ["final_response"]}
+}

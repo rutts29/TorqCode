@@ -1,0 +1,168 @@
+{
+  "id": "early-return",
+  "order": 4,
+  "title": "Let the model skip the last LLM call",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 41583,
+      "url": "https://github.com/langchain-ai/langchain/issues/41583",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "EarlyReturn",
+        "early_return",
+        "return_tool_output"
+      ],
+      "pr_searches": [
+        "EarlyReturn",
+        "early return middleware",
+        "dynamic direct return",
+        "return_direct dynamically",
+        "issue timeline cross-references"
+      ],
+      "findings": "Nothing at the pin. No PR: the search only hits return_direct routing fixes (#41495, #41034, #36412). The issue links the author's own demo repo (lbke/langchain-early-return), not a PR. #34884 asks for tools that end the loop themselves and has closed PRs #34890/#35708; that is a different mechanism (Command from the tool, factory edge) and is not this task."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+      "libs/langchain_v1/langchain/agents/middleware/early_return.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_early_return.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+    "libs/langchain_v1/langchain/agents/middleware/early_return.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_early_return.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_flag_with_a_tool_makes_the_output_the_answer_and_skips_the_model",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_without_the_flag_the_loop_is_unchanged",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_flag_is_bound_tools_and_explained_on_the_first_call_only_by_default",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_existing_system_prompt_is_kept",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_a_late_flag_is_not_honoured",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_max_model_calls_widens_and_none_removes_the_window",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_constructor_validates_the_window",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_a_failed_tool_hands_back_to_the_model",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_the_flag_alone_goes_back_to_the_model",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_several_tools_join_in_call_order_without_the_flag_message",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_formatter_gets_the_tool_messages_in_call_order",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_list_content_gives_its_text",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_custom_tool_name_is_the_flag",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_a_new_turn_in_the_thread_counts_again",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_early_return.py::test_async_run_returns_early",
+        "expect_on_trunk": "EarlyReturnMiddleware",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "EarlyReturnMiddleware",
+    "return_tool_output"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "langchain.agents.middleware.early_return"
+  ],
+  "leak_check": [
+    {
+      "token": "EarlyReturnMiddleware",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "return_tool_output",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "early_return",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 185,
+    "solution_patch_lines": 246,
+    "hidden_test_lines": 248,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting the model decide per tool call, through a special no-argument flag tool it calls alongside a real tool, that the tool's output becomes the agent's final answer so the last model call is skipped, with the option limited to the first model calls of a turn.",
+    "names": [
+      "EarlyReturnMiddleware",
+      "return_tool_output",
+      "max_model_calls"
+    ]
+  }
+}

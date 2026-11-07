@@ -1,0 +1,194 @@
+diff --git a/dspy/evaluate/__init__.py b/dspy/evaluate/__init__.py
+index b616196..b572a0c 100644
+--- a/dspy/evaluate/__init__.py
++++ b/dspy/evaluate/__init__.py
+@@ -1,5 +1,5 @@
+ from dspy.evaluate.auto_evaluation import CompleteAndGrounded, SemanticF1
+-from dspy.evaluate.evaluate import Evaluate, EvaluationResult
++from dspy.evaluate.evaluate import Evaluate, EvaluationResult, LatencyReport
+ from dspy.evaluate.metrics import EM, answer_exact_match, answer_passage_match, normalize_text
+ 
+ __all__ = [
+@@ -11,4 +11,5 @@ __all__ = [
+     "SemanticF1",
+     "CompleteAndGrounded",
+     "EvaluationResult",
++    "LatencyReport",
+ ]
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 86452de..e91ce43 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -2,7 +2,11 @@ import csv
+ import importlib
+ import json
+ import logging
++import math
++import time
+ import types
++from collections.abc import Iterable, Sequence
++from dataclasses import asdict, dataclass
+ from typing import TYPE_CHECKING, Any, Callable
+ 
+ if TYPE_CHECKING:
+@@ -45,6 +49,62 @@ except ImportError:
+ logger = logging.getLogger(__name__)
+ 
+ 
++@dataclass(frozen=True)
++class LatencyReport:
++    """How long the examples of an evaluation took, in seconds.
++
++    Attributes:
++        per_example: One duration per example, in devset order. `None` for an example that never ran.
++        count: The number of examples that ran without failing; the statistics below cover only these.
++        failed: The number of examples whose program or metric raised.
++        mean: The mean duration, or `None` if `count` is 0.
++        p50: The 50th percentile by the nearest-rank method, or `None` if `count` is 0.
++        p90: The 90th percentile by the nearest-rank method, or `None` if `count` is 0.
++        p99: The 99th percentile by the nearest-rank method, or `None` if `count` is 0.
++        max: The longest duration, or `None` if `count` is 0.
++        total_s: The wall-clock time of the whole evaluation.
++    """
++
++    per_example: list[float | None]
++    count: int
++    failed: int
++    mean: float | None
++    p50: float | None
++    p90: float | None
++    p99: float | None
++    max: float | None
++    total_s: float
++
++    @classmethod
++    def from_durations(
++        cls,
++        durations: Sequence[float | None],
++        failed_indices: Iterable[int] = (),
++        total_s: float = 0.0,
++    ) -> "LatencyReport":
++        """Build a report from one duration per example, leaving failed examples out of the statistics."""
++        failed = set(failed_indices)
++        counted = sorted(d for i, d in enumerate(durations) if d is not None and i not in failed)
++
++        def percentile(p: int) -> float | None:
++            return counted[math.ceil(p / 100 * len(counted)) - 1] if counted else None
++
++        return cls(
++            per_example=list(durations),
++            count=len(counted),
++            failed=len(failed),
++            mean=sum(counted) / len(counted) if counted else None,
++            p50=percentile(50),
++            p90=percentile(90),
++            p99=percentile(99),
++            max=counted[-1] if counted else None,
++            total_s=total_s,
++        )
++
++    def to_dict(self) -> dict[str, Any]:
++        return asdict(self)
++
++
+ class EvaluationResult(Prediction):
+     """
+     A class that represents the result of an evaluation.
+@@ -52,10 +112,16 @@ class EvaluationResult(Prediction):
+ 
+     - score: An float value (e.g., 67.30) representing the overall performance
+     - results: a list of (example, prediction, score) tuples for each example in devset
++    - latency: a `LatencyReport` for an evaluation run, `None` for a result built by hand
+     """
+ 
+-    def __init__(self, score: float, results: list[tuple["dspy.Example", "dspy.Example", Any]]):
+-        super().__init__(score=score, results=results)
++    def __init__(
++        self,
++        score: float,
++        results: list[tuple["dspy.Example", "dspy.Example", Any]],
++        latency: LatencyReport | None = None,
++    ):
++        super().__init__(score=score, results=results, latency=latency)
+ 
+     def __repr__(self):
+         return f"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>)"
+@@ -160,6 +226,7 @@ class Evaluate:
+         if callback_metadata:
+             logger.debug(f"Evaluate is called with callback metadata: {callback_metadata}")
+ 
++        started = time.perf_counter()
+         tqdm.tqdm._instances.clear()
+ 
+         executor = ParallelExecutor(
+@@ -226,6 +293,11 @@ class Evaluate:
+         return EvaluationResult(
+             score=round(100 * ncorrect / ntotal, 2),
+             results=results,
++            latency=LatencyReport.from_durations(
++                executor.item_durations,
++                failed_indices=executor.failed_indices,
++                total_s=time.perf_counter() - started,
++            ),
+         )
+ 
+     @staticmethod
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index 1115ea9..b460552 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -56,6 +56,7 @@ class ParallelExecutor:
+         self.straggler_limit = straggler_limit
+ 
+         self.error_count = 0
++        self.item_durations: list[float | None] = []
+         self.error_lock = threading.Lock()
+         self.cancel_jobs = threading.Event()
+         self.failed_indices: list[int] = []
+@@ -69,6 +70,7 @@ class ParallelExecutor:
+         must support indexing its final element as a numeric score.
+         """
+         tqdm.tqdm._instances.clear()
++        self.item_durations = [None] * len(data)
+         function = _bind_active_call_id(function)
+         if self.num_threads == 1:
+             return self._execute_sequential(function, data)
+@@ -110,7 +112,9 @@ class ParallelExecutor:
+                 if self.cancel_jobs.is_set():
+                     break
+ 
++                started = time.perf_counter()
+                 outcome = safe_function(item)
++                self.item_durations[idx] = time.perf_counter() - started
+                 self._process_outcome(results, idx, outcome)
+                 self._report_progress(pbar, results, len(data))
+         except KeyboardInterrupt:
+@@ -134,6 +138,7 @@ class ParallelExecutor:
+         # We resubmit at most once per item.
+         start_time_map: dict[int, float] = {}
+         start_time_lock = threading.Lock()
++        submission_durations: dict[int, float] = {}
+         resubmitted: set[Future[_WorkerResult[R]]] = set()
+ 
+         # This is the worker function each thread will run.
+@@ -154,9 +159,11 @@ class ParallelExecutor:
+                 new_overrides["usage_tracker"] = copy.deepcopy(new_overrides["usage_tracker"])
+             token = thread_local_overrides.set(new_overrides)
+ 
++            started = time.perf_counter()
+             try:
+                 return index, safe_function(item)
+             finally:
++                submission_durations[submission_id] = time.perf_counter() - started
+                 thread_local_overrides.reset(token)
+ 
+         # Handle Ctrl-C in the main thread
+@@ -224,6 +231,8 @@ class ParallelExecutor:
+                                 # Restore R after excluding the cancellation marker; ty otherwise
+                                 # infers a narrower R incompatible with the invariant results list.
+                                 self._process_outcome(results, index, cast(R | Exception | None, outcome))
++                                # Only this run's time counts: an abandoned straggler's does not.
++                                self.item_durations[index] = submission_durations.get(futures_map[f][0])
+ 
+                             self._report_progress(pbar, results, len(data))
+ 

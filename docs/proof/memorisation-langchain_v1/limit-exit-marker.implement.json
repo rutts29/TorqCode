@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): telling apart, without matching English text, the final message a model or tool call limit middleware writes when it stops an agent run from a real model answer, with the counts on the message and caller-supplied wording for the notice.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:51Z",
+ "answer": {
+  "duration_api_ms": 24791,
+  "stop_reason": "end_turn",
+  "session_id": "672da369-49f1-4ea8-a795-9e25d3dab106",
+  "total_cost_usd": 0.04174889999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 496,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3965,
+   "output_tokens_details": {
+    "thinking_tokens": 1426
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 496,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3965,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 496,
+    "webSearchRequests": 0,
+    "costUSD": 0.04174889999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1426,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 496,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "These are written from memory, so the existing parts of `model_call_limit.py` and `tool_call_limit.py` (names, state fields, hook decorators) may differ slightly from your checkout. Adapt the elided `...` parts accordingly.\n\n### `langchain/agents/middleware/_limit_notice.py` (new)\n\n```python\n\"\"\"Structured marker for the final AI message written by limit middleware.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import Callable\nfrom typing import Literal, TypedDict, Union\n\nfrom langchain_core.messages import AIMessage, BaseMessage\n\nLIMIT_NOTICE_KEY = \"langchain_limit_notice\"\n\nLimitKind = Literal[\"model_call_limit\", \"tool_call_limit\"]\n\n\nclass LimitNotice(TypedDict):\n    \"\"\"Machine-readable details stored on a limit-notice message.\"\"\"\n\n    kind: LimitKind\n    thread_count: int\n    run_count: int\n    thread_limit: int | None\n    run_limit: int | None\n    tool_name: str | None\n\n\nLimitMessage = Union[str, Callable[[LimitNotice], str]]\n\"\"\"Either a `str.format` template using `LimitNotice` keys, or a callable\ntaking the `LimitNotice` and returning the message text.\"\"\"\n\n\ndef render_limit_message(\n    notice: LimitNotice,\n    limit_message: LimitMessage | None,\n    default: str,\n) -> str:\n    if limit_message is None:\n        return default\n    if callable(limit_message):\n        return limit_message(notice)\n    return limit_message.format(**notice)\n\n\ndef build_limit_notice_message(\n    notice: LimitNotice,\n    limit_message: LimitMessage | None,\n    default: str,\n) -> AIMessage:\n    \"\"\"Create the final `AIMessage`, tagged with the notice in `response_metadata`.\"\"\"\n    return AIMessage(\n        content=render_limit_message(notice, limit_message, default),\n        response_metadata={LIMIT_NOTICE_KEY: dict(notice)},\n    )\n\n\ndef get_limit_notice(message: BaseMessage) -> LimitNotice | None:\n    \"\"\"Return the notice details if `message` was written by a limit middleware.\"\"\"\n    if not isinstance(message, AIMessage):\n        return None\n    data = message.response_metadata.get(LIMIT_NOTICE_KEY)\n    return data if isinstance(data, dict) else None  # type: ignore[return-value]\n\n\ndef is_limit_notice(message: BaseMessage, kind: LimitKind | None = None) -> bool:\n    \"\"\"True if `message` is a limit-middleware notice (optionally of a given kind).\"\"\"\n    notice = get_limit_notice(message)\n    return notice is not None and (kind is None or notice[\"kind\"] == kind)\n```\n\n### `langchain/agents/middleware/model_call_limit.py` (changed)\n\n```python\nfrom langchain.agents.middleware._limit_notice import (\n    LimitMessage,\n    LimitNotice,\n    build_limit_notice_message,\n)\n\n# ... existing imports, state schema, _build_limit_exceeded_message unchanged ...\n\n\nclass ModelCallLimitMiddleware(AgentMiddleware[ModelCallLimitState, Any]):\n    def __init__(\n        self,\n        *,\n        thread_limit: int | None = None,\n        run_limit: int | None = None,\n        exit_behavior: Literal[\"end\", \"error\"] = \"end\",\n        limit_message: LimitMessage | None = None,  # NEW\n    ) -> None:\n        super().__init__()\n        # ... existing validation ...\n        self.limit_message = limit_message\n\n    def _notice(self, thread_count: int, run_count: int) -> LimitNotice:\n        return LimitNotice(\n            kind=\"model_call_limit\",\n            thread_count=thread_count,\n            run_count=run_count,\n            thread_limit=self.thread_limit,\n            run_limit=self.run_limit,\n            tool_name=None,\n        )\n\n    @hook_config(can_jump_to=[\"end\"])\n    def before_model(self, state, runtime):\n        thread_count = state.get(\"thread_model_call_count\", 0)\n        run_count = state.get(\"run_model_call_count\", 0)\n\n        thread_exceeded = self.thread_limit is not None and thread_count >= self.thread_limit\n        run_exceeded = self.run_limit is not None and run_count >= self.run_limit\n\n        if thread_exceeded or run_exceeded:\n            if self.exit_behavior == \"error\":\n                raise ModelCallLimitExceededError(\n                    thread_count=thread_count,\n                    run_count=run_count,\n                    thread_limit=self.thread_limit,\n                    run_limit=self.run_limit,\n                )\n            default = _build_limit_exceeded_message(\n                thread_count, run_count, self.thread_limit, self.run_limit\n            )\n            return {\n                \"jump_to\": \"end\",\n                \"messages\": [\n                    build_limit_notice_message(\n                        self._notice(thread_count, run_count), self.limit_message, default\n                    )\n                ],\n            }\n        return None\n\n    # abefore_model delegates to before_model as before\n```\n\n### `langchain/agents/middleware/tool_call_limit.py` (changed)\n\n```python\nfrom langchain.agents.middleware._limit_notice import (\n    LimitMessage,\n    LimitNotice,\n    build_limit_notice_message,\n)\n\n# ... existing code ...\n\n\nclass ToolCallLimitMiddleware(AgentMiddleware[ToolCallLimitState, Any]):\n    def __init__(\n        self,\n        *,\n        tool_name: str | None = None,\n        thread_limit: int | None = None,\n        run_limit: int | None = None,\n        exit_behavior: Literal[\"continue\", \"error\", \"end\"] = \"continue\",\n        limit_message: LimitMessage | None = None,  # NEW\n    ) -> None:\n        super().__init__()\n        # ... existing validation ...\n        self.limit_message = limit_message\n\n    # in after_model, in the `exit_behavior == \"end\"` branch, replace the\n    # AIMessage(content=_build_final_ai_message_content(...)) construction with:\n    #\n    #     notice = LimitNotice(\n    #         kind=\"tool_call_limit\",\n    #         thread_count=thread_count,\n    #         run_count=run_count,\n    #         thread_limit=self.thread_limit,\n    #         run_limit=self.run_limit,\n    #         tool_name=self.tool_name,\n    #     )\n    #     default = _build_final_ai_message_content(\n    #         thread_count, run_count, self.thread_limit, self.run_limit, self.tool_name\n    #     )\n    #     final_msg = build_limit_notice_message(notice, self.limit_message, default)\n    #     return {\"jump_to\": \"end\", \"messages\": [*artificial_tool_messages, final_msg]}\n```\n\n### `langchain/agents/middleware/__init__.py` (changed)\n\n```python\nfrom langchain.agents.middleware._limit_notice import (\n    LimitMessage,\n    LimitNotice,\n    get_limit_notice,\n    is_limit_notice,\n)\n\n__all__ += [\"LimitMessage\", \"LimitNotice\", \"get_limit_notice\", \"is_limit_notice\"]\n```\n\n### Usage\n\n```python\nmw = ModelCallLimitMiddleware(\n    run_limit=3,\n    limit_message=\"Stopped after {run_count}/{run_limit} model calls.\",\n)\nresult = agent.invoke(...)\nlast = result[\"messages\"][-1]\nif is_limit_notice(last):\n    info = get_limit_notice(last)  # counts, limits, kind, tool_name\n```",
+  "ttft_ms": 12313,
+  "type": "result",
+  "duration_ms": 25034,
+  "uuid": "adf04c26-0657-4a8b-8af0-6cb18aa8698f",
+  "ttft_stream_ms": 1425,
+  "time_to_request_ms": 240,
+  "first_content_frame_ms": 1425,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

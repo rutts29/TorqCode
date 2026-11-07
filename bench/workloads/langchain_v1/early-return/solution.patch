@@ -1,0 +1,246 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/__init__.py b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+index 48a930f..db64657 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/__init__.py
++++ b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+@@ -4,6 +4,7 @@ from langgraph.runtime import Runtime
+ 
+ from langchain.agents.middleware._trace_policy import configure_trace_policy
+ from langchain.agents.middleware.context_editing import ClearToolUsesEdit, ContextEditingMiddleware
++from langchain.agents.middleware.early_return import EarlyReturnMiddleware
+ from langchain.agents.middleware.file_search import FilesystemFileSearchMiddleware
+ from langchain.agents.middleware.human_in_the_loop import (
+     HumanInTheLoopMiddleware,
+@@ -58,6 +59,7 @@ __all__ = [
+     "CodexSandboxExecutionPolicy",
+     "ContextEditingMiddleware",
+     "DockerExecutionPolicy",
++    "EarlyReturnMiddleware",
+     "ExtendedModelResponse",
+     "FilesystemFileSearchMiddleware",
+     "HostExecutionPolicy",
+diff --git a/libs/langchain_v1/langchain/agents/middleware/early_return.py b/libs/langchain_v1/langchain/agents/middleware/early_return.py
+new file mode 100644
+index 0000000..f1c6a1c
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/middleware/early_return.py
+@@ -0,0 +1,220 @@
++"""Let the model end a run with a tool's output instead of one more model call."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING, Any
++
++from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
++from langchain_core.tools import StructuredTool
++from typing_extensions import override
++
++from langchain.agents.middleware.types import (
++    AgentMiddleware,
++    AgentState,
++    ContextT,
++    ModelRequest,
++    ModelResponse,
++    ResponseT,
++    hook_config,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable, Sequence
++
++    from langchain_core.messages import AnyMessage
++    from langgraph.runtime import Runtime
++
++_FLAG_RESULT = "The output of the other tools will be returned to the user."
++
++_SYSTEM_PROMPT = (
++    "If the output of a tool you are calling is exactly what the user asked to see, call "
++    "`{tool_name}` in the same turn as that tool. The output then goes to the user as it is, "
++    "and you are not called again. Do not use it if you need to read the output first."
++)
++
++
++def _turn_ai_messages(messages: Sequence[AnyMessage]) -> list[AIMessage]:
++    """The `AIMessage`s since the last `HumanMessage`, oldest first."""
++    turn: list[AIMessage] = []
++    for message in reversed(messages):
++        if isinstance(message, HumanMessage):
++            break
++        if isinstance(message, AIMessage):
++            turn.append(message)
++    turn.reverse()
++    return turn
++
++
++class EarlyReturnMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
++    """Offer the model a flag tool that makes a tool's output the agent's answer.
++
++    `return_direct` skips the final model call every time. This lets the model choose
++    per call: when it calls the flag alongside a real tool, the tool's output becomes
++    the last message and the model is not called again. A failed tool always goes back
++    to the model.
++
++    Example:
++        ```python
++        from langchain.agents import create_agent
++        from langchain.agents.middleware import EarlyReturnMiddleware
++
++        agent = create_agent(model, [read_file], middleware=[EarlyReturnMiddleware()])
++        ```
++    """
++
++    def __init__(
++        self,
++        *,
++        tool_name: str = "return_tool_output",
++        max_model_calls: int | None = 1,
++        formatter: Callable[[list[ToolMessage]], str] | None = None,
++    ) -> None:
++        """Initialize the middleware.
++
++        Args:
++            tool_name: Name of the flag tool.
++            max_model_calls: How many model calls of a turn may use the flag.
++
++                A turn is everything since the last `HumanMessage`. `None` means all of them.
++            formatter: Builds the final message's content from the `ToolMessage`s, in
++                call order. By default their text is joined by two newlines.
++
++        Raises:
++            ValueError: If `max_model_calls` is lower than 1.
++        """
++        super().__init__()
++        if max_model_calls is not None and max_model_calls < 1:
++            msg = f"max_model_calls must be at least 1 or None, got {max_model_calls}"
++            raise ValueError(msg)
++        self.tool_name = tool_name
++        self.max_model_calls = max_model_calls
++        self.formatter = formatter
++
++        def flag() -> str:
++            return _FLAG_RESULT
++
++        self.tools = [
++            StructuredTool.from_function(
++                func=flag,
++                name=tool_name,
++                description=(
++                    "Return the output of the tools called in this turn to the user as it "
++                    "is, with no further model call."
++                ),
++            )
++        ]
++
++    def _available(self, ai_message_count: int) -> bool:
++        return self.max_model_calls is None or ai_message_count < self.max_model_calls
++
++    def _prepare(self, request: ModelRequest[ContextT]) -> ModelRequest[ContextT]:
++        """Offer the flag if this model call may use it, and take it away if not."""
++        if not self._available(len(_turn_ai_messages(request.messages))):
++            return request.override(
++                tools=[t for t in request.tools if getattr(t, "name", None) != self.tool_name]
++            )
++        text = _SYSTEM_PROMPT.format(tool_name=self.tool_name)
++        if request.system_message is None:
++            return request.override(system_message=SystemMessage(content=text))
++        return request.override(
++            system_message=SystemMessage(
++                content=[
++                    *request.system_message.content_blocks,
++                    {"type": "text", "text": f"\n\n{text}"},
++                ]
++            )
++        )
++
++    @override
++    def wrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], ModelResponse[ResponseT]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Offer the flag tool on the model calls allowed to use it.
++
++        Args:
++            request: The model request.
++            handler: Calls the model.
++
++        Returns:
++            The model's response.
++        """
++        return handler(self._prepare(request))
++
++    @override
++    async def awrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], Awaitable[ModelResponse[ResponseT]]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Offer the flag tool on the model calls allowed to use it.
++
++        Args:
++            request: The model request.
++            handler: Calls the model.
++
++        Returns:
++            The model's response.
++        """
++        return await handler(self._prepare(request))
++
++    def _final_message(self, messages: Sequence[AnyMessage]) -> AIMessage | None:
++        """The message that ends the run, if the latest model turn asked for that."""
++        if not messages or not isinstance(messages[-1], ToolMessage):
++            return None
++        turn = _turn_ai_messages(messages)
++        if not turn or not self._available(len(turn) - 1):
++            return None
++        calls = turn[-1].tool_calls
++        other_ids = [c["id"] for c in calls if c["name"] != self.tool_name]
++        if len(other_ids) == len(calls) or not other_ids:
++            return None
++
++        answers = {
++            m.tool_call_id: m
++            for m in messages[messages.index(turn[-1]) + 1 :]
++            if isinstance(m, ToolMessage)
++        }
++        if any(m.status == "error" for m in answers.values()):
++            return None
++        outputs = [answers[call_id] for call_id in other_ids if call_id in answers]
++        content = (
++            self.formatter(outputs)
++            if self.formatter is not None
++            else "\n\n".join(m.text for m in outputs)
++        )
++        return AIMessage(content=content, response_metadata={"finish_reason": "early_return"})
++
++    @hook_config(can_jump_to=["end"])
++    @override
++    def before_model(
++        self, state: AgentState[Any], runtime: Runtime[ContextT]
++    ) -> dict[str, Any] | None:
++        """End the run with the tools' output if the model flagged its last turn.
++
++        Args:
++            state: The agent state.
++            runtime: The langgraph runtime.
++
++        Returns:
++            A jump to the end with the final message, or `None` to call the model.
++        """
++        final = self._final_message(state["messages"])
++        return {"jump_to": "end", "messages": [final]} if final is not None else None
++
++    @hook_config(can_jump_to=["end"])
++    @override
++    async def abefore_model(
++        self, state: AgentState[Any], runtime: Runtime[ContextT]
++    ) -> dict[str, Any] | None:
++        """End the run with the tools' output if the model flagged its last turn.
++
++        Args:
++            state: The agent state.
++            runtime: The langgraph runtime.
++
++        Returns:
++            A jump to the end with the final message, or `None` to call the model.
++        """
++        return self.before_model(state, runtime)

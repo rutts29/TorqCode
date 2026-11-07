@@ -1,0 +1,163 @@
+{
+  "id": "settings-json",
+  "order": 8,
+  "title": "Save and load dspy.settings without pickle",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 9164,
+      "url": "https://github.com/stanfordnlp/dspy/issues/9164",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "def save",
+        "cloudpickle",
+        ".json"
+      ],
+      "pr_searches": [
+        "safe save load settings",
+        "settings.save json",
+        "settings dump_state",
+        "settings json serialization",
+        "mlflow settings save"
+      ],
+      "findings": "Settings.save and load at the pin use cloudpickle only. Merged PRs #9165 and #9215 added exactly those pickle methods, which leaves the issue's safe form open; #9963 (open) fixes unregistering pickle-by-value. No PR writes settings as JSON."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/dsp/utils/settings.py",
+      "dspy/utils/saving.py"
+    ],
+    "tests": [
+      "tests/test_hidden_settings_json.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/dsp/utils/settings.py",
+    "dspy/utils/saving.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_settings_json.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_settings_json.py::test_plain_values_round_trip",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_nested_lists_and_dicts_round_trip",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_suffix_is_compared_case_insensitively_and_str_paths_work",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_lm_round_trips_without_its_api_key",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_builtin_adapters_round_trip",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_loaded_settings_can_be_configured",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_unsaveable_values_are_left_out_with_one_warning",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_exclude_keys_are_absent",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_modules_to_serialize_is_refused_in_json_mode",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_file_is_plain_json_and_needs_no_pickle",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_pickle_path_is_unchanged_beside_the_json_path",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_endpoint_keys_are_dropped_on_load_with_a_warning",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_trusted_files_can_keep_endpoint_keys",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_a_file_naming_another_lm_class_is_refused",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_a_file_naming_another_adapter_is_refused_without_importing_it",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_settings_json.py::test_malformed_files_raise_value_error",
+        "expect_on_trunk": "UnicodeDecodeError|JSONDecodeError|allow_pickle|DID NOT RAISE|cloudpickle was used",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Settings.save",
+    "Settings.load",
+    "exclude_keys",
+    "modules_to_serialize",
+    "allow_pickle",
+    "use_native_function_calling",
+    "allow_unsafe_lm_state"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [],
+  "size": {
+    "behavioural_source_lines": 98,
+    "solution_patch_lines": 191,
+    "hidden_test_lines": 206,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "saving and loading the library's global settings to a file in a safe format that cannot run code when loaded, with the model reconstructed without its API key, its endpoint settings ignored unless the caller trusts the file, and the adapter restored only from a fixed set of built-in classes.",
+    "names": [
+      "save",
+      "load",
+      "dump_state",
+      "load_state",
+      "allow_unsafe_lm_state"
+    ]
+  }
+}

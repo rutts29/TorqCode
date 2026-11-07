@@ -1,0 +1,13 @@
+{
+  "title": "Say which middleware failed",
+  "issue": {"number": 39877, "url": "https://github.com/langchain-ai/langchain/issues/39877", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["MiddlewareError", "middleware_errors", "langchain/agents/errors.py"], "pr_searches": ["MiddlewareError", "GraphBubbleUp middleware", "middleware error context", "AGENT_MIDDLEWARE_ERROR", "wrap middleware exception", "issue timeline cross-references"], "findings": "Nothing at the pin; langchain/agents has no errors module. No PR implements it: the search only hits #38881/#38882 and #38960 (interrupts and non-retryable errors passing through retry and fallback middleware). The issue proposes hand-wrapping five middleware and calls it a breaking change; the task makes it an opt-in in the factory and leaves out the per-middleware suggestion text."},
+  "interface": ["MiddlewareError", "middleware_errors"],
+  "modules": ["langchain.agents.errors"],
+  "leak": [["MiddlewareError", "libs/langchain_v1"], ["middleware_errors", "libs/langchain_v1"]],
+  "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "an opt-in mode on agent creation in which an exception raised by a middleware hook reaches the caller wrapped with the middleware's name, the hook's name and a sanitised summary of the request, while errors from the wrapped tool or model and graph control flow pass through untouched.",
+            "names": ["MiddlewareError", "middleware_errors", "request_context", "original_error"]}
+}

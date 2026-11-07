@@ -1,0 +1,210 @@
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 0173ec4..14286bf 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import inspect
++from dataclasses import dataclass
+ from decimal import Decimal
+ from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, get_origin, get_type_hints
+ 
+@@ -25,6 +26,30 @@ class _MCPToolClient(Protocol):
+     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any: ...
+ 
+ 
++@dataclass(frozen=True)
++class ToolApprovalRequest:
++    """A tool call waiting for a decision, as given to the `approve_tool` of `dspy.ReAct`."""
++
++    tool_name: str
++    args: dict[str, Any]
++    tool_call_id: str | None = None
++
++
++@dataclass(frozen=True)
++class ToolApprovalDecision:
++    """An answer to a `ToolApprovalRequest`.
++
++    Attributes:
++        approved: Whether the tool may run.
++        args: Arguments to run the tool with instead of the model's.
++        reason: Told to the model when the call is denied.
++    """
++
++    approved: bool
++    args: dict[str, Any] | None = None
++    reason: str | None = None
++
++
+ class Tool(Type):
+     """Tool class.
+ 
+@@ -39,6 +64,7 @@ class Tool(Type):
+     arg_types: dict[str, Any] | None = None
+     arg_desc: dict[str, str] | None = None
+     has_kwargs: bool = False
++    requires_approval: bool = False
+ 
+     def __init__(
+         self,
+@@ -48,6 +74,7 @@ class Tool(Type):
+         args: dict[str, Any] | None = None,
+         arg_types: dict[str, Any] | None = None,
+         arg_desc: dict[str, str] | None = None,
++        requires_approval: bool = False,
+     ):
+         """Initialize the Tool class.
+ 
+@@ -65,6 +92,8 @@ class Tool(Type):
+                 from arg name to the type of the argument. Defaults to None.
+             arg_desc (Optional[dict[str, str]], optional): Descriptions for each arg, represented as a
+                 dictionary from arg name to description string. Defaults to None.
++            requires_approval (bool): Whether an agent must get approval before running this tool. `dspy.ReAct` asks
++                its `approve_tool`. Calling the tool directly asks no one. Defaults to False.
+ 
+         Examples:
+ 
+@@ -77,7 +106,15 @@ class Tool(Type):
+         # Expected output: {'x': {'type': 'integer'}, 'y': {'type': 'string', 'default': 'hello'}}
+         ```
+         """
+-        super().__init__(func=func, name=name, desc=desc, args=args, arg_types=arg_types, arg_desc=arg_desc)
++        super().__init__(
++            func=func,
++            name=name,
++            desc=desc,
++            args=args,
++            arg_types=arg_types,
++            arg_desc=arg_desc,
++            requires_approval=requires_approval,
++        )
+         self._parse_function(func, arg_desc)
+ 
+     def _parse_function(self, func: Callable, arg_desc: dict[str, str] | None = None):
+diff --git a/dspy/predict/react.py b/dspy/predict/react.py
+index c06f4fb..f7c9576 100644
+--- a/dspy/predict/react.py
++++ b/dspy/predict/react.py
+@@ -1,12 +1,13 @@
+ from __future__ import annotations
+ 
++import inspect
+ import logging
+ from typing import TYPE_CHECKING, Any, Callable, get_args
+ 
+ import pydantic
+ 
+ import dspy
+-from dspy.adapters.types.tool import Tool, ToolCallResults, ToolCalls
++from dspy.adapters.types.tool import Tool, ToolApprovalDecision, ToolApprovalRequest, ToolCallResults, ToolCalls
+ from dspy.primitives.module import Module
+ from dspy.primitives.prediction import Prediction
+ from dspy.signatures.signature import ensure_signature
+@@ -47,12 +48,22 @@ class ReAct(Module):
+         tools: Functions, callable objects, or ``dspy.Tool`` instances available to the agent.
+         max_iters: Maximum number of tool-calling turns before a final submit attempt. Every call
+             shows the model its current turn and how many remain.
++        approve_tool: Decides each call of a tool with ``requires_approval=True``, before it runs. It takes a
++            ``ToolApprovalRequest`` and returns a bool or a ``ToolApprovalDecision``. In ``acall`` it may be a
++            coroutine function. A denial, or an exception from it, reaches the model as the tool's error result.
+     """
+ 
+-    def __init__(self, signature: type[Signature], tools: list[Callable | Tool], max_iters: int = 20):
++    def __init__(
++        self,
++        signature: type[Signature],
++        tools: list[Callable | Tool],
++        max_iters: int = 20,
++        approve_tool: Callable[[ToolApprovalRequest], Any] | None = None,
++    ):
+         super().__init__()
+         self.signature = ensure_signature(signature)
+         self.max_iters = max_iters
++        self.approve_tool = approve_tool
+ 
+         reserved_outputs = _RESERVED_PREDICTION_KEYS.intersection(self.signature.output_fields)
+         if reserved_outputs:
+@@ -71,6 +82,9 @@ class ReAct(Module):
+             )
+ 
+         user_tools = [tool if isinstance(tool, Tool) else Tool(tool) for tool in tools]
++        guarded = [tool.name for tool in user_tools if tool.requires_approval]
++        if guarded and approve_tool is None:
++            raise ValueError(f"Tool(s) {', '.join(guarded)} require approval, but `approve_tool` was not provided.")
+         self.tools = {tool.name: tool for tool in user_tools}
+         if "submit" in self.tools:
+             raise ValueError("`submit` is reserved by ReAct as the final-output tool.")
+@@ -241,8 +255,16 @@ class ReAct(Module):
+                 is_errors.append(True)
+                 continue
+ 
++            args = tool_call.args or {}
++            if self.tools[tool_call.name].requires_approval:
++                denial, args = self._apply_decision(args, self._request_approval(tool_call))
++                if denial is not None:
++                    values.append(denial)
++                    is_errors.append(True)
++                    continue
++
+             try:
+-                value = self.tools[tool_call.name](**(tool_call.args or {}))
++                value = self.tools[tool_call.name](**args)
+                 values.append(value)
+                 is_errors.append(False)
+                 if tool_call.name == "submit" and isinstance(value, dict):
+@@ -264,8 +286,16 @@ class ReAct(Module):
+                 is_errors.append(True)
+                 continue
+ 
++            args = tool_call.args or {}
++            if self.tools[tool_call.name].requires_approval:
++                denial, args = self._apply_decision(args, await self._arequest_approval(tool_call))
++                if denial is not None:
++                    values.append(denial)
++                    is_errors.append(True)
++                    continue
++
+             try:
+-                value = await self.tools[tool_call.name].acall(**(tool_call.args or {}))
++                value = await self.tools[tool_call.name].acall(**args)
+                 values.append(value)
+                 is_errors.append(False)
+                 if tool_call.name == "submit" and isinstance(value, dict):
+@@ -276,6 +306,36 @@ class ReAct(Module):
+ 
+         return ToolCallResults.from_tool_calls_and_values(tool_calls, values, is_errors), final_outputs
+ 
++    def _request_approval(self, tool_call: ToolCalls.ToolCall) -> bool | ToolApprovalDecision:
++        request = ToolApprovalRequest(tool_call.name, dict(tool_call.args or {}), tool_call.id)
++        try:
++            decision = self.approve_tool(request)
++        except Exception as err:
++            return ToolApprovalDecision(approved=False, reason=str(err))
++        if inspect.isawaitable(decision):
++            if inspect.iscoroutine(decision):
++                decision.close()
++            raise TypeError("`approve_tool` is a coroutine function, which only works with `acall`.")
++        return decision
++
++    async def _arequest_approval(self, tool_call: ToolCalls.ToolCall) -> bool | ToolApprovalDecision:
++        request = ToolApprovalRequest(tool_call.name, dict(tool_call.args or {}), tool_call.id)
++        try:
++            decision = self.approve_tool(request)
++            return await decision if inspect.isawaitable(decision) else decision
++        except Exception as err:
++            return ToolApprovalDecision(approved=False, reason=str(err))
++
++    def _apply_decision(
++        self, args: dict[str, Any], decision: bool | ToolApprovalDecision
++    ) -> tuple[str | None, dict[str, Any]]:
++        """The denial text, if the call was denied, and the arguments to run the tool with."""
++        if not isinstance(decision, ToolApprovalDecision):
++            decision = ToolApprovalDecision(approved=bool(decision))
++        if not decision.approved:
++            return (f"Tool call denied: {decision.reason}" if decision.reason else "Tool call denied."), args
++        return None, args if decision.args is None else decision.args
++
+     def _history_event(
+         self,
+         pending_inputs: dict[str, Any],

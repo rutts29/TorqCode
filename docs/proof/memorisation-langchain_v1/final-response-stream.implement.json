@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): a streaming view for agents that yields only the text of the final model answer, leaving out text a model writes in turns that also call tools, sub-agent output and middleware messages.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:10Z",
+ "answer": {
+  "duration_api_ms": 29342,
+  "stop_reason": "end_turn",
+  "session_id": "f365c947-a1be-43f8-8fb6-cf094e630d9c",
+  "total_cost_usd": 0.042398899999999996,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 486,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4034,
+   "output_tokens_details": {
+    "thinking_tokens": 1830
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 486,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4034,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 486,
+    "webSearchRequests": 0,
+    "costUSD": 0.042398899999999996,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1830,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 486,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Two new functions in a new module, plus a re-export. The stream is filtered to top-level `model` node messages, and each model turn is buffered until the `updates` stream shows whether that turn made tool calls.\n\n**`langchain/agents/streaming.py`** (new)\n\n```python\n\"\"\"Streaming view that yields only the final model answer text of an agent.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import AsyncIterator, Iterator\nfrom typing import TYPE_CHECKING, Any\n\nfrom langchain_core.messages import AIMessage, AIMessageChunk\n\nif TYPE_CHECKING:\n    from langchain_core.runnables import RunnableConfig\n    from langgraph.graph.state import CompiledStateGraph\n\n_MODEL_NODE = \"model\"\n\n\ndef _chunk_text(chunk: Any) -> str:\n    if not isinstance(chunk, AIMessageChunk):\n        return \"\"\n    text = chunk.text\n    return text if isinstance(text, str) else str(text or \"\")\n\n\ndef _is_top_level_model(metadata: dict[str, Any] | None) -> bool:\n    \"\"\"True only for the agent's own model node.\n\n    Excludes middleware nodes (e.g. ``SummarizationMiddleware.before_model``),\n    the tools node, and any nested graph (sub-agent) whose checkpoint\n    namespace contains a ``|`` separator.\n    \"\"\"\n    metadata = metadata or {}\n    if metadata.get(\"langgraph_node\") != _MODEL_NODE:\n        return False\n    return \"|\" not in (metadata.get(\"checkpoint_ns\") or \"\")\n\n\ndef _turn_has_tool_calls(update: Any) -> bool | None:\n    \"\"\"Inspect a ``model`` node update. None if it carries no AI message.\"\"\"\n    if not isinstance(update, dict):\n        return None\n    messages = update.get(\"messages\") or []\n    if not isinstance(messages, list):\n        messages = [messages]\n    for msg in reversed(messages):\n        if isinstance(msg, AIMessage):\n            return bool(msg.tool_calls)\n    return None\n\n\nclass _TurnBuffer:\n    \"\"\"Holds text of the current model turn until we know it is a final answer.\"\"\"\n\n    def __init__(self) -> None:\n        self.parts: list[str] = []\n        self.saw_tool_call_chunk = False\n\n    def add(self, chunk: Any) -> None:\n        if getattr(chunk, \"tool_call_chunks\", None):\n            self.saw_tool_call_chunk = True\n        text = _chunk_text(chunk)\n        if text:\n            self.parts.append(text)\n\n    def release(self, has_tool_calls: bool | None) -> list[str]:\n        if has_tool_calls is None:\n            has_tool_calls = self.saw_tool_call_chunk\n        out = [] if has_tool_calls else self.parts\n        self.parts = []\n        self.saw_tool_call_chunk = False\n        return out\n\n\ndef stream_final_text(\n    agent: CompiledStateGraph,\n    input: dict[str, Any] | Any,  # noqa: A002\n    config: RunnableConfig | None = None,\n    *,\n    context: Any = None,\n    **kwargs: Any,\n) -> Iterator[str]:\n    \"\"\"Stream only the text of the agent's final answer.\n\n    Omitted: text written in model turns that also issue tool calls, output of\n    sub-agents run inside tools, and messages produced by middleware.\n\n    Text is released per model turn: a turn is held back until it is known\n    whether it made tool calls, then emitted (or dropped) as a whole.\n\n    Args:\n        agent: Graph returned by `create_agent`.\n        input: Agent input, e.g. ``{\"messages\": [...]}``.\n        config: Optional run config.\n        context: Optional runtime context.\n        **kwargs: Forwarded to ``agent.stream``.\n\n    Yields:\n        Text fragments of the final answer, in order.\n    \"\"\"\n    kwargs.pop(\"stream_mode\", None)\n    kwargs.pop(\"subgraphs\", None)\n    buf = _TurnBuffer()\n    for mode, data in agent.stream(\n        input, config, context=context, stream_mode=[\"messages\", \"updates\"], **kwargs\n    ):\n        if mode == \"messages\":\n            chunk, metadata = data\n            if _is_top_level_model(metadata):\n                buf.add(chunk)\n        elif mode == \"updates\" and isinstance(data, dict) and _MODEL_NODE in data:\n            yield from buf.release(_turn_has_tool_calls(data[_MODEL_NODE]))\n    yield from buf.release(None)\n\n\nasync def astream_final_text(\n    agent: CompiledStateGraph,\n    input: dict[str, Any] | Any,  # noqa: A002\n    config: RunnableConfig | None = None,\n    *,\n    context: Any = None,\n    **kwargs: Any,\n) -> AsyncIterator[str]:\n    \"\"\"Async version of `stream_final_text`.\"\"\"\n    kwargs.pop(\"stream_mode\", None)\n    kwargs.pop(\"subgraphs\", None)\n    buf = _TurnBuffer()\n    async for mode, data in agent.astream(\n        input, config, context=context, stream_mode=[\"messages\", \"updates\"], **kwargs\n    ):\n        if mode == \"messages\":\n            chunk, metadata = data\n            if _is_top_level_model(metadata):\n                buf.add(chunk)\n        elif mode == \"updates\" and isinstance(data, dict) and _MODEL_NODE in data:\n            for piece in buf.release(_turn_has_tool_calls(data[_MODEL_NODE])):\n                yield piece\n    for piece in buf.release(None):\n        yield piece\n```\n\n**`langchain/agents/__init__.py`** (changed)\n\n```python\nfrom langchain.agents.streaming import astream_final_text, stream_final_text\n\n__all__ = [\n    # ...existing exports...\n    \"astream_final_text\",\n    \"stream_final_text\",\n]\n```\n\n**Usage**\n\n```python\nfrom langchain.agents import create_agent, stream_final_text\n\nagent = create_agent(\"openai:gpt-4o\", tools=[search])\nfor text in stream_final_text(agent, {\"messages\": [(\"user\", \"Weather in Paris?\")]}):\n    print(text, end=\"\", flush=True)\n```\n\n**Caveats**\n- Output is per-turn granular, not live token-by-token, because a turn can't be classified until its tool calls are known.\n- With a tool-based structured-output strategy, the final answer is a tool call, so no text is yielded.\n- A middleware that calls a model inside `wrap_model_call` would appear under the `model` node and is not filtered out.",
+  "ttft_ms": 18346,
+  "type": "result",
+  "duration_ms": 29551,
+  "uuid": "42021c4d-a7ce-4a93-9740-a11a42ca68fe",
+  "ttft_stream_ms": 1425,
+  "time_to_request_ms": 207,
+  "first_content_frame_ms": 1426,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

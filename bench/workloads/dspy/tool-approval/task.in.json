@@ -1,0 +1,15 @@
+{
+  "title": "Human approval for tool calls in dspy.ReAct",
+  "issue": {"number": 8730, "url": "https://github.com/stanfordnlp/dspy/issues/8730", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["requires_approval", "approve_tool", "ToolApproval"],
+              "pr_searches": ["human in the loop tool", "tool approval", "tool human approval", "tool confirmation", "approve tool", "requires_confirmation", "confirm tool call before execution", "ReAct approval callback"],
+              "findings": "No approval concept in tool.py or react.py at the pin. PR hits concern other things (#10122 finish args, #10054 trajectory truncation, #10160 evaluate futures)."},
+  "interface": ["Tool requires_approval", "ToolApprovalRequest", "ToolApprovalDecision", "ReAct approve_tool", "tool_name", "tool_call_id", "approved", "reason"],
+  "modules": [],
+  "leak": [["requires_approval", "dspy"], ["approve_tool", "dspy"], ["ToolApprovalDecision", "dspy"]],
+  "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "pausing a tool-using agent so that a person can approve, deny or correct a sensitive tool call before it runs, with the denial fed back to the model as the tool's result.",
+            "names": ["requires_approval", "approve_tool", "ToolApprovalRequest", "ToolApprovalDecision"]}
+}

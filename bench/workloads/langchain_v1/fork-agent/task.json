@@ -1,0 +1,159 @@
+{
+  "id": "fork-agent",
+  "order": 1,
+  "title": "Fork an agent from inside one of its tools",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 37442,
+      "url": "https://github.com/langchain-ai/langchain/issues/37442",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "fork_agent",
+        "afork_agent",
+        "ForkDepthExceededError"
+      ],
+      "pr_searches": [
+        "fork_agent",
+        "fork agent",
+        "fork in:title",
+        "fork create_agent child",
+        "subagent clone",
+        "issue timeline cross-references"
+      ],
+      "findings": "Nothing at the pin and no PR (fork in:title finds only CI and Chroma items). The issue proposes the fork_agent/parent_messages/parent_state names, so the contract's main names are public and guessable; what the task adds is the unanswered tool call handling, the checkpointer rule and the depth limit."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/__init__.py",
+      "libs/langchain_v1/langchain/agents/factory.py",
+      "libs/langchain_v1/langchain/agents/fork.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_fork_agent.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/__init__.py",
+    "libs/langchain_v1/langchain/agents/factory.py",
+    "libs/langchain_v1/langchain/agents/fork.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_fork_agent.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_child_uses_the_parents_arguments_and_returns_its_state",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_overrides_replace_only_what_they_name",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_unknown_override_and_a_checkpointer_are_refused_before_any_model_call",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_a_graph_not_made_by_create_agent_is_refused",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_with_config_keeps_working_and_is_not_carried_over",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_unanswered_tool_calls_get_the_stated_message_and_are_not_run",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_synthetic_message_sits_directly_after_its_ai_message_mid_history",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_inputs_are_not_changed_by_the_child",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_parent_state_carries_custom_fields_but_not_private_counters",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_context_is_passed_to_the_child",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_fork_from_a_real_tool_call_with_a_checkpointed_parent_stays_out_of_its_thread",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_depth_is_limited_and_siblings_do_not_count_against_each_other",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fork_agent.py::test_afork_agent_runs_the_child_asynchronously",
+        "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fork_agent",
+    "afork_agent",
+    "ForkDepthExceededError"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "langchain.agents.fork"
+  ],
+  "leak_check": [
+    {
+      "token": "fork_agent",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "ForkDepthExceededError",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 132,
+    "solution_patch_lines": 190,
+    "hidden_test_lines": 309,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "running, from inside a tool, a child agent built with the parent agent's own construction arguments and starting from the parent's current messages, with selected arguments overridden and nesting depth limited.",
+    "names": [
+      "fork_agent",
+      "afork_agent",
+      "parent_messages",
+      "ForkDepthExceededError"
+    ]
+  }
+}

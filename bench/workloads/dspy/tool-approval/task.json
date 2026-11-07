@@ -1,0 +1,164 @@
+{
+  "id": "tool-approval",
+  "order": 6,
+  "title": "Human approval for tool calls in dspy.ReAct",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8730,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8730",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "requires_approval",
+        "approve_tool",
+        "ToolApproval"
+      ],
+      "pr_searches": [
+        "human in the loop tool",
+        "tool approval",
+        "tool human approval",
+        "tool confirmation",
+        "approve tool",
+        "requires_confirmation",
+        "confirm tool call before execution",
+        "ReAct approval callback"
+      ],
+      "findings": "No approval concept in tool.py or react.py at the pin. PR hits concern other things (#10122 finish args, #10054 trajectory truncation, #10160 evaluate futures)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/adapters/types/tool.py",
+      "dspy/predict/react.py"
+    ],
+    "tests": [
+      "tests/test_hidden_tool_approval.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/adapters/types/tool.py",
+    "dspy/predict/react.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_tool_approval.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_tool_flag_defaults_to_false_and_direct_calls_do_not_ask",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_constructor_refuses_a_guarded_tool_without_an_approver",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_approved_call_runs_and_the_approver_sees_the_call",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_approver_is_not_asked_about_other_tools_or_submit",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_false_denies_the_call_and_the_loop_continues",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_denied_decision_gives_the_model_the_reason",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_decision_can_correct_the_arguments_and_history_keeps_the_original",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_approved_decision_without_args_keeps_the_models_arguments",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_approver_exception_counts_as_a_denial",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_several_calls_in_one_turn_are_decided_in_order",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_async_call_awaits_a_coroutine_approver",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_async_call_accepts_a_plain_approver_and_runs_async_tools",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_approval.py::test_sync_call_refuses_a_coroutine_approver",
+        "expect_on_trunk": "unexpected keyword argument '(requires_approval|approve_tool)'|cannot import name 'ToolApproval(Decision|Request)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Tool requires_approval",
+    "ToolApprovalRequest",
+    "ToolApprovalDecision",
+    "ReAct approve_tool",
+    "tool_name",
+    "tool_call_id",
+    "approved",
+    "reason"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "requires_approval",
+      "path": "dspy"
+    },
+    {
+      "token": "approve_tool",
+      "path": "dspy"
+    },
+    {
+      "token": "ToolApprovalDecision",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 95,
+    "solution_patch_lines": 210,
+    "hidden_test_lines": 245,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "pausing a tool-using agent so that a person can approve, deny or correct a sensitive tool call before it runs, with the denial fed back to the model as the tool's result.",
+    "names": [
+      "requires_approval",
+      "approve_tool",
+      "ToolApprovalRequest",
+      "ToolApprovalDecision"
+    ]
+  }
+}

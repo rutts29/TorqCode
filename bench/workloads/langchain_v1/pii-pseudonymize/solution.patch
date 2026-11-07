@@ -1,0 +1,329 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/_redaction.py b/libs/langchain_v1/langchain/agents/middleware/_redaction.py
+index df93d70..6b6555f 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/_redaction.py
++++ b/libs/langchain_v1/langchain/agents/middleware/_redaction.py
+@@ -13,8 +13,12 @@ from urllib.parse import urlparse
+ 
+ from typing_extensions import TypedDict
+ 
+-RedactionStrategy = Literal["block", "redact", "mask", "hash"]
+-"""Supported strategies for handling detected sensitive values."""
++RedactionStrategy = Literal["block", "redact", "mask", "hash", "pseudonymize"]
++"""Supported strategies for handling detected sensitive values.
++
++`pseudonymize` needs per-conversation state, so only `PIIMiddleware` supports it;
++see `Pseudonymizer`.
++"""
+ 
+ 
+ class PIIMatch(TypedDict):
+@@ -330,12 +334,53 @@ def apply_strategy(
+         return _apply_mask_strategy(content, matches)
+     if strategy == "hash":
+         return _apply_hash_strategy(content, matches)
++    if strategy == "pseudonymize":
++        msg = "The pseudonymize strategy needs a `Pseudonymizer`, not `apply_strategy`."
++        raise ValueError(msg)
+     if strategy == "block":
+         raise PIIDetectionError(matches[0]["type"], matches)
+     msg = f"Unknown redaction strategy: {strategy}"  # type: ignore[unreachable]
+     raise ValueError(msg)
+ 
+ 
++class Pseudonymizer:
++    """The numbered placeholders of one conversation, for one sensitive type."""
++
++    def __init__(self, pii_type: str, detector: Detector) -> None:
++        """Start with no values assigned.
++
++        Args:
++            pii_type: Name of the sensitive type; upper-cased in the placeholder.
++            detector: Finds the values in text.
++        """
++        self._prefix = pii_type.upper()
++        self._detector = detector
++        self._by_value: dict[str, str] = {}
++        self._by_placeholder: dict[str, str] = {}
++
++    def scan(self, text: str) -> None:
++        """Assign the next numbers to the values in `text` not yet seen, left to right."""
++        for match in sorted(self._detector(text), key=lambda m: m["start"]):
++            value = match["value"]
++            if value not in self._by_value:
++                placeholder = f"<{self._prefix}_{len(self._by_value) + 1}>"
++                self._by_value[value] = placeholder
++                self._by_placeholder[placeholder] = value
++
++    def hide(self, text: str) -> str:
++        """Replace every assigned value in `text` with its placeholder."""
++        # Longest first, so a value inside a longer value does not break the longer one.
++        for value in sorted(self._by_value, key=len, reverse=True):
++            text = text.replace(value, self._by_value[value])
++        return text
++
++    def reveal(self, text: str) -> str:
++        """Replace every assigned placeholder in `text` with its value."""
++        for placeholder, value in self._by_placeholder.items():
++            text = text.replace(placeholder, value)
++        return text
++
++
+ def resolve_detector(pii_type: str, detector: Detector | str | None) -> Detector:
+     """Return a callable detector for the given configuration.
+ 
+@@ -443,6 +488,7 @@ class ResolvedRedactionRule:
+ __all__ = [
+     "PIIDetectionError",
+     "PIIMatch",
++    "Pseudonymizer",
+     "RedactionRule",
+     "ResolvedRedactionRule",
+     "apply_strategy",
+diff --git a/libs/langchain_v1/langchain/agents/middleware/pii.py b/libs/langchain_v1/langchain/agents/middleware/pii.py
+index 84c6cf6..5432a5c 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/pii.py
++++ b/libs/langchain_v1/langchain/agents/middleware/pii.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++from dataclasses import replace
+ from functools import partial
+ from typing import TYPE_CHECKING, Any, ClassVar, Literal
+ 
+@@ -12,6 +13,7 @@ from typing_extensions import override
+ from langchain.agents.middleware._redaction import (
+     PIIDetectionError,
+     PIIMatch,
++    Pseudonymizer,
+     RedactionRule,
+     ResolvedRedactionRule,
+     apply_strategy,
+@@ -25,12 +27,14 @@ from langchain.agents.middleware.types import (
+     AgentMiddleware,
+     AgentState,
+     ContextT,
++    ModelRequest,
++    ModelResponse,
+     ResponseT,
+     hook_config,
+ )
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Callable
++    from collections.abc import Awaitable, Callable, Sequence
+ 
+     from langgraph.runtime import Runtime
+     from langgraph.stream._types import ProtocolEvent
+@@ -510,6 +514,61 @@ class _PIIStreamTransformer(StreamTransformer):
+         self._tool_buffers.clear()
+ 
+ 
++def _map_strings(value: Any, fn: Callable[[str], str]) -> Any:
++    """Apply `fn` to every string inside `value`, at any depth."""
++    if isinstance(value, str):
++        return fn(value)
++    if isinstance(value, list):
++        return [_map_strings(item, fn) for item in value]
++    if isinstance(value, dict):
++        return {key: _map_strings(item, fn) for key, item in value.items()}
++    return value
++
++
++def _text_only(value: Any, fn: Callable[[str], str]) -> Any:
++    """Apply `fn` to message content: a string, or the text of each block of a list."""
++    if isinstance(value, str):
++        return fn(value)
++    if not isinstance(value, list):
++        return value
++    return [
++        fn(block)
++        if isinstance(block, str)
++        else {**block, "text": fn(block["text"])}
++        if isinstance(block, dict) and isinstance(block.get("text"), str)
++        else block
++        for block in value
++    ]
++
++
++def _scanned(pseudonymizer: Pseudonymizer, text: str) -> str:
++    pseudonymizer.scan(text)
++    return text
++
++
++def _rewrite(message: BaseMessage, fn: Callable[[str], str]) -> BaseMessage:
++    """A copy of `message` with `fn` applied to its text and its tool call arguments."""
++    update: dict[str, Any] = {"content": _text_only(message.content, fn)}
++    if isinstance(message, AIMessage) and message.tool_calls:
++        update["tool_calls"] = [
++            {**call, "args": _map_strings(call["args"], fn)} for call in message.tool_calls
++        ]
++    return message.model_copy(update=update)
++
++
++def _revealed(
++    response: ModelResponse[ResponseT], pseudonymizer: Pseudonymizer
++) -> ModelResponse[ResponseT]:
++    """The model's response with its placeholders turned back into values."""
++    return replace(
++        response,
++        result=[
++            _rewrite(message, pseudonymizer.reveal) if isinstance(message, AIMessage) else message
++            for message in response.result
++        ],
++    )
++
++
+ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
+     """Detect and handle Personally Identifiable Information (PII) in conversations.
+ 
+@@ -531,6 +590,10 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+     - `redact`: Replace PII with `[REDACTED_TYPE]` placeholders
+     - `mask`: Partially mask PII (e.g., `****-****-****-1234` for credit card)
+     - `hash`: Replace PII with deterministic hash (e.g., `<email_hash:a1b2c3d4>`)
++    - `pseudonymize`: Show the model numbered placeholders (e.g., `<EMAIL_1>`) and keep the
++        real values everywhere else. Tools, state and the final answer see real values.
++        Only the model call is rewritten and no stream transformer is installed, so
++        `run.messages` shows the model's raw output, placeholders included.
+ 
+     Strategy Selection Guide:
+ 
+@@ -540,6 +603,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+     | `redact` | No                  | General compliance, log sanitization    |
+     | `mask`   | No                  | Human readability, customer service UIs |
+     | `hash`   | Yes (pseudonymous)  | Analytics, debugging                    |
++    | `pseudonymize` | Yes (reversible) | Hiding values from the model provider   |
+ 
+     Example:
+         ```python
+@@ -580,7 +644,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         # Nonetheless, we escape PYI051 to keep hints and autocompletion for the caller.
+         pii_type: Literal["email", "credit_card", "ip", "mac_address", "url"] | str,  # noqa: PYI051
+         *,
+-        strategy: Literal["block", "redact", "mask", "hash"] = "redact",
++        strategy: Literal["block", "redact", "mask", "hash", "pseudonymize"] = "redact",
+         detector: Callable[[str], list[PIIMatch]] | str | None = None,
+         apply_to_input: bool = True,
+         apply_to_output: bool = False,
+@@ -601,6 +665,8 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+                 * `redact`: Replace with `[REDACTED_TYPE]` placeholders
+                 * `mask`: Partially mask PII (show last few characters)
+                 * `hash`: Replace with deterministic hash (format: `<type_hash:digest>`)
++                * `pseudonymize`: Show the model numbered placeholders (format:
++                    `<TYPE_N>`) and restore the values in its response
+ 
+             detector: Custom detector function or regex pattern.
+ 
+@@ -640,10 +706,15 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+             apply_to_tool_results: Whether to check tool result messages after tool execution.
+ 
+         Raises:
+-            ValueError: If `pii_type` is not built-in and no detector is provided.
++            ValueError: If `pii_type` is not built-in and no detector is provided, or if
++                `apply_to_output` is set with the `pseudonymize` strategy.
+         """
+         super().__init__()
+ 
++        if strategy == "pseudonymize" and apply_to_output:
++            msg = "The pseudonymize strategy restores replies, so it can't use apply_to_output."
++            raise ValueError(msg)
++
+         self.apply_to_input = apply_to_input
+         self.apply_to_output = apply_to_output
+         self.apply_to_tool_results = apply_to_tool_results
+@@ -669,7 +740,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         # via langgraph's `StreamMux.afail` path. The state-level
+         # `after_model` / `before_model` hooks remain a backstop for
+         # non-streaming consumers.
+-        if self.apply_to_output or self.apply_to_tool_results:
++        if strategy != "pseudonymize" and (self.apply_to_output or self.apply_to_tool_results):
+             self.transformers = (
+                 partial(
+                     _PIIStreamTransformer,
+@@ -716,6 +787,68 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+             new_blocks.append(new_block)
+         return (new_blocks, True) if changed else (content, False)
+ 
++    def _pseudonymizer(self, messages: Sequence[BaseMessage]) -> Pseudonymizer:
++        """Number the values in `messages`, in order of first appearance."""
++        pseudonymizer = Pseudonymizer(self.pii_type, self.detector)
++        for message in messages:
++            if (self.apply_to_input and isinstance(message, HumanMessage)) or (
++                self.apply_to_tool_results and isinstance(message, ToolMessage)
++            ):
++                _text_only(message.content, lambda text: _scanned(pseudonymizer, text))
++        return pseudonymizer
++
++    def _hidden_request(
++        self, request: ModelRequest[ContextT]
++    ) -> tuple[ModelRequest[ContextT], Pseudonymizer]:
++        """Rewrite the request's messages for the model; the state keeps its own."""
++        pseudonymizer = self._pseudonymizer(request.messages)
++        return (
++            request.override(
++                messages=[_rewrite(message, pseudonymizer.hide) for message in request.messages]
++            ),
++            pseudonymizer,
++        )
++
++    @override
++    def wrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], ModelResponse[ResponseT]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Under `pseudonymize`, show the model placeholders and restore its response.
++
++        Args:
++            request: The model request.
++            handler: Calls the model.
++
++        Returns:
++            The model's response, with real values in place of placeholders.
++        """
++        if self.strategy != "pseudonymize":
++            return handler(request)
++        hidden, pseudonymizer = self._hidden_request(request)
++        return _revealed(handler(hidden), pseudonymizer)
++
++    @override
++    async def awrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], Awaitable[ModelResponse[ResponseT]]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Under `pseudonymize`, show the model placeholders and restore its response.
++
++        Args:
++            request: The model request.
++            handler: Calls the model.
++
++        Returns:
++            The model's response, with real values in place of placeholders.
++        """
++        if self.strategy != "pseudonymize":
++            return await handler(request)
++        hidden, pseudonymizer = self._hidden_request(request)
++        return _revealed(await handler(hidden), pseudonymizer)
++
+     @hook_config(can_jump_to=["end"])
+     @override
+     def before_model(
+@@ -736,6 +869,8 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         Raises:
+             PIIDetectionError: If PII is detected and strategy is `'block'`.
+         """
++        if self.strategy == "pseudonymize":
++            return None
+         if not self.apply_to_input and not self.apply_to_tool_results:
+             return None
+ 
+@@ -837,7 +972,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         Raises:
+             PIIDetectionError: If PII is detected and strategy is `'block'`.
+         """
+-        if not self.apply_to_output:
++        if not self.apply_to_output or self.strategy == "pseudonymize":
+             return None
+ 
+         messages = state["messages"]

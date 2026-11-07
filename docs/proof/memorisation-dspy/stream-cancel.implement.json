@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): stopping a token stream that is already running from another task or thread, so the provider stream is closed, the consumer's loop ends cleanly and the listener's partial field is marked as cut short.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:12:32Z",
+ "answer": {
+  "duration_api_ms": 42551,
+  "stop_reason": "end_turn",
+  "session_id": "f9025252-f4e3-4b11-a0e6-8a59afdb39a3",
+  "total_cost_usd": 0.06429689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 473,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6229,
+   "output_tokens_details": {
+    "thinking_tokens": 3633
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 473,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6229,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 473,
+    "webSearchRequests": 0,
+    "costUSD": 0.06429689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 3633,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 473,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Sketch from memory of the v3 layout. Surrounding code is elided with `...`, and exact internals may differ slightly from your checkout.\n\n## `dspy/streaming/cancellation.py` (new)\n\n```python\nimport threading\nfrom typing import Callable\n\n\nclass StreamCancelled(Exception):\n    \"\"\"Raised inside the program when its token stream is cancelled.\"\"\"\n\n\nclass StreamCancellation:\n    \"\"\"Thread-safe, task-safe cancellation handle for a running stream.\n\n    Create one, pass it to `dspy.streamify(..., cancellation=token)`, and call\n    `token.cancel()` from any thread or task.\n    \"\"\"\n\n    def __init__(self) -> None:\n        self._event = threading.Event()\n        self._lock = threading.Lock()\n        self._callbacks: list[Callable[[], None]] = []\n\n    @property\n    def cancelled(self) -> bool:\n        return self._event.is_set()\n\n    def cancel(self) -> None:\n        with self._lock:\n            if self._event.is_set():\n                return\n            self._event.set()\n            callbacks, self._callbacks = self._callbacks, []\n        for cb in callbacks:\n            try:\n                cb()\n            except Exception:\n                pass\n\n    def add_callback(self, cb: Callable[[], None]) -> None:\n        with self._lock:\n            if not self._event.is_set():\n                self._callbacks.append(cb)\n                return\n        cb()\n\n    def raise_if_cancelled(self) -> None:\n        if self._event.is_set():\n            raise StreamCancelled()\n```\n\n## `dspy/streaming/__init__.py`\n\n```python\nfrom dspy.streaming.cancellation import StreamCancellation, StreamCancelled\n# ...existing exports...\n__all__ += [\"StreamCancellation\", \"StreamCancelled\"]\n```\n\n## `dspy/streaming/messages.py`\n\n```python\n@dataclass\nclass StreamResponse:\n    predict_name: str\n    signature_field_name: str\n    chunk: str\n    is_last_chunk: bool = False\n    cancelled: bool = False   # NEW: True if the field was cut short by cancellation\n```\n\n## `dspy/streaming/streaming_listener.py`\n\n```python\nclass StreamListener:\n    def __init__(...):\n        ...\n        self.cancelled = False  # NEW\n\n    def cancel(self) -> \"StreamResponse | None\":\n        \"\"\"Close a partially streamed field and mark it as cut short.\n\n        Returns a final chunk (flushing buffered text) if the field had started\n        and not yet ended; otherwise None.\n        \"\"\"\n        if self.cancelled or not self.stream_start or self.stream_end:\n            return None\n        self.cancelled = True\n        self.stream_end = True\n        try:\n            text = self.flush() or \"\"\n        except Exception:\n            text = \"\"\n        return StreamResponse(\n            self.predict_name,\n            self.signature_field_name,\n            text,\n            is_last_chunk=True,\n            cancelled=True,\n        )\n```\n\n## `dspy/dsp/utils/settings.py`\n\n```python\nDEFAULT_CONFIG = dotdict(\n    ...\n    send_stream=None,\n    stream_cancellation=None,   # NEW\n)\n```\n\n## `dspy/streaming/streamify.py`\n\n```python\nimport anyio\nfrom dspy.streaming.cancellation import StreamCancellation, StreamCancelled\n\n\ndef streamify(\n    program,\n    status_message_provider=None,\n    stream_listeners=None,\n    include_final_prediction_in_output_stream=True,\n    is_async_program=False,\n    async_streaming=True,\n    cancellation: StreamCancellation | None = None,   # NEW default token\n):\n    stream_listeners = stream_listeners or []\n    ...\n\n    async def generator(args, kwargs, send_stream, token):\n        scope = anyio.CancelScope()\n        if token is not None:\n            loop = asyncio.get_running_loop()\n            token.add_callback(lambda: loop.call_soon_threadsafe(scope.cancel))\n\n        try:\n            with scope:\n                with settings.context(\n                    send_stream=send_stream,\n                    stream_listeners=stream_listeners,\n                    stream_cancellation=token,\n                ):\n                    try:\n                        if is_async_program:\n                            prediction = await program(*args, **kwargs)\n                        else:\n                            prediction = await asyncify(program)(*args, **kwargs)\n                    except StreamCancelled:\n                        return\n            if scope.cancelled_caught:\n                return\n            if include_final_prediction_in_output_stream:\n                await send_stream.send(prediction)\n        finally:\n            await send_stream.aclose()   # ends the consumer's loop cleanly\n\n    async def streaming_wrapper(*args, **kwargs):\n        token = kwargs.pop(\"stream_cancellation\", None) or cancellation\n        send_stream, receive_stream = anyio.create_memory_object_stream(math.inf)\n\n        async with anyio.create_task_group() as tg, receive_stream:\n            tg.start_soon(generator, args, kwargs, send_stream, token)\n            async for value in streaming_response(receive_stream):\n                yield value\n\n        if token is not None and token.cancelled:\n            for listener in stream_listeners:\n                final = listener.cancel()\n                if final is not None:\n                    yield final\n\n    ...\n```\n\nThe sync wrapper (`async_streaming=False`) drives this same async generator, so it inherits the behavior.\n\n## `dspy/clients/lm.py`\n\n```python\ndef _get_stream_completion_fn(request, cache_kwargs, sync=True):\n    ...\n    token = dspy.settings.stream_cancellation\n\n    if sync:\n        def stream_completion():\n            response = litellm.completion(cache=cache_kwargs, stream=True, **request)\n            chunks = []\n            try:\n                for chunk in response:\n                    if token is not None and token.cancelled:\n                        raise StreamCancelled()\n                    ...  # existing predict_id tagging + send_stream.send\n                    chunks.append(chunk)\n            finally:\n                close = getattr(response, \"close\", None)\n                if close:\n                    close()                      # closes provider connection\n            return litellm.stream_chunk_builder(chunks)\n        return stream_completion\n\n    async def async_stream_completion():\n        response = await litellm.acompletion(cache=cache_kwargs, stream=True, **request)\n        chunks = []\n        try:\n            async for chunk in response:\n                if token is not None and token.cancelled:\n                    raise StreamCancelled()\n                ...\n                chunks.append(chunk)\n        finally:\n            with anyio.CancelScope(shield=True):   # still runs when task is cancelled\n                aclose = getattr(response, \"aclose\", None) or getattr(\n                    getattr(response, \"completion_stream\", None), \"aclose\", None)\n                if aclose:\n                    await aclose()\n        return litellm.stream_chunk_builder(chunks)\n    return async_stream_completion\n```\n\n## Usage\n\n```python\ntoken = dspy.streaming.StreamCancellation()\nstream = dspy.streamify(program, stream_listeners=[listener], cancellation=token)\n\nasync for item in stream(question=\"...\"):\n    if isinstance(item, dspy.streaming.StreamResponse) and item.cancelled:\n        print(\"cut short:\", item.chunk)\n\n# elsewhere, any task or thread:\ntoken.cancel()\n```\n\nOn cancel:\n- The async path cancels the in-flight await. The sync path stops at the next chunk.\n- The provider response is closed in a `finally`.\n- The producer's send stream closes, so the consumer's `async for` ends without an exception.\n- Each listener with a partially streamed field emits a last `StreamResponse` with `is_last_chunk=True` and `cancelled=True`.\n- No final `Prediction` is emitted.",
+  "ttft_ms": 29585,
+  "type": "result",
+  "duration_ms": 42865,
+  "uuid": "fead94ce-0cbc-48c1-a873-386330f39f7a",
+  "ttft_stream_ms": 1607,
+  "time_to_request_ms": 334,
+  "first_content_frame_ms": 1608,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): recording on each resulting tool message, in a machine-readable form, whether a human reviewer approved, edited, rejected or answered that gated tool call in the human-in-the-loop middleware.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:46Z",
+ "answer": {
+  "duration_api_ms": 27336,
+  "stop_reason": "end_turn",
+  "session_id": "7100dfbe-eeac-40c4-be79-eb73500b68fb",
+  "total_cost_usd": 0.045726899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 493,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4364,
+   "output_tokens_details": {
+    "thinking_tokens": 1753
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 493,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4364,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 493,
+    "webSearchRequests": 0,
+    "costUSD": 0.045726899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1753,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 493,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm assuming a new `respond` decision type, since the current middleware only has approve, edit and reject. Everything is written from memory, so verify names against the repo.\n\n### `langchain/agents/middleware/human_in_the_loop.py`\n\n```python\nfrom collections.abc import Awaitable, Callable\nfrom typing import Any, Literal\n\nfrom langchain_core.messages import AIMessage, ToolMessage\nfrom langgraph.types import Command\n\nfrom langchain.agents.middleware.types import ToolCallRequest\n\n# ---- new public types / constants -------------------------------------------------\n\nReviewStatus = Literal[\"approved\", \"edited\", \"rejected\", \"answered\"]\n\nHUMAN_REVIEW_KEY = \"human_review\"\n\"\"\"Key under which the review record is stored.\n\nLocation: `ToolMessage.response_metadata[HUMAN_REVIEW_KEY]`; the pending\nrecord on the AIMessage lives in `additional_kwargs[HUMAN_REVIEW_KEY]`\nas `{tool_call_id: HumanReview}`.\n\"\"\"\n\n\nclass HumanReview(TypedDict):\n    \"\"\"Machine-readable record of a human decision on a gated tool call.\"\"\"\n\n    status: ReviewStatus\n    decision_type: Literal[\"approve\", \"edit\", \"reject\", \"respond\"]\n    original_args: NotRequired[dict[str, Any]]  # present for \"edited\"\n    edited_args: NotRequired[dict[str, Any]]    # present for \"edited\"\n    original_name: NotRequired[str]             # present when tool name was edited\n    message: NotRequired[str]                   # reject reason / human answer\n\n\nclass RespondDecision(TypedDict):\n    \"\"\"Human answers the call directly; the tool is not executed.\"\"\"\n\n    type: Literal[\"respond\"]\n    message: str\n\n\n# Decision union gains the new member:\nDecision = ApproveDecision | EditDecision | RejectDecision | RespondDecision\n```\n\nAdd `\"respond\"` to `DecisionType`:\n\n```python\nDecisionType = Literal[\"approve\", \"edit\", \"reject\", \"respond\"]\n```\n\n### `HumanInTheLoopMiddleware` changes (same module)\n\n```python\nclass HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT]):\n    ...\n\n    def _process_decision(\n        self,\n        decision: Decision,\n        tool_call: ToolCall,\n        config: InterruptOnConfig,\n    ) -> tuple[ToolCall | None, ToolMessage | None, HumanReview]:\n        \"\"\"Return (tool_call to run, synthetic ToolMessage, review record).\"\"\"\n        allowed_decisions = config[\"allowed_decisions\"]\n        dtype = decision[\"type\"]\n\n        if dtype not in allowed_decisions:\n            msg = (\n                f\"Unexpected human decision: {decision}. \"\n                f\"Decision type '{dtype}' is not allowed for tool \"\n                f\"'{tool_call['name']}'. Expected one of {allowed_decisions}.\"\n            )\n            raise ValueError(msg)\n\n        if dtype == \"approve\":\n            review: HumanReview = {\"status\": \"approved\", \"decision_type\": \"approve\"}\n            return tool_call, None, review\n\n        if dtype == \"edit\":\n            edited = decision[\"edited_action\"]\n            review = {\n                \"status\": \"edited\",\n                \"decision_type\": \"edit\",\n                \"original_args\": tool_call[\"args\"],\n                \"edited_args\": edited[\"args\"],\n            }\n            if edited[\"name\"] != tool_call[\"name\"]:\n                review[\"original_name\"] = tool_call[\"name\"]\n            return (\n                ToolCall(type=\"tool_call\", name=edited[\"name\"],\n                         args=edited[\"args\"], id=tool_call[\"id\"]),\n                None,\n                review,\n            )\n\n        if dtype == \"reject\":\n            content = decision.get(\"message\") or (\n                f\"User rejected the tool call for `{tool_call['name']}` \"\n                f\"with id {tool_call['id']}\"\n            )\n            review = {\"status\": \"rejected\", \"decision_type\": \"reject\", \"message\": content}\n            tm = ToolMessage(\n                content=content,\n                name=tool_call[\"name\"],\n                tool_call_id=tool_call[\"id\"],\n                status=\"error\",\n                response_metadata={HUMAN_REVIEW_KEY: review},\n            )\n            return tool_call, tm, review\n\n        # respond\n        review = {\"status\": \"answered\", \"decision_type\": \"respond\",\n                  \"message\": decision[\"message\"]}\n        tm = ToolMessage(\n            content=decision[\"message\"],\n            name=tool_call[\"name\"],\n            tool_call_id=tool_call[\"id\"],\n            status=\"success\",\n            response_metadata={HUMAN_REVIEW_KEY: review},\n        )\n        return tool_call, tm, review\n```\n\nIn `after_model`, collect reviews and attach them to the AI message:\n\n```python\n        reviews: dict[str, HumanReview] = {}\n        ...\n        for idx, tool_call in enumerate(last_ai_msg.tool_calls):\n            if tool_call[\"name\"] in self.interrupt_on:   # existing gating check\n                config = self.interrupt_on[tool_call[\"name\"]]\n                decision = decisions[idx]\n                revised_tool_call, tool_message, review = self._process_decision(\n                    decision, tool_call, config\n                )\n                reviews[tool_call[\"id\"]] = review\n                if revised_tool_call:\n                    revised_tool_calls.append(revised_tool_call)\n                if tool_message:\n                    artificial_tool_messages.append(tool_message)\n            else:\n                revised_tool_calls.append(tool_call)\n\n        last_ai_msg.tool_calls = revised_tool_calls\n        last_ai_msg.additional_kwargs = {\n            **last_ai_msg.additional_kwargs,\n            HUMAN_REVIEW_KEY: {\n                **last_ai_msg.additional_kwargs.get(HUMAN_REVIEW_KEY, {}),\n                **reviews,\n            },\n        }\n        return {\"messages\": [last_ai_msg, *artificial_tool_messages]}\n```\n\nStamp the real tool results for approved and edited calls:\n\n```python\n    @staticmethod\n    def _review_for(request: ToolCallRequest) -> HumanReview | None:\n        call_id = request.tool_call[\"id\"]\n        for msg in reversed(request.state[\"messages\"]):\n            if isinstance(msg, AIMessage):\n                return msg.additional_kwargs.get(HUMAN_REVIEW_KEY, {}).get(call_id)\n        return None\n\n    @staticmethod\n    def _stamp(result: ToolMessage | Command, review: HumanReview | None):\n        if review is not None and isinstance(result, ToolMessage):\n            result.response_metadata = {\n                **result.response_metadata,\n                HUMAN_REVIEW_KEY: review,\n            }\n        return result\n\n    def wrap_tool_call(\n        self,\n        request: ToolCallRequest,\n        handler: Callable[[ToolCallRequest], ToolMessage | Command],\n    ) -> ToolMessage | Command:\n        return self._stamp(handler(request), self._review_for(request))\n\n    async def awrap_tool_call(\n        self,\n        request: ToolCallRequest,\n        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],\n    ) -> ToolMessage | Command:\n        return self._stamp(await handler(request), self._review_for(request))\n```\n\nResult: every gated call's `ToolMessage` carries `response_metadata[\"human_review\"]` with `status` in `approved | edited | rejected | answered`. Edits also record the original and edited args. Ungated calls get no record.\n\n### Usage\n\n```python\nfor m in result[\"messages\"]:\n    if isinstance(m, ToolMessage):\n        print(m.response_metadata.get(\"human_review\"))\n```",
+  "ttft_ms": 13956,
+  "type": "result",
+  "duration_ms": 27563,
+  "uuid": "e30f5dc8-b4d0-4ef6-a74f-1746b9130f75",
+  "ttft_stream_ms": 1423,
+  "time_to_request_ms": 216,
+  "first_content_frame_ms": 1424,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

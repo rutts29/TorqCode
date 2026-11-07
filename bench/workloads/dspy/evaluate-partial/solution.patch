@@ -1,0 +1,310 @@
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 86452de..9afe2c3 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -13,6 +13,7 @@ import tqdm
+ import dspy
+ from dspy.primitives.prediction import Prediction
+ from dspy.utils.callback import with_callbacks
++from dspy.utils.exceptions import ExecutionCancelledError
+ from dspy.utils.parallelizer import ParallelExecutor
+ 
+ try:
+@@ -60,6 +61,25 @@ class EvaluationResult(Prediction):
+     def __repr__(self):
+         return f"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>)"
+ 
++    # Set only on a run that stopped early; a complete result needs neither.
++    _interrupted = False
++    _total: int | None = None
++
++    @property
++    def interrupted(self) -> bool:
++        """Whether the evaluation stopped early and `results` covers only part of the devset."""
++        return self._interrupted
++
++    @property
++    def completed(self) -> int:
++        """The number of rows in `results`."""
++        return len(self.results)
++
++    @property
++    def total(self) -> int:
++        """The size of the devset."""
++        return len(self.results) if self._total is None else self._total
++
+ 
+ class Evaluate:
+     """DSPy Evaluate class.
+@@ -81,6 +101,7 @@ class Evaluate:
+         failure_score: float = 0.0,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        partial_results: bool = False,
+         **kwargs,
+     ):
+         """
+@@ -97,6 +118,8 @@ class Evaluate:
+             failure_score (float): The default score to use if evaluation fails due to an exception.
+             save_as_csv (Optional[str]): The file name where the csv will be saved.
+             save_as_json (Optional[str]): The file name where the json will be saved.
++            partial_results (bool): If True, an evaluation stopped early by a `KeyboardInterrupt` or by reaching
++                `max_errors` returns the score and the results so far instead of raising.
+ 
+         """
+         self.devset = devset
+@@ -109,10 +132,74 @@ class Evaluate:
+         self.failure_score = failure_score
+         self.save_as_csv = save_as_csv
+         self.save_as_json = save_as_json
++        self.partial_results = partial_results
+ 
+         if "return_outputs" in kwargs:
+             raise ValueError("`return_outputs` is no longer supported. Results are always returned inside the `results` field of the `EvaluationResult` object.")
+ 
++    def _partial_result(
++        self, finished: dict[int, Any], devset, metric, display_table, save_as_csv, save_as_json
++    ) -> EvaluationResult:
++        """The result of a run that stopped early, over the examples that finished before the stop."""
++        results = []
++        for index in sorted(finished):
++            outcome = finished[index]
++            prediction, score = (
++                (dspy.Prediction(), self.failure_score) if outcome is None or isinstance(outcome, Exception) else outcome
++            )
++            results.append((devset[index], prediction, score))
++
++        self._publish_results(results, metric, display_table, save_as_csv, save_as_json)
++
++        ntotal = len(results)
++        result = EvaluationResult(
++            score=round(100 * sum(score for *_, score in results) / ntotal, 2) if ntotal else 0.0,
++            results=results,
++        )
++        result._interrupted = True
++        result._total = len(devset)
++        return result
++
++    def _publish_results(self, results, metric, display_table, save_as_csv, save_as_json) -> None:
++        if display_table:
++            if importlib.util.find_spec("pandas") is not None:
++                # Rename the 'correct' column to the name of the metric object
++                metric_name = metric.__name__ if isinstance(metric, types.FunctionType) else metric.__class__.__name__
++                # Construct a pandas DataFrame from the results
++                result_df = self._construct_result_table(results, metric_name)
++
++                self._display_result_table(result_df, display_table, metric_name)
++            else:
++                logger.warning("Skipping table display since `pandas` is not installed.")
++
++        if save_as_csv:
++            metric_name = (
++                metric.__name__
++                if isinstance(metric, types.FunctionType)
++                else metric.__class__.__name__
++            )
++            data = self._prepare_results_output(results, metric_name)
++
++            with open(save_as_csv, "w", newline="") as csvfile:
++                fieldnames = list(dict.fromkeys(key for row in data for key in row))
++                writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
++
++                writer.writeheader()
++                for row in data:
++                    writer.writerow(row)
++        if save_as_json:
++            metric_name = (
++                metric.__name__
++                if isinstance(metric, types.FunctionType)
++                else metric.__class__.__name__
++            )
++            data = self._prepare_results_output(results, metric_name)
++            with open(
++                    save_as_json,
++                    "w",
++            ) as f:
++                json.dump(data, f)
++
+     @with_callbacks
+     def __call__(
+         self,
+@@ -125,6 +212,7 @@ class Evaluate:
+         callback_metadata: dict[str, Any] | None = None,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        partial_results: bool | None = None,
+     ) -> EvaluationResult:
+         """
+         Args:
+@@ -138,6 +226,8 @@ class Evaluate:
+             display_table (Union[bool, int]): Whether to display the evaluation results in a table. if not provided, use
+                 `self.display_table`. If a number is passed, the evaluation results will be truncated to that number before displayed.
+             callback_metadata (dict): Metadata to be used for evaluate callback handlers.
++            partial_results (bool): Whether a run that stops early returns what it has. if not provided, use
++                `self.partial_results`.
+ 
+         Returns:
+             The evaluation results are returned as a dspy.EvaluationResult object containing the following attributes:
+@@ -153,6 +243,7 @@ class Evaluate:
+         display_table = display_table if display_table is not None else self.display_table
+         save_as_csv = save_as_csv if save_as_csv is not None else self.save_as_csv
+         save_as_json = save_as_json if save_as_json is not None else self.save_as_json
++        partial_results = partial_results if partial_results is not None else self.partial_results
+ 
+         if not devset:
+             raise ValueError("devset must contain at least one example, got an empty devset.")
+@@ -175,7 +266,15 @@ class Evaluate:
+             score = metric(example, prediction)
+             return prediction, score
+ 
+-        results = executor.execute(process_item, devset)
++        try:
++            results = executor.execute(process_item, devset)
++        except (KeyboardInterrupt, ExecutionCancelledError):
++            if not partial_results:
++                raise
++            logger.warning(f"Evaluation stopped early after {len(executor.finished)} of {len(devset)} examples.")
++            return self._partial_result(
++                executor.finished, devset, metric, display_table, save_as_csv, save_as_json
++            )
+         assert len(devset) == len(results)
+ 
+         results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]
+@@ -184,44 +283,7 @@ class Evaluate:
+ 
+         logger.info(f"Average Metric: {ncorrect} / {ntotal} ({round(100 * ncorrect / ntotal, 1)}%)")
+ 
+-        if display_table:
+-            if importlib.util.find_spec("pandas") is not None:
+-                # Rename the 'correct' column to the name of the metric object
+-                metric_name = metric.__name__ if isinstance(metric, types.FunctionType) else metric.__class__.__name__
+-                # Construct a pandas DataFrame from the results
+-                result_df = self._construct_result_table(results, metric_name)
+-
+-                self._display_result_table(result_df, display_table, metric_name)
+-            else:
+-                logger.warning("Skipping table display since `pandas` is not installed.")
+-
+-        if save_as_csv:
+-            metric_name = (
+-                metric.__name__
+-                if isinstance(metric, types.FunctionType)
+-                else metric.__class__.__name__
+-            )
+-            data = self._prepare_results_output(results, metric_name)
+-
+-            with open(save_as_csv, "w", newline="") as csvfile:
+-                fieldnames = list(dict.fromkeys(key for row in data for key in row))
+-                writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+-
+-                writer.writeheader()
+-                for row in data:
+-                    writer.writerow(row)
+-        if save_as_json:
+-            metric_name = (
+-                metric.__name__
+-                if isinstance(metric, types.FunctionType)
+-                else metric.__class__.__name__
+-            )
+-            data = self._prepare_results_output(results, metric_name)
+-            with open(
+-                    save_as_json,
+-                    "w",
+-            ) as f:
+-                json.dump(data, f)
++        self._publish_results(results, metric, display_table, save_as_csv, save_as_json)
+ 
+         return EvaluationResult(
+             score=round(100 * ncorrect / ntotal, 2),
+diff --git a/dspy/utils/exceptions.py b/dspy/utils/exceptions.py
+index 92f84e2..7d86422 100644
+--- a/dspy/utils/exceptions.py
++++ b/dspy/utils/exceptions.py
+@@ -337,3 +337,7 @@ class AdapterParseError(DSPyError):
+             message += f"Actual output fields parsed from the LM response: [{', '.join(parsed_result.keys())}] \n\n"
+ 
+         super().__init__(message)
++
++
++class ExecutionCancelledError(Exception):
++    """Parallel execution stopped early because `max_errors` was reached or because it was interrupted."""
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index 1115ea9..b3ce02b 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -16,6 +16,7 @@ import tqdm
+ 
+ from dspy.dsp.utils.settings import settings, thread_local_overrides
+ from dspy.utils.callback_context import _bind_active_call_id
++from dspy.utils.exceptions import ExecutionCancelledError
+ 
+ T = TypeVar("T")
+ R = TypeVar("R")
+@@ -60,6 +61,8 @@ class ParallelExecutor:
+         self.cancel_jobs = threading.Event()
+         self.failed_indices: list[int] = []
+         self.exceptions_map: dict[int, Exception] = {}
++        # Every item with an outcome, so a run that raises can still give back what finished.
++        self.finished: dict[int, Any] = {}
+ 
+     def execute(self, function: Callable[[T], R], data: Collection[T]) -> list[R | None]:
+         """Return results in input iteration order, with None for failed or unfinished items.
+@@ -122,7 +125,7 @@ class ParallelExecutor:
+ 
+         if self.cancel_jobs.is_set():
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelledError("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
+@@ -185,11 +188,19 @@ class ParallelExecutor:
+                 yield
+ 
+         executor = ThreadPoolExecutor(max_workers=self.num_threads)
++        futures_map: dict[Future[_WorkerResult[R]], tuple[int, int, T]] = {}
++
++        def collect_finished() -> None:
++            for f in list(futures_map):
++                if f.done() and not f.cancelled() and f.exception() is None:
++                    index, outcome = f.result()
++                    if outcome != job_cancelled and index not in self.finished:
++                        self._process_outcome(results, index, cast(R | Exception | None, outcome))
++
+         try:
+             with interrupt_manager():
+                 parent_overrides = thread_local_overrides.get().copy()
+ 
+-                futures_map: dict[Future[_WorkerResult[R]], tuple[int, int, T]] = {}
+                 futures_set: set[Future[_WorkerResult[R]]] = set()
+                 submission_counter = 0
+ 
+@@ -254,12 +265,19 @@ class ParallelExecutor:
+                 pbar.close()
+ 
+         finally:
++            # A stop can arrive before the loop above has seen every finished task.
++            collect_finished()
+             # Avoid waiting on leftover tasks that no longer matter
+             executor.shutdown(wait=False)
+ 
+         if self.cancel_jobs.is_set():
++            # The worker that reached max_errors cancels before it returns, so its error can still be on its way.
++            deadline = time.monotonic() + 5
++            while len(self.failed_indices) < self.error_count and time.monotonic() < deadline:
++                time.sleep(0.01)
++                collect_finished()
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelledError("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
+@@ -267,6 +285,7 @@ class ParallelExecutor:
+         self, results: list[R | _ResultState | None], idx: int, outcome: R | Exception | None
+     ) -> None:
+         """Store a single outcome and track errors."""
++        self.finished[idx] = outcome
+         if isinstance(outcome, Exception):
+             with self.error_lock:
+                 self.failed_indices.append(idx)

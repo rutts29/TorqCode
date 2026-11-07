@@ -1,0 +1,13 @@
+{
+  "title": "Reversible pseudonyms for PII",
+  "issue": {"number": 41256, "url": "https://github.com/langchain-ai/langchain/issues/41256", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["pseudonymize", "EMAIL_1"], "pr_searches": ["pseudonym", "pseudonymize PIIMiddleware", "PII reversible", "issue timeline cross-references"], "findings": "pii.py and _redaction.py support block/redact/mask/hash only; 'pseudonymous' appears once at the pin, in a docstring table describing hash. No PR for this middleware: the search hits only #9863/#10093 (2023 presidio anonymizer in libs/experimental) and #40856 (closed, ZTDS callback, different feature). The issue's second part (composite detectors) is left out. The issue proposes before_model/after_model; the contract is behavioural, so either works."},
+  "interface": ["PIIMiddleware strategy pseudonymize", "apply_strategy"],
+  "modules": [],
+  "leak": [["pseudonymize", "libs/langchain_v1"], ["<EMAIL_1>", "libs/langchain_v1"]],
+  "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "replacing each detected personal value with a numbered placeholder before a model call, restoring the real values in the model's reply and tool call arguments, and keeping real values in agent state, so that the provider sees placeholders only and can tell individuals apart.",
+            "names": ["pseudonymize", "<EMAIL_1>"]}
+}

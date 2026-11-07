@@ -1,0 +1,163 @@
+{
+  "id": "middleware-errors",
+  "order": 3,
+  "title": "Say which middleware failed",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 39877,
+      "url": "https://github.com/langchain-ai/langchain/issues/39877",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "MiddlewareError",
+        "middleware_errors",
+        "langchain/agents/errors.py"
+      ],
+      "pr_searches": [
+        "MiddlewareError",
+        "GraphBubbleUp middleware",
+        "middleware error context",
+        "AGENT_MIDDLEWARE_ERROR",
+        "wrap middleware exception",
+        "issue timeline cross-references"
+      ],
+      "findings": "Nothing at the pin; langchain/agents has no errors module. No PR implements it: the search only hits #38881/#38882 and #38960 (interrupts and non-retryable errors passing through retry and fallback middleware). The issue proposes hand-wrapping five middleware and calls it a breaking change; the task makes it an opt-in in the factory and leaves out the per-middleware suggestion text."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/errors.py",
+      "libs/langchain_v1/langchain/agents/factory.py",
+      "libs/langchain_v1/langchain/agents/middleware/_wrapped_hooks.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_middleware_errors.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/errors.py",
+    "libs/langchain_v1/langchain/agents/factory.py",
+    "libs/langchain_v1/langchain/agents/middleware/_wrapped_hooks.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_middleware_errors.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_node_hooks_are_wrapped_and_say_where_they_failed",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_tool_hook_context_has_names_and_no_values",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_model_hook_context_counts_messages_without_text",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_default_and_explicit_raise_leave_the_exception_alone",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_an_unknown_mode_is_refused",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_tool_failure_passing_through_a_hook_is_not_blamed_on_it",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_model_failure_passing_through_a_hook_is_not_blamed_on_it",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_retry_middleware_giving_up_reraises_the_tools_own_error",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_a_different_exception_built_from_the_handlers_is_the_hooks_own",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_inner_failure_stays_attributed_to_the_inner_middleware",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_interrupts_in_hooks_still_work",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_healthy_middleware_is_unaffected_by_the_mode",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_async_hooks_report_the_sync_hook_name",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_middleware_errors.py::test_async_handler_failures_are_not_blamed_on_the_hook",
+        "expect_on_trunk": "No module named 'langchain.agents.errors'|middleware_errors",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "MiddlewareError",
+    "middleware_errors"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "langchain.agents.errors"
+  ],
+  "leak_check": [
+    {
+      "token": "MiddlewareError",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "middleware_errors",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 180,
+    "solution_patch_lines": 350,
+    "hidden_test_lines": 259,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an opt-in mode on agent creation in which an exception raised by a middleware hook reaches the caller wrapped with the middleware's name, the hook's name and a sanitised summary of the request, while errors from the wrapped tool or model and graph control flow pass through untouched.",
+    "names": [
+      "MiddlewareError",
+      "middleware_errors",
+      "request_context",
+      "original_error"
+    ]
+  }
+}

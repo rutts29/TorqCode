@@ -1,0 +1,13 @@
+{
+  "title": "Mark the message a call limit writes",
+  "issue": {"number": 40866, "url": "https://github.com/langchain-ai/langchain/issues/40866", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["finish_reason in model_call_limit.py and tool_call_limit.py", "on_limit_exceeded", "limit_exit_reason"], "pr_searches": ["ModelCallLimit message", "model call limit exceeded message", "on_limit_exceeded", "finish_reason model_call_limit", "issue timeline cross-references"], "findings": "No marker or on_limit_exceeded on either limit middleware at the pin. No PR implements #40866 (no cross-references; keyword search finds only #37072, tests, and #40644, an unrelated token budget). #37970 asks for on_limit_exceeded on ToolCallLimitMiddleware and has closed PR #38666 with a plain `message` param; this task deliberately leaves that middleware's ToolMessage text alone and only adds the marker there."},
+  "interface": ["ModelCallLimitInfo", "ModelCallLimitMiddleware.on_limit_exceeded", "limit_exit_reason"],
+  "modules": [],
+  "leak": [["on_limit_exceeded", "libs/langchain_v1/langchain"], ["limit_exit_reason", "libs/langchain_v1"], ["ModelCallLimitInfo", "libs/langchain_v1"]],
+  "expect_on_trunk": "limit_exit_reason|on_limit_exceeded|finish_reason|DID NOT RAISE",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "telling apart, without matching English text, the final message a model or tool call limit middleware writes when it stops an agent run from a real model answer, with the counts on the message and caller-supplied wording for the notice.",
+            "names": ["on_limit_exceeded", "limit_exit_reason", "ModelCallLimitInfo"]}
+}

@@ -1,0 +1,49 @@
+# dspy at c400596008; tasks (8): evaluate-latency, evaluate-partial, fs-tools, parallel-rate-limit, settings-json, stream-adapter-protocol, stream-cancel, tool-approval
+# agents=4 landing=223.7s; leases cover source files in solution.patch
+
+## source files and size
+evaluate-latency          80 lines  dspy/evaluate/__init__.py dspy/evaluate/evaluate.py dspy/utils/parallelizer.py
+evaluate-partial         149 lines  dspy/evaluate/evaluate.py dspy/utils/exceptions.py dspy/utils/parallelizer.py
+fs-tools                 169 lines  dspy/utils/__init__.py dspy/utils/file_tools.py
+parallel-rate-limit       65 lines  dspy/evaluate/evaluate.py dspy/predict/parallel.py dspy/utils/parallelizer.py
+settings-json             98 lines  dspy/dsp/utils/settings.py dspy/utils/saving.py
+stream-adapter-protocol  138 lines  dspy/adapters/base.py dspy/adapters/chat_adapter.py dspy/adapters/json_adapter.py dspy/adapters/xml_adapter.py dspy/streaming/streaming_listener.py
+stream-cancel            172 lines  dspy/streaming/messages.py dspy/streaming/streamify.py dspy/streaming/streaming_listener.py
+tool-approval             95 lines  dspy/adapters/types/tool.py dspy/predict/react.py
+
+## pairs
+evaluate-latency        x evaluate-partial         shared=evaluate.py,parallelizer.py  universal=-  imports=__init__.py->evaluate.py,evaluate.py->parallelizer.py
+evaluate-latency        x parallel-rate-limit      shared=evaluate.py,parallelizer.py  universal=-  imports=__init__.py->evaluate.py,evaluate.py->parallelizer.py,parallel.py->parallelizer.py
+evaluate-latency        x settings-json            shared=-  universal=-  imports=parallelizer.py->settings.py(universal)
+evaluate-partial        x fs-tools                 shared=-  universal=-  imports=__init__.py->exceptions.py
+evaluate-partial        x parallel-rate-limit      shared=evaluate.py,parallelizer.py  universal=-  imports=evaluate.py->parallelizer.py,parallel.py->parallelizer.py
+evaluate-partial        x settings-json            shared=-  universal=-  imports=parallelizer.py->settings.py(universal)
+evaluate-partial        x stream-adapter-protocol  shared=-  universal=-  imports=base.py->exceptions.py,chat_adapter.py->exceptions.py,json_adapter.py->exceptions.py,xml_adapter.py->exceptions.py
+evaluate-partial        x tool-approval            shared=-  universal=-  imports=react.py->exceptions.py
+fs-tools                x stream-cancel            shared=-  universal=-  imports=__init__.py->messages.py
+parallel-rate-limit     x settings-json            shared=-  universal=-  imports=parallel.py->settings.py(universal),parallelizer.py->settings.py(universal)
+settings-json           x stream-adapter-protocol  shared=-  universal=-  imports=base.py->settings.py(universal)
+settings-json           x stream-cancel            shared=-  universal=-  imports=messages.py->settings.py(universal),streamify.py->settings.py(universal)
+settings-json           x tool-approval            shared=-  universal=-  imports=tool.py->settings.py(universal)
+stream-adapter-protocol x stream-cancel            shared=streaming_listener.py  universal=-  imports=base.py~>messages.py,streamify.py->streaming_listener.py,streaming_listener.py->chat_adapter.py,streaming_listener.py->json_adapter.py,streaming_listener.py->messages.py,streaming_listener.py->xml_adapter.py
+stream-adapter-protocol x tool-approval            shared=-  universal=-  imports=base.py->tool.py,chat_adapter.py->tool.py,json_adapter.py->tool.py
+
+lease-contending pairs: 7 on 3 files
+  dspy/evaluate/evaluate.py: 3 pairs: [('evaluate-latency', 'evaluate-partial'), ('evaluate-latency', 'parallel-rate-limit'), ('evaluate-partial', 'parallel-rate-limit')]
+  dspy/utils/parallelizer.py: 3 pairs: [('evaluate-latency', 'evaluate-partial'), ('evaluate-latency', 'parallel-rate-limit'), ('evaluate-partial', 'parallel-rate-limit')]
+  dspy/streaming/streaming_listener.py: 1 pairs: [('stream-adapter-protocol', 'stream-cancel')]
+disjoint pairs (no shared source): 24, of which no import edge either: 19
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     69.8      34.8    2.00x        2.00x
+uniform      10    109.8      42.4    2.59x        2.76x
+uniform      20    189.8      71.2    2.67x        3.24x
+affine        5     69.8      33.7    2.07x        2.07x
+affine       10    109.8      38.4    2.86x        2.93x
+affine       20    189.8      65.5    2.90x        3.42x
+linear        5     69.8      32.5    2.15x        2.15x
+linear       10    109.8      36.9    2.98x        3.02x
+linear       20    189.8      62.5    3.04x        3.46x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS

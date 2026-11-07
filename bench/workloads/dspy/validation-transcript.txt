@@ -1,0 +1,98 @@
+# validate dspy 2026-11-07T02:06:48Z
+# pin c4005960089acaf5b3b0c358fd5cf19b2152d68c; tasks: evaluate-latency evaluate-partial parallel-rate-limit stream-adapter-protocol stream-cancel tool-approval fs-tools settings-json; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (c4005960089a)
+## 2. trunk full suite
+  3632 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   evaluate-latency: 'LatencyReport'
+  ok   evaluate-latency: 'item_durations'
+  ok   evaluate-partial: 'partial_results'
+  ok   evaluate-partial: 'partial_results'
+  ok   parallel-rate-limit: 'RateLimiter'
+  ok   parallel-rate-limit: 'rate_limit'
+  ok   parallel-rate-limit: 'rate_limit'
+  ok   parallel-rate-limit: 'rate_limit'
+  ok   stream-adapter-protocol: 'stream_markers'
+  ok   stream-adapter-protocol: 'StreamMarkers'
+  ok   stream-cancel: 'cancelled'
+  ok   stream-cancel: 'def cancel'
+  ok   tool-approval: 'requires_approval'
+  ok   tool-approval: 'approve_tool'
+  ok   tool-approval: 'ToolApprovalDecision'
+  ok   fs-tools: 'make_file_tools'
+  ok   fs-tools: 'FileToolError'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  evaluate-latency: 16 tests
+  ok  evaluate-partial: 12 tests
+  ok  fs-tools: 21 tests
+  ok  parallel-rate-limit: 14 tests
+  ok  settings-json: 16 tests
+  ok  stream-adapter-protocol: 11 tests
+  ok  stream-cancel: 16 tests
+  ok  tool-approval: 13 tests
+PASS  check_tests.py
+  ok  evaluate-latency: 21 in prompt, 9 already on trunk, 8 stdlib or pytest
+  ok  evaluate-partial: 15 in prompt, 5 already on trunk, 9 stdlib or pytest
+  ok  fs-tools: 23 in prompt, 10 already on trunk, 12 stdlib or pytest
+  ok  parallel-rate-limit: 13 in prompt, 10 already on trunk, 9 stdlib or pytest
+  ok  settings-json: 23 in prompt, 13 already on trunk, 7 stdlib or pytest
+  ok  stream-adapter-protocol: 16 in prompt, 24 already on trunk, 11 stdlib or pytest
+  ok  stream-cancel: 14 in prompt, 20 already on trunk, 18 stdlib or pytest
+  ok  tool-approval: 19 in prompt, 10 already on trunk, 2 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 119 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  evaluate-latency: solution.patch applies on trunk
+PASS  evaluate-latency: own hidden pass, others still fail, full suite otherwise green
+PASS  evaluate-partial: solution.patch applies on trunk
+PASS  evaluate-partial: own hidden pass, others still fail, full suite otherwise green
+PASS  parallel-rate-limit: solution.patch applies on trunk
+PASS  parallel-rate-limit: own hidden pass, others still fail, full suite otherwise green
+PASS  stream-adapter-protocol: solution.patch applies on trunk
+PASS  stream-adapter-protocol: own hidden pass, others still fail, full suite otherwise green
+PASS  stream-cancel: solution.patch applies on trunk
+PASS  stream-cancel: own hidden pass, others still fail, full suite otherwise green
+PASS  tool-approval: solution.patch applies on trunk
+PASS  tool-approval: own hidden pass, others still fail, full suite otherwise green
+PASS  fs-tools: solution.patch applies on trunk
+PASS  fs-tools: own hidden pass, others still fail, full suite otherwise green
+PASS  settings-json: solution.patch applies on trunk
+PASS  settings-json: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (evaluate-latency evaluate-partial parallel-rate-limit stream-adapter-protocol stream-cancel tool-approval fs-tools settings-json): all apply
+  3751 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (settings-json fs-tools tool-approval stream-cancel stream-adapter-protocol parallel-rate-limit evaluate-partial evaluate-latency): all apply
+  3751 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (stream-adapter-protocol stream-cancel parallel-rate-limit fs-tools tool-approval evaluate-partial settings-json evaluate-latency): all apply
+  3751 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  evaluate-latency: 80 lines, 3 files
+  evaluate-partial: 149 lines, 3 files
+  parallel-rate-limit: 65 lines, 3 files
+  stream-adapter-protocol: 138 lines, 5 files
+  stream-cancel: 172 lines, 3 files
+  tool-approval: 95 lines, 2 files
+  fs-tools: 169 lines, 2 files
+  settings-json: 98 lines, 2 files
+PASS  every solution is 60-400 lines
+43.8    1.82x        1.82x
+affine       10    120.0      47.7    2.52x        2.52x
+affine       20    200.0      69.3    2.88x        3.24x
+linear        5     80.0      42.7    1.87x        1.87x
+linear       10    120.0      45.4    2.64x        2.64x
+linear       20    200.0      66.3    3.01x        3.31x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+ALL CHECKS PASSED

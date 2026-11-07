@@ -1,0 +1,132 @@
+{
+  "id": "hitl-decision-ids",
+  "order": 5,
+  "title": "Let reviewers answer tool calls by ID",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 40206,
+      "url": "https://github.com/langchain-ai/langchain/issues/40206",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "tool_call_id in ActionRequest and HITLResponse"
+      ],
+      "pr_searches": [
+        "HITL decision id",
+        "interrupt id human in the loop",
+        "tool_call_id decision",
+        "stable ID decisions",
+        "issue timeline cross-references"
+      ],
+      "findings": "Batched decisions are positional at the pin (human_in_the_loop.py after_model, decision_idx). No PR adds IDs: #41062 (merged) added per_call mode, which is keyed by interrupt ID and is why this task leaves that mode alone. A comment on the issue links a personal branch, not a PR."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_hitl_decision_ids.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_hitl_decision_ids.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_action_requests_name_their_tool_calls_in_order",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_reordered_decisions_apply_to_the_calls_they_name",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_edit_and_respond_by_id_land_on_the_right_call",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_positional_answers_still_work_alongside_the_new_request_field",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_mixed_decisions_are_refused_and_nothing_runs",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_duplicate_id_is_refused_and_named",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_unknown_id_is_refused_and_named",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_an_auto_approved_call_cannot_be_answered_and_is_left_to_run",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_a_call_that_falls_out_of_review_on_resume_cannot_be_answered",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_calls_the_ids_cannot_tell_apart_are_refused_by_id_but_not_by_position",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_allowed_decisions_are_those_of_the_matched_tool",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_async_resume_matches_by_id",
+        "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ActionRequest.tool_call_id",
+    "decision tool_call_id"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [],
+  "size": {
+    "behavioural_source_lines": 87,
+    "solution_patch_lines": 173,
+    "hidden_test_lines": 353,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "letting an approval UI reorder human-in-the-loop action requests in the batched interrupt and answer each by the original tool call's identifier, with duplicate, unknown, missing and mixed answers refused before any tool runs.",
+    "names": [
+      "tool_call_id"
+    ]
+  }
+}

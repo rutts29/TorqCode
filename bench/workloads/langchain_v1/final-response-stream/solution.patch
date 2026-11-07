@@ -1,0 +1,171 @@
+diff --git a/libs/langchain_v1/langchain/agents/_final_response_transformer.py b/libs/langchain_v1/langchain/agents/_final_response_transformer.py
+new file mode 100644
+index 0000000..8489623
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/_final_response_transformer.py
+@@ -0,0 +1,145 @@
++"""Surface the text of an agent's final model turn as `run.final_response`.
++
++A provider can send a tool call after its text, so a model turn's text can't be called
++final until the turn has finished. This transformer holds each turn's text chunks and
++releases them when the turn finishes with no tool calls.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import TYPE_CHECKING, Any, ClassVar
++
++from langchain_core.messages import AIMessage, BaseMessage
++from langgraph.stream import StreamChannel, StreamTransformer
++
++if TYPE_CHECKING:
++    from langgraph.stream._types import ProtocolEvent
++
++_MODEL_NODE = "model"
++
++
++@dataclass
++class _Turn:
++    """What a model turn has streamed so far."""
++
++    chunks: list[str] = field(default_factory=list)
++    by_block: dict[int, str] = field(default_factory=dict)
++    has_tool_call: bool = False
++
++
++class FinalResponseTransformer(StreamTransformer):
++    """Hold each model turn's text, and release it if the turn had no tool calls.
++
++    Runs after the content-mutating transformers, so redacted text is what it sees.
++    """
++
++    _native: ClassVar[bool] = True
++    required_stream_modes: ClassVar[tuple[str, ...]] = ("messages",)
++
++    def __init__(self, scope: tuple[str, ...] = ()) -> None:
++        """Initialize the transformer.
++
++        Args:
++            scope: The namespace tuple the owning mux is scoped to.
++        """
++        super().__init__(scope)
++        self._log: StreamChannel[str] = StreamChannel()
++        self._turns: dict[str, _Turn] = {}
++        self._scope_list: list[str] = list(scope)
++
++    def init(self) -> dict[str, Any]:
++        """Return the `final_response` projection.
++
++        Returns:
++            The projection dict.
++        """
++        return {"final_response": self._log}
++
++    def process(self, event: ProtocolEvent) -> bool:
++        """Track the model turns at this run's own level.
++
++        Args:
++            event: The protocol event to observe.
++
++        Returns:
++            Always `True`: the event is only observed.
++        """
++        if event["method"] != "messages":
++            return True
++        params = event["params"]
++        if params["namespace"] != self._scope_list:
++            return True
++        payload, metadata = params["data"]
++        if not metadata or metadata.get("langgraph_node") != _MODEL_NODE:
++            return True
++        if isinstance(payload, BaseMessage):
++            self._whole_message(payload)
++        elif isinstance(payload, dict):
++            self._protocol_event(payload, str(metadata.get("run_id", "")))
++        return True
++
++    def _whole_message(self, message: BaseMessage) -> None:
++        if isinstance(message, AIMessage) and not message.tool_calls and message.text:
++            self._log.push(message.text)
++
++    def _protocol_event(self, payload: dict[str, Any], run_id: str) -> None:
++        kind = payload.get("event")
++        if kind == "message-start":
++            if payload.get("role", "ai") == "ai":
++                self._turns[run_id] = _Turn()
++            return
++        turn = self._turns.get(run_id)
++        if turn is None:
++            return
++        if kind == "content-block-start":
++            if "tool_call" in str(payload["content"].get("type")):
++                turn.has_tool_call = True
++        elif kind == "content-block-delta":
++            delta = payload["delta"]
++            if delta.get("type") == "text-delta":
++                self._add_text(turn, payload["index"], delta["text"])
++        elif kind == "content-block-finish":
++            self._finish_block(turn, payload)
++        elif kind == "message-finish":
++            del self._turns[run_id]
++            if not turn.has_tool_call:
++                for chunk in turn.chunks:
++                    self._log.push(chunk)
++        elif kind == "error":
++            del self._turns[run_id]
++
++    @staticmethod
++    def _add_text(turn: _Turn, index: int, text: str) -> None:
++        if text:
++            turn.chunks.append(text)
++            turn.by_block[index] = turn.by_block.get(index, "") + text
++
++    def _finish_block(self, turn: _Turn, payload: dict[str, Any]) -> None:
++        """Pick up the part of a text block that was never sent as a delta.
++
++        A redacting transformer keeps the tail of a block back until the block finishes,
++        and then only the finished block has it.
++        """
++        content = payload["content"]
++        kind = str(content.get("type"))
++        if "tool_call" in kind:
++            turn.has_tool_call = True
++        elif kind == "text":
++            index = payload["index"]
++            seen = turn.by_block.get(index, "")
++            full = content.get("text") or ""
++            if full.startswith(seen):
++                self._add_text(turn, index, full[len(seen) :])
++
++    def finalize(self) -> None:
++        """Forget turns that never finished."""
++        self._turns.clear()
++
++    def fail(self, err: BaseException) -> None:  # noqa: ARG002
++        """Forget turns that never finished; the mux fails the channel.
++
++        Args:
++            err: The error that failed the run.
++        """
++        self._turns.clear()
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..9b22367 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -37,6 +37,7 @@ from langgraph.types import Command, Send
+ from langsmith import traceable
+ from typing_extensions import NotRequired, Required, TypedDict, overload
+ 
++from langchain.agents._final_response_transformer import FinalResponseTransformer
+ from langchain.agents._subagent_transformer import SubagentTransformer
+ from langchain.agents.middleware._trace_policy import (
+     _node_trace_policy,
+@@ -1918,6 +1919,7 @@ def create_agent(
+             [
+                 ToolCallTransformer,
+                 SubagentTransformer,
++                FinalResponseTransformer,
+                 *middleware_transformers,
+                 *(transformers or ()),
+             ]

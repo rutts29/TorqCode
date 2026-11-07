@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): limiting how many tasks per second the parallel runner may start across its worker threads, with a limiter object that several runs can share, and an option on the parallel module and the evaluator to use it.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:11:06Z",
+ "answer": {
+  "duration_api_ms": 20046,
+  "stop_reason": "end_turn",
+  "session_id": "457ca071-e403-4e6f-88b7-d8b3d58d4626",
+  "total_cost_usd": 0.0322589,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 471,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3026,
+   "output_tokens_details": {
+    "thinking_tokens": 725
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 471,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3026,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 471,
+    "webSearchRequests": 0,
+    "costUSD": 0.0322589,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 725,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 471,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "The code below is written from memory of DSPy 3, so line placement and surrounding code may differ slightly in your checkout.\n\n### `dspy/utils/rate_limiter.py` (new)\n\n```python\nimport threading\nimport time\n\n\nclass RateLimiter:\n    \"\"\"Thread-safe token-bucket limiter on how many tasks may *start* per second.\n\n    A single instance can be shared by several `ParallelExecutor` runs, `dspy.Parallel`\n    modules, or `dspy.Evaluate` calls; the limit then applies to all of them combined.\n\n    Args:\n        rate: Maximum average number of task starts per second (> 0).\n        burst: Number of starts allowed back-to-back before throttling kicks in.\n            Defaults to 1, which spaces starts evenly at `1 / rate` seconds.\n    \"\"\"\n\n    def __init__(self, rate: float, burst: int = 1):\n        if rate <= 0:\n            raise ValueError(\"rate must be > 0\")\n        if burst < 1:\n            raise ValueError(\"burst must be >= 1\")\n        self.rate = float(rate)\n        self.burst = int(burst)\n        self._tokens = float(burst)\n        self._last = time.monotonic()\n        self._lock = threading.Lock()\n\n    @classmethod\n    def coerce(cls, value: \"RateLimiter | float | int | None\") -> \"RateLimiter | None\":\n        if value is None or isinstance(value, RateLimiter):\n            return value\n        return cls(rate=float(value))\n\n    def acquire(self) -> float:\n        \"\"\"Block until a start slot is available. Returns the seconds spent waiting.\"\"\"\n        with self._lock:\n            now = time.monotonic()\n            self._tokens = min(self.burst, self._tokens + (now - self._last) * self.rate)\n            self._last = now\n            self._tokens -= 1.0  # reserve a slot; may go negative, which queues later callers\n            wait = max(0.0, -self._tokens / self.rate)\n        if wait > 0:\n            time.sleep(wait)\n        return wait\n\n    def __enter__(self):\n        self.acquire()\n        return self\n\n    def __exit__(self, *exc):\n        return False\n```\n\n### `dspy/utils/parallelizer.py` (changed)\n\n```python\nfrom dspy.utils.rate_limiter import RateLimiter\n\n\nclass ParallelExecutor:\n    def __init__(\n        self,\n        num_threads=None,\n        max_errors=None,\n        disable_progress_bar=False,\n        provide_traceback=None,\n        compare_results=False,\n        timeout=120,\n        straggler_limit=3,\n        rate_limiter: \"RateLimiter | float | None\" = None,  # NEW: float => tasks/sec\n    ):\n        ...  # existing assignments unchanged\n        self.rate_limiter = RateLimiter.coerce(rate_limiter)\n\n    def _execute_parallel(self, function, data):\n        ...\n        def worker(parent_overrides, submission_id, index, item):\n            if self.cancel_jobs.is_set():\n                return index, job_cancelled\n            # NEW: throttle task starts across all worker threads (and any other\n            # run sharing the same limiter) before doing any work.\n            if self.rate_limiter is not None:\n                self.rate_limiter.acquire()\n                if self.cancel_jobs.is_set():\n                    return index, job_cancelled\n            # ... existing body: set thread-local overrides, call function(item), handle errors\n```\n\n### `dspy/predict/parallel.py` (changed)\n\n```python\nfrom dspy.utils.rate_limiter import RateLimiter\n\n\nclass Parallel:\n    def __init__(\n        self,\n        num_threads: int | None = None,\n        max_errors: int | None = None,\n        access_examples: bool = True,\n        return_failed_examples: bool = False,\n        provide_traceback: bool | None = None,\n        disable_progress_bar: bool = False,\n        rate_limiter: RateLimiter | float | None = None,  # NEW\n    ):\n        super().__init__()\n        ...  # existing assignments unchanged\n        self.rate_limiter = RateLimiter.coerce(rate_limiter)\n\n    def forward(self, exec_pairs, num_threads=None):\n        num_threads = num_threads if num_threads is not None else self.num_threads\n        executor = ParallelExecutor(\n            num_threads=num_threads,\n            max_errors=self.max_errors,\n            provide_traceback=self.provide_traceback,\n            disable_progress_bar=self.disable_progress_bar,\n            rate_limiter=self.rate_limiter,  # NEW\n        )\n        ...  # rest unchanged\n```\n\n### `dspy/evaluate/evaluate.py` (changed)\n\n```python\nfrom dspy.utils.rate_limiter import RateLimiter\n\n\nclass Evaluate:\n    def __init__(\n        self,\n        *,\n        devset,\n        metric=None,\n        num_threads=None,\n        display_progress=False,\n        display_table=False,\n        max_errors=None,\n        provide_traceback=None,\n        failure_score=0.0,\n        save_as_csv=None,\n        save_as_json=None,\n        rate_limiter: RateLimiter | float | None = None,  # NEW\n        **kwargs,\n    ):\n        ...  # existing assignments unchanged\n        self.rate_limiter = RateLimiter.coerce(rate_limiter)\n\n    def __call__(self, program, metric=None, devset=None, num_threads=None, display_progress=None,\n                 display_table=None, callback_metadata=None, save_as_csv=None, save_as_json=None):\n        ...\n        executor = ParallelExecutor(\n            num_threads=num_threads,\n            disable_progress_bar=not display_progress,\n            max_errors=self.max_errors,\n            provide_traceback=self.provide_traceback,\n            rate_limiter=self.rate_limiter,  # NEW\n        )\n        ...  # rest unchanged\n```\n\n### `dspy/__init__.py` / `dspy/utils/__init__.py` (export)\n\n```python\nfrom dspy.utils.rate_limiter import RateLimiter  # then expose as dspy.RateLimiter\n```\n\n### Usage\n\n```python\nimport dspy\n\nlimiter = dspy.RateLimiter(rate=5, burst=5)           # shared: 5 starts/sec total\nevaluate = dspy.Evaluate(devset=dev, metric=m, num_threads=16, rate_limiter=limiter)\nparallel = dspy.Parallel(num_threads=16, rate_limiter=limiter)\n\nevaluate(program_a)   # these runs, and any concurrent ones,\nparallel(pairs)       # draw from the same budget\n```\n\nNotes:\n- The limiter throttles task *starts*, not in-flight concurrency, which `num_threads` still controls.\n- Passing a plain number creates a private limiter per executor. Pass a `RateLimiter` instance to share the budget.",
+  "ttft_ms": 7668,
+  "type": "result",
+  "duration_ms": 20330,
+  "uuid": "83e7eeef-25d9-4810-bb7d-8ffa6be72e4f",
+  "ttft_stream_ms": 1474,
+  "time_to_request_ms": 267,
+  "first_content_frame_ms": 1475,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

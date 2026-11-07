@@ -1,0 +1,13 @@
+{
+  "title": "Fork an agent from inside one of its tools",
+  "issue": {"number": 37442, "url": "https://github.com/langchain-ai/langchain/issues/37442", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["fork_agent", "afork_agent", "ForkDepthExceededError"], "pr_searches": ["fork_agent", "fork agent", "fork in:title", "fork create_agent child", "subagent clone", "issue timeline cross-references"], "findings": "Nothing at the pin and no PR (fork in:title finds only CI and Chroma items). The issue proposes the fork_agent/parent_messages/parent_state names, so the contract's main names are public and guessable; what the task adds is the unanswered tool call handling, the checkpointer rule and the depth limit."},
+  "interface": ["fork_agent", "afork_agent", "ForkDepthExceededError"],
+  "modules": ["langchain.agents.fork"],
+  "leak": [["fork_agent", "libs/langchain_v1"], ["ForkDepthExceededError", "libs/langchain_v1"]],
+  "expect_on_trunk": "fork_agent|ForkDepthExceededError",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "running, from inside a tool, a child agent built with the parent agent's own construction arguments and starting from the parent's current messages, with selected arguments overridden and nesting depth limited.",
+            "names": ["fork_agent", "afork_agent", "parent_messages", "ForkDepthExceededError"]}
+}

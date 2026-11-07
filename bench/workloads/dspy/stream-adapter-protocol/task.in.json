@@ -1,0 +1,15 @@
+{
+  "title": "A streaming protocol for adapters",
+  "issue": {"number": 8885, "url": "https://github.com/stanfordnlp/dspy/issues/8885", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["stream_markers", "StreamMarkers", "adapter_identifiers"],
+              "pr_searches": ["generic streaming adapter", "streaming listener adapter protocol", "custom adapter streaming", "StreamListener custom adapter", "adapter_identifiers", "streaming_listener hardcoded"],
+              "findings": "The listener's table is keyed by exact class name at the pin. Closest PRs: #8886 (open) and #9812 (closed) add a BAML row to the table; #10097 (open) walks the MRO over the same table; #10649 (open draft) moves prompt grammar and passes wire_names to listeners. None lets an adapter declare its markers, which is what the issue asks for. Subclass inheritance overlaps #10097 in effect, and the hidden tests do not use BAMLAdapter."},
+  "interface": ["StreamMarkers", "Adapter.stream_markers", "start_identifier", "end_identifier", "start_indicator", "end_pattern_prefixes", "end_pattern_contains"],
+  "modules": [],
+  "leak": [["stream_markers", "dspy"], ["StreamMarkers", "dspy"]],
+  "expect_on_trunk": "Unsupported adapter for streaming|cannot import name 'StreamMarkers'|has no attribute 'stream_markers'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting any adapter declare how its output fields are delimited on the wire, so token streaming of a field works for subclasses and custom formats without the stream listener knowing each adapter by class name.",
+            "names": ["stream_markers", "StreamMarkers", "start_indicator", "end_pattern_prefixes"]}
+}

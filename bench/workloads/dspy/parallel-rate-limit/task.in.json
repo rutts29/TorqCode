@@ -1,0 +1,66 @@
+{
+  "title": "Rate limiting for parallel execution",
+  "issue": {
+    "number": 1795,
+    "url": "https://github.com/stanfordnlp/dspy/issues/1795",
+    "labels": []
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "RateLimiter",
+      "rate_limit",
+      "per_second",
+      "throttle"
+    ],
+    "pr_searches": [
+      "rate limit parallel",
+      "rate limiter",
+      "requests per minute",
+      "throttle",
+      "rpm parallel",
+      "ParallelExecutor progress callback"
+    ],
+    "findings": "No rate limit in parallelizer.py, parallel.py or evaluate.py; hits for the terms at the pin are provider retry handling. PR hits (#10389 LM timeout, #10813 BAML, #8999 parallel tools) add no limiter. Also related: issue #2048 Rate Limiting."
+  },
+  "interface": [
+    "RateLimiter",
+    "RateLimiter.acquire",
+    "RateLimiter.per_second",
+    "ParallelExecutor rate_limit",
+    "Parallel rate_limit",
+    "Evaluate rate_limit"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "RateLimiter",
+      "dspy/utils/parallelizer.py"
+    ],
+    [
+      "rate_limit",
+      "dspy/utils/parallelizer.py"
+    ],
+    [
+      "rate_limit",
+      "dspy/predict/parallel.py"
+    ],
+    [
+      "rate_limit",
+      "dspy/evaluate/evaluate.py"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument 'rate_limit'|has no attribute 'RateLimiter'",
+  "expect": {
+    "test_evaluate_passes_the_limit_to_its_executor": ">= \\(\\(0\\.85"
+  },
+  "estimate": "M",
+  "probe": {
+    "description": "limiting how many tasks per second the parallel runner may start across its worker threads, with a limiter object that several runs can share, and an option on the parallel module and the evaluator to use it.",
+    "names": [
+      "RateLimiter",
+      "rate_limit",
+      "per_second",
+      "acquire"
+    ]
+  }
+}

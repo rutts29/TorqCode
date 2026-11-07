@@ -1,0 +1,13 @@
+{
+  "title": "Let reviewers answer tool calls by ID",
+  "issue": {"number": 40206, "url": "https://github.com/langchain-ai/langchain/issues/40206", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["tool_call_id in ActionRequest and HITLResponse"], "pr_searches": ["HITL decision id", "interrupt id human in the loop", "tool_call_id decision", "stable ID decisions", "issue timeline cross-references"], "findings": "Batched decisions are positional at the pin (human_in_the_loop.py after_model, decision_idx). No PR adds IDs: #41062 (merged) added per_call mode, which is keyed by interrupt ID and is why this task leaves that mode alone. A comment on the issue links a personal branch, not a PR."},
+  "interface": ["ActionRequest.tool_call_id", "decision tool_call_id"],
+  "modules": [],
+  "leak": [],
+  "expect_on_trunk": "tool_call_id|DID NOT RAISE|assert|Regex pattern|does not match|not allowed|Unexpected human decision",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "letting an approval UI reorder human-in-the-loop action requests in the batched interrupt and answer each by the original tool call's identifier, with duplicate, unknown, missing and mixed answers refused before any tool runs.",
+            "names": ["tool_call_id"]}
+}

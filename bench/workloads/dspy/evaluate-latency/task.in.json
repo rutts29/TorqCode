@@ -1,0 +1,15 @@
+{
+  "title": "Latency report in dspy.Evaluate",
+  "issue": {"number": 8852, "url": "https://github.com/stanfordnlp/dspy/issues/8852", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["latency", "item_durations", "perf_counter", "LatencyReport"],
+              "pr_searches": ["latency evaluate", "evaluate latency report", "evaluate timing per example", "per-example latency", "item_durations"],
+              "findings": "evaluate.py and parallelizer.py have no timing beyond the straggler start map. PR hits (#9912, #9772, #9848, #9919 expose timeout and straggler_limit; #10045 typed RandomSearch events; #10299 RLM batching) do not report latency."},
+  "interface": ["LatencyReport", "LatencyReport.from_durations", "LatencyReport.to_dict", "EvaluationResult.latency", "ParallelExecutor.item_durations"],
+  "modules": [],
+  "leak": [["LatencyReport", "dspy"], ["item_durations", "dspy"]],
+  "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "reporting how long each example took during an evaluation run, with percentiles over the run, alongside the score, including how an individual item's time is recorded when the parallel runner resubmits a slow item.",
+            "names": ["LatencyReport", "from_durations", "item_durations", "per_example", "p90"]}
+}

@@ -1,0 +1,198 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+index 161fc0d..253bf27 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
++++ b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+@@ -52,6 +52,9 @@ if TYPE_CHECKING:
+ _EDITED_TOOL_CALLS_KEY = "hitl_edited_tool_calls"
+ """State key mapping tool call ID to the reviewer's replacement for it."""
+ 
++_DECISIONS_KEY = "hitl_decisions"
++"""State key mapping tool call ID to the decision made about it this turn, in `batched` mode."""
++
+ _EDIT_NOTICE = (
+     "Note: a human reviewer replaced this tool call before it ran. The call recorded in "
+     "your message is the one you produced, not the one that executed. This was "
+@@ -264,6 +267,40 @@ def _decision_schema(
+     return cast("type[Decision]", Annotated[Union[members], Discriminator("type")])  # noqa: UP007
+ 
+ 
++def _mark_message(message: ToolMessage, decision_type: DecisionType) -> ToolMessage:
++    """Return `message` with the human's decision added to its `response_metadata`."""
++    metadata = {**message.response_metadata, "hitl": {"decision": decision_type}}
++    return message.model_copy(update={"response_metadata": metadata})
++
++
++def _mark_result(
++    result: ToolMessage | Command[Any], tool_call_id: str | None, decision_type: DecisionType | None
++) -> ToolMessage | Command[Any]:
++    """Record the human's decision on the `ToolMessage` this tool call produced."""
++    if decision_type is None:
++        return result
++    if isinstance(result, ToolMessage):
++        return _mark_message(result, decision_type)
++    # A `Command` carries the `ToolMessage` in its state update.
++    if not isinstance(result, Command) or not isinstance(result.update, dict):
++        return result
++    messages = result.update.get("messages")
++    if not isinstance(messages, list):
++        return result
++    return replace(
++        result,
++        update={
++            **result.update,
++            "messages": [
++                _mark_message(message, decision_type)
++                if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id
++                else message
++                for message in messages
++            ],
++        },
++    )
++
++
+ def _answer_message(tool_call: ToolCall, decision: RejectDecision | RespondDecision) -> ToolMessage:
+     """The message the model gets in place of the tool's result."""
+     if decision["type"] == "respond":
+@@ -282,6 +319,7 @@ def _answer_message(tool_call: ToolCall, decision: RejectDecision | RespondDecis
+         name=tool_call["name"],
+         tool_call_id=tool_call["id"],
+         status="success" if decision["type"] == "respond" else "error",
++        response_metadata={"hitl": {"decision": decision["type"]}},
+     )
+ 
+ 
+@@ -393,6 +431,9 @@ class _HumanInTheLoopState(AgentState[ResponseT]):
+     hitl_edited_tool_calls: NotRequired[Annotated[dict[str, Action], PrivateStateAttr]]
+     """Track tool call edits from `after_model`, so they can be used by `wrap_tool_call`."""
+ 
++    hitl_decisions: NotRequired[Annotated[dict[str, DecisionType], PrivateStateAttr]]
++    """Track decisions from `after_model`, so `wrap_tool_call` can record them on the result."""
++
+ 
+ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+     """Pause the agent so a person can review tool calls before they run.
+@@ -727,19 +768,19 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+ 
+     def _resolve_per_call(
+         self, request: ToolCallRequest
+-    ) -> tuple[ToolCallRequest, Action | None] | ToolMessage:
++    ) -> tuple[ToolCallRequest, Action | None, DecisionType | None] | ToolMessage:
+         """Ask the reviewer about one tool call, if it's gated.
+ 
+-        Returns the request to run, with the reviewer's call if they edited it, or the
+-        message to return instead of running the tool.
++        Returns the request to run, with the reviewer's call if they edited it, and the
++        decision if there was one, or the message to return instead of running the tool.
+         """
+         tool_call = request.tool_call
+         config = self.interrupt_on.get(tool_call["name"])
+         if config is None:
+-            return request, None
++            return request, None, None
+         when = config.get("when")
+         if when is not None and not when(request):
+-            return request, None
++            return request, None, None
+ 
+         value = self._tool_approval_request(request, config)
+         response_schema = _decision_schema(
+@@ -749,11 +790,11 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         # comes back as one of this tool's allowed decisions.
+         decision = interrupt(value, response_schema=response_schema)
+         if decision["type"] == "approve":
+-            return request, None
++            return request, None, "approve"
+         if decision["type"] == "edit":
+             # The schema pinned the tool name, so this is always the same tool.
+             executed = decision["edited_action"]
+-            return self._apply_edit(request, executed), executed
++            return self._apply_edit(request, executed), executed, "edit"
+         return _answer_message(tool_call, decision)
+ 
+     def after_model(
+@@ -802,9 +843,8 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         # If no interrupts needed, return early, dropping any earlier turn's edits so
+         # they cannot be applied to this turn's tool calls.
+         if not action_requests:
+-            if state.get(_EDITED_TOOL_CALLS_KEY):
+-                return {_EDITED_TOOL_CALLS_KEY: {}}
+-            return None
++            stale = {key: {} for key in (_EDITED_TOOL_CALLS_KEY, _DECISIONS_KEY) if state.get(key)}
++            return stale or None
+ 
+         # Create single HITLRequest with all actions and configs
+         hitl_request = HITLRequest(
+@@ -827,6 +867,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         revised_tool_calls: list[ToolCall] = []
+         artificial_tool_messages: list[ToolMessage] = []
+         edited_tool_calls: dict[str, Action] = {}
++        decision_types: dict[str, DecisionType] = {}
+         decision_idx = 0
+ 
+         for idx, tool_call in enumerate(last_ai_msg.tool_calls):
+@@ -843,6 +884,8 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+                     revised_tool_calls.append(revised_tool_call)
+                     if decision["type"] == "edit" and (edited_id := revised_tool_call.get("id")):
+                         edited_tool_calls[edited_id] = decision["edited_action"]
++                    if decided_id := revised_tool_call.get("id"):
++                        decision_types[decided_id] = decision["type"]
+                 if tool_message:
+                     artificial_tool_messages.append(tool_message)
+             else:
+@@ -857,6 +900,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         return {
+             "messages": [last_ai_msg, *artificial_tool_messages],
+             _EDITED_TOOL_CALLS_KEY: edited_tool_calls,
++            _DECISIONS_KEY: decision_types,
+         }
+ 
+     async def aafter_model(
+@@ -884,6 +928,13 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             return executed
+         return None
+ 
++    @staticmethod
++    def _batched_decision(request: ToolCallRequest) -> DecisionType | None:
++        """The decision `after_model` recorded for this tool call, if it was reviewed."""
++        tool_call_id = request.tool_call.get("id")
++        decisions = request.state.get(_DECISIONS_KEY) or {}
++        return decisions.get(tool_call_id) if tool_call_id else None
++
+     def _apply_edit(self, request: ToolCallRequest, executed: Action) -> ToolCallRequest:
+         """Point the request at the reviewer's call, resolving a redirected tool.
+ 
+@@ -1003,12 +1054,15 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             resolved = self._resolve_per_call(request)
+             if isinstance(resolved, ToolMessage):
+                 return resolved
+-            to_run, executed = resolved
+-            return self._annotate_edited_result(handler(to_run), to_run, executed)
++            to_run, executed, decision_type = resolved
++            result = self._annotate_edited_result(handler(to_run), to_run, executed)
++            return _mark_result(result, to_run.tool_call.get("id"), decision_type)
+         executed = self._reviewer_edit(request)
++        decision_type = self._batched_decision(request)
+         if executed is not None:
+             request = self._apply_edit(request, executed)
+-        return self._annotate_edited_result(handler(request), request, executed)
++        result = self._annotate_edited_result(handler(request), request, executed)
++        return _mark_result(result, request.tool_call.get("id"), decision_type)
+ 
+     async def awrap_tool_call(
+         self,
+@@ -1036,9 +1090,12 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             resolved = self._resolve_per_call(request)
+             if isinstance(resolved, ToolMessage):
+                 return resolved
+-            to_run, executed = resolved
+-            return self._annotate_edited_result(await handler(to_run), to_run, executed)
++            to_run, executed, decision_type = resolved
++            result = self._annotate_edited_result(await handler(to_run), to_run, executed)
++            return _mark_result(result, to_run.tool_call.get("id"), decision_type)
+         executed = self._reviewer_edit(request)
++        decision_type = self._batched_decision(request)
+         if executed is not None:
+             request = self._apply_edit(request, executed)
+-        return self._annotate_edited_result(await handler(request), request, executed)
++        result = self._annotate_edited_result(await handler(request), request, executed)
++        return _mark_result(result, request.tool_call.get("id"), decision_type)

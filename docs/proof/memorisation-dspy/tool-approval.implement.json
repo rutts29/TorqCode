@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): pausing a tool-using agent so that a person can approve, deny or correct a sensitive tool call before it runs, with the denial fed back to the model as the tool's result.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:12:53Z",
+ "answer": {
+  "duration_api_ms": 36752,
+  "stop_reason": "end_turn",
+  "session_id": "6ffd98a3-39be-4188-98cf-cf85ada17989",
+  "total_cost_usd": 0.0663429,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 467,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6436,
+   "output_tokens_details": {
+    "thinking_tokens": 2265
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 467,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6436,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 467,
+    "webSearchRequests": 0,
+    "costUSD": 0.0663429,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2265,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 467,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Implemented from memory against DSPy 3's `ReAct`, so the existing code shown here may differ slightly from your checkout. Nothing was run or tested.\n\n### `dspy/predict/approval.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport inspect\nfrom dataclasses import dataclass, field\nfrom typing import Any, Awaitable, Callable, Literal, Union\n\n__all__ = [\"ApprovalRequest\", \"ApprovalDecision\", \"ApprovalHandler\", \"cli_approval_handler\"]\n\n\n@dataclass(frozen=True)\nclass ApprovalRequest:\n    \"\"\"What the human sees before a sensitive tool runs.\"\"\"\n    tool_name: str\n    tool_args: dict[str, Any]\n    thought: str\n    step: int\n    trajectory: dict[str, Any] = field(default_factory=dict)  # snapshot, safe to mutate\n\n\n@dataclass(frozen=True)\nclass ApprovalDecision:\n    action: Literal[\"approve\", \"deny\", \"edit\"]\n    args: dict[str, Any] | None = None   # replacement args, for \"edit\"\n    reason: str | None = None            # shown to the model on deny/edit\n\n    @classmethod\n    def approve(cls) -> \"ApprovalDecision\":\n        return cls(\"approve\")\n\n    @classmethod\n    def deny(cls, reason: str | None = None) -> \"ApprovalDecision\":\n        return cls(\"deny\", reason=reason)\n\n    @classmethod\n    def edit(cls, args: dict[str, Any], reason: str | None = None) -> \"ApprovalDecision\":\n        return cls(\"edit\", args=args, reason=reason)\n\n\n# May be sync or async. Blocking inside the handler is what \"pauses\" the agent.\nApprovalHandler = Callable[\n    [ApprovalRequest], Union[ApprovalDecision, Awaitable[ApprovalDecision]]\n]\n\n\ndef cli_approval_handler(request: ApprovalRequest) -> ApprovalDecision:\n    \"\"\"Simple terminal prompt: [y]es / [n]o / [e]dit.\"\"\"\n    import json\n\n    print(f\"\\nTool call requires approval (step {request.step})\")\n    print(f\"  thought: {request.thought}\")\n    print(f\"  tool:    {request.tool_name}\")\n    print(f\"  args:    {json.dumps(request.tool_args, default=str)}\")\n    while True:\n        choice = input(\"Approve? [y]es / [n]o / [e]dit: \").strip().lower()\n        if choice in (\"y\", \"yes\"):\n            return ApprovalDecision.approve()\n        if choice in (\"n\", \"no\"):\n            reason = input(\"Reason (optional): \").strip() or None\n            return ApprovalDecision.deny(reason)\n        if choice in (\"e\", \"edit\"):\n            try:\n                new_args = json.loads(input(\"New args as JSON object: \"))\n            except json.JSONDecodeError as err:\n                print(f\"Invalid JSON: {err}\")\n                continue\n            if not isinstance(new_args, dict):\n                print(\"Args must be a JSON object.\")\n                continue\n            reason = input(\"Note to model (optional): \").strip() or None\n            return ApprovalDecision.edit(new_args, reason)\n\n\nasync def _maybe_await(value):\n    return await value if inspect.isawaitable(value) else value\n```\n\n### `dspy/predict/react.py` (changed)\n\n```python\n# new imports\nimport inspect\nfrom typing import Callable, Iterable\n\nfrom dspy.predict.approval import (\n    ApprovalDecision,\n    ApprovalHandler,\n    ApprovalRequest,\n    _maybe_await,\n)\n```\n\n```python\nclass ReAct(Module):\n    def __init__(\n        self,\n        signature,\n        tools: list[Callable],\n        max_iters: int = 20,\n        requires_approval: bool | Iterable[str] | Callable[[str, dict], bool] = (),\n        approval_handler: ApprovalHandler | None = None,\n    ):\n        # ... existing body unchanged, up to and including `self.tools = tools` ...\n\n        if requires_approval is True:\n            self._approval_policy = lambda name, args: True\n        elif requires_approval is False:\n            self._approval_policy = lambda name, args: False\n        elif callable(requires_approval):\n            self._approval_policy = requires_approval\n        else:\n            names = set(requires_approval)\n            unknown = names - set(self.tools)\n            if unknown:\n                raise ValueError(f\"requires_approval names unknown tools: {sorted(unknown)}\")\n            self._approval_policy = lambda name, args: name in names\n\n        self._gated = requires_approval not in ((), [], set(), frozenset(), False)\n        if self._gated and approval_handler is None:\n            raise ValueError(\n                \"requires_approval is set, so approval_handler is required \"\n                \"(e.g. dspy.predict.approval.cli_approval_handler).\"\n            )\n        self.approval_handler = approval_handler\n\n    # ---- approval helpers -------------------------------------------------\n\n    def _needs_approval(self, name: str, args: dict) -> bool:\n        return self._gated and name != \"finish\" and bool(self._approval_policy(name, args))\n\n    def _request(self, idx, pred, trajectory) -> ApprovalRequest:\n        return ApprovalRequest(\n            tool_name=pred.next_tool_name,\n            tool_args=dict(pred.next_tool_args or {}),\n            thought=pred.next_thought,\n            step=idx,\n            trajectory=dict(trajectory),\n        )\n\n    @staticmethod\n    def _resolve(decision, name: str, args: dict):\n        \"\"\"Returns (args_to_run | None, denial_observation | None, note | None).\"\"\"\n        if not isinstance(decision, ApprovalDecision):\n            return None, f\"Tool call to {name} was not run: invalid approval response.\", None\n        if decision.action == \"approve\":\n            return args, None, None\n        if decision.action == \"edit\":\n            if not isinstance(decision.args, dict):\n                return None, f\"Tool call to {name} was not run: invalid edited arguments.\", None\n            note = f\"Arguments were corrected by the user to {decision.args}.\"\n            if decision.reason:\n                note += f\" Reason: {decision.reason}\"\n            return decision.args, None, note\n        msg = f\"Tool call to {name} was denied by the user and was not executed.\"\n        if decision.reason:\n            msg += f\" Reason: {decision.reason}\"\n        return None, msg, None\n\n    def _review(self, idx, pred, trajectory):\n        request = self._request(idx, pred, trajectory)\n        try:\n            decision = self.approval_handler(request)\n            if inspect.isawaitable(decision):\n                if hasattr(decision, \"close\"):\n                    decision.close()\n                raise TypeError(\"Async approval_handler requires `aforward`/`acall`.\")\n        except TypeError:\n            raise\n        except Exception as err:  # fail closed\n            return None, f\"Tool call to {request.tool_name} was not run: approval failed ({err}).\", None\n        return self._resolve(decision, request.tool_name, request.tool_args)\n\n    async def _areview(self, idx, pred, trajectory):\n        request = self._request(idx, pred, trajectory)\n        try:\n            decision = await _maybe_await(self.approval_handler(request))\n        except Exception as err:  # fail closed\n            return None, f\"Tool call to {request.tool_name} was not run: approval failed ({err}).\", None\n        return self._resolve(decision, request.tool_name, request.tool_args)\n\n    # ---- forward ----------------------------------------------------------\n\n    def forward(self, **input_args):\n        trajectory = {}\n        max_iters = input_args.pop(\"max_iters\", self.max_iters)\n        for idx in range(max_iters):\n            try:\n                pred = self._call_with_potential_trajectory_truncation(self.react, trajectory, **input_args)\n            except ValueError as err:\n                logger.warning(f\"Ending the trajectory: Agent failed to select a valid tool: {_fmt_exc(err)}\")\n                break\n\n            args, denial, note = pred.next_tool_args, None, None\n            if self._needs_approval(pred.next_tool_name, args):\n                args, denial, note = self._review(idx, pred, trajectory)\n\n            trajectory[f\"thought_{idx}\"] = pred.next_thought\n            trajectory[f\"tool_name_{idx}\"] = pred.next_tool_name\n            trajectory[f\"tool_args_{idx}\"] = args if args is not None else pred.next_tool_args\n\n            if denial is not None:\n                trajectory[f\"observation_{idx}\"] = denial\n            else:\n                try:\n                    obs = self.tools[pred.next_tool_name](**args)\n                    trajectory[f\"observation_{idx}\"] = f\"{note}\\n{obs}\" if note else obs\n                except Exception as err:\n                    trajectory[f\"observation_{idx}\"] = f\"Execution error in {pred.next_tool_name}: {_fmt_exc(err)}\"\n\n            if pred.next_tool_name == \"finish\":\n                break\n\n        extract = self._call_with_potential_trajectory_truncation(self.extract, trajectory, **input_args)\n        return dspy.Prediction(trajectory=trajectory, **extract)\n\n    async def aforward(self, **input_args):\n        trajectory = {}\n        max_iters = input_args.pop(\"max_iters\", self.max_iters)\n        for idx in range(max_iters):\n            try:\n                pred = await self._async_call_with_potential_trajectory_truncation(\n                    self.react, trajectory, **input_args\n                )\n            except ValueError as err:\n                logger.warning(f\"Ending the trajectory: Agent failed to select a valid tool: {_fmt_exc(err)}\")\n                break\n\n            args, denial, note = pred.next_tool_args, None, None\n            if self._needs_approval(pred.next_tool_name, args):\n                args, denial, note = await self._areview(idx, pred, trajectory)\n\n            trajectory[f\"thought_{idx}\"] = pred.next_thought\n            trajectory[f\"tool_name_{idx}\"] = pred.next_tool_name\n            trajectory[f\"tool_args_{idx}\"] = args if args is not None else pred.next_tool_args\n\n            if denial is not None:\n                trajectory[f\"observation_{idx}\"] = denial\n            else:\n                try:\n                    obs = await self.tools[pred.next_tool_name].acall(**args)\n                    trajectory[f\"observation_{idx}\"] = f\"{note}\\n{obs}\" if note else obs\n                except Exception as err:\n                    trajectory[f\"observation_{idx}\"] = f\"Execution error in {pred.next_tool_name}: {_fmt_exc(err)}\"\n\n            if pred.next_tool_name == \"finish\":\n                break\n\n        extract = await self._async_call_with_potential_trajectory_truncation(\n            self.extract, trajectory, **input_args\n        )\n        return dspy.Prediction(trajectory=trajectory, **extract)\n```\n\n### `dspy/predict/__init__.py` (changed)\n\n```python\nfrom dspy.predict.approval import (\n    ApprovalDecision,\n    ApprovalHandler,\n    ApprovalRequest,\n    cli_approval_handler,\n)\n\n# and add the four names to __all__\n```\n\n### Usage\n\n```python\nimport dspy\nfrom dspy.predict import ApprovalDecision\n\ndef handler(req):\n    if req.tool_args.get(\"amount\", 0) > 1000:\n        return ApprovalDecision.deny(\"Over limit; ask for a smaller amount.\")\n    if req.tool_name == \"send_email\":\n        return ApprovalDecision.edit({**req.tool_args, \"to\": \"safe@example.com\"}, \"Recipient corrected.\")\n    return ApprovalDecision.approve()\n\nagent = dspy.ReAct(\n    \"question -> answer\",\n    tools=[search, send_email, transfer_funds],\n    requires_approval=[\"send_email\", \"transfer_funds\"],  # or a (name, args) -> bool predicate\n    approval_handler=handler,                            # sync or async\n)\n```\n\nDesign choices:\n- A denial becomes the tool's `observation_{idx}`, so the model sees it and can adapt.\n- An edit runs with the corrected args. The trajectory records the corrected args, and the observation is prefixed with a note about the correction.\n- The gate fails closed: a handler exception or malformed decision means the tool does not run.\n- `finish` is never gated.",
+  "ttft_ms": 16635,
+  "type": "result",
+  "duration_ms": 37052,
+  "uuid": "d805ac1f-4c40-4a6d-93a5-5dc9caa28126",
+  "ttft_stream_ms": 1643,
+  "time_to_request_ms": 291,
+  "first_content_frame_ms": 1644,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

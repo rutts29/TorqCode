@@ -1,0 +1,159 @@
+{
+  "id": "pii-pseudonymize",
+  "order": 8,
+  "title": "Reversible pseudonyms for PII",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 41256,
+      "url": "https://github.com/langchain-ai/langchain/issues/41256",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "pseudonymize",
+        "EMAIL_1"
+      ],
+      "pr_searches": [
+        "pseudonym",
+        "pseudonymize PIIMiddleware",
+        "PII reversible",
+        "issue timeline cross-references"
+      ],
+      "findings": "pii.py and _redaction.py support block/redact/mask/hash only; 'pseudonymous' appears once at the pin, in a docstring table describing hash. No PR for this middleware: the search hits only #9863/#10093 (2023 presidio anonymizer in libs/experimental) and #40856 (closed, ZTDS callback, different feature). The issue's second part (composite detectors) is left out. The issue proposes before_model/after_model; the contract is behavioural, so either works."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/_redaction.py",
+      "libs/langchain_v1/langchain/agents/middleware/pii.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_pii_pseudonymize.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/_redaction.py",
+    "libs/langchain_v1/langchain/agents/middleware/pii.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_pii_pseudonymize.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_model_sees_placeholders_and_state_keeps_the_original",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_same_value_same_placeholder_in_order_of_first_appearance",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_reply_is_restored_before_it_enters_state",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_tool_gets_the_real_value_and_history_stays_hidden_from_the_model",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_nested_tool_arguments_are_restored",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_values_first_seen_in_tool_results_get_the_next_number_when_enabled",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_tool_results_are_not_scanned_for_new_values_unless_enabled",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_input_scanning_can_be_turned_off",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_placeholders_hold_across_the_turns_of_a_thread",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_unassigned_placeholder_stays_as_it_is",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_custom_and_multiword_types_and_two_instances_together",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_block_list_content_is_handled_and_other_blocks_left_alone",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_apply_to_output_is_refused_and_one_instance_serves_two_threads",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_apply_strategy_refuses_the_strategy",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_async_run_behaves_the_same",
+        "expect_on_trunk": "Unknown redaction strategy|DID NOT RAISE|pseudonymize",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "PIIMiddleware strategy pseudonymize",
+    "apply_strategy"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "pseudonymize",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "<EMAIL_1>",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 168,
+    "solution_patch_lines": 329,
+    "hidden_test_lines": 253,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "replacing each detected personal value with a numbered placeholder before a model call, restoring the real values in the model's reply and tool call arguments, and keeping real values in agent state, so that the provider sees placeholders only and can tell individuals apart.",
+    "names": [
+      "pseudonymize",
+      "<EMAIL_1>"
+    ]
+  }
+}

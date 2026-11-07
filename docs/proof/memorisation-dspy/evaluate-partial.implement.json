@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): getting back the score and the rows finished so far when an evaluation over a dataset is interrupted with Ctrl-C or stopped by reaching the error limit, instead of the run raising and losing everything.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:10:36Z",
+ "answer": {
+  "duration_api_ms": 26837,
+  "stop_reason": "end_turn",
+  "session_id": "0deb8abf-15be-4b3c-8391-11d889da8a98",
+  "total_cost_usd": 0.044512899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 477,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4249,
+   "output_tokens_details": {
+    "thinking_tokens": 1162
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 477,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4249,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 477,
+    "webSearchRequests": 0,
+    "costUSD": 0.044512899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1162,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 477,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Reconstructed from memory of DSPy 3, so line-level details may differ from your checkout. Opt-in via `allow_partial=True`, so default behavior is unchanged.\n\n**`dspy/utils/parallelizer.py`**: the executor returns what it has instead of raising.\n\n```python\nimport contextlib\nimport copy\nimport logging\nimport threading\nimport traceback\nfrom concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait\n\nimport tqdm\n\nlogger = logging.getLogger(__name__)\n\n\nclass _NotRun:\n    \"\"\"Sentinel for items that never finished because execution stopped early.\"\"\"\n    def __repr__(self):\n        return \"NOT_RUN\"\n\nNOT_RUN = _NotRun()\n\n\nclass ParallelExecutor:\n    def __init__(\n        self,\n        num_threads=None,\n        max_errors=None,\n        disable_progress_bar=False,\n        provide_traceback=None,\n        compare_results=False,\n        timeout=120,\n        straggler_limit=3,\n        allow_partial=False,          # NEW\n    ):\n        import dspy\n\n        self.num_threads = num_threads or dspy.settings.num_threads\n        self.max_errors = max_errors if max_errors is not None else dspy.settings.max_errors\n        self.disable_progress_bar = disable_progress_bar\n        self.provide_traceback = provide_traceback\n        self.compare_results = compare_results\n        self.timeout = timeout\n        self.straggler_limit = straggler_limit\n        self.allow_partial = allow_partial\n\n        self.error_count = 0\n        self.cancel_jobs = threading.Event()\n        self.stop_reason = None       # NEW: None | \"interrupted\" | \"max_errors\"\n        self._lock = threading.Lock()\n\n    def execute(self, function, data):\n        tqdm.tqdm._instances.clear()\n        self.error_count = 0\n        self.stop_reason = None\n        self.cancel_jobs.clear()\n        return self._execute_parallel(self._wrap_function(function), data)\n\n    def _wrap_function(self, user_function):\n        def wrapped(item):\n            if self.cancel_jobs.is_set():\n                return NOT_RUN\n            try:\n                return user_function(item)\n            except Exception as e:\n                with self._lock:\n                    self.error_count += 1\n                    over = self.max_errors is not None and self.error_count >= self.max_errors\n                    if over and not self.cancel_jobs.is_set():\n                        self.stop_reason = \"max_errors\"\n                        self.cancel_jobs.set()\n                if self.provide_traceback:\n                    logger.error(f\"Error for {item}: {e}\\n{traceback.format_exc()}\")\n                else:\n                    logger.error(\n                        f\"Error for {item}: {e}. Set `provide_traceback=True` for traceback.\"\n                    )\n                return None\n        return wrapped\n\n    def _execute_parallel(self, function, data):\n        results = [NOT_RUN] * len(data)\n        pbar = tqdm.tqdm(total=len(data), dynamic_ncols=True,\n                         disable=self.disable_progress_bar, file=None)\n        pool = ThreadPoolExecutor(max_workers=self.num_threads)\n        futures = {pool.submit(function, item): i for i, item in enumerate(data)}\n        pending = set(futures)\n        try:\n            while pending:\n                done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)\n                for f in done:\n                    if f.cancelled():\n                        continue\n                    r = f.result()\n                    if r is not NOT_RUN:\n                        results[futures[f]] = r\n                        pbar.update(1)\n                if self.cancel_jobs.is_set():\n                    break\n        except KeyboardInterrupt:\n            self.stop_reason = \"interrupted\"\n            self.cancel_jobs.set()\n        finally:\n            for f in pending:\n                f.cancel()\n            pool.shutdown(wait=False, cancel_futures=True)\n            pbar.close()\n\n        if self.stop_reason is not None:\n            if not self.allow_partial:\n                if self.stop_reason == \"interrupted\":\n                    raise KeyboardInterrupt\n                raise Exception(\"Execution cancelled due to errors or interruption.\")\n            logger.warning(f\"Execution stopped early ({self.stop_reason}); returning partial results.\")\n        return results\n```\n\n**`dspy/evaluate/evaluate.py`**: new flag and richer result.\n\n```python\nfrom typing import Any, Literal, Optional\n\nimport dspy\nfrom dspy.primitives.prediction import Prediction\nfrom dspy.utils.callback import with_callbacks\nfrom dspy.utils.parallelizer import NOT_RUN, ParallelExecutor\n\n\nclass EvaluationResult(Prediction):\n    \"\"\"score: aggregate over finished rows. results: list of (example, prediction, score)\n    for finished rows only. Extra fields describe whether the run was cut short.\"\"\"\n\n    def __init__(\n        self,\n        score: float,\n        results: list[tuple[\"dspy.Example\", \"dspy.Example\", Any]],\n        completed: bool = True,\n        num_completed: Optional[int] = None,\n        num_total: Optional[int] = None,\n        stop_reason: Optional[Literal[\"interrupted\", \"max_errors\"]] = None,\n    ):\n        super().__init__(score=score, results=results)\n        self.completed = completed\n        self.num_completed = len(results) if num_completed is None else num_completed\n        self.num_total = num_total\n        self.stop_reason = stop_reason\n\n\nclass Evaluate:\n    def __init__(\n        self,\n        *,\n        devset,\n        metric=None,\n        num_threads=None,\n        display_progress=False,\n        display_table=False,\n        max_errors=None,\n        provide_traceback=None,\n        failure_score=0.0,\n        allow_partial: bool = False,   # NEW\n        **kwargs,\n    ):\n        self.devset = devset\n        self.metric = metric\n        self.num_threads = num_threads\n        self.display_progress = display_progress\n        self.display_table = display_table\n        self.max_errors = max_errors\n        self.provide_traceback = provide_traceback\n        self.failure_score = failure_score\n        self.allow_partial = allow_partial\n\n    @with_callbacks\n    def __call__(self, program, metric=None, devset=None, num_threads=None,\n                 display_progress=None, display_table=None, callback_metadata=None,\n                 allow_partial: Optional[bool] = None):\n        metric = metric if metric is not None else self.metric\n        devset = devset if devset is not None else self.devset\n        num_threads = num_threads if num_threads is not None else self.num_threads\n        display_progress = self.display_progress if display_progress is None else display_progress\n        display_table = self.display_table if display_table is None else display_table\n        allow_partial = self.allow_partial if allow_partial is None else allow_partial\n\n        executor = ParallelExecutor(\n            num_threads=num_threads,\n            disable_progress_bar=not display_progress,\n            max_errors=self.max_errors,\n            provide_traceback=self.provide_traceback,\n            compare_results=True,\n            allow_partial=allow_partial,\n        )\n\n        def process_item(example):\n            prediction = program(**example.inputs())\n            return prediction, metric(example, prediction)\n\n        raw = executor.execute(process_item, devset)\n\n        rows = []\n        for example, r in zip(devset, raw):\n            if r is NOT_RUN:\n                continue                      # never finished: drop\n            if r is None:                     # program/metric error: failure score\n                r = (dspy.Prediction(), self.failure_score)\n            rows.append((example, r[0], r[1]))\n\n        ncorrect = sum(\n            (s[\"score\"] if isinstance(s, dict) and \"score\" in s else float(s)) for _, _, s in rows\n        ) if rows else 0\n        score = round(100 * ncorrect / len(rows), 2) if rows else 0.0\n\n        stopped = executor.stop_reason\n        if stopped:\n            import logging\n            logging.getLogger(__name__).warning(\n                f\"Evaluation stopped early ({stopped}): {len(rows)}/{len(devset)} rows; \"\n                f\"score {score} covers finished rows only.\"\n            )\n\n        if display_table and rows:\n            self._display_result_table(rows, display_table, metric)  # existing helper\n\n        return EvaluationResult(\n            score=score,\n            results=rows,\n            completed=stopped is None,\n            num_completed=len(rows),\n            num_total=len(devset),\n            stop_reason=stopped,\n        )\n```\n\nUsage:\n\n```python\nevaluate = dspy.Evaluate(devset=dev, metric=m, num_threads=16, max_errors=10, allow_partial=True)\nres = evaluate(program)       # Ctrl-C or error limit no longer raises\nres.score, res.results, res.completed, res.stop_reason, f\"{res.num_completed}/{res.num_total}\"\n```\n\nNotes:\n- The score is computed over finished rows only. Rows that errored count as `failure_score`, and rows never run are excluded.\n- With `allow_partial=False` (default), the old raising behavior is preserved.",
+  "ttft_ms": 11465,
+  "type": "result",
+  "duration_ms": 27185,
+  "uuid": "9bf9dc70-0ce6-4e0f-b877-083ce9af0215",
+  "ttft_stream_ms": 2128,
+  "time_to_request_ms": 476,
+  "first_content_frame_ms": 2128,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

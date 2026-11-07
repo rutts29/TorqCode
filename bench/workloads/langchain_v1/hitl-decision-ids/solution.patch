@@ -1,0 +1,173 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+index 161fc0d..96e1b30 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
++++ b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+@@ -82,6 +82,12 @@ class ActionRequest(TypedDict):
+     description: NotRequired[str]
+     """The description of the action to be reviewed."""
+ 
++    tool_call_id: NotRequired[str]
++    """ID of the model's tool call this action is about.
++
++    In `batched` mode a decision can name it to answer this action in any order.
++    """
++
+ 
+ DecisionType = Literal["approve", "edit", "reject", "respond"]
+ 
+@@ -95,6 +101,9 @@ class ReviewConfig(TypedDict):
+     allowed_decisions: list[DecisionType]
+     """The decisions that are allowed for this request."""
+ 
++    tool_call_id: NotRequired[str]
++    """ID of the model's tool call this review configuration is about."""
++
+     args_schema: NotRequired[dict[str, Any]]
+     """Unused: the middleware doesn't set it.
+ 
+@@ -285,11 +294,88 @@ def _answer_message(tool_call: ToolCall, decision: RejectDecision | RespondDecis
+     )
+ 
+ 
++class ToolCallApproveDecision(ApproveDecision):
++    """An `approve` decision that names the tool call it answers."""
++
++    tool_call_id: str
++    """ID of the tool call, as given in the `ActionRequest`."""
++
++
++class ToolCallEditDecision(EditDecision):
++    """An `edit` decision that names the tool call it answers."""
++
++    tool_call_id: str
++    """ID of the tool call, as given in the `ActionRequest`."""
++
++
++class ToolCallRejectDecision(RejectDecision):
++    """A `reject` decision that names the tool call it answers."""
++
++    tool_call_id: str
++    """ID of the tool call, as given in the `ActionRequest`."""
++
++
++class ToolCallRespondDecision(RespondDecision):
++    """A `respond` decision that names the tool call it answers."""
++
++    tool_call_id: str
++    """ID of the tool call, as given in the `ActionRequest`."""
++
++
++ToolCallDecision = (
++    ToolCallApproveDecision
++    | ToolCallEditDecision
++    | ToolCallRejectDecision
++    | ToolCallRespondDecision
++)
++"""A decision matched to its tool call by ID, in any order. `batched` mode only."""
++
++
+ class HITLResponse(TypedDict):
+     """Response payload for a HITLRequest."""
+ 
+-    decisions: list[Decision]
+-    """The decisions made by the human."""
++    decisions: list[Decision] | list[ToolCallDecision]
++    """The decisions made by the human: all positional, or all naming their tool calls."""
++
++
++def _match_decisions(decisions: list[Decision], reviewed_ids: list[str]) -> list[Decision]:
++    """Put decisions into review order, by the tool call each names.
++
++    Args:
++        decisions: The reviewer's decisions, in any order.
++        reviewed_ids: The IDs of the tool calls under review, in review order.
++
++    Returns:
++        `decisions` unchanged if none names a tool call, otherwise one decision per
++            entry of `reviewed_ids`, in that order.
++
++    Raises:
++        ValueError: If the decisions name tool calls but can't be matched one to one.
++    """
++    named = [decision.get("tool_call_id") for decision in decisions]
++    if all(tool_call_id is None for tool_call_id in named):
++        return decisions
++    if any(tool_call_id is None for tool_call_id in named):
++        msg = "Either every human decision must have a `tool_call_id` or none may."
++        raise ValueError(msg)
++    if len(set(reviewed_ids)) != len(reviewed_ids) or None in reviewed_ids:
++        msg = f"Tool calls under review can't be told apart by ID: {reviewed_ids}."
++        raise ValueError(msg)
++    by_id: dict[str, Decision] = {}
++    for decision in decisions:
++        tool_call_id = cast("str", decision.get("tool_call_id"))
++        if tool_call_id in by_id:
++            msg = f"Two human decisions name tool call {tool_call_id!r}."
++            raise ValueError(msg)
++        if tool_call_id not in reviewed_ids:
++            msg = f"A human decision names tool call {tool_call_id!r}, which is not under review."
++            raise ValueError(msg)
++        by_id[tool_call_id] = decision
++    for tool_call_id in reviewed_ids:
++        if tool_call_id not in by_id:
++            msg = f"Tool call {tool_call_id!r} is under review but has no human decision."
++            raise ValueError(msg)
++    return [by_id[tool_call_id] for tool_call_id in reviewed_ids]
+ 
+ 
+ class _DescriptionFactory(Protocol):
+@@ -405,7 +491,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+ 
+     - `"batched"` (default): one interrupt per model turn. Its value is a `HITLRequest`
+         listing every gated call, answered with a `HITLResponse` whose decisions match
+-        the calls by position.
++        the calls by position, or by `tool_call_id` if they name one.
+     - `"per_call"`: one interrupt per gated tool call, as the call starts. Its value is
+         a `ToolApprovalRequest` and its `response_schema` lists the decisions that tool
+         allows. Each is answered with a single `Decision` keyed by interrupt ID, and
+@@ -413,6 +499,18 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         is planned to become the default in the next major release.
+ 
+     Examples:
++        !!! example "Batched: answering by tool call ID"
++
++            ```python
++            request = agent.invoke(inputs, config)["__interrupt__"][0].value
++            # An approval UI can sort the cards, then answer each one by its ID.
++            decisions = [
++                {"type": "approve", "tool_call_id": action["tool_call_id"]}
++                for action in sorted(request["action_requests"], key=lambda a: a["name"])
++            ]
++            agent.invoke(Command(resume={"decisions": decisions}), config)
++            ```
++
+         !!! example "Batched: one interrupt per model turn"
+ 
+             ```python
+@@ -623,12 +721,14 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             name=tool_name,
+             args=tool_args,
+             description=description,
++            tool_call_id=tool_call["id"],
+         )
+ 
+         # Create ReviewConfig
+         review_config = ReviewConfig(
+             action_name=tool_name,
+             allowed_decisions=config["allowed_decisions"],
++            tool_call_id=tool_call["id"],
+         )
+ 
+         return action_request, review_config
+@@ -813,7 +913,10 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         )
+ 
+         # Send interrupt and get response
+-        decisions = interrupt(hitl_request)["decisions"]
++        decisions = _match_decisions(
++            interrupt(hitl_request)["decisions"],
++            [last_ai_msg.tool_calls[idx]["id"] for idx in interrupt_indices],
++        )
+ 
+         # Validate that the number of decisions matches the number of interrupt tool calls
+         if (decisions_len := len(decisions)) != (interrupt_count := len(interrupt_indices)):

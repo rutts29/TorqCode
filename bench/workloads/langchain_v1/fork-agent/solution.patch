@@ -1,0 +1,190 @@
+diff --git a/libs/langchain_v1/langchain/agents/__init__.py b/libs/langchain_v1/langchain/agents/__init__.py
+index 5e5c545..98d5337 100644
+--- a/libs/langchain_v1/langchain/agents/__init__.py
++++ b/libs/langchain_v1/langchain/agents/__init__.py
+@@ -1,9 +1,12 @@
+ """Entrypoint to building [Agents](https://docs.langchain.com/oss/python/langchain/agents) with LangChain."""  # noqa: E501
+ 
+ from langchain.agents.factory import create_agent
++from langchain.agents.fork import afork_agent, fork_agent
+ from langchain.agents.middleware.types import AgentState
+ 
+ __all__ = [
+     "AgentState",
++    "afork_agent",
+     "create_agent",
++    "fork_agent",
+ ]
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..2af2085 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -1242,6 +1242,25 @@ def create_agent(
+         output_schema=output_schema,
+         context_schema=context_schema,
+     )
++    # Kept on the builder because the compiled graph is copied by passing its attributes to
++    # its constructor (`with_config`), while the builder is carried over as it is.
++    graph._create_agent_kwargs = {  # type: ignore[attr-defined]  # noqa: SLF001
++        "model": model,
++        "tools": tools,
++        "system_prompt": system_prompt,
++        "middleware": middleware,
++        "response_format": response_format,
++        "state_schema": state_schema,
++        "context_schema": context_schema,
++        "checkpointer": checkpointer,
++        "store": store,
++        "interrupt_before": interrupt_before,
++        "interrupt_after": interrupt_after,
++        "debug": debug,
++        "name": name,
++        "cache": cache,
++        "transformers": transformers,
++    }
+ 
+     def _handle_model_output(
+         output: AIMessage, effective_response_format: ResponseFormat[Any] | None
+diff --git a/libs/langchain_v1/langchain/agents/fork.py b/libs/langchain_v1/langchain/agents/fork.py
+new file mode 100644
+index 0000000..4cf0333
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/fork.py
+@@ -0,0 +1,137 @@
++"""Run a child agent built with a parent agent's own `create_agent` arguments."""
++
++from __future__ import annotations
++
++from contextvars import ContextVar
++from typing import TYPE_CHECKING, Any
++
++from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
++
++from langchain.agents.factory import create_agent
++
++if TYPE_CHECKING:
++    from collections.abc import Iterator, Mapping, Sequence
++
++    from langgraph.graph.state import CompiledStateGraph
++
++_FORK_NOTE = "This call forked the agent; its result is not available here."
++
++_fork_depth: ContextVar[int] = ContextVar("langchain_agents_fork_depth", default=0)
++"""How many forks deep the current chain of calls is."""
++
++
++class ForkDepthExceededError(RuntimeError):
++    """Raised when a fork would run deeper than its `max_depth`."""
++
++
++def _answered_messages(messages: Sequence[BaseMessage]) -> Iterator[BaseMessage]:
++    """Yield `messages`, adding a `ToolMessage` for every unanswered tool call."""
++    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
++    for message in messages:
++        yield message
++        if isinstance(message, AIMessage):
++            for call in message.tool_calls:
++                if call["id"] not in answered:
++                    yield ToolMessage(_FORK_NOTE, name=call["name"], tool_call_id=call["id"])
++
++
++def _build_child(parent: CompiledStateGraph[Any, Any, Any, Any], overrides: dict[str, Any]) -> Any:
++    """Compile the child from the arguments the parent's builder kept."""
++    kwargs = getattr(parent.builder, "_create_agent_kwargs", None)
++    if kwargs is None:
++        msg = "fork_agent needs an agent made by `create_agent`."
++        raise ValueError(msg)
++    if "checkpointer" in overrides:
++        msg = "A fork is a one-off run: it can't have a checkpointer."
++        raise TypeError(msg)
++    unknown = sorted(set(overrides) - set(kwargs))
++    if unknown:
++        msg = f"fork_agent got arguments `create_agent` does not accept: {unknown}"
++        raise TypeError(msg)
++    return create_agent(**{**kwargs, "checkpointer": False, **overrides})
++
++
++def _child_input(
++    parent_messages: Sequence[BaseMessage], parent_state: Mapping[str, Any] | None
++) -> dict[str, Any]:
++    """The child's starting state; the graph drops keys its input schema doesn't accept."""
++    state = {k: v for k, v in (parent_state or {}).items() if k != "messages"}
++    return {**state, "messages": list(_answered_messages(parent_messages))}
++
++
++def _enter(max_depth: int) -> int:
++    """Return the depth the child would run at, refusing one that is too deep."""
++    depth = _fork_depth.get() + 1
++    if depth > max_depth:
++        msg = f"A fork at depth {depth} is above max_depth={max_depth}."
++        raise ForkDepthExceededError(msg)
++    return depth
++
++
++def fork_agent(
++    parent: CompiledStateGraph[Any, Any, Any, Any],
++    *,
++    parent_messages: Sequence[BaseMessage],
++    parent_state: Mapping[str, Any] | None = None,
++    context: Any = None,
++    max_depth: int = 3,
++    **overrides: Any,
++) -> dict[str, Any]:
++    """Run a child agent built like `parent`, starting from its conversation so far.
++
++    Args:
++        parent: An agent made by `create_agent`.
++        parent_messages: The parent's messages. Tool calls with no `ToolMessage` get a
++            synthetic one, so a fork made from inside a tool call has a valid history.
++        parent_state: The parent's other state fields, typically `dict(runtime.state)`.
++            Keys the child's input schema doesn't accept are dropped.
++        context: The child's runtime context.
++        max_depth: The deepest this fork may run in a chain of forks.
++        **overrides: `create_agent` arguments that replace the parent's for this child.
++
++    Returns:
++        The child's final state.
++
++    Raises:
++        ValueError: If `parent` was not made by `create_agent`.
++        TypeError: If an override isn't a `create_agent` argument, or is `checkpointer`.
++        ForkDepthExceededError: If the fork would run deeper than `max_depth`.
++    """
++    depth = _enter(max_depth)
++    child = _build_child(parent, overrides)
++    token = _fork_depth.set(depth)
++    try:
++        return child.invoke(_child_input(parent_messages, parent_state), context=context)
++    finally:
++        _fork_depth.reset(token)
++
++
++async def afork_agent(
++    parent: CompiledStateGraph[Any, Any, Any, Any],
++    *,
++    parent_messages: Sequence[BaseMessage],
++    parent_state: Mapping[str, Any] | None = None,
++    context: Any = None,
++    max_depth: int = 3,
++    **overrides: Any,
++) -> dict[str, Any]:
++    """Async variant of `fork_agent`.
++
++    Args:
++        parent: An agent made by `create_agent`.
++        parent_messages: The parent's messages.
++        parent_state: The parent's other state fields.
++        context: The child's runtime context.
++        max_depth: The deepest this fork may run in a chain of forks.
++        **overrides: `create_agent` arguments that replace the parent's for this child.
++
++    Returns:
++        The child's final state.
++    """
++    depth = _enter(max_depth)
++    child = _build_child(parent, overrides)
++    token = _fork_depth.set(depth)
++    try:
++        return await child.ainvoke(_child_input(parent_messages, parent_state), context=context)
++    finally:
++        _fork_depth.reset(token)

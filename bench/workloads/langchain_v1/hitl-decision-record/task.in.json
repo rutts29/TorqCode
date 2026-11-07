@@ -1,0 +1,13 @@
+{
+  "title": "Record the human's decision on the tool result",
+  "issue": {"number": 41569, "url": "https://github.com/langchain-ai/langchain/issues/41569", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["\"hitl\" in human_in_the_loop.py", "response_metadata in human_in_the_loop.py"], "pr_searches": ["ToolMessage human decision", "hitl decision metadata", "issue timeline cross-references"], "findings": "No decision marker at the pin. The issue's only cross-reference is PR #41576 (closed within 37 seconds, 71 lines in libs/langchain/langchain_classic/agents/tool_calling_agent, does not touch libs/langchain_v1 or this behaviour); the same author's #41613 is the same thing in libs/core. Neither implements the feature. #37095 (merged) added the `respond` decision that this task records."},
+  "interface": ["ToolMessage.response_metadata hitl decision"],
+  "modules": [],
+  "leak": [["\"hitl\"", "libs/langchain_v1/langchain"]],
+  "expect_on_trunk": "hitl|assert",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "recording on each resulting tool message, in a machine-readable form, whether a human reviewer approved, edited, rejected or answered that gated tool call in the human-in-the-loop middleware.",
+            "names": ["hitl"]}
+}

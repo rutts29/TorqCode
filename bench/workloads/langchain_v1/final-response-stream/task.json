@@ -1,0 +1,144 @@
+{
+  "id": "final-response-stream",
+  "order": 2,
+  "title": "Stream only the agent's final response",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 34491,
+      "url": "https://github.com/langchain-ai/langchain/issues/34491",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "final_response",
+        "final_only",
+        "final_answer"
+      ],
+      "pr_searches": [
+        "final only streaming",
+        "stream final response",
+        "final answer streaming agent",
+        "final_response_only",
+        "stream_final",
+        "stream final answer in:title",
+        "issue timeline cross-references"
+      ],
+      "findings": "No such projection at the pin. Closest PR is #35225 (closed in a day, Feb 2026, unmerged, for issue #34885): an include_final_only flag on Runnable.astream_events in libs/core that filters by empty parent_ids. Different layer, different API, and it does not tell intermediate from final model turns. #38132 (open) only makes write_todos tool-only. Flagged to the coordinator: the README rule says no closed PR, read strictly."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/_final_response_transformer.py",
+      "libs/langchain_v1/langchain/agents/factory.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_final_response_stream.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/_final_response_transformer.py",
+    "libs/langchain_v1/langchain/agents/factory.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_final_response_stream.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_only_the_final_turn_is_yielded_with_its_chunk_boundaries",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_several_tool_turns_are_all_dropped_and_the_run_completes",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_model_without_streaming_gives_one_chunk",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_structured_output_tool_turn_yields_nothing",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_return_direct_and_middleware_notices_yield_nothing",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_nested_agent_text_is_not_included",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_internal_model_calls_are_not_included",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_failed_model_call_releases_nothing_and_raises_to_the_reader",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_redacted_text_is_what_comes_out",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_other_projections_still_work_alongside_it",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_caller_transformers_still_run",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_final_response_stream.py::test_async_iteration_under_astream_events",
+        "expect_on_trunk": "final_response",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "final_response"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "langchain.agents._final_response_transformer"
+  ],
+  "leak_check": [
+    {
+      "token": "final_response",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 119,
+    "solution_patch_lines": 171,
+    "hidden_test_lines": 234,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "a streaming view for agents that yields only the text of the final model answer, leaving out text a model writes in turns that also call tools, sub-agent output and middleware messages.",
+    "names": [
+      "final_response"
+    ]
+  }
+}

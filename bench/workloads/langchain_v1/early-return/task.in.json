@@ -1,0 +1,13 @@
+{
+  "title": "Let the model skip the last LLM call",
+  "issue": {"number": 41583, "url": "https://github.com/langchain-ai/langchain/issues/41583", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["EarlyReturn", "early_return", "return_tool_output"], "pr_searches": ["EarlyReturn", "early return middleware", "dynamic direct return", "return_direct dynamically", "issue timeline cross-references"], "findings": "Nothing at the pin. No PR: the search only hits return_direct routing fixes (#41495, #41034, #36412). The issue links the author's own demo repo (lbke/langchain-early-return), not a PR. #34884 asks for tools that end the loop themselves and has closed PRs #34890/#35708; that is a different mechanism (Command from the tool, factory edge) and is not this task."},
+  "interface": ["EarlyReturnMiddleware", "return_tool_output"],
+  "modules": ["langchain.agents.middleware.early_return"],
+  "leak": [["EarlyReturnMiddleware", "libs/langchain_v1"], ["return_tool_output", "libs/langchain_v1"], ["early_return", "libs/langchain_v1"]],
+  "expect_on_trunk": "EarlyReturnMiddleware",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting the model decide per tool call, through a special no-argument flag tool it calls alongside a real tool, that the tool's output becomes the agent's final answer so the last model call is skipped, with the option limited to the first model calls of a turn.",
+            "names": ["EarlyReturnMiddleware", "return_tool_output", "max_model_calls"]}
+}

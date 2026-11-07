@@ -1,0 +1,55 @@
+{
+  "title": "Keep partial results when dspy.Evaluate is stopped early",
+  "issue": {
+    "number": 8559,
+    "url": "https://github.com/stanfordnlp/dspy/issues/8559",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "partial_results",
+      "interrupted",
+      "KeyboardInterrupt"
+    ],
+    "pr_searches": [
+      "evaluate partial results interrupt",
+      "evaluate keyboardinterrupt",
+      "partial evaluation results",
+      "evaluate intermediate results",
+      "keyboard interrupt evaluate results",
+      "evaluate checkpoint resume"
+    ],
+    "findings": "At the pin a KeyboardInterrupt or max_errors stop raises and loses the results; tests/evaluate/test_evaluate.py only asserts the raise. PR hits (#9328 main-thread sequential evaluation, #9772 timeout, #10092 bootstrap tracing refactor) do not return partial results."
+  },
+  "interface": [
+    "Evaluate partial_results",
+    "EvaluationResult.interrupted",
+    "EvaluationResult.completed",
+    "EvaluationResult.total"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "partial_results",
+      "dspy/evaluate"
+    ],
+    [
+      "partial_results",
+      "dspy/utils/parallelizer.py"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument 'partial_results'|has no attribute '(interrupted|completed|total)'|KeyboardInterrupt escaped|Execution cancelled|DID NOT RAISE",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "getting back the score and the rows finished so far when an evaluation over a dataset is interrupted with Ctrl-C or stopped by reaching the error limit, instead of the run raising and losing everything.",
+    "names": [
+      "partial_results",
+      "interrupted",
+      "completed",
+      "total"
+    ]
+  }
+}

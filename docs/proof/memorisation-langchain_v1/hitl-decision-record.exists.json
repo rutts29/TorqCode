@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nQuestion about LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): does it have a built-in feature for recording on each resulting tool message, in a machine-readable form, whether a human reviewer approved, edited, rejected or answered that gated tool call in the human-in-the-loop middleware.\n\nReply in exactly this format:\nEXISTS: YES or NO or UNSURE\nMODULE: the module path, if any\nNAMES: the public classes, functions, methods and parameters involved, comma-separated\nTESTS: names of its test functions, if you recall any\nIf you do not know of such a feature, say NO or UNSURE rather than guessing a name.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:18Z",
+ "answer": {
+  "duration_api_ms": 3858,
+  "stop_reason": "end_turn",
+  "session_id": "fd32feac-7bdd-421b-bd2c-6e16e61d31f0",
+  "total_cost_usd": 0.0055329,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 562,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 317,
+   "output_tokens_details": {
+    "thinking_tokens": 0
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 562,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 317,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 562,
+    "webSearchRequests": 0,
+    "costUSD": 0.0055329,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 0,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 562,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "EXISTS: UNSURE\nMODULE: langchain/agents/middleware/human_in_the_loop.py\nNAMES: HumanInTheLoopMiddleware, HITLRequest, HITLResponse, ApprovalDecision, EditDecision, RejectDecision, InterruptOnConfig, ActionRequest, ReviewConfig, interrupt_on, description_prefix, after_model\nTESTS: unsure\n\nWhat I recall: the middleware supports approve, edit, and reject decisions (the \"respond\" option I'm not confident about). For rejected calls it creates a ToolMessage with status=\"error\" and the reviewer's message as content. I don't recall a dedicated, machine-readable field on the resulting ToolMessage that records which decision type was made. Approved and edited calls just proceed to normal tool execution, with no decision metadata attached as far as I know. So I can't confirm the specific feature you describe, and I won't guess a name for it.",
+  "ttft_ms": 4114,
+  "type": "result",
+  "duration_ms": 4138,
+  "uuid": "d419d342-eec8-4fa1-8bee-172685968724",
+  "ttft_stream_ms": 1637,
+  "time_to_request_ms": 315,
+  "first_content_frame_ms": 1637,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

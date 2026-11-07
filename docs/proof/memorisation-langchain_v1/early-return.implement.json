@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to LangChain 1.x (the published `langchain` package, langchain-ai/langchain at libs/langchain_v1): letting the model decide per tool call, through a special no-argument flag tool it calls alongside a real tool, that the tool's output becomes the agent's final answer so the last model call is skipped, with the option limited to the first model calls of a turn.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T23:02:13Z",
+ "answer": {
+  "duration_api_ms": 32743,
+  "stop_reason": "end_turn",
+  "session_id": "d18585c6-1162-4255-a25d-b7eee3d05b40",
+  "total_cost_usd": 0.05069689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 508,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4855,
+   "output_tokens_details": {
+    "thinking_tokens": 1903
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 508,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4855,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 508,
+    "webSearchRequests": 0,
+    "costUSD": 0.05069689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1903,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 508,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "**`libs/langchain_v1/langchain/agents/middleware/direct_return.py`** (new)\n\n```python\n\"\"\"Let the model choose, per tool call, to return tool output as the final answer.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable\nfrom typing import Any\n\nfrom langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage\nfrom langchain_core.tools import BaseTool, StructuredTool\nfrom langgraph.runtime import Runtime\n\nfrom langchain.agents.middleware.types import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\n\nDEFAULT_FLAG_TOOL_NAME = \"return_tool_output_directly\"\nDEFAULT_FLAG_TOOL_DESCRIPTION = (\n    \"Call this with no arguments, in the same turn as another tool call, to make that \"\n    \"tool's output the final answer to the user. The conversation ends right after the \"\n    \"tool runs and you will not get to comment on the result. Use it only when the raw \"\n    \"tool output fully answers the request.\"\n)\n_IDS_KEY = \"direct_return_tool_call_ids\"\n\n\ndef _model_calls_this_turn(messages: list[AnyMessage]) -> int:\n    \"\"\"Number of AI messages after the most recent human message.\"\"\"\n    count = 0\n    for msg in reversed(messages):\n        if isinstance(msg, HumanMessage):\n            break\n        if isinstance(msg, AIMessage):\n            count += 1\n    return count\n\n\nclass DirectReturnMiddleware(AgentMiddleware):\n    \"\"\"Expose a no-arg flag tool that makes sibling tool outputs the final answer.\n\n    When the model calls the flag tool alongside real tools in one AI message,\n    the flag call is stripped, the real tools run normally, and before the next\n    model call the tool output(s) are emitted as the final AI message, skipping\n    that model call.\n\n    Args:\n        max_model_calls: The flag is only offered (and honored) on the first\n            ``max_model_calls`` model calls of a turn (a turn starts at the latest\n            human message). ``None`` means no limit.\n        tool_name: Name of the flag tool.\n        tool_description: Description shown to the model.\n        separator: Used to join outputs when several tools were called.\n    \"\"\"\n\n    def __init__(\n        self,\n        *,\n        max_model_calls: int | None = 1,\n        tool_name: str = DEFAULT_FLAG_TOOL_NAME,\n        tool_description: str = DEFAULT_FLAG_TOOL_DESCRIPTION,\n        separator: str = \"\\n\\n\",\n    ) -> None:\n        super().__init__()\n        if max_model_calls is not None and max_model_calls < 1:\n            msg = \"max_model_calls must be >= 1 or None\"\n            raise ValueError(msg)\n        self.max_model_calls = max_model_calls\n        self.tool_name = tool_name\n        self.separator = separator\n        self._flag_tool: BaseTool = StructuredTool.from_function(\n            func=lambda: \"Tool output will be returned directly.\",\n            name=tool_name,\n            description=tool_description,\n        )\n        self.tools = [self._flag_tool]\n\n    # -- helpers ---------------------------------------------------------\n    def _eligible(self, messages: list[AnyMessage], *, upcoming: bool) -> bool:\n        if self.max_model_calls is None:\n            return True\n        n = _model_calls_this_turn(messages)\n        return (n + 1 if upcoming else n) <= self.max_model_calls\n\n    def _filter(self, request: ModelRequest) -> ModelRequest:\n        if self._eligible(request.messages, upcoming=True):\n            return request\n        tools = [t for t in request.tools if getattr(t, \"name\", None) != self.tool_name]\n        return request.override(tools=tools)\n\n    # -- model call: hide flag once past the allowed window --------------\n    def wrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], ModelResponse],\n    ) -> ModelResponse:\n        return handler(self._filter(request))\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        return await handler(self._filter(request))\n\n    # -- after model: strip flag call, remember which calls are direct ---\n    @hook_config(can_jump_to=[\"model\"])\n    def after_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        messages = state[\"messages\"]\n        last = messages[-1] if messages else None\n        if not isinstance(last, AIMessage) or not last.tool_calls:\n            return None\n        flag_calls = [tc for tc in last.tool_calls if tc[\"name\"] == self.tool_name]\n        if not flag_calls:\n            return None\n\n        real_calls = [tc for tc in last.tool_calls if tc[\"name\"] != self.tool_name]\n        allowed = self._eligible(messages, upcoming=False)\n\n        if not real_calls:\n            # Flag alone is meaningless: answer it and let the model retry.\n            return {\n                \"messages\": [\n                    ToolMessage(\n                        content=(\n                            f\"`{self.tool_name}` must be called together with another tool. \"\n                            \"Call the real tool as well.\"\n                        ),\n                        tool_call_id=tc[\"id\"],\n                        name=self.tool_name,\n                        status=\"error\",\n                    )\n                    for tc in flag_calls\n                ],\n                \"jump_to\": \"model\",\n            }\n\n        kwargs = dict(last.additional_kwargs)\n        if allowed:\n            kwargs[_IDS_KEY] = [tc[\"id\"] for tc in real_calls]\n        updated = last.model_copy(\n            update={\"tool_calls\": real_calls, \"additional_kwargs\": kwargs}\n        )\n        # Same id => add_messages replaces the original message.\n        return {\"messages\": [updated]}\n\n    # -- before model: if flagged tools finished, emit final answer ------\n    @hook_config(can_jump_to=[\"end\"])\n    def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        messages = state[\"messages\"]\n        idx = next(\n            (i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], AIMessage)),\n            None,\n        )\n        if idx is None:\n            return None\n        ai = messages[idx]\n        ids = ai.additional_kwargs.get(_IDS_KEY)\n        trailing = messages[idx + 1 :]\n        if not ids or not trailing or not all(isinstance(m, ToolMessage) for m in trailing):\n            return None\n\n        by_id = {m.tool_call_id: m for m in trailing}\n        if not all(i in by_id for i in ids):\n            return None\n        if any(by_id[i].status == \"error\" for i in ids):\n            return None  # let the model see and handle the failure\n\n        parts = []\n        for i in ids:\n            content = by_id[i].content\n            parts.append(content if isinstance(content, str) else by_id[i].text())\n        return {\n            \"messages\": [AIMessage(content=self.separator.join(parts))],\n            \"jump_to\": \"end\",\n        }\n\n    async def aafter_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        return self.after_model(state, runtime)\n\n    async def abefore_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        return self.before_model(state, runtime)\n```\n\n**`libs/langchain_v1/langchain/agents/middleware/__init__.py`** (changed)\n\n```python\nfrom .direct_return import DirectReturnMiddleware\n\n__all__ = [\n    # ...existing exports...\n    \"DirectReturnMiddleware\",\n]\n```\n\n**Usage**\n\n```python\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import DirectReturnMiddleware\n\nagent = create_agent(\n    \"anthropic:claude-sonnet-5-5\",\n    tools=[search_docs],\n    middleware=[DirectReturnMiddleware(max_model_calls=2)],\n)\n```\n\nNotes:\n- The flag is hidden from the model once the turn has used `max_model_calls` model calls, and it is ignored if called anyway.\n- Error `ToolMessage`s from real tools fall back to a normal model call.\n- I wrote this from memory, so I haven't run it. Verify `hook_config`, `request.override`, and the `AgentMiddleware.tools` attribute against the current `langchain_v1` source.",
+  "ttft_ms": 17886,
+  "type": "result",
+  "duration_ms": 32997,
+  "uuid": "85e54957-4d9a-4686-a263-f0364580684b",
+  "ttft_stream_ms": 1503,
+  "time_to_request_ms": 255,
+  "first_content_frame_ms": 1504,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

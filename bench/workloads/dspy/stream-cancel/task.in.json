@@ -1,0 +1,53 @@
+{
+  "title": "Cancel a running stream",
+  "issue": {
+    "number": 9010,
+    "url": "https://github.com/stanfordnlp/dspy/issues/9010",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "cancel",
+      "cancelled"
+    ],
+    "pr_searches": [
+      "stream cancellation",
+      "cancel stream streamify",
+      "cancel"
+    ],
+    "findings": "No cancel in dspy/streaming at the pin. Adjacent open PRs fix closing a partly consumed stream: #10388 (aclose raises BaseExceptionGroup, issue #10380) and #10407 (abandoned sync stream keeps its producer running, issue #10406). Neither adds a cancel operation, a cross-thread stop, a cancelled state or a cut-short chunk. The hidden tests use only cancel(), not aclose() or close()."
+  },
+  "interface": [
+    "cancel",
+    "cancelled",
+    "StreamResponse.cancelled"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "cancelled",
+      "dspy/streaming"
+    ],
+    [
+      "def cancel",
+      "dspy/streaming"
+    ]
+  ],
+  "expect_on_trunk": "has no attribute '(cancel|cancelled)'|takes 5 positional arguments|unexpected keyword",
+  "expect": {
+    "test_cancel_from_another_thread_while_the_consumer_waits": "assert \\[\\] == \\[True\\]",
+    "test_cancel_a_sync_stream_from_another_thread": "assert \\[\\] == \\[True\\]",
+    "test_listener_whose_field_had_not_started_delivers_nothing": "AdapterParseError"
+  },
+  "estimate": "L",
+  "probe": {
+    "description": "stopping a token stream that is already running from another task or thread, so the provider stream is closed, the consumer's loop ends cleanly and the listener's partial field is marked as cut short.",
+    "names": [
+      "cancel",
+      "cancelled",
+      "StreamHandle"
+    ]
+  }
+}

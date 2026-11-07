@@ -1,0 +1,173 @@
+{
+  "id": "evaluate-latency",
+  "order": 1,
+  "title": "Latency report in dspy.Evaluate",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8852,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8852",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "latency",
+        "item_durations",
+        "perf_counter",
+        "LatencyReport"
+      ],
+      "pr_searches": [
+        "latency evaluate",
+        "evaluate latency report",
+        "evaluate timing per example",
+        "per-example latency",
+        "item_durations"
+      ],
+      "findings": "evaluate.py and parallelizer.py have no timing beyond the straggler start map. PR hits (#9912, #9772, #9848, #9919 expose timeout and straggler_limit; #10045 typed RandomSearch events; #10299 RLM batching) do not report latency."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/evaluate/__init__.py",
+      "dspy/evaluate/evaluate.py",
+      "dspy/utils/parallelizer.py"
+    ],
+    "tests": [
+      "tests/test_hidden_evaluate_latency.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/evaluate/__init__.py",
+    "dspy/evaluate/evaluate.py",
+    "dspy/utils/parallelizer.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_evaluate_latency.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_from_durations_uses_nearest_rank_percentiles",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_from_durations_rank_rounds_up_on_a_small_sample",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_failed_and_missing_entries_are_kept_but_not_in_the_statistics",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_no_counted_durations_gives_none_statistics",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_report_is_frozen_and_converts_to_a_dictionary",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_evaluation_reports_each_example_in_devset_order_sequentially",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_evaluation_reports_each_example_in_devset_order_on_threads",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_entry_covers_the_metric_as_well_as_the_program",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_total_is_the_wall_clock_of_the_whole_run",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_failed_example_counts_as_failed_and_keeps_its_time",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_time_waiting_for_a_worker_is_not_counted",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_result_built_by_hand_has_no_latency_but_an_evaluation_does",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_executor_records_durations_in_input_order_and_resets_sequentially",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_executor_records_durations_in_input_order_and_resets_on_threads",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_executor_records_items_whose_function_raised",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_evaluate_latency.py::test_resubmitted_straggler_reports_the_run_that_was_kept",
+        "expect_on_trunk": "has no attribute '(LatencyReport|latency|item_durations)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "LatencyReport",
+    "LatencyReport.from_durations",
+    "LatencyReport.to_dict",
+    "EvaluationResult.latency",
+    "ParallelExecutor.item_durations"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "LatencyReport",
+      "path": "dspy"
+    },
+    {
+      "token": "item_durations",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 80,
+    "solution_patch_lines": 194,
+    "hidden_test_lines": 221,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "reporting how long each example took during an evaluation run, with percentiles over the run, alongside the score, including how an individual item's time is recorded when the parallel runner resubmits a slow item.",
+    "names": [
+      "LatencyReport",
+      "from_durations",
+      "item_durations",
+      "per_example",
+      "p90"
+    ]
+  }
+}
