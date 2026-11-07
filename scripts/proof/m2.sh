@@ -246,7 +246,7 @@ wait_landed "$A3" "$J3" "$OUT/w3.json"
 N3=$(jq -r .job.new "$OUT/w3.json")
 eq "a3's landing was rebased onto a2's" "$(git --git-dir "$TRUNK" rev-parse "$N3^")" "$N2"
 eq "and its base says so" "$(jq -r .job.base "$OUT/w3.json")" "$N2"
-[ "$N3" != "$C3" ] || fail "the candidate was not replayed"
+[ "$N3" != "$C3" ] || fail "the landing must be its own commit on the new tip, not the candidate"
 eq "trunk is a3's landing" "$(tip)" "$N3"
 TITLE2=$(jq -r .title "$TASKS/tty-interactive/task.json")
 TITLE3=$(jq -r .title "$TASKS/softwrap-style/task.json")
@@ -261,7 +261,7 @@ grep -q TTY_INTERACTIVE "$OUT/console.py" || fail "a2's change to rich/console.p
 grep -q split_lines_terminator "$OUT/console.py" || fail "a3's change to rich/console.py is gone"
 ok "both changes to the hub file are on trunk"
 
-step "4. out of lease: a4 edits a file it does not hold; rejected by name; lease active again; extends, resubmits the same commit, lands"
+step "4. out of lease: a4 edits a file it does not hold; refused at submit, before any job; extends, resubmits the same commit, lands"
 A4=$(register a4)
 WS4=$(workspace a4)
 expect 0 "$OUT/l4.json" as "$A4" lease acquire --goal "Box comment" --path rich/box.py --json
@@ -272,14 +272,30 @@ printf '\n# a note on emoji\n' >>"$WS4/rich/emoji.py"
 git -C "$WS4" add -A
 git -C "$WS4" commit -qm "two comments"
 TIP4=$(tip)
-J4=$(submit "$A4" "$WS4" "$L4" "$OUT/sub4.json")
+"$FLEET" land status --json >"$OUT/q4.json"
+JOBS4=$(jq '.jobs | length' "$OUT/q4.json")
+expect 2 "$OUT/sub4.json" as "$A4" land submit --workspace "$WS4" --lease "$L4" --json
+cat "$OUT/sub4.json"
+check "refused, naming the file" '.denial.reason=="out_of_lease" and .denial.paths==["rich/emoji.py"]' "$OUT/sub4.json"
+"$FLEET" land status --json >"$OUT/q4.json"
+eq "no job exists" "$(jq '.jobs | length' "$OUT/q4.json")" "$JOBS4"
+eq "trunk did not move" "$(tip)" "$TIP4"
+"$FLEET" board --json >"$OUT/b.json"
+check "its lease was never frozen" "[.leases[] | select(.id==\"$L4\" and .status==\"active\")] | length == 1" "$OUT/b.json"
+# The refusal at submit is advice. The fence is the queue's check at landing, so it must hold when
+# the early look cannot see: a .git that is a file is one fleetd will not read as its own, and the lander can.
+mv "$WS4/.git" "$WORK/a4-gitdir"
+printf 'gitdir: %s\n' "$WORK/a4-gitdir" >"$WS4/.git"
+J4=$(submit "$A4" "$WS4" "$L4" "$OUT/sub4c.json")
 expect 2 "$OUT/w4.json" as "$A4" land wait "$J4" --timeout 2m --json
-cat "$OUT/w4.json"
-check "rejected(out_of_lease) naming the file" '.job.state=="rejected" and .job.rejection.reason=="out_of_lease" and .job.rejection.paths==["rich/emoji.py"]' "$OUT/w4.json"
+jq -c '.job | {state, rejection}' "$OUT/w4.json"
+check "with the early check blind, the queue's own check rejects it as out_of_lease, by name" '.job.state=="rejected" and .job.rejection.reason=="out_of_lease" and .job.rejection.paths==["rich/emoji.py"]' "$OUT/w4.json"
 eq "trunk did not move" "$(tip)" "$TIP4"
 eq "no verification was spent on it" "$(verify_attempts "$J4")" "[]"
 "$FLEET" board --json >"$OUT/b.json"
 check "its lease is active again" "[.leases[] | select(.id==\"$L4\" and .status==\"active\")] | length == 1" "$OUT/b.json"
+rm "$WS4/.git"
+mv "$WORK/a4-gitdir" "$WS4/.git"
 expect 0 "$OUT/e4.json" as "$A4" lease extend "$L4" --path rich/emoji.py --json
 check "a4 extends it, with a new epoch" ".lease.epoch > $EPOCH4" "$OUT/e4.json"
 J4B=$(submit "$A4" "$WS4" "$L4" "$OUT/sub4b.json")

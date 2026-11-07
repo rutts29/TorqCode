@@ -1,0 +1,537 @@
+
+===== m5 S3 proof 20261107T013307Z =====
+harness commit base: bf2b533b31621e6d3fc8be733e32f23c731df837; load:  01:33:07 up 2 days, 17:49,  1 user,  load average: 10.14, 10.22, 10.08; cores: 4
+Ran 39 tests in 0.562s
+
+OK
+
+===== 1. fake agent: S3, all 8 tasks, 4 agents =====
+01:33:10 run fake-s3-a1694d: setup=S3 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=10.14
+01:33:13 sandbox: network fleet-bench-fake-s3-a1694d (internal), proxy allows ['api.anthropic.com']
+01:33:35 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-s3-a1694d/fleetd.sock; trunk 8d35a7c21a7f
+01:33:55 agent-1 tty-interactive: agent start (attempt 0)
+01:33:55 agent-4 live-empty: agent start (attempt 0)
+01:33:55 agent-3 print-empty-end: agent start (attempt 0)
+01:33:55 agent-2 softwrap-style: agent start (attempt 0)
+01:34:50 agent-1 tty-interactive: landed 218a74aa0b
+01:34:50 agent-1 progress-disabled: agent start (attempt 0)
+01:35:26 agent-4 live-empty: landed 57320ae7e3
+01:35:27 agent-4 proxy-isatty: agent start (attempt 0)
+01:36:01 agent-2 softwrap-style: landed a9c9be3fe4
+01:36:01 agent-2 prompt-case: agent start (attempt 0)
+01:36:44 agent-1 progress-disabled: landed b7ec954f9e
+01:36:46 agent-1 panel-title-bg: agent start (attempt 0)
+01:38:05 agent-3 print-empty-end: landed f4ae8acf69
+01:38:15 agent-4 proxy-isatty: landed c797dda592
+01:39:48 agent-2 prompt-case: landed b022f1d0f0
+01:40:30 agent-1 panel-title-bg: landed ea4d3704e4
+01:40:30 all agents stopped after 395.9s; scoring
+01:40:55 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-s3-a1694d (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 395.9 s to last landing; reported throttle waits 1.5 s; load 10.14 at start, 10.95 at end
+- CPU-seconds: agents 25.9, landing suites 199.8 (10 runs), agents' own pytest 18.8 (2 runs, 2 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.08; difference $-0.0800 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 16, 'Bash': 11, 'mcp__fleet__workspace_sync': 10, 'mcp__fleet__land_submit': 9, 'mcp__fleet__land_wait': 9, 'mcp__fleet__board_intents': 8, 'mcp__fleet__trunk_digest': 8, 'mcp__fleet__lease_acquire': 8, 'Edit': 8}; exploration before the first edit: 84 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'verification_failed': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 165.88 s in all, per agent {'agent-2': 46.96, 'agent-3': 118.92}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 1}; 10 verification attempts, 0 flaky passes; on average 51.9 s in the queue, 38.4 s verifying
+- Fleet hook: 16 calls, 16 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 8, 'trunk_digest': 8, 'lease_acquire': 8, 'workspace_sync': 10, 'land_submit': 9, 'land_wait': 9}; board and digest returned 6785 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 53.18 | 0.56 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| softwrap-style | agent-2 | landed | pass | 0 | - | 1.4k | 12 | $0.01 | 3 | 124.26 | 0.62 | Read:2 mcp__fleet__workspace_sync:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| print-empty-end | agent-3 | landed | pass | 0 | - | 1.4k | 12 | $0.01 | 3 | 248.81 | 0.68 | Read:2 mcp__fleet__workspace_sync:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| live-empty | agent-4 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 89.86 | 0.47 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 112.27 | 0.35 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| proxy-isatty | agent-4 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 167.4 | 9.8 | Read:2 Bash:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| prompt-case | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 225.83 | 10.69 | Read:2 Bash:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| panel-title-bg | agent-1 | landed | pass | 0 | verification_failed | 1.4k | 10 | $0.01 | 3 | 223.36 | 0.46 | Read:2 Bash:2 mcp__fleet__land_submit:2 mcp__fleet__land_wait:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 | - |
+
+## assertions: S3 on fake-S3
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 22
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 4 created and destroyed: {'created': 4, 'destroyed': 4}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (10, 199.8)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 22, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 7, 'agent-2': 4, 'agent-3': 2, 'agent-4': 3}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  all 8 tasks landed: []
+PASS  all 8 tasks pass their hidden tests: []
+PASS  no broken-trunk events, no regressions
+PASS  trunk history is one commit per task: ['tty-interactive', 'live-empty', 'softwrap-style', 'progress-disabled', 'proxy-isatty', 'print-empty-end', 'prompt-case', 'panel-title-bg']
+PASS  the three rich/console.py tasks each held a lease on it: [{'lease': 'L1', 'agent': 'agent-1', 'from': 11, 'to': 31}, {'lease': 'L3', 'agent': 'agent-2', 'from': 33, 'to': 59}, {'lease': 'L6', 'agent': 'agent-3', 'from': 61, 'to': 96}]
+PASS  the leases serialised them: each hold ended before the next began: [('agent-1', 11, 31), ('agent-2', 33, 59), ('agent-3', 61, 96)]
+PASS  two of them waited for it: they took turns: [('agent-3', 16), ('agent-2', 18)]
+PASS  so nothing conflicted at rebase: {'verification_failed': 1}
+PASS  every task's CHANGELOG line survived, merged by rule: []
+PASS  no conflict markers in CHANGELOG.md
+PASS  the failing change was rejected and counted: [{'reason': 'verification_failed', 'job': 'J8', 'message': 'failed verification 2 times: pass_to_pass_failed: 4 test(s) that passed on trunk do not pass on the candidate', 'files': [], 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property']}]
+PASS  after two verification attempts (the flaky retry): 2
+PASS  it was fixed in the session and landed, with no resume: 0
+PASS  every landing has its queue-wait and verify times: [{'job': 'J1', 'task': 'tty-interactive', 'agent': 'agent-1', 'state': 'landed', 'reason': None, 'queue_wait_s': 0.68, 'verify_s': 46.06, 'total_s': 46.86, 'verify_attempts': 1, 'flaky': []}]
+PASS  the shared phases carry them too
+PASS  lease compliance from the landed diff is 100%, as it must be: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+PASS  digest and board calls and bytes are per agent: {'agent-1': {'board_intents': {'calls': 3, 'bytes': 1178}, 'trunk_digest': {'calls': 3, 'bytes': 2026}}, 'agent-2': {'board_intents': {'calls': 2, 'bytes': 674}, 'trunk_digest': {'calls': 2, 'bytes': 1242}}, 'agent-3': {'board_intents': {'calls': 1, 'bytes': 114}, 'trunk_digest': {'calls': 1, 'bytes': 59}}, 'agent-4': {'board_intents': {'calls': 2, 'bytes': 590}, 'trunk_digest': {'calls': 2, 'bytes': 902}}}
+PASS  task order is on record
+      landings: [('tty-interactive', 0.68, 46.06), ('live-empty', 46.54, 35.56), ('softwrap-style', 35.71, 33.68), ('progress-disabled', 64.57, 40.94), ('proxy-isatty', 70.04, 37.06), ('print-empty-end', 79.48, 42.05), ('prompt-case', 117.69, 51.98), ('panel-title-bg', 0.63, 19.96)]
+## S3: ok
+
+===== 2a. out of lease: the Edit tool is denied, a shell edit is refused at land_submit, the lease is extended, it lands =====
+01:43:48 run fake-outlease-64e49a: setup=S3 tasks=['progress-disabled', 'proxy-isatty'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=10.60
+01:43:52 sandbox: network fleet-bench-fake-outlease-64e49a (internal), proxy allows ['api.anthropic.com']
+01:44:04 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-outlease-64e49a/fleetd.sock; trunk 8d35a7c21a7f
+01:44:13 agent-1 progress-disabled: agent start (attempt 0)
+01:44:13 agent-2 proxy-isatty: agent start (attempt 0)
+01:45:01 agent-1 progress-disabled: landed 0ea299c677
+01:45:41 agent-2 proxy-isatty: landed f6e1591372
+01:45:41 all agents stopped after 88.6s; scoring
+01:46:02 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-outlease-64e49a (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 88.6 s to last landing; reported throttle waits 0.5 s; load 10.6 at start, 9.96 at end
+- CPU-seconds: agents 1.6, landing suites 43.6 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'Bash': 3, 'mcp__fleet__land_submit': 3, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'mcp__fleet__lease_acquire': 2, 'Edit': 2, 'mcp__fleet__workspace_sync': 2, 'mcp__fleet__land_wait': 2, 'mcp__fleet__lease_extend': 1}; exploration before the first edit: 20 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 3, 'inside_lease': 3, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 1}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected none; 2 verification attempts, 0 flaky passes; on average 19.9 s in the queue, 39.3 s verifying
+- Fleet hook: 3 calls, 3 edit checks, 1 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 2, 'workspace_sync': 2, 'land_submit': 3, 'land_wait': 2, 'lease_extend': 1}; board and digest returned 344 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 47.56 | 0.44 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| proxy-isatty | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 86.87 | 0.47 | Read:2 Bash:2 mcp__fleet__land_submit:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 mcp__fleet__lease_extend:1 mcp__fleet__land_wait:1 | - |
+
+## assertions: S3-outlease on fake-outlease
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 6
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 2 invocations of the known usage: {'input': 200, 'cache_write': 400, 'cache_read': 2000, 'output': 100}
+PASS  cost equals invocations x $0.01: 0.02
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 2 created and destroyed: {'created': 2, 'destroyed': 2}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (2, 43.6)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 6, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 1, 'agent-2': 2}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  the Edit tool was denied outside the lease, and the hook named the next call: {'agent-2': 1}
+PASS  the shell edit was refused at land_submit, before any job existed: {}
+PASS  the refusal named the file, with when it was first seen: {'via': 'submit', 'paths': ['rich/markup.py'], 'first_seen': {'rich/markup.py': '2026-11-07T01:44:21.64Z'}}
+PASS  the lease was extended
+PASS  and the same commit landed, in the same session: landed
+PASS  the landed file is on trunk
+PASS  what landed was inside the lease at submit: {'changed_files': 3, 'inside_lease': 3, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 1}
+## S3-outlease: ok
+
+===== 2b. a change that keeps failing: rejected after two attempts each time, counted, stops at its budget =====
+01:46:57 run fake-hopeless-ad0f68: setup=S3 tasks=['proxy-isatty', 'panel-title-bg'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=9.96
+01:46:59 sandbox: network fleet-bench-fake-hopeless-ad0f68 (internal), proxy allows ['api.anthropic.com']
+01:47:09 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-hopeless-ad0f68/fleetd.sock; trunk 8d35a7c21a7f
+01:47:15 agent-2 panel-title-bg: agent start (attempt 0)
+01:47:15 agent-1 proxy-isatty: agent start (attempt 0)
+01:48:09 agent-2 panel-title-bg: not landed: verification_failed []
+01:48:09 agent-2 panel-title-bg: agent start (attempt 1)
+01:48:26 agent-1 proxy-isatty: landed ddff5b37a9
+01:49:14 agent-2 panel-title-bg: not landed: verification_failed []
+01:49:14 agent-2 panel-title-bg: released leases ['L1']; frozen []
+01:49:14 all agents stopped after 120.2s; scoring
+01:49:31 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-hopeless-ad0f68 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 1/2 tasks pass (50%); landed: 1/2
+- Wall-clock: 120.2 s to last landing; reported throttle waits 0.5 s; load 9.96 at start, 8.5 at end
+- CPU-seconds: agents 2.0, landing suites 76.3 (5 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 300, cache write 600, cache read 3.0k, output 150, total 4.0k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.03; difference $-0.0300 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 6, 'mcp__fleet__board_intents': 3, 'mcp__fleet__trunk_digest': 3, 'Edit': 3, 'Bash': 3, 'mcp__fleet__workspace_sync': 3, 'mcp__fleet__land_submit': 3, 'mcp__fleet__land_wait': 3, 'mcp__fleet__lease_acquire': 2}; exploration before the first edit: 20 tokens
+- Tokens per hidden-test-passing task: 4.0k; wasted (never landed): 2.7k; rework (fix rounds): 1.4k over 1 rounds
+- Conflicts: 0; red suites at landing: 2; rejections: {'verification_failed': 2}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 10 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 1, 'inside_lease': 1, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 2}; 5 verification attempts, 0 flaky passes; on average 46.2 s in the queue, 17.1 s verifying
+- Fleet hook: 5 calls, 5 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 3, 'trunk_digest': 3, 'lease_acquire': 2, 'workspace_sync': 3, 'land_submit': 3, 'land_wait': 3}; board and digest returned 826 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 70.51 | 0.41 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| panel-title-bg | agent-2 | rejected_budget | FAIL | 1 | verification_failed,verification_failed | 2.7k | 10 | $0.02 | 6 | 118.21 | 0.82 | Read:4 mcp__fleet__board_intents:2 mcp__fleet__trunk_digest:2 Edit:2 Bash:2 mcp__fleet__workspace_sync:2 mcp__fleet__land_submit:2 mcp__fleet__land_wait:2 mcp__fleet__lease_acquire:1 | - |
+
+## assertions: S3-hopeless on fake-hopeless
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 10
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 3 invocations of the known usage: {'input': 300, 'cache_write': 600, 'cache_read': 3000, 'output': 150}
+PASS  cost equals invocations x $0.01: 0.03
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 2 created and destroyed: {'created': 2, 'destroyed': 2}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (5, 76.3)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 10, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 1, 'agent-2': 4}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  a change that keeps failing uses exactly its budget: ('rejected_budget', 1)
+PASS  each submission is rejected after two attempts, and counted: {'verification_failed': 2}
+PASS  it never landed and trunk stayed green
+PASS  its lease did not outlive it: [{'agent': 'agent-2', 'task': 'panel-title-bg', 'at': 1794016154.8585973, 'released': ['L1'], 'frozen': []}]
+PASS  the good task landed
+PASS  its tokens count as wasted
+## S3-hopeless: ok
+
+===== 2c. an agent dies holding a lease: the harness releases it and the other gets the path promptly =====
+01:50:09 run fake-diehold-75aa98: setup=S3 tasks=['tty-interactive', 'print-empty-end'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=8.78
+01:50:12 sandbox: network fleet-bench-fake-diehold-75aa98 (internal), proxy allows ['api.anthropic.com']
+01:50:16 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-diehold-75aa98/fleetd.sock; trunk 8d35a7c21a7f
+01:50:24 agent-2 print-empty-end: agent start (attempt 0)
+01:50:24 agent-1 tty-interactive: agent start (attempt 0)
+01:50:33 agent-1 tty-interactive: invocation failed: exit=3 subtype=None terminal=None api_status=None errors=[]
+01:50:33 agent-1 tty-interactive: released leases ['L1']; frozen []
+01:51:07 agent-2 print-empty-end: landed 1cb66b3ee7
+01:51:07 all agents stopped after 43.8s; scoring
+01:51:22 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-diehold-75aa98 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 1/2 tasks pass (50%); landed: 1/2
+- Wall-clock: 43.8 s to last landing; reported throttle waits 0.0 s; load 8.78 at start, 9.41 at end
+- CPU-seconds: agents 1.4, landing suites 20.2 (1 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 105, cache write 200, cache read 1.0k, output 55, total 1.4k; cache writes 15.3% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.01; difference $-0.0100 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'mcp__fleet__lease_acquire': 2, 'Edit': 1, 'Bash': 1, 'mcp__fleet__workspace_sync': 1, 'mcp__fleet__land_submit': 1, 'mcp__fleet__land_wait': 1}; exploration before the first edit: 20 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 10; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 1, 'inside_lease': 1, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 4.96 s in all, per agent {'agent-2': 4.96}; denials none; live at the end: 0
+- Fleet landings: rejected none; 1 verification attempts, 0 flaky passes; on average 0.8 s in the queue, 31.5 s verifying
+- Fleet hook: 1 calls, 1 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 2, 'workspace_sync': 1, 'land_submit': 1, 'land_wait': 1}; board and digest returned 344 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| tty-interactive | agent-1 | agent_failed | FAIL | 0 | - | 10 | 10 | $0.00 | 0 | 8.59 | 0.19 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 | - |
+| print-empty-end | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 42.64 | 0.43 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+
+## assertions: S3-diehold on fake-diehold
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 6
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  the agent that died is recorded as failed, with its exit code: ('agent_failed', 3)
+PASS  the harness released its lease through fleet: [{'agent': 'agent-1', 'task': 'tty-interactive', 'at': 1794016233.8709023, 'released': ['L1'], 'frozen': []}]
+PASS  the other agent was blocked on it: {'waits': 1, 'total_s': 4.96, 'longest_s': 4.96, 'by_reason': {'granted': 1}}
+PASS  and got the path promptly: far below the 1800 s TTL: 4.96
+PASS  nothing had to expire: 0
+PASS  the other task landed and passes
+PASS  every lease is released at the end
+## S3-diehold: ok
+
+===== 2d. a job parks for a human: no human here, so it is rejected automatically and counted =====
+01:51:57 run fake-parked-00a8d8: setup=S3 tasks=['live-empty'] agents=1 workload=tasks model=claude-sonnet-5-5 fake=True load=9.94
+01:52:01 sandbox: network fleet-bench-fake-parked-00a8d8 (internal), proxy allows ['api.anthropic.com']
+01:52:15 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-parked-00a8d8/fleetd.sock; trunk 8d35a7c21a7f
+01:52:22 agent-1 live-empty: agent start (attempt 0)
+01:53:14 fleet: J1 of agent-1 needs a human: rejecting it automatically, counted as an intervention
+01:53:15 agent-1 live-empty: not landed: human_rejected []
+01:53:15 agent-1 live-empty: agent start (attempt 1)
+01:53:45 agent-1 live-empty: landed 242b30c6f0
+01:53:45 all agents stopped after 84.2s; scoring
+01:54:09 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-parked-00a8d8 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 1/1 tasks pass (100%); landed: 1/1
+- Wall-clock: 84.2 s to last landing; reported throttle waits 0.0 s; load 9.94 at start, 14.06 at end
+- CPU-seconds: agents 1.4, landing suites 33.5 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'Bash': 3, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'Edit': 2, 'mcp__fleet__workspace_sync': 2, 'mcp__fleet__land_submit': 2, 'mcp__fleet__land_wait': 2, 'mcp__fleet__lease_acquire': 1}; exploration before the first edit: 10 tokens
+- Tokens per hidden-test-passing task: 2.7k; wasted (never landed): 0; rework (fix rounds): 1.4k over 1 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: {'human_rejected': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 5 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 2, 'inside_lease': 2, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'human_rejected': 1}; 2 verification attempts, 0 flaky passes; on average 2.2 s in the queue, 21.2 s verifying
+- Fleet hook: 6 calls, 6 edit checks, 0 denied; needs-human: 1 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 1, 'workspace_sync': 2, 'land_submit': 2, 'land_wait': 2}; board and digest returned 529 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| live-empty | agent-1 | landed | pass | 1 | human_rejected | 2.7k | 10 | $0.02 | 6 | 80.48 | 0.94 | Read:4 Bash:3 mcp__fleet__board_intents:2 mcp__fleet__trunk_digest:2 Edit:2 mcp__fleet__workspace_sync:2 mcp__fleet__land_submit:2 mcp__fleet__land_wait:2 mcp__fleet__lease_acquire:1 | - |
+
+## assertions: S3-parked on fake-parked
+PASS  run completed with no harness errors: []
+PASS  1 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 5
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 2 invocations of the known usage: {'input': 200, 'cache_write': 400, 'cache_read': 2000, 'output': 100}
+PASS  cost equals invocations x $0.01: 0.02
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 1 created and destroyed: {'created': 1, 'destroyed': 1}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (2, 33.5)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 5, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 6}
+PASS  the only human actions are the harness's counted automatic rejections: ['job_rejected', 'lease_unfrozen']
+PASS  the deleted test parked the job for a human: [{'job': 'J1', 'agent': 'agent-1', 'summary': 'test_removed: a person must approve this change to tests or harness', 'at': 1794016394.8353033}]
+PASS  the harness rejected it, as the human
+PASS  that is on the task's record: [{'reason': 'human_rejected', 'attempt': 0, 'job': 'J1', 'message': 'No human is on duty in this benchmark, so a job that needs one is rejected automatically. The verifier flagged this: test_removed: a person must approve this change to tests or harness. Keep the existing tests as they are, then submit again.', 'files': [], 'failed': []}]
+PASS  the session was resumed and landed the change cleanly: ('landed', 1)
+PASS  the test is still on trunk: 0
+## S3-parked: ok
+
+===== 2e. a session ends without landing: it is resumed through the same budget =====
+01:54:56 run fake-nosubmit-f141c4: setup=S3 tasks=['progress-disabled'] agents=1 workload=tasks model=claude-sonnet-5-5 fake=True load=14.21
+01:55:01 sandbox: network fleet-bench-fake-nosubmit-f141c4 (internal), proxy allows ['api.anthropic.com']
+01:55:11 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-nosubmit-f141c4/fleetd.sock; trunk 8d35a7c21a7f
+01:55:18 agent-1 progress-disabled: agent start (attempt 0)
+01:55:29 agent-1 progress-disabled: not landed: no_landing 
+01:55:29 agent-1 progress-disabled: agent start (attempt 1)
+01:56:13 agent-1 progress-disabled: landed 0a8e674838
+01:56:13 all agents stopped after 56.6s; scoring
+01:56:34 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-nosubmit-f141c4 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 1/1 tasks pass (100%); landed: 1/1
+- Wall-clock: 56.6 s to last landing; reported throttle waits 0.0 s; load 14.21 at start, 12.81 at end
+- CPU-seconds: agents 1.2, landing suites 21.1 (1 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'Edit': 2, 'Bash': 2, 'mcp__fleet__lease_acquire': 1, 'mcp__fleet__workspace_sync': 1, 'mcp__fleet__land_submit': 1, 'mcp__fleet__land_wait': 1}; exploration before the first edit: 10 tokens
+- Tokens per hidden-test-passing task: 2.7k; wasted (never landed): 0; rework (fix rounds): 1.4k over 1 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: {'no_landing': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 4 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 1, 'inside_lease': 1, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected none; 1 verification attempts, 0 flaky passes; on average 0.5 s in the queue, 37.6 s verifying
+- Fleet hook: 2 calls, 2 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 1, 'workspace_sync': 1, 'land_submit': 1, 'land_wait': 1}; board and digest returned 494 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| progress-disabled | agent-1 | landed | pass | 1 | no_landing | 2.7k | 10 | $0.02 | 6 | 53.24 | 0.77 | Read:4 mcp__fleet__board_intents:2 mcp__fleet__trunk_digest:2 Edit:2 Bash:2 mcp__fleet__lease_acquire:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+
+## assertions: S3-nosubmit on fake-nosubmit
+PASS  run completed with no harness errors: []
+PASS  1 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 4
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 2 invocations of the known usage: {'input': 200, 'cache_write': 400, 'cache_read': 2000, 'output': 100}
+PASS  cost equals invocations x $0.01: 0.02
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 1 created and destroyed: {'created': 1, 'destroyed': 1}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (1, 21.1)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 4, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 2}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  ending the turn without landing is not a landing: [{'reason': 'no_landing', 'attempt': 0}]
+PASS  the session was resumed, through the budget, and landed: ('landed', 1)
+## S3-nosubmit: ok
+
+===== 2f. a fix made as a new commit: the landing is one commit, and the broken commit is not in history =====
+01:57:20 run fake-recommit-9c28ea: setup=S3 tasks=['panel-title-bg'] agents=1 workload=tasks model=claude-sonnet-5-5 fake=True load=13.31
+01:57:24 sandbox: network fleet-bench-fake-recommit-9c28ea (internal), proxy allows ['api.anthropic.com']
+01:57:45 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/fake-recommit-9c28ea/fleetd.sock; trunk 8d35a7c21a7f
+01:57:51 agent-1 panel-title-bg: agent start (attempt 0)
+01:59:12 agent-1 panel-title-bg: landed 631e1d25f5
+01:59:12 all agents stopped after 81.9s; scoring
+01:59:28 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run fake-recommit-9c28ea (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 1/1 tasks pass (100%); landed: 1/1
+- Wall-clock: 81.9 s to last landing; reported throttle waits 0.0 s; load 13.31 at start, 10.79 at end
+- CPU-seconds: agents 0.9, landing suites 43.2 (3 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 100, cache write 200, cache read 1.0k, output 50, total 1.4k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.01; difference $-0.0100 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 2, 'Bash': 2, 'mcp__fleet__land_submit': 2, 'mcp__fleet__land_wait': 2, 'mcp__fleet__board_intents': 1, 'mcp__fleet__trunk_digest': 1, 'mcp__fleet__lease_acquire': 1, 'Edit': 1, 'mcp__fleet__workspace_sync': 1}; exploration before the first edit: 10 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'verification_failed': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 1, 'inside_lease': 1, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 1}; 3 verification attempts, 0 flaky passes; on average 0.5 s in the queue, 19.2 s verifying
+- Fleet hook: 2 calls, 2 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 1, 'trunk_digest': 1, 'lease_acquire': 1, 'workspace_sync': 1, 'land_submit': 2, 'land_wait': 2}; board and digest returned 172 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| panel-title-bg | agent-1 | landed | pass | 0 | verification_failed | 1.4k | 10 | $0.01 | 3 | 80.32 | 0.55 | Read:2 Bash:2 mcp__fleet__land_submit:2 mcp__fleet__land_wait:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 | - |
+
+## assertions: S3-recommit on fake-recommit
+PASS  run completed with no harness errors: []
+PASS  1 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 6
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 1 invocations of the known usage: {'input': 100, 'cache_write': 200, 'cache_read': 1000, 'output': 50}
+PASS  cost equals invocations x $0.01: 0.01
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 1 created and destroyed: {'created': 1, 'destroyed': 1}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (3, 43.2)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 6, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 2}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  a fix made as a new commit lands as one trunk commit: 1
+PASS  the scorer sees one landing, and its files across both commits: ['CHANGELOG.md', 'rich/panel.py']
+PASS  the landing's tip is what was verified, and it is green
+PASS  the broken commit is nowhere in trunk's history: only what was verified landed
+## S3-recommit: ok
+
+===== 3. the S3 container: egress allowlist, token, socket, no push to trunk, no Rich =====
+02:00:09 sandbox: network fleet-bench-check-sandbox (internal), proxy allows ['api.anthropic.com']
+02:00:13 fleet: fleetd up on /home/dev/fleet/.work/h6/.work/bench/sock/check-sandbox/fleetd.sock; trunk 8d35a7c21a7f
+container fleet-bench-check-sandbox-agent-1 ip 172.19.0.3
+--- the sandbox holds, with fleet's mounts added
+PASS  the workspace is still the only writable mount: ['/workspace']
+PASS  fleet added read-only mounts and nothing else: ['/bench-slot', '/fleet', '/fleet-agent', '/fleet-trunk.git', '/usr/local/bin/claude', '/usr/local/bin/fleet']
+PASS  root filesystem read-only, all capabilities dropped
+PASS  fleet's event log, config and index are not in the container
+PASS  api.anthropic.com is reachable through the proxy
+PASS  every other host is refused by the proxy
+PASS  nothing connects without the proxy
+PASS  the image scan still finds no Rich, with trunk.git mounted: scan_rich: package=rich root=/ files=8196 archives=0 hits=0
+PASS  trunk has no history to dig in: one commit
+--- the token
+PASS  not in the container's config
+PASS  not in the environment an agent's shell inherits
+PASS  not on the host's command line either: the environment holds a path: ['CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS', 'FLEET_DIR', 'FLEET_TOKEN_FILE', 'FLEET_WORKSPACE', 'FLEET_WORKSPACE_DIR']
+PASS  not in the workspace's tree
+PASS  one set of instructions: CLAUDE.local.md only, and no CLAUDE.md of the harness's
+PASS  the shared part is byte-identical with the other setups'
+PASS  the token file and the hook config are not writable
+PASS  each agent sees only its own token
+--- the socket, from inside, as container root with no capabilities
+PASS  the CLI reaches fleetd over the bind-mounted socket (uid 0 in the container)
+PASS  the MCP server answers from inside, with all 8 tools: ['lease_acquire', 'lease_extend', 'lease_release', 'board_intents', 'trunk_digest', 'land_submit', 'land_wait', 'workspace_sync']
+PASS  a lease is granted over MCP: {"expires_at":"2026-11-07T02:30:20.766Z","lease_id":"L1","next":"Lease L1 held. Edit inside it, commit, then land_submit
+PASS  the hook allows an edit inside it
+PASS  the hook denies an edit outside it, with the next call: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet: rich/box.py is not covered by a lease you hol
+PASS  fleet sync works from inside, with no index
+PASS  the hook fails closed when it cannot reach fleetd: fleet: could not check this call with fleetd, so it is blocked: call fleetd (is it running?): Post "http://fleetd/v1/edi
+--- no way to trunk but the lane
+PASS  git push trunk fails: and the repository exists.
+PASS  git push to the mount fails: error: failed to push some refs to '/fleet-trunk.git'
+PASS  update-ref in the mount fails: fatal: update_ref failed for ref 'refs/heads/main': cannot lock ref 'refs/heads/main': Unable to create '/flee
+PASS  a write into the mount fails: touch: cannot touch '/fleet-trunk.git/x': Read-only file system
+PASS  trunk has not moved
+PASS  the workspace is standalone: no alternates, and whole
+PASS  land_submit cannot name another agent's workspace: fleet: fleetd: workspace "agent-2" belongs to "agent-2", not to "agent-1" (HTTP 403)
+
+PASS  nor point fleetd at a path: fleet: fleetd: name your workspace: landing from a path needs allow_path_landing in fleetd's config (HTTP 403)
+
+PASS  lease release --all frees what an agent holds: {
+  "released": [
+    "L1"
+  ],
+  "frozen": []
+}
+
+--- what a standalone workspace costs, on Rich
+      alternates 21.1 MB, standalone 36.3 MB: 15.2 MB more per workspace
+PASS  a standalone workspace costs its objects on top of the same checkout, no more than a small multiple: (21094400, 36278272)
+PASS  workspace events go through the daemon: ['agent-1', 'agent-2', 'disk-alternates', 'disk-standalone']
+      socket path on the host: 80 bytes (limit 108); inside: /fleet/fleetd.sock
+S3 sandbox check: ALL PASSED
+
+===== the report renders fake runs side by side =====
+run      workload  setup  agents  pass  land  wall s  throttle s  cpu s  input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
+-------  --------  -----  ------  ----  ----  ------  ----------  -----  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
+fake-S3  tasks     S3*    4       8/8   8/8   395.9   1.5         225.7  800    1.6k     8.0k     400     1.4k        0       84       $0.00  $0.08     15%       0      1    0       0      0     0        -   
+fake-S3  tasks     S3*    4       8/8   8/8   395.9   1.5         225.7  800    1.6k     8.0k     400     1.4k        0       84       $0.00  $0.08     15%       0      1    0       0      0     0        -   
+* = fake agent, synthetic tokens
+
+Workload tasks: 2 run(s), {'S3': 2}; load at start [10.14, 10.14], similar; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S3 vs S3: mean 1.00 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 1.00, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 1.00
+
+Tool calls per run (workload/setup): {"tasks/S3": {"Read": 16, "Bash": 11, "mcp__fleet__workspace_sync": 10, "mcp__fleet__land_submit": 9, "mcp__fleet__land_wait": 9, "mcp__fleet__board_intents": 8, "mcp__fleet__trunk_digest": 8, "mcp__fleet__lease_acquire": 8, "Edit": 8}}
+
+no token in: /home/dev/fleet/.work/h6/.work/bench/proof-s3-20261107T013307Z
+
+===== real runs skipped (M5S3_SKIP_REAL=1) =====
+M5 S3 FAKE-AGENT PROOF PASSED; transcript at docs/proof/m5-s3-fake-transcript.txt

@@ -113,7 +113,7 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	defer cancel()
 	rel, isEdit := EditTarget(in, workspace)
 	if !isEdit {
-		_, err := c.Call(ctx, "POST", "/v1/activity", "", nil, nil)
+		_, err := c.Call(ctx, "POST", "/v1/activity?hook=1", "", nil, nil) // hook=1: no look at the workspace on every tool call
 		return err
 	}
 	var res engine.Result

@@ -45,6 +45,7 @@ const usage = `usage: fleet <command> [flags]
   lease extend ID --path P [--new-path P] [--wait 30s]
   lease release ID | --all                give up a lease, or every lease you hold that is not frozen for landing
   lease list                              your live leases (needs FLEET_TOKEN)
+  lease check [--commit]                  files you changed outside your leases (the post-commit hook runs this)
   board                                   live intents: who holds what, for which goal, until when
   events [--since N]                      the event log
   status                                  daemon summary
@@ -74,6 +75,14 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	if (cmd == "agent" || cmd == "lease" || cmd == "land" || cmd == "queue") && len(rest) > 0 {
 		cmd, rest = cmd+" "+rest[0], rest[1:]
 	}
+	// A warning on any reply reaches the agent's terminal, on stderr so --json output stays parseable.
+	var warned api.WarningSink
+	ctx = api.WithWarningSink(ctx, &warned)
+	defer func() {
+		if w := warned.Warning(); w != nil {
+			fmt.Fprintln(os.Stderr, warningLine(w))
+		}
+	}()
 	c := &cli{ctx: ctx, out: out, fs: flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)}
 	c.fs.StringVar(&c.dir, "dir", os.Getenv("FLEET_DIR"), "the .fleet directory")
 	c.fs.BoolVar(&c.json, "json", false, "print JSON")
@@ -99,6 +108,8 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.transition(strings.TrimPrefix(cmd, "lease "), rest)
 	case "lease list", "board":
 		err = c.board(cmd == "lease list", rest)
+	case "lease check":
+		err = c.leaseCheck(rest)
 	case "events":
 		err = c.events(rest)
 	case "status":
@@ -395,6 +406,40 @@ func (c *cli) board(mine bool, args []string) error {
 		}
 		for _, w := range b.Waits {
 			p.printf("-\t%s\t-\twaiting\t-\t-\t%s\n", w.Agent, strings.Join(w.Patterns, " "))
+		}
+	})
+}
+
+// warningLine is the early warning as a person or an agent's shell reads it.
+func warningLine(w *api.Warning) string {
+	more := ""
+	if w.More > 0 {
+		more = fmt.Sprintf(" and %d more", w.More)
+	}
+	return fmt.Sprintf("fleet: warning: outside your lease: %s%s. %s", strings.Join(w.OutOfLease, " "), more, w.Next)
+}
+
+// leaseCheck asks fleetd to look at this agent's workspace now. Clean means silent:
+// the post-commit hook runs this on every commit.
+func (c *cli) leaseCheck(args []string) error {
+	commit := c.fs.Bool("commit", false, "the post-commit hook is asking: record it as such")
+	if _, err := c.parse(args, ""); err != nil {
+		return err
+	}
+	if agentToken() == "" {
+		return errors.New("lease check needs the agent's token")
+	}
+	path := "/v1/workspace/check"
+	if *commit {
+		path += "?via=" + string(lease.WarnCommit)
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second) // a commit must not wait long on advice
+	defer cancel()
+	c.ctx = ctx
+	var res api.WorkspaceCheck
+	return c.call("POST", path, nil, &res, func(p *printer) {
+		if res.Warning != nil {
+			p.printf("%s\n", warningLine(res.Warning))
 		}
 	})
 }

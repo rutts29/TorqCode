@@ -151,7 +151,7 @@ func genCommand(t *rapid.T, s *State) Command {
 	}
 	wait := WaitMode(rapid.IntRange(0, 3).Draw(t, "wait"))
 	human := rapid.IntRange(0, 9).Draw(t, "human") == 0
-	switch rapid.IntRange(0, 10).Draw(t, "kind") {
+	switch rapid.IntRange(0, 11).Draw(t, "kind") {
 	case 0, 1, 2:
 		return Acquire{Agent: agent, Goal: "g", Paths: pats("paths", 1), NewPaths: pats("new", 0), HumanApproved: human, Wait: wait}
 	case 3:
@@ -168,6 +168,9 @@ func genCommand(t *rapid.T, s *State) Command {
 		return Reap{}
 	case 9:
 		return EditCheck{Agent: agent, Path: genPath(t, "edit")}
+	case 10:
+		via := rapid.SampledFrom([]WarnVia{WarnCall, WarnSubmit, WarnCommit}).Draw(t, "via")
+		return WarnEdits{Agent: agent, Via: via, Paths: rapid.SliceOfNDistinct(rapid.SampledFrom(leasePats), 0, 3, rapid.ID[string]).Draw(t, "warned")}
 	default:
 		if rapid.Bool().Draw(t, "start") {
 			return Start{}
@@ -238,6 +241,23 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 			for _, b := range e.Blockers {
 				if b.Agent == cmd.Actor() {
 					t.Fatalf("%s named as blocking itself on %s", b.Agent, e.Path)
+				}
+			}
+		case EditWarned, EditWarnCleared:
+			if ev.Agent != cmd.Actor() {
+				t.Fatalf("%s for %s decided on behalf of %s", ev.Type, ev.Agent, cmd.Actor())
+			}
+			if len(ev.Warned.Paths) == 0 {
+				t.Fatalf("%s with no paths", ev.Type)
+			}
+			for _, p := range ev.Warned.Paths {
+				seen, ok := ev.Warned.FirstSeen[p]
+				if !ok {
+					t.Fatalf("%s: no first detection for %s", ev.Type, p)
+				}
+				// A path that stays out of lease keeps the moment it was first seen.
+				if was, held := s.Warned[ev.Agent][p]; held && !was.Equal(seen) {
+					t.Fatalf("%s moved the first detection of %s from %v to %v", ev.Type, p, was, seen)
 				}
 			}
 		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded, WorkspaceCreated, WorkspaceDestroyed:

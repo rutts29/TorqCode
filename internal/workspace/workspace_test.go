@@ -447,6 +447,105 @@ func TestSync(t *testing.T) {
 	})
 }
 
+// A landing squashes its candidate, so the agent's own commits are not on trunk by
+// patch. Sync must recognise them by the trailer; a plain rebase conflicts here,
+// and that control is part of the test: it proves the case needs the trailer.
+func TestSyncAfterASquashedLanding(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (repo, *Local, Info, string) {
+		t.Helper()
+		r := newRepo(t)
+		l := r.local(t)
+		info, err := l.Create(ctx, Spec{Name: "w"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, content := range []string{"one\n", "two\n"} {
+			write(t, filepath.Join(info.Path, "f.txt"), content)
+			git(t, info.Path, "add", ".")
+			git(t, info.Path, "commit", "--quiet", "-m", "commit "+content)
+		}
+		return r, l, info, git(t, info.Path, "rev-parse", "HEAD")
+	}
+	land := func(t *testing.T, r repo, cand string) string {
+		t.Helper()
+		write(t, filepath.Join(r.dir, "f.txt"), "two\n")
+		git(t, r.dir, "add", ".")
+		git(t, r.dir, "commit", "--quiet", "-m", "both commits\n\nFleet-Job: J1\nFleet-Candidate: "+cand)
+		git(t, r.dir, "--git-dir", r.trunk, "fetch", "--quiet", "--no-tags", r.dir, "HEAD:refs/heads/main")
+		return r.tip(t)
+	}
+
+	t.Run("control: a plain rebase conflicts", func(t *testing.T) {
+		r, _, info, cand := setup(t)
+		tip := land(t, r, cand)
+		git(t, info.Path, "fetch", "--quiet", "--no-tags", "trunk")
+		cmd := exec.Command("git", "rebase", tip)
+		cmd.Dir = info.Path
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected a conflict, the premise is wrong: %s", out)
+		}
+	})
+	t.Run("nothing after the landed commit", func(t *testing.T) {
+		r, l, info, cand := setup(t)
+		tip := land(t, r, cand)
+		res, err := l.Sync(ctx, "w")
+		if err != nil || res.Status != FastForward || res.Base != tip {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if head := git(t, info.Path, "rev-parse", "HEAD"); head != tip {
+			t.Fatalf("HEAD %s, trunk %s", head, tip)
+		}
+	})
+	t.Run("work after the landed commit is kept", func(t *testing.T) {
+		r, l, info, cand := setup(t)
+		tip := land(t, r, cand)
+		write(t, filepath.Join(info.Path, "later.txt"), "later\n")
+		git(t, info.Path, "add", ".")
+		git(t, info.Path, "commit", "--quiet", "-m", "later")
+		res, err := l.Sync(ctx, "w")
+		if err != nil || res.Status != Rebased {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if parent := git(t, info.Path, "rev-parse", "HEAD^"); parent != tip {
+			t.Fatalf("parent %s, trunk %s", parent, tip)
+		}
+		if _, err := os.Stat(filepath.Join(info.Path, "later.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a trailer naming a commit this branch lacks changes nothing", func(t *testing.T) {
+		r, l, _, _ := setup(t)
+		land(t, r, "1111111111111111111111111111111111111111")
+		res, err := l.Sync(ctx, "w")
+		if err != nil || res.Status != Conflict {
+			t.Fatalf("this is a real conflict and must stay one: %+v %v", res, err)
+		}
+	})
+}
+
+func TestPathsOf(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	l := r.local(t)
+	if got, err := l.PathsOf("a"); err != nil || len(got) != 0 {
+		t.Fatalf("no index yet: %v %v", got, err)
+	}
+	mine, err := l.Create(ctx, Spec{Name: "w1", Agent: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Create(ctx, Spec{Name: "w2", Agent: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := l.PathsOf("a"); err != nil || len(got) != 1 || got[0] != mine.Path {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := l.PathsOf("nobody"); err != nil || len(got) != 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
 func TestExec(t *testing.T) {
 	r := newRepo(t)
 	l := r.local(t)

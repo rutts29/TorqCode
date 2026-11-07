@@ -129,13 +129,26 @@ func (s *Server) tools() map[string]func(context.Context, json.RawMessage) (answ
 // the message in the text, so the model can read them and react (MCP spec:
 // protocol errors are for requests that never reached the tool).
 func runTool(ctx context.Context, tool func(context.Context, json.RawMessage) (answer, error), args json.RawMessage) toolResult {
-	a, err := tool(ctx, args)
+	var sink api.WarningSink
+	a, err := tool(api.WithWarningSink(ctx, &sink), args)
+	warning := sink.Warning()
 	if err != nil {
-		return toolResult{Content: []textBlock{{"text", err.Error()}}, IsError: true}
+		text := err.Error()
+		if warning != nil {
+			if b, jerr := json.Marshal(warning); jerr == nil {
+				text += "\nAlso, warning: " + string(b)
+			}
+		}
+		return toolResult{Content: []textBlock{{"text", text}}, IsError: true}
 	}
 	data := map[string]any{"next": a.next}
 	for k, v := range a.data {
 		data[k] = v
+	}
+	// Its own key, with its own next: the call did what it was asked, and "next"
+	// still says what follows from that.
+	if warning != nil {
+		data["warning"] = warning
 	}
 	b, err := json.Marshal(data)
 	if err != nil {
@@ -290,6 +303,8 @@ func denied(d lease.Denial, tool string) answer {
 		next = "A pattern covering the whole repository needs a human. Name the specific files or directories instead."
 	case lease.TooManyPatterns:
 		next = "Too many patterns on one lease. Lease a directory or a glob instead."
+	case lease.OutOfLease:
+		next = fmt.Sprintf("Nothing was queued: your commit touches files outside lease %s. Call lease_extend for exactly these paths, then land_submit again; the commit does not need to change.", d.LeaseID)
 	}
 	return answer{next: next, data: data, bad: true}
 }

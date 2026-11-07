@@ -54,6 +54,7 @@ func (r result) summary() queue.Verdict {
 	seen := map[string]bool{}
 	for _, reason := range r.Reasons {
 		notes = append(notes, reason.Code+": "+firstLines(reason.Message))
+		v.Codes = append(v.Codes, reason.Code)
 		if !failLevel(reason.Code) { // a tamper flag names tests too, but they did not fail
 			continue
 		}

@@ -166,6 +166,18 @@ type AgentOptions struct {
 	NoInstructions bool
 }
 
+// postCommitHook says after a commit whether it touched files outside the agent's
+// leases. It is fleet's own file in a repository fleet made, not the agent's harness,
+// and it is best effort: a commit never fails or waits long because of it. A real
+// problem surfaces at landing, so its errors stay quiet.
+func postCommitHook(bin string) string {
+	return "#!/bin/sh\n# Written by fleet. Warns only; it never blocks a commit.\n" +
+		"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n" +
+		shellQuote(bin) + " lease check --commit 2>/dev/null || true\nexit 0\n"
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 // WriteAgentFiles writes the generated config and instructions for a workspace
 // and hides what sits in the tree from git, so none of it can be committed.
 func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
@@ -208,6 +220,13 @@ func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
 		if err := addLine(filepath.Join(workspace, ".git", "info", "exclude"), "/"+ProtocolFile); err != nil {
 			return f, err
 		}
+	}
+	hook := filepath.Join(workspace, ".git", "hooks", "post-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		return f, fmt.Errorf("make %s: %w", filepath.Dir(hook), err)
+	}
+	if err := os.WriteFile(hook, []byte(postCommitHook(o.Bin)), 0o755); err != nil {
+		return f, fmt.Errorf("write %s: %w", hook, err)
 	}
 	// The same rule the lander applies, so workspace_sync does not stop on a
 	// CHANGELOG conflict that landing would have merged without asking.

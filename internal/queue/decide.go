@@ -51,6 +51,7 @@ type Event struct {
 	Paths     []string   `json:"paths,omitempty"`       // checked
 	Base      string     `json:"base,omitempty"`        // rebased
 	Rebased   string     `json:"rebased,omitempty"`     // rebased
+	Commits   int        `json:"commits,omitempty"`     // rebased: candidate commits it squashes
 	Moved     bool       `json:"trunk_moved,omitempty"` // rebased: because trunk moved under the job
 	Attempt   int        `json:"attempt,omitempty"`     // verify started, verify result
 	Verdict   *Verdict   `json:"verdict,omitempty"`     // verify result
@@ -81,16 +82,28 @@ type AgentText struct {
 // Digest is the deterministic record of one landing: built by fleetd from the
 // landed diff, plus the lease's goal, cut to a fixed length and marked.
 type Digest struct {
-	Job    string        `json:"job"`
-	SHA    string        `json:"sha"`
-	Agent  string        `json:"agent"`
+	Job     string `json:"job"`
+	SHA     string `json:"sha"`
+	Agent   string `json:"agent"`
+	Commits int    `json:"commits,omitempty"` // candidate commits squashed into SHA, the one commit that landed
+
 	Files  []FileChange  `json:"files"`
 	Goal   AgentText     `json:"goal"`
 	Checks []lease.Check `json:"checks,omitempty"`
 }
 
+// CandidateTrailer, in a landing commit's message, names the commit it was squashed
+// from. workspace_sync reads it to drop what already landed from an agent's branch.
+const CandidateTrailer = "Fleet-Candidate"
+
 // MaxGoalRunes is how much of a lease's goal a digest entry repeats.
 const MaxGoalRunes = 200
+
+// GoalLine is a lease's goal as one line of a commit trailer: an agent's newlines
+// must not start trailers of their own.
+func GoalLine(goal string) string {
+	return truncate(strings.Join(strings.Fields(goal), " "), MaxGoalRunes)
+}
 
 // Command is a request to change the queue. Embedding byLander or byHuman
 // says who may send it; Submit alone comes from an agent.
@@ -118,10 +131,11 @@ type (
 		Job, MergeBase string
 		Paths          []string
 	}
-	// RebaseDone reports the commit replayed onto Base. Moved: trunk moved under a job past this point.
+	// RebaseDone reports the one commit squashed onto Base. Moved: trunk moved under a job past this point.
 	RebaseDone struct {
 		byLander
 		Job, Base, Rebased string
+		Commits            int
 		Moved              bool
 	}
 	// StartVerify begins a new attempt, from rebased or (after a crash) from verifying.
@@ -224,12 +238,12 @@ func (s *State) Decide(cmd Command, leases *lease.State, now time.Time) ([]Event
 	case CheckDone:
 		return checkDone(j, c, leases, at), nil
 	case RebaseDone:
-		e.Type, e.Base, e.Rebased, e.Moved = JobRebased, c.Base, c.Rebased, c.Moved
+		e.Type, e.Base, e.Rebased, e.Commits, e.Moved = JobRebased, c.Base, c.Rebased, c.Commits, c.Moved
 	case StartVerify:
 		e.Type, e.Attempt = JobVerifyStarted, j.Attempt+1
 	case LandDone:
 		l := leases.Leases[j.LeaseID]
-		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Files: c.Files, Checks: l.Checks,
+		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Commits: j.Commits, Files: c.Files, Checks: l.Checks,
 			Goal: AgentText{AgentWritten: true, Text: truncate(l.Goal, MaxGoalRunes)}}
 	case Reject:
 		return []Event{rejected(j, c.Rejection, at)}, nil
@@ -309,13 +323,7 @@ func checkDone(j Job, c CheckDone, leases *lease.State, at time.Time) []Event {
 		msg := fmt.Sprintf("lease %s is no longer frozen at epoch %d for %s", j.LeaseID, j.Epoch, j.Agent)
 		return []Event{rejected(j, Rejection{Reason: LeaseLost, Message: msg}, at)}
 	}
-	var outside []string
-	for _, p := range c.Paths {
-		if !l.Covers(p) && !leases.Policy.IsHot(p) {
-			outside = append(outside, p)
-		}
-	}
-	if len(outside) > 0 {
+	if outside := leases.Policy.Outside(c.Paths, l); len(outside) > 0 {
 		msg := fmt.Sprintf("%d path(s) outside lease %s: extend the lease and resubmit", len(outside), j.LeaseID)
 		return []Event{rejected(j, Rejection{Reason: OutOfLease, Message: msg, Paths: outside}, at)}
 	}
@@ -351,17 +359,46 @@ func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
 		}
 		return []Event{res, job(JobParked, j, at)}, nil
 	case VerdictFail:
-		if j.Failures == 0 { // the one automatic retry
+		first := j.Failures == 0
+		if first && MayBeFlaky(v) { // the one automatic retry
 			next := job(JobVerifyStarted, j, at)
 			next.Attempt = c.Attempt + 1
 			return []Event{res, next}, nil
 		}
-		msg := fmt.Sprintf("failed verification %d times: %s", j.Failures+1, v.Summary)
-		return []Event{res, rejected(j, Rejection{Reason: VerificationFailed, Message: msg, Tests: v.Failing}, at)}, nil
+		r := Rejection{Reason: VerificationFailed, Message: fmt.Sprintf("failed verification %d times: %s", j.Failures+1, v.Summary), Tests: v.Failing, Retry: Retried}
+		if first {
+			r.Message, r.Retry = "a rerun cannot change this, so it was not retried: "+v.Summary, NoRetryStatic
+		}
+		return []Event{res, rejected(j, r, at)}, nil
 	case VerdictError:
 		return []Event{res, rejected(j, Rejection{Reason: VerifierError, Message: v.Summary}, at)}, nil
 	}
 	return nil, fmt.Errorf("unknown verdict %q", v.Verdict)
+}
+
+// MayBeFlaky is the retry rule: a failing verdict runs once more only if some
+// reason in it could come out differently on a rerun. Reasons that come from
+// reading the diff, or from a rule about it, cost a whole suite to repeat and
+// repeat identically. A code this build does not know, or a verdict with none,
+// gets the retry: wasting one run is the cheap side of being wrong.
+func MayBeFlaky(v Verdict) bool {
+	if len(v.Codes) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(v.Codes, func(c string) bool { return !staticCode(c) })
+}
+
+// staticCode lists the checker's reasons a rerun cannot change (verifier/README.md).
+// pass_to_pass_failed, new_test_fails_on_candidate and candidate_run_crashed are
+// the ones that can be flaky, and stay out of it.
+func staticCode(code string) bool {
+	switch code {
+	case "new_test_passes_on_trunk", "vacuous_test", "declared_check_unsatisfied",
+		"harness_modified", "existing_test_modified", "assertion_removed", "test_removed",
+		"test_file_removed", "skip_added", "test_support_modified", "test_data_modified":
+		return true
+	}
+	return false
 }
 
 func landing(j Job, at time.Time) Event {

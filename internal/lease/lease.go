@@ -124,11 +124,14 @@ type State struct {
 	Agents map[string]string // agent name -> hex SHA-256 of its token
 	Leases map[string]Lease  // every lease ever granted, by ID
 	Waits  map[string]Wait   // agent -> its blocked request
+	// Warned is what the early warning currently reports per agent, with when each
+	// path was first seen outside a lease. It is what makes "first detection" a fact.
+	Warned map[string]map[string]time.Time
 }
 
 // NewState returns the empty state a replay starts from.
 func NewState(p Policy) *State {
-	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}}
+	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Warned: map[string]map[string]time.Time{}}
 }
 
 // ErrCorrupt means an event cannot follow the state it is applied to.
@@ -174,6 +177,11 @@ func (s *State) Apply(ev Event) error {
 		return s.move(ev.LeaseID, Expired, time.Time{})
 	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed:
 		// Nothing changes; the record is the point (the benchmark counts denials and edits).
+	case EditWarned, EditWarnCleared:
+		if ev.Warned == nil {
+			return fmt.Errorf("%w: %s without paths", ErrCorrupt, ev.Type)
+		}
+		s.applyWarned(ev)
 	case WaitStarted:
 		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns}
 	case WaitEnded:
@@ -189,6 +197,62 @@ func (s *State) Apply(ev Event) error {
 		return fmt.Errorf("%w: unknown event type %q", ErrCorrupt, ev.Type)
 	}
 	return nil
+}
+
+func (s *State) applyWarned(ev Event) {
+	seen := s.Warned[ev.Agent]
+	for _, p := range ev.Warned.Paths {
+		switch {
+		case ev.Type == EditWarnCleared:
+			delete(seen, p)
+		case seen == nil:
+			seen = map[string]time.Time{p: ev.Warned.FirstSeen[p]}
+		default:
+			if _, ok := seen[p]; !ok {
+				seen[p] = ev.Warned.FirstSeen[p]
+			}
+		}
+	}
+	if len(seen) == 0 {
+		delete(s.Warned, ev.Agent)
+		return
+	}
+	s.Warned[ev.Agent] = seen
+}
+
+// Outside returns the paths, in order, that none of the leases cover and that are
+// not hot files. It is the one definition of "out of lease": the queue's fence at
+// landing, the refusal at submit and the warning on a fleet call all read it.
+func (p Policy) Outside(paths []string, leases ...Lease) []string {
+	var out []string
+	for _, path := range paths {
+		covered := p.IsHot(path)
+		for i := 0; i < len(leases) && !covered; i++ {
+			covered = leases[i].Covers(path)
+		}
+		if !covered {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// LiveOf returns an agent's live leases, oldest first. A frozen lease counts: its
+// paths are still this agent's while the landing is in the lane.
+func (s *State) LiveOf(agent string, now time.Time) []Lease {
+	var out []Lease
+	for _, id := range sortedIDs(s.Leases) {
+		if l := s.Leases[id]; l.Agent == agent && l.Live(now) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// OutOfLease is the early warning's decision: which of these changed paths are
+// outside everything this agent holds right now.
+func (s *State) OutOfLease(agent string, paths []string, now time.Time) []string {
+	return s.Policy.Outside(paths, s.LiveOf(agent, now)...)
 }
 
 func (s *State) move(id string, to Status, expires time.Time) error {

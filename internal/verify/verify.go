@@ -378,17 +378,7 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 	// outer limit only catches a checker that stopped responding.
 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout+time.Minute)
 	defer cancel()
-	args := []string{"run", "--rm", "--pull", "never", "--name", name,
-		"--label", "fleet.dir=" + r.label, "--label", "fleet.job=" + q.Job, "--label", fmt.Sprintf("fleet.attempt=%d", q.Attempt),
-		"--network", "none", "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/work:size=" + r.cfg.WorkTmpfs,
-		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids), "--user", "10001:10001"}
-	// A shell in front of the image's entrypoint, only to read the container's own
-	// CPU counter as it ends: with --rm it is gone by the time anyone could ask.
-	// stdout stays the checker's JSON; the counter goes to stderr, and the exit
-	// code is the checker's.
-	args = append(append(args, mounts...), "--entrypoint", "/bin/sh", "fleet-verifier:"+r.cfg.Tag,
-		"-c", `python -s -P -m fleet_verifier "$@"; rc=$?; cat /sys/fs/cgroup/cpu.stat >&2; exit $rc`, "fleet-verifier", mode)
-	cmd := exec.CommandContext(runCtx, "docker", args...)
+	cmd := exec.CommandContext(runCtx, "docker", r.containerArgs(name, q, mode, mounts)...)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -414,6 +404,24 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 		}
 	}
 	return stdout.Bytes(), err
+}
+
+// containerArgs is the whole `docker run` line. Both tmpfs mounts allow execution:
+// Docker's default is noexec, and tests that write a helper under tmp_path and run
+// it, or run a script from their own tree in /work, fail there with exit 126 while
+// they pass everywhere else. That costs the sandbox nothing, since the code under
+// test is already running, as a non-root user with no network and a read-only root.
+func (r *Runner) containerArgs(name string, q Request, mode string, mounts []string) []string {
+	args := []string{"run", "--rm", "--pull", "never", "--name", name,
+		"--label", "fleet.dir=" + r.label, "--label", "fleet.job=" + q.Job, "--label", fmt.Sprintf("fleet.attempt=%d", q.Attempt),
+		"--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/work:rw,exec,size=" + r.cfg.WorkTmpfs,
+		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids), "--user", "10001:10001"}
+	// A shell in front of the image's entrypoint, only to read the container's own
+	// CPU counter as it ends: with --rm it is gone by the time anyone could ask.
+	// stdout stays the checker's JSON; the counter goes to stderr, and the exit
+	// code is the checker's.
+	return append(append(args, mounts...), "--entrypoint", "/bin/sh", "fleet-verifier:"+r.cfg.Tag,
+		"-c", `python -s -P -m fleet_verifier "$@"; rc=$?; cat /sys/fs/cgroup/cpu.stat >&2; exit $rc`, "fleet-verifier", mode)
 }
 
 var cpuUsage = regexp.MustCompile(`(?m)^usage_usec (\d+)$`)

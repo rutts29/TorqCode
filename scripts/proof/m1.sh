@@ -240,6 +240,10 @@ eq "TTL is 3s" "$(status_field .lease_ttl)" 3s
 git clone -q "$D/trunk.git" "$WORK/ws"
 echo "# out of the lease" >>"$WORK/ws/rich/box.py"
 git -C "$WORK/ws" -c user.name=a2 -c user.email=a2@fleet.invalid commit -qam "box comment"
+# fleetd now refuses this at submit, before a job exists. This step is about what a job does to a
+# lease, so it blinds that early look (a .git that is a file) and lets the queue's own check decide.
+mv "$WORK/ws/.git" "$WORK/ws-gitdir"
+printf 'gitdir: %s\n' "$WORK/ws-gitdir" >"$WORK/ws/.git"
 expect 0 "$OUT/m1.json" as "$A1" lease acquire --goal "Markdown tables" --path rich/markdown.py --json
 LM=$(jq -r .lease.id "$OUT/m1.json")
 EM=$(jq .lease.epoch "$OUT/m1.json")

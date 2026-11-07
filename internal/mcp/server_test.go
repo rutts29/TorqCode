@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -62,6 +63,15 @@ func newRig(t *testing.T) *rig {
 		TrunkTip: func(context.Context) (string, error) { return "", nil },
 		// The rig's one repository is a workspace whose name is its owner's.
 		Workspace: func(name string) (string, string, error) { return repo, name, nil },
+		// The early warning stays off unless a test turns it on: most tests here dirty
+		// the one repository and read the replies exactly.
+		WorkspacesOf: func(agent string) ([]string, error) {
+			if agent == "warned" {
+				return []string{repo}, nil
+			}
+			return nil, nil
+		},
+		FleetDir: dir,
 	}
 	srv := &http.Server{Handler: api.Handler(eng, discard, opts)}
 	go func() { _ = srv.Serve(ln) }()
@@ -610,7 +620,7 @@ func TestLandSubmitAndWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := r.session(r.agent("a1"), noSync)
-	if _, bad := s.call("lease_acquire", map[string]any{"goal": "g", "paths": []string{"a.py"}}); bad {
+	if _, bad := s.call("lease_acquire", map[string]any{"goal": "g", "paths": []string{"a.py"}, "new_paths": []string{"new_test.py"}}); bad {
 		t.Fatal("grant")
 	}
 	r.write("a.py", "x = 2\n")
@@ -745,5 +755,107 @@ func TestLandSubmitOnlyNamesYourOwnWorkspace(t *testing.T) {
 	var refused *api.Error
 	if !errors.As(err, &refused) || code != http.StatusForbidden {
 		t.Errorf("the path form must be refused without allow_path_landing: %d %v", code, err)
+	}
+}
+
+// The default early warning: no hook involved. Any tool's reply carries it, as data
+// beside what the tool was asked for, and the tool still does its job.
+func TestAnyToolCallWarnsOfADirtyFileOutsideTheLease(t *testing.T) {
+	r := newRig(t)
+	s := r.session(r.agent("warned"), noSync)
+	data, bad := s.call("lease_acquire", map[string]any{"goal": "g", "paths": []string{"a.py"}})
+	if bad || data["warning"] != nil {
+		t.Fatalf("a clean workspace: %v", data)
+	}
+	r.write("outside.py", "x\n")
+	time.Sleep(1100 * time.Millisecond) // past the check's burst window
+	data, bad = s.call("board_intents", map[string]any{})
+	if bad {
+		t.Fatalf("a warning is not an error: %v", data)
+	}
+	if len(data["intents"].([]any)) != 1 {
+		t.Fatalf("the call must still do what it was asked: %v", data)
+	}
+	w, ok := data["warning"].(map[string]any)
+	if !ok || fmt.Sprint(w["out_of_lease"]) != "[outside.py]" || !strings.Contains(w["next"].(string), "lease_extend") || !strings.Contains(w["next"].(string), "L1") {
+		t.Fatalf("warning: %v", data)
+	}
+	// The extend's own reply already counts the path it just covered.
+	data, bad = s.call("lease_extend", map[string]any{"lease_id": "L1", "new_paths": []string{"outside.py"}})
+	if bad || data["warning"] != nil {
+		t.Fatalf("after the extend: %v", data)
+	}
+	evs, err := r.eng.Events(context.Background(), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, e := range evs {
+		if strings.HasPrefix(e.Type, "edit_warn") {
+			kinds = append(kinds, e.Type)
+		}
+	}
+	if fmt.Sprint(kinds) != "[edit_warned edit_warn_cleared]" {
+		t.Fatalf("events: %v", kinds)
+	}
+}
+
+func TestLandSubmitRefusesAnOutOfLeaseCandidateBeforeAnyJob(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.eng.Do(ctx, engine.NewKey(), queue.ObserveTrunk{Tip: r.git("rev-parse", "HEAD")}, 0); err != nil {
+		t.Fatal(err)
+	}
+	s := startSession(t, NewServer(r.agent("warned"), r.repo, "warned", noSync, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if _, bad := s.call("lease_acquire", map[string]any{"goal": "g", "paths": []string{"a.py"}}); bad {
+		t.Fatal("grant")
+	}
+	r.write("a.py", "x = 2\n")
+	r.write("b.py", "y = 2\n")
+	r.git("add", "-A")
+	r.git("commit", "-qm", "two files, one outside the lease")
+	data, bad := s.call("land_submit", map[string]any{"lease_id": "L1"})
+	if !bad || data["denied"] != string(lease.OutOfLease) || fmt.Sprint(data["paths"]) != "[b.py]" || data["lease_id"] != "L1" || !strings.Contains(data["next"].(string), "lease_extend") {
+		t.Fatalf("refusal: %v", data)
+	}
+	jobs := func() int {
+		n := -1
+		r.eng.View(func(st *engine.State, _ time.Time, _ int64) { n = len(st.Queue.Jobs) })
+		return n
+	}
+	if jobs() != 0 {
+		t.Fatal("a job exists")
+	}
+	var status lease.Status
+	r.eng.View(func(st *engine.State, _ time.Time, _ int64) { status = st.Lease.Leases["L1"].Status })
+	if status != lease.Active {
+		t.Fatalf("a refused submit must not freeze the lease: %s", status)
+	}
+	if _, bad := s.call("lease_extend", map[string]any{"lease_id": "L1", "paths": []string{"b.py"}}); bad {
+		t.Fatal("extend")
+	}
+	data, bad = s.call("land_submit", map[string]any{"lease_id": "L1"})
+	if bad || data["job"] != "J1" || jobs() != 1 {
+		t.Fatalf("the same commit goes through after the extend: %v", data)
+	}
+	evs, err := r.eng.Events(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var via []string
+	for _, e := range evs {
+		if e.Type == string(lease.EditWarned) {
+			var ev lease.Event
+			if err := json.Unmarshal(e.Payload, &ev); err != nil {
+				t.Fatal(err)
+			}
+			via = append(via, string(ev.Warned.Via))
+			if ev.Warned.FirstSeen["b.py"].IsZero() {
+				t.Fatalf("no first_seen: %s", e.Payload)
+			}
+		}
+	}
+	if !slices.Contains(via, string(lease.WarnSubmit)) {
+		t.Fatalf("the refusal is not on record: %v", via)
 	}
 }

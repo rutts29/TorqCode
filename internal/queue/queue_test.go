@@ -301,3 +301,65 @@ func TestApplyRefusesImpossibleMoves(t *testing.T) {
 		t.Fatalf("stale result in the log: %v", err)
 	}
 }
+
+// The retry rule: a rerun is paid for only when a rerun could change the answer.
+func TestRetryRule(t *testing.T) {
+	const twice = 2
+	for _, tc := range []struct {
+		name     string
+		codes    []string
+		attempts int
+		path     RetryPath
+	}{
+		{"new test already passes on trunk", []string{"new_test_passes_on_trunk"}, 1, NoRetryStatic},
+		{"vacuous test", []string{"vacuous_test"}, 1, NoRetryStatic},
+		{"declared check", []string{"declared_check_unsatisfied"}, 1, NoRetryStatic},
+		{"static fail with tamper flags", []string{"vacuous_test", "harness_modified", "assertion_removed", "test_removed", "test_file_removed", "skip_added", "existing_test_modified", "test_support_modified", "test_data_modified"}, 1, NoRetryStatic},
+		{"a broken test", []string{"pass_to_pass_failed"}, twice, Retried},
+		{"a new test failing on the candidate", []string{"new_test_fails_on_candidate"}, twice, Retried},
+		{"a crash", []string{"candidate_run_crashed"}, twice, Retried},
+		{"static reasons do not cancel a test failure", []string{"vacuous_test", "pass_to_pass_failed"}, twice, Retried},
+		{"a code this build does not know", []string{"something_new"}, twice, Retried},
+		{"a verdict with no codes: logs from before the rule", nil, twice, Retried},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.do(Submit{Agent: "a1", LeaseID: "L1", Workspace: "/w", Candidate: "c"})
+			f.do(CheckDone{Job: "J1", MergeBase: "b", Paths: []string{"rich/a.py"}})
+			f.do(RebaseDone{Job: "J1", Base: "t", Rebased: "r", Commits: 2})
+			f.do(StartVerify{Job: "J1"})
+			v := Verdict{Verdict: VerdictFail, Summary: "why", Codes: tc.codes}
+			f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: v})
+			if tc.attempts == twice {
+				if j := f.s.Jobs["J1"]; j.State != Verifying || j.Attempt != 2 {
+					t.Fatalf("want a second attempt, got %+v", j)
+				}
+				f.do(VerifyDone{Job: "J1", Attempt: 2, Verdict: v})
+			}
+			j := f.s.Jobs["J1"]
+			if j.State != Rejected || j.Rejection.Reason != VerificationFailed || j.Rejection.Retry != tc.path || j.Attempt != tc.attempts {
+				t.Fatalf("got %+v, rejection %+v", j, j.Rejection)
+			}
+		})
+	}
+}
+
+// A retried failure may come back static; the rejection still says it was retried.
+func TestSecondAttemptStaticIsStillRetried(t *testing.T) {
+	f := newFixture(t)
+	f.do(Submit{Agent: "a1", LeaseID: "L1", Workspace: "/w", Candidate: "c"})
+	f.do(CheckDone{Job: "J1", MergeBase: "b", Paths: []string{"rich/a.py"}})
+	f.do(RebaseDone{Job: "J1", Base: "t", Rebased: "r"})
+	f.do(StartVerify{Job: "J1"})
+	f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: Verdict{Verdict: VerdictFail, Codes: []string{"pass_to_pass_failed"}}})
+	f.do(VerifyDone{Job: "J1", Attempt: 2, Verdict: Verdict{Verdict: VerdictFail, Codes: []string{"vacuous_test"}}})
+	if j := f.s.Jobs["J1"]; j.State != Rejected || j.Rejection.Retry != Retried {
+		t.Fatalf("got %+v", j)
+	}
+}
+
+func TestGoalLineCannotStartATrailer(t *testing.T) {
+	if got := GoalLine("fix it\n\nFleet-Candidate: 0000"); got != "fix it Fleet-Candidate: 0000" {
+		t.Fatalf("got %q", got)
+	}
+}

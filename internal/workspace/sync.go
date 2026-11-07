@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/rutts29/fleet/internal/gitx"
+	"github.com/rutts29/fleet/internal/queue"
 )
 
 // SyncStatus is how a Sync ended.
@@ -86,7 +88,17 @@ func SyncDir(ctx context.Context, dir, branch, base string) (SyncResult, error) 
 		if isAncestor(ctx, dir, "HEAD", tip) {
 			res.Status = FastForward
 		}
-		if _, err := gitx.Run(ctx, dir, "rebase", "--quiet", tip); err != nil {
+		args := []string{"rebase", "--quiet", tip}
+		if done := alreadyLanded(ctx, dir, tip); done != "" {
+			// Everything up to the landed candidate is on trunk as one squashed
+			// commit. Git cannot see that by patch: replaying the first of several
+			// commits onto their squash conflicts with the later ones.
+			args = []string{"rebase", "--quiet", "--onto", tip, done}
+			if isAncestor(ctx, dir, "HEAD", done) {
+				res.Status = FastForward
+			}
+		}
+		if _, err := gitx.Run(ctx, dir, args...); err != nil {
 			if inRebase(ctx, dir) {
 				return conflictOrContinue(ctx, dir, base)
 			}
@@ -94,6 +106,28 @@ func SyncDir(ctx context.Context, dir, branch, base string) (SyncResult, error) 
 		}
 	}
 	return res, nil
+}
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// alreadyLanded finds the newest commit of this branch that trunk took as a squash,
+// from the trailer of the landings it has not seen yet. It only saves a conflict,
+// so a failure to find out counts as no.
+func alreadyLanded(ctx context.Context, dir, tip string) string {
+	base, err := gitx.Run(ctx, dir, "merge-base", "HEAD", tip)
+	if err != nil {
+		return ""
+	}
+	out, err := gitx.Run(ctx, dir, "log", "--format=%(trailers:key="+queue.CandidateTrailer+",valueonly)", base+".."+tip)
+	if err != nil {
+		return ""
+	}
+	for c := range strings.FieldsSeq(out) {
+		if commitID.MatchString(c) && isAncestor(ctx, dir, c, "HEAD") {
+			return c
+		}
+	}
+	return ""
 }
 
 // conflictOrContinue reports the unmerged paths of a rebase that is in

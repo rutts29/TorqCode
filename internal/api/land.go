@@ -82,6 +82,10 @@ func (s *server) landSubmit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, code, err)
 		return
 	}
+	if denial := s.refuseOutOfLease(r.Context(), agent, req.LeaseID, path, req.Candidate); denial != nil {
+		s.reply(w, r, http.StatusConflict, engine.Result{Denial: denial})
+		return
+	}
 	res, err := s.e.Do(r.Context(), key, queue.Submit{Agent: agent, LeaseID: req.LeaseID, Workspace: path, Candidate: req.Candidate}, 0)
 	switch {
 	case err != nil:

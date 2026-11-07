@@ -60,6 +60,7 @@ func (c *Client) Call(ctx context.Context, method, path, key string, in, out any
 		return 0, fmt.Errorf("call fleetd (is it running?): %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	readWarning(ctx, resp.Header)
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("read reply: %w", err)

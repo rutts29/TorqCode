@@ -219,7 +219,7 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
 		case lease.EditChecked:
 			res.Edit = ev.Lease.Edit
 		case lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseExpired, lease.WaitStarted, lease.WaitEnded, lease.DeadlockVictim,
-			lease.WorkspaceCreated, lease.WorkspaceDestroyed:
+			lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.EditWarned, lease.EditWarnCleared:
 		}
 	}
 	return res

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -305,4 +306,57 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// The post-commit hook is fleet's file in fleet's repository. It warns and must never
+// fail a commit, whatever state fleet is in.
+func TestPostCommitHookNeverBlocksACommit(t *testing.T) {
+	ws := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@x", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@x")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	run("init", "-q", "-b", "main")
+	// A fleet binary that says something and fails, with a space and a quote in its path.
+	bin := filepath.Join(t.TempDir(), "it's a dir", "fleet")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"called: $*\"\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteAgentFiles(ws, AgentOptions{Bin: bin, NoInstructions: true}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(ws, ".git", "hooks", "post-commit"))
+	if err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("hook: %v %v", fi, err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "f"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "f")
+	out := run("commit", "-m", "work") // run fails the test on a non-zero exit
+	if !strings.Contains(out, "called: lease check --commit") {
+		t.Fatalf("the hook's output must reach whoever committed: %s", out)
+	}
+	if strings.TrimSpace(run("log", "--format=%s")) != "work" {
+		t.Fatal("the commit is not there")
+	}
+	// With no binary at all, the commit still goes through, silently.
+	if err := os.Remove(bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "f"), []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "f")
+	run("commit", "-qm", "more")
 }

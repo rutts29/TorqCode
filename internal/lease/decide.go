@@ -26,6 +26,10 @@ const (
 	WaitEnded       EventType = "wait_ended"
 	DeadlockVictim  EventType = "deadlock_victim"
 	EditChecked     EventType = "edit_checked"
+	// The early warning, which needs nothing from the agent's harness: a path was
+	// seen changed outside the agent's leases, and later no longer was.
+	EditWarned      EventType = "edit_warned"
+	EditWarnCleared EventType = "edit_warn_cleared"
 	// A workspace came or went. Nothing in the state depends on them: the log is
 	// the one ordered record, and the benchmark reads workspaces from it.
 	WorkspaceCreated   EventType = "workspace_created"
@@ -46,6 +50,7 @@ type Event struct {
 	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
 	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, timeout, cancelled, deadlock
 	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
+	Warned      *Warned   `json:"warned,omitempty"`       // edit_warned, edit_warn_cleared
 
 	Workspace *WorkspaceNote `json:"workspace,omitempty"` // workspace_created, workspace_destroyed
 }
@@ -67,6 +72,7 @@ const (
 	NotHolder       Reason = "not_holder"            // the lease belongs to another agent
 	NotActive       Reason = "not_active"            // the lease is released, expired, or frozen for landing
 	RootGlob        Reason = "root_glob_needs_human" // a pattern with no literal prefix (review A6)
+	OutOfLease      Reason = "out_of_lease"          // land_submit: the candidate touches files outside the lease it names
 	TooManyPatterns Reason = "too_many_patterns"
 )
 
@@ -121,6 +127,23 @@ type Edit struct {
 	Blockers []Blocker `json:"blockers,omitempty"` // held: who has it
 }
 
+// WarnVia says which check saw the paths.
+type WarnVia string
+
+const (
+	WarnCall   WarnVia = "call"   // any fleet call: the workspace against all the agent's live leases
+	WarnSubmit WarnVia = "submit" // land_submit: the candidate against the lease it names, and refused
+	WarnCommit WarnVia = "commit" // the post-commit hook: the same check as a call
+)
+
+// Warned is what the early warning found. FirstSeen is when each path was first
+// seen out of lease, so the time from detection to a fix or rejection is in the log.
+type Warned struct {
+	Via       WarnVia              `json:"via"`
+	Paths     []string             `json:"paths"`
+	FirstSeen map[string]time.Time `json:"first_seen"`
+}
+
 // Command is a request to change state. Actor is who the log records.
 type Command interface{ Actor() string }
 
@@ -148,8 +171,13 @@ type (
 	Touch     struct{ Agent string } // any authenticated call: renews the agent's live leases
 	EndWait   struct{ Agent, Reason string }
 	EditCheck struct{ Agent, Path string } // the edit hook: may this agent edit this repo-relative path now?
-	Reap      struct{}                     // expire active leases past their TTL (audit; correctness never waits for it)
-	Start     struct{}                     // the daemon started
+	WarnEdits struct {                     // what fleetd found outside the agent's leases; the git work happened before this
+		Agent string
+		Via   WarnVia
+		Paths []string
+	}
+	Reap  struct{} // expire active leases past their TTL (audit; correctness never waits for it)
+	Start struct{} // the daemon started
 
 	RecordWorkspace struct { // the CLI made or removed a workspace; the agent may not be registered yet
 		Note      WorkspaceNote
@@ -166,6 +194,7 @@ func (Settle) Actor() string      { return "fleetd" }
 func (c Touch) Actor() string     { return c.Agent }
 func (c EndWait) Actor() string   { return c.Agent }
 func (c EditCheck) Actor() string { return c.Agent }
+func (c WarnEdits) Actor() string { return c.Agent }
 func (Reap) Actor() string        { return "fleetd" }
 func (Start) Actor() string       { return "fleetd" }
 
@@ -231,6 +260,8 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return s.settle(c, now)
 	case EditCheck:
 		return append(s.renewals(c.Agent, now), Event{Type: EditChecked, Agent: c.Agent, Edit: s.checkEdit(c, now)}), nil
+	case WarnEdits:
+		return s.warnEdits(c, now), nil
 	}
 	return nil, fmt.Errorf("unknown command %T", cmd)
 }
@@ -328,6 +359,48 @@ func (s *State) checkEdit(c EditCheck, now time.Time) *Edit {
 		e.Why = EditNoLease
 	}
 	return e
+}
+
+// warnEdits records changes only, so an agent that stays dirty across a hundred
+// calls leaves one event. A refused submit is a fact each time and is always on
+// record. Only the whole-workspace checks can say a path is fixed: a candidate's
+// diff against one lease says nothing about the rest.
+func (s *State) warnEdits(c WarnEdits, now time.Time) []Event {
+	seen := s.Warned[c.Agent]
+	first := map[string]time.Time{}
+	var fresh []string
+	for _, p := range c.Paths {
+		if t, ok := seen[p]; ok {
+			first[p] = t
+		} else {
+			first[p] = stamp(now)
+			fresh = append(fresh, p)
+		}
+	}
+	var evs []Event
+	report := fresh
+	if c.Via == WarnSubmit {
+		report = c.Paths
+	}
+	if len(report) > 0 {
+		evs = append(evs, Event{Type: EditWarned, Agent: c.Agent, Warned: &Warned{Via: c.Via, Paths: report, FirstSeen: first}})
+	}
+	if c.Via == WarnSubmit {
+		return evs
+	}
+	var gone []string
+	was := map[string]time.Time{}
+	for p, t := range seen {
+		if !slices.Contains(c.Paths, p) {
+			gone = append(gone, p)
+			was[p] = t
+		}
+	}
+	if len(gone) > 0 {
+		sort.Strings(gone)
+		evs = append(evs, Event{Type: EditWarnCleared, Agent: c.Agent, Warned: &Warned{Via: c.Via, Paths: gone, FirstSeen: was}})
+	}
+	return evs
 }
 
 // settle ends a freeze. A lease that is not frozen has nothing to settle.

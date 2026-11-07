@@ -282,3 +282,100 @@ func TestOtherRequestsCannotEndAWait(t *testing.T) {
 		t.Errorf("the owner's last attempt must deny as a timeout: %+v, %v", evs, err)
 	}
 }
+
+// Outside is the one definition of out of lease, for the fence, the refusal and the warning.
+func TestOutside(t *testing.T) {
+	p := DefaultPolicy()
+	l1 := Lease{Paths: []string{"rich/console.py", "tests/"}, NewPaths: []string{"rich/new_*.py"}}
+	l2 := Lease{Paths: []string{"docs"}}
+	for _, c := range []struct {
+		name   string
+		paths  []string
+		leases []Lease
+		want   []string
+	}{
+		{"covered file", []string{"rich/console.py"}, []Lease{l1}, nil},
+		{"a new file by glob", []string{"rich/new_x.py"}, []Lease{l1}, nil},
+		{"under a leased directory", []string{"docs/a/b.md"}, []Lease{l2}, nil},
+		{"a hot file needs no lease", []string{"CHANGELOG.md"}, nil, nil},
+		{"outside, in order", []string{"z.py", "rich/console.py", "a.py"}, []Lease{l1}, []string{"z.py", "a.py"}},
+		{"a sibling with a shared prefix is not covered", []string{"docs2/a.md"}, []Lease{l2}, []string{"docs2/a.md"}},
+		{"covered by the second lease", []string{"rich/console.py", "docs/x"}, []Lease{l1, l2}, nil},
+		{"no lease at all", []string{"a.py"}, nil, []string{"a.py"}},
+		{"nothing changed", nil, []Lease{l1}, nil},
+	} {
+		got := p.Outside(c.paths, c.leases...)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+			}
+		}
+	}
+}
+
+func TestOutOfLeaseReadsOnlyThisAgentsLiveLeases(t *testing.T) {
+	s := NewState(DefaultPolicy())
+	s.Leases["L1"] = Lease{ID: "L1", Agent: "a", Paths: []string{"active.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)}
+	s.Leases["L2"] = Lease{ID: "L2", Agent: "a", Paths: []string{"frozen.py"}, Status: Frozen}
+	s.Leases["L3"] = Lease{ID: "L3", Agent: "a", Paths: []string{"lapsed.py"}, Status: Active, ExpiresAt: t0.Add(-time.Second)}
+	s.Leases["L4"] = Lease{ID: "L4", Agent: "a", Paths: []string{"released.py"}, Status: Released}
+	s.Leases["L5"] = Lease{ID: "L5", Agent: "b", Paths: []string{"theirs.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)}
+	got := s.OutOfLease("a", []string{"active.py", "frozen.py", "lapsed.py", "released.py", "theirs.py", "CHANGELOG.md"}, t0)
+	want := []string{"lapsed.py", "released.py", "theirs.py"}
+	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestWarnEditsRecordsChangesAndFirstSeen(t *testing.T) {
+	s := NewState(DefaultPolicy())
+	s.Agents["a"] = "h"
+	do := func(c WarnEdits, at time.Time) []Event {
+		t.Helper()
+		evs, err := s.Decide(c, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range evs {
+			if err := s.Apply(ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return evs
+	}
+	t1, t2, t3 := t0.Add(time.Minute), t0.Add(2*time.Minute), t0.Add(3*time.Minute)
+	if evs := do(WarnEdits{Agent: "a", Via: WarnCall}, t0); len(evs) != 0 {
+		t.Fatalf("clean and nothing to clear: %+v", evs)
+	}
+	evs := do(WarnEdits{Agent: "a", Via: WarnCall, Paths: []string{"x.py"}}, t1)
+	if len(evs) != 1 || evs[0].Type != EditWarned || evs[0].Warned.Via != WarnCall || !evs[0].Warned.FirstSeen["x.py"].Equal(t1) {
+		t.Fatalf("first detection: %+v", evs)
+	}
+	if evs := do(WarnEdits{Agent: "a", Via: WarnCall, Paths: []string{"x.py"}}, t2); len(evs) != 0 {
+		t.Fatalf("still dirty is not news: %+v", evs)
+	}
+	evs = do(WarnEdits{Agent: "a", Via: WarnCommit, Paths: []string{"x.py", "y.py"}}, t2)
+	if len(evs) != 1 || len(evs[0].Warned.Paths) != 1 || evs[0].Warned.Paths[0] != "y.py" || evs[0].Warned.Via != WarnCommit {
+		t.Fatalf("only the new path: %+v", evs)
+	}
+	// A refused submit is on record every time, with when each path was first seen.
+	evs = do(WarnEdits{Agent: "a", Via: WarnSubmit, Paths: []string{"x.py"}}, t3)
+	if len(evs) != 1 || evs[0].Warned.Paths[0] != "x.py" || !evs[0].Warned.FirstSeen["x.py"].Equal(t1) {
+		t.Fatalf("submit: %+v", evs)
+	}
+	if !s.Warned["a"]["y.py"].Equal(t2) {
+		t.Fatalf("a submit says nothing about other paths: %+v", s.Warned)
+	}
+	evs = do(WarnEdits{Agent: "a", Via: WarnCall, Paths: []string{"y.py"}}, t3)
+	if len(evs) != 1 || evs[0].Type != EditWarnCleared || evs[0].Warned.Paths[0] != "x.py" || !evs[0].Warned.FirstSeen["x.py"].Equal(t1) {
+		t.Fatalf("fixed: %+v", evs)
+	}
+	do(WarnEdits{Agent: "a", Via: WarnCall}, t3)
+	if _, ok := s.Warned["a"]; ok {
+		t.Fatalf("nothing left must leave no entry, or replay would differ: %+v", s.Warned)
+	}
+}

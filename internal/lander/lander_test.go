@@ -509,11 +509,137 @@ func TestUnionMergeOfChangelogAndRebaseOntoLanding(t *testing.T) {
 	if !strings.Contains(got, "- a1 entry") || !strings.Contains(got, "- a2 entry") || strings.Contains(got, "<<<<") {
 		t.Fatalf("union merge lost a line:\n%s", got)
 	}
-	// The author survives the replay; fleetd is the committer.
+	// The author survives the squash; fleetd is the committer.
 	who, err := e.trunk.Run(context.Background(), "show", "-s", "--format=%an|%cn", j2.New)
 	if err != nil || who != "agent|fleetd" {
 		t.Fatalf("author|committer = %q, %v", who, err)
 	}
+}
+
+// A landing is one commit, whatever the candidate's history looks like: the fix an
+// agent recommitted is not left in trunk as a commit nobody verified.
+func TestTwoCommitCandidateLandsAsOneVerifiedCommit(t *testing.T) {
+	e := newEnv(t)
+	e.startDaemon()
+	id1, id2 := e.acquire("a1", "rich/a.py"), e.acquire("a2", "rich/b.py")
+	ws1, ws2 := e.workspace("ws1"), e.workspace("ws2")
+	writeFile(t, ws1, "CHANGELOG.md", changelog+"- a1 entry\n")
+	first := git(t, ws1, "rev-parse", "HEAD")
+	writeFile(t, ws1, "rich/a.py", "class A:\n    broken = True\n")
+	if err := os.WriteFile(filepath.Join(ws2, "rich", "b.py"), []byte("def b():\n    return 9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ws2, "CHANGELOG.md", changelog+"- a2 entry\n")
+	commitAll(t, ws1, "subject one\n\nbody one")
+	writeFile(t, ws1, "rich/a.py", "class A:\n    fixed = True\n")
+	cand1 := commitAll(t, ws1, "subject two")
+	cand2 := commitAll(t, ws2, "a2 change")
+	base := e.tip()
+	if git(t, ws1, "rev-parse", cand1+"~2") != first {
+		t.Fatal("the candidate should be two commits")
+	}
+	j2 := e.settled(e.submit("a2", id2, ws2, cand2))
+	if j2.State != queue.Landed || parent(t, e, j2.New) != base {
+		t.Fatalf("a2: %+v", j2)
+	}
+	j1 := e.settled(e.submit("a1", id1, ws1, cand1))
+	if j1.State != queue.Landed {
+		t.Fatalf("a1: %+v", j1)
+	}
+	if parent(t, e, j1.New) != j2.New || j1.New != e.tip() || j1.Rebased != j1.New {
+		t.Fatalf("not one commit on the old tip: parent %s, a2 %s, job %+v", parent(t, e, j1.New), j2.New, j1)
+	}
+	if n, err := e.trunk.Run(context.Background(), "rev-list", "--count", j2.New+".."+j1.New); err != nil || n != "1" {
+		t.Fatalf("%q commits for one landing: %v", n, err)
+	}
+	if j1.Commits != 2 || j2.Commits != 1 {
+		t.Fatalf("commits squashed: %d and %d", j1.Commits, j2.Commits)
+	}
+	calls := e.fake.requests()
+	if last := calls[len(calls)-1]; last.Candidate != j1.New || last.Trunk != j2.New {
+		t.Fatalf("verified something else: %+v", last)
+	}
+	show := func(rev string) string {
+		t.Helper()
+		out, err := e.trunk.Run(context.Background(), "show", rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := show(j1.New + ":rich/a.py"); !strings.Contains(got, "fixed") || strings.Contains(got, "broken") {
+		t.Fatalf("the tip of the candidate must be what landed: %q", got)
+	}
+	if log := show(j1.New + ":CHANGELOG.md"); !strings.Contains(log, "- a1 entry") || !strings.Contains(log, "- a2 entry") || strings.Contains(log, "<<<<") {
+		t.Fatalf("union merge lost a line:\n%s", log)
+	}
+	if got := show(j1.New + ":rich/b.py"); !strings.Contains(got, "return 9") {
+		t.Fatalf("a2's change is gone: %q", got)
+	}
+	meta, err := e.trunk.Run(context.Background(), "show", "-s", "--format=%an|%cn|%s", j1.New)
+	if err != nil || meta != "agent|fleetd|subject one" {
+		t.Fatalf("author|committer|subject = %q, %v", meta, err)
+	}
+	body, err := e.trunk.Run(context.Background(), "show", "-s", "--format=%B", j1.New)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"body one", "subject two", "Fleet-Job: " + j1.ID, "Fleet-Lease: " + id1, "Fleet-Goal: goal of a1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("message lacks %q:\n%s", want, body)
+		}
+	}
+	trailer, err := e.trunk.Run(context.Background(), "show", "-s", "--format=%(trailers:key="+queue.CandidateTrailer+",valueonly)", j1.New)
+	if err != nil || trailer != cand1 {
+		t.Fatalf("git must read the candidate trailer: %q, %v", trailer, err)
+	}
+	entries, _, err := e.eng.Digest(context.Background(), 0)
+	if err != nil || len(entries) != 2 || entries[1].SHA != j1.New || entries[1].Commits != 2 {
+		t.Fatalf("digest: %+v %v", entries, err)
+	}
+}
+
+// With nothing to merge against, the landed tree is exactly the candidate's tree.
+func TestSquashTreeEqualsTheCandidatesOnAnUnmovedTrunk(t *testing.T) {
+	e := newEnv(t)
+	e.startDaemon()
+	id := e.acquire("a1", "rich/a.py")
+	ws := e.workspace("ws")
+	base := e.tip()
+	writeFile(t, ws, "rich/a.py", "class A:\n    one = 1\n")
+	commitAll(t, ws, "one")
+	writeFile(t, ws, "rich/a.py", "class A:\n    two = 2\n")
+	cand := commitAll(t, ws, "two")
+	j := e.settled(e.submit("a1", id, ws, cand))
+	if j.State != queue.Landed || parent(t, e, j.New) != base {
+		t.Fatalf("got %+v", j)
+	}
+	if got, want := git(t, ws, "rev-parse", cand+"^{tree}"), must(e.trunk.Run(context.Background(), "rev-parse", j.New+"^{tree}")); got != want {
+		t.Fatalf("candidate tree %s, landed tree %s", got, want)
+	}
+}
+
+// An agent's own message cannot forge the trailer workspace_sync trusts: git reads
+// trailers only from the last paragraph, and that one is fleetd's.
+func TestAgentMessageCannotForgeTheTrailer(t *testing.T) {
+	e := newEnv(t)
+	e.startDaemon()
+	id := e.acquire("a1", "rich/a.py")
+	ws := e.workspace("ws")
+	writeFile(t, ws, "rich/a.py", "class A:\n    one = 1\n")
+	cand := commitAll(t, ws, "subject\n\nFleet-Candidate: 1111111111111111111111111111111111111111")
+	j := e.settled(e.submit("a1", id, ws, cand))
+	got, err := e.trunk.Run(context.Background(), "show", "-s", "--format=%(trailers:key="+queue.CandidateTrailer+",valueonly)", j.New)
+	if err != nil || got != cand {
+		t.Fatalf("trailers %q, %v", got, err)
+	}
+}
+
+func must(s string, err error) string {
+	if err != nil {
+		panic(err)
+	}
+	return s
 }
 
 func TestCASLostRacePausesThenRebasesAndVerifiesAgain(t *testing.T) {
@@ -531,7 +657,7 @@ func TestCASLostRacePausesThenRebasesAndVerifiesAgain(t *testing.T) {
 	writeFile(t, ws, "rich/a.py", "class A:\n    pass\n")
 	jid := e.submit("a1", id, ws, commitAll(t, ws, "a change"))
 	// Only a push from outside can beat a serial lane to the ref, so the lane
-	// pauses with the job replayed onto the new tip, and a human accepts.
+	// pauses with the job redone on the new tip, and a human accepts.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool {
@@ -586,6 +712,8 @@ func TestVerifierOutcomes(t *testing.T) {
 		attempts int
 	}{
 		{"fails twice", fail, nil, queue.VerificationFailed, 2},
+		{"a test failure with its code is retried", queue.Verdict{Verdict: queue.VerdictFail, Summary: fail.Summary, Failing: fail.Failing, Codes: []string{"pass_to_pass_failed"}}, nil, queue.VerificationFailed, 2},
+		{"a static failure takes one attempt", queue.Verdict{Verdict: queue.VerdictFail, Summary: "vacuous_test: no check", Failing: fail.Failing, Codes: []string{"vacuous_test"}}, nil, queue.VerificationFailed, 1},
 		{"checker error", queue.Verdict{Verdict: queue.VerdictError, Summary: "timeout: too slow"}, nil, queue.VerifierError, 1},
 		{"container could not run", queue.Verdict{}, errors.New("no such image"), queue.VerifierError, 1},
 	} {
@@ -606,6 +734,9 @@ func TestVerifierOutcomes(t *testing.T) {
 			}
 			if st := e.lease(id).Status; st != lease.Active {
 				t.Fatalf("lease is %s", st)
+			}
+			if want := map[int]queue.RetryPath{1: queue.NoRetryStatic, 2: queue.Retried}[tc.attempts]; tc.reason == queue.VerificationFailed && job.Rejection.Retry != want {
+				t.Fatalf("path on record: %+v", job.Rejection)
 			}
 			if tc.reason == queue.VerificationFailed && job.Rejection.Tests[0].Message != "assert 1 == 2" {
 				t.Fatalf("the agent needs the failure: %+v", job.Rejection)

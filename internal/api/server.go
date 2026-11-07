@@ -79,23 +79,37 @@ type Options struct {
 	Workspace func(name string) (path, agent string, err error)
 	// AllowPathLanding: see Config.AllowPathLanding.
 	AllowPathLanding bool
+	// WorkspacesOf lists the checkouts of an agent's workspaces, for the early warning.
+	WorkspacesOf func(agent string) ([]string, error)
+	// FleetDir is the .fleet directory; "" turns the early warning off.
+	FleetDir string
 }
 
 type server struct {
-	e    *engine.Engine
-	log  *slog.Logger
-	opts Options
+	e     *engine.Engine
+	log   *slog.Logger
+	opts  Options
+	check *wsChecker // nil: no early warning
 }
 
 // Handler routes the v1 API to the engine.
 func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	s := &server{e: e, log: log, opts: opts}
+	if opts.FleetDir != "" {
+		check, err := newWsChecker(opts.FleetDir)
+		if err != nil { // the warning is advice: landing still checks everything
+			log.Warn("no early warning: cannot set up the workspace check", "err", err)
+		} else {
+			s.check = check
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/agents", s.register)
 	mux.HandleFunc("POST /v1/leases", s.lease)
 	mux.HandleFunc("POST /v1/leases/{id}/{action}", s.lease)
 	mux.HandleFunc("POST /v1/edits/check", s.editCheck)
 	mux.HandleFunc("POST /v1/activity", s.activity)
+	mux.HandleFunc("POST /v1/workspace/check", s.workspaceCheck)
 	mux.HandleFunc("GET /v1/board", s.board)
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("GET /v1/events", s.events)
@@ -293,20 +307,11 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 // agent's leases (review A4): writes renew inside their own decision, reads
 // renew here. A call without a token is the human's view and renews nothing.
 func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (string, bool) {
-	tok, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !has && !required {
+	if _, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); !has && !required {
 		return "", true
 	}
-	agent, ok := "", false
-	s.e.View(func(st *engine.State, _ time.Time, _ int64) {
-		h := hashToken(tok)
-		for name, sum := range st.Lease.Agents {
-			if sum == h {
-				agent, ok = name, true
-			}
-		}
-	})
-	if !ok {
+	agent := s.tokenAgent(r)
+	if agent == "" {
 		s.fail(w, r, http.StatusUnauthorized, errors.New("missing or unknown agent token (set FLEET_TOKEN)"))
 		return "", false
 	}
@@ -317,6 +322,23 @@ func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (st
 		}
 	}
 	return agent, true
+}
+
+// tokenAgent is the agent a request's token belongs to; "" if none.
+func (s *server) tokenAgent(r *http.Request) string {
+	tok, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !has {
+		return ""
+	}
+	h, agent := hashToken(tok), ""
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) {
+		for name, sum := range st.Lease.Agents {
+			if sum == h {
+				agent = name
+			}
+		}
+	})
+	return agent
 }
 
 func (s *server) touch(ctx context.Context, agent string) error {
@@ -345,6 +367,9 @@ func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) (string, 
 }
 
 func (s *server) reply(w http.ResponseWriter, r *http.Request, code int, v any) {
+	// Here, because every reply passes here, and after the handler has acted: a
+	// lease_extend's own reply already counts the paths it just covered.
+	s.warnOnReply(w, r)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(v); err != nil {

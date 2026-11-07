@@ -105,7 +105,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding}
+	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir}
 	srv := &http.Server{Handler: api.Handler(eng, log, opts), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)
 	landed := make(chan error, 1)

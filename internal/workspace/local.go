@@ -367,6 +367,36 @@ func (l *Local) Lookup(name string) (path, agent string, err error) {
 	return info.Path, info.Agent, nil
 }
 
+// PathsOf lists the checkouts of an agent's workspaces. fleetd asks on an agent's
+// calls, for the early warning; the index is one small file per workspace.
+func (l *Local) PathsOf(agent string) ([]string, error) {
+	ents, err := os.ReadDir(l.Index)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range ents {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		info, err := l.load(name)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Agent == agent {
+			out = append(out, info.Path)
+		}
+	}
+	return out, nil
+}
+
 func (l *Local) Get(_ context.Context, name string) (Info, error) {
 	info, err := l.load(name)
 	if err != nil {

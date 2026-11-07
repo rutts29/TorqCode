@@ -18,7 +18,7 @@ type JobState string
 const (
 	Submitted  JobState = "submitted"   // accepted; its lease is frozen
 	Checked    JobState = "checked"     // inside its lease, not a merge, not empty
-	Rebased    JobState = "rebased"     // replayed onto a trunk tip; that exact commit gets verified
+	Rebased    JobState = "rebased"     // squashed onto a trunk tip; that exact commit gets verified
 	Verifying  JobState = "verifying"   // attempt n is running, or must run again
 	NeedsHuman JobState = "needs_human" // parked: it holds the lane until a person decides
 	Landing    JobState = "landing"     // old and new are on record; the ref may or may not have moved
@@ -79,7 +79,16 @@ type Rejection struct {
 	Message string        `json:"message,omitempty"`
 	Paths   []string      `json:"paths,omitempty"` // out_of_lease, rebase_conflict
 	Tests   []FailingTest `json:"tests,omitempty"` // verification_failed
+	Retry   RetryPath     `json:"retry,omitempty"` // verification_failed: which way the rule went
 }
+
+// RetryPath says how a failed verification reached its rejection.
+type RetryPath string
+
+const (
+	NoRetryStatic RetryPath = "no_retry_static" // every reason was static: a rerun could not change it
+	Retried       RetryPath = "retried"         // a test failed, so it ran again, and failed again
+)
 
 // FailingTest is one test id with the first lines of its failure.
 type FailingTest struct {
@@ -99,6 +108,7 @@ const (
 type Verdict struct {
 	Verdict string        `json:"verdict"`
 	Summary string        `json:"summary,omitempty"` // the checker's reason codes and messages
+	Codes   []string      `json:"codes,omitempty"`   // the reason codes alone: what the retry rule reads
 	Failing []FailingTest `json:"failing,omitempty"`
 }
 
@@ -116,6 +126,7 @@ type Job struct {
 	Paths     []string `json:"paths,omitempty"`   // every path it touches, both sides of a rename
 	Base      string   `json:"base,omitempty"`    // the trunk tip it was rebased onto
 	Rebased   string   `json:"rebased,omitempty"` // the exact commit under verification
+	Commits   int      `json:"commits,omitempty"` // how many candidate commits it squashes
 	Old       string   `json:"old,omitempty"`     // landing: the tip the CAS expects
 	New       string   `json:"new,omitempty"`     // landing: the verified SHA
 
@@ -229,7 +240,7 @@ func (s *State) Apply(ev Event) error {
 	case JobChecked:
 		j.State, j.MergeBase, j.Paths, j.Times.Checked = Checked, ev.MergeBase, ev.Paths, ev.At
 	case JobRebased: // a new commit to verify: earlier failures say nothing about it
-		j.State, j.Base, j.Rebased, j.Failures, j.Old, j.New, j.Times.Rebased = Rebased, ev.Base, ev.Rebased, 0, "", "", ev.At
+		j.State, j.Base, j.Rebased, j.Commits, j.Failures, j.Old, j.New, j.Times.Rebased = Rebased, ev.Base, ev.Rebased, ev.Commits, 0, "", "", ev.At
 	case JobVerifyStarted:
 		j.State, j.Attempt = Verifying, ev.Attempt
 		if j.Times.VerifyStart.IsZero() {
@@ -245,7 +256,7 @@ func (s *State) Apply(ev Event) error {
 	case JobRejected:
 		j.State, j.Rejection, j.Times.Done = Rejected, ev.Rejection, ev.At
 	case JobRestarted:
-		j.State, j.MergeBase, j.Paths, j.Base, j.Rebased = Submitted, "", nil, "", ""
+		j.State, j.MergeBase, j.Paths, j.Base, j.Rebased, j.Commits = Submitted, "", nil, "", "", 0
 	default:
 		return fmt.Errorf("%w: unknown event type %q", ErrCorrupt, ev.Type)
 	}

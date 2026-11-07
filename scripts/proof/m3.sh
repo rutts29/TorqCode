@@ -474,10 +474,8 @@ json.dump({"first": first, "second": second, "named": len(named)}, open(out, "w"
 PY
 FIRST=$(jq -r .first.new "$OUT/order.json")
 SECOND=$(jq -r .second.new "$OUT/order.json")
-# A landing can be several commits (an agent that fixed and recommitted), so compare
-# the commit below the second landing's own commits, not its direct parent.
-N=$(git --git-dir "$TRUNK" rev-list --count "$FIRST..$SECOND")
-eq "the second landing sits directly on top of the first" "$(git --git-dir "$TRUNK" rev-parse "$SECOND~$N")" "$FIRST"
+# One landing is one commit, however many the agent made, so this is a plain parent check.
+eq "the second landing sits directly on top of the first" "$(git --git-dir "$TRUNK" rev-parse "$SECOND^")" "$FIRST"
 eq "trunk is the second landing" "$(tip)" "$SECOND"
 git --git-dir "$TRUNK" show "$SECOND:CHANGELOG.md" >"$OUT/changelog.md"
 if grep -q '^<<<<<<<\|^>>>>>>>' "$OUT/changelog.md"; then fail "conflict markers in CHANGELOG.md"; fi

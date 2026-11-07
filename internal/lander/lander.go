@@ -240,11 +240,13 @@ func (l *Lander) check(ctx context.Context, j queue.Job) error {
 	return l.do(ctx, queue.CheckDone{Job: j.ID, MergeBase: base, Paths: paths})
 }
 
-// rebase replays the candidate's commits onto the trunk tip with plumbing, in
-// a scratch repo made fresh each time (never the human's checkout, never the
-// agent's workspace). The repo shares trunk's objects and supplies the merge
-// rules for hot files through info/attributes, which outranks anything in the
-// tree. Nothing a candidate carries can pick its own merge rule.
+// rebase builds the one commit a job lands: the candidate's whole change, merged
+// onto the trunk tip. A candidate's own history stays in its workspace. Trunk gets
+// only what is verified, so an agent that fixed and recommitted leaves no untested
+// commit behind. It happens in a scratch repo made fresh each time (never the
+// human's checkout, never the agent's workspace) that shares trunk's objects and
+// supplies the merge rules for hot files through info/attributes, which outranks
+// anything in the tree. Nothing a candidate carries can pick its own merge rule.
 func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	tip, err := TrunkTip(ctx, l.trunk)
 	if err != nil {
@@ -258,38 +260,39 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if err != nil {
 		return err
 	}
-	// A commit git cannot replay would fail the same way forever and block the
+	list := strings.Fields(commits)
+	// A commit git cannot merge would fail the same way forever and block the
 	// lane, so it ends the job instead of going round the retry loop.
-	unusable := func(c string, err error) error {
+	unusable := func(err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		msg := fmt.Sprintf("cannot replay commit %s: %v", c, err)
+		msg := fmt.Sprintf("cannot apply candidate %s: %v", j.Candidate, err)
 		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.BadCandidate, Message: msg}})
 	}
-	cur := tip
-	for c := range strings.FieldsSeq(commits) {
-		tree, conflicts, err := scratch.MergeTree(ctx, c+"^", cur, c)
-		if err != nil {
-			return unusable(c, err)
-		}
-		if len(conflicts) > 0 {
-			msg := fmt.Sprintf("commit %s does not apply on trunk %s; fetch trunk, rebase and resubmit", c, tip)
-			return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts}})
-		}
-		parentTree, err := scratch.Run(ctx, "rev-parse", cur+"^{tree}")
-		if err != nil {
-			return err
-		}
-		if tree == parentTree {
-			continue // already on trunk, as git rebase would drop it
-		}
-		if cur, err = replayCommit(ctx, scratch, c, cur, tree); err != nil {
-			return unusable(c, err)
-		}
-	}
-	if cur == tip {
+	if len(list) == 0 {
 		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"}})
+	}
+	tree, conflicts, err := scratch.MergeTree(ctx, j.MergeBase, tip, j.Candidate)
+	if err != nil {
+		return unusable(err)
+	}
+	if len(conflicts) > 0 {
+		msg := fmt.Sprintf("candidate %s does not apply on trunk %s; fetch trunk, rebase and resubmit", j.Candidate, tip)
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts}})
+	}
+	tipTree, err := scratch.Run(ctx, "rev-parse", tip+"^{tree}")
+	if err != nil {
+		return err
+	}
+	if tree == tipTree { // already on trunk, as git rebase would drop it
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"}})
+	}
+	var goal string
+	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { goal = s.Lease.Leases[j.LeaseID].Goal })
+	cur, err := squashCommit(ctx, scratch, j, list[0], tip, tree, goal)
+	if err != nil {
+		return unusable(err)
 	}
 	// The verified commit must exist in trunk.git before the CAS can point at it.
 	ref := "refs/fleet/rebased/" + j.ID
@@ -299,7 +302,7 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if _, err := l.trunk.Run(ctx, "fetch", "--quiet", "--no-tags", "--force", scratch.Dir, ref+":"+ref); err != nil {
 		return err
 	}
-	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Moved: moved})
+	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved})
 }
 
 // freshScratch makes an empty bare repo that borrows trunk's objects.
@@ -329,19 +332,45 @@ func (l *Lander) freshScratch(ctx context.Context) (gitx.Repo, error) {
 	return repo, os.WriteFile(filepath.Join(dir, "info", "attributes"), []byte(attrs.String()), 0o644)
 }
 
-// replayCommit writes commit c's message and author on top of parent. fleetd
-// is the committer: it made this commit, the agent made c.
-func replayCommit(ctx context.Context, repo gitx.Repo, c, parent, tree string) (string, error) {
-	meta, err := repo.Run(ctx, "show", "-s", "--format=%an%x00%ae%x00%aI%x00%B", c)
+// squashCommit writes the landing commit on top of parent. The author is the
+// candidate's first author, and fleetd is the committer: it made this commit, the
+// agent made the change. The message is the candidate's messages joined, oldest
+// first, so its first subject is the subject, and then fleet's trailers.
+func squashCommit(ctx context.Context, repo gitx.Repo, j queue.Job, first, parent, tree, goal string) (string, error) {
+	meta, err := repo.Run(ctx, "show", "-s", "--format=%an%x00%ae%x00%aI", first)
 	if err != nil {
 		return "", err
 	}
-	f := strings.SplitN(meta, "\x00", 4)
-	if len(f) != 4 {
-		return "", fmt.Errorf("commit %s: unexpected metadata %q", c, meta)
+	f := strings.SplitN(meta, "\x00", 3)
+	if len(f) != 3 {
+		return "", fmt.Errorf("commit %s: unexpected metadata %q", first, meta)
+	}
+	msgs, err := repo.Run(ctx, "log", "--reverse", "--format=%B%x00", j.MergeBase+".."+j.Candidate)
+	if err != nil {
+		return "", err
 	}
 	return repo.With("GIT_AUTHOR_NAME="+f[0], "GIT_AUTHOR_EMAIL="+f[1], "GIT_AUTHOR_DATE="+f[2],
-		"GIT_COMMITTER_NAME=fleetd", "GIT_COMMITTER_EMAIL=fleetd@fleet.invalid").CommitTree(ctx, tree, parent, f[3]+"\n")
+		"GIT_COMMITTER_NAME=fleetd", "GIT_COMMITTER_EMAIL=fleetd@fleet.invalid").CommitTree(ctx, tree, parent, landingMessage(j, msgs, goal))
+}
+
+// landingMessage joins NUL-separated commit messages and appends the trailers.
+// They are the last paragraph, which is the only place git reads trailers from,
+// so a line an agent wrote in its message cannot pass for one.
+func landingMessage(j queue.Job, msgs, goal string) string {
+	var parts []string
+	for m := range strings.SplitSeq(msgs, "\x00") {
+		if m = strings.TrimSpace(m); m != "" {
+			parts = append(parts, m)
+		}
+	}
+	if len(parts) == 0 {
+		parts = []string{"Landing " + j.ID}
+	}
+	trailers := fmt.Sprintf("Fleet-Job: %s\nFleet-Lease: %s\n%s: %s\n", j.ID, j.LeaseID, queue.CandidateTrailer, j.Candidate)
+	if g := queue.GoalLine(goal); g != "" {
+		trailers += "Fleet-Goal: " + g + "\n"
+	}
+	return strings.Join(parts, "\n\n") + "\n\n" + trailers
 }
 
 // verify runs the job's current attempt on the exact rebased commit.
@@ -396,7 +425,7 @@ func (l *Lander) land(ctx context.Context, j queue.Job) error {
 // movedUnder handles a trunk tip that changed under a job past check. The lane
 // is serial, so only a push from outside fleetd can do that: put it on record
 // first, which pauses the lane until a human accepts the move (A17), then
-// replay the job onto the new tip so it is ready to verify once they do.
+// redo the job's commit on the new tip so it is ready to verify once they do.
 func (l *Lander) movedUnder(ctx context.Context, j queue.Job) error {
 	if err := l.observeTrunk(ctx); err != nil {
 		return err
