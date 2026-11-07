@@ -1,6 +1,6 @@
 
-===== m5 proof 20261107T003542Z =====
-harness commit base: ff3f7fb5425afa7124d558bf94823ca674e5019e; load:  00:35:42 up 2 days, 16:51,  1 user,  load average: 9.67, 8.70, 8.45; cores: 4
+===== m5 proof 20261107T074859Z =====
+harness commit base: 1f7dcf82972dd8fb8d601303d762361475573016; load:  07:48:59 up 3 days, 4 min,  1 user,  load average: 4.35, 3.97, 3.74; cores: 4
    M bench/README.md
    M bench/agent-image/bench_slot.py
    M bench/agent-image/scan_rich.py
@@ -8,6 +8,7 @@ harness commit base: ff3f7fb5425afa7124d558bf94823ca674e5019e; load:  00:35:42 u
    M bench/harness/common.py
    M bench/harness/driver.py
    M bench/harness/fake_agent.py
+   M bench/harness/fleet_metrics.py
    M bench/harness/instructions/common.md
    M bench/harness/proof_assert.py
    M bench/harness/report.py
@@ -17,9 +18,16 @@ harness commit base: ff3f7fb5425afa7124d558bf94823ca674e5019e; load:  00:35:42 u
    M bench/harness/scoring.py
    M bench/harness/setups.py
    M bench/harness/stream.py
+   M bench/workloads/dspy/gate.json
    M scripts/proof/m1.sh
    M scripts/proof/m2.sh
    M scripts/proof/m3.sh
+   M scripts/proof/m4-overlay.sh
+   M scripts/proof/m4.sh
+   M scripts/proof/m5-baselines.sh
+   M scripts/proof/m5-s3.sh
+   M scripts/proof/m6-product.sh
+   M scripts/proof/verifier.sh
   ?? bench/agent-image/Dockerfile.uv
   ?? bench/harness/calibration_table.py
   ?? bench/harness/check_repo_session.py
@@ -28,19 +36,18 @@ harness commit base: ff3f7fb5425afa7124d558bf94823ca674e5019e; load:  00:35:42 u
   ?? bench/harness/test_workload.py
   ?? bench/harness/workload.py
   ?? bench/harness/workloads.json
-  ?? bench/workloads/
-  ?? scripts/proof/m4-overlay.sh
+  ?? bench/workloads/README.md
+  ?? bench/workloads/fastmcp/
+  ?? bench/workloads/probe-control/
+  ?? bench/workloads/tools/
   ?? scripts/proof/m5-multi.sh
-  ?? scripts/proof/m6-product.sh
-  ?? scripts/proof/m6_container.py
-  ?? scripts/proof/m6_look_cost.py
-Ran 39 tests in 0.504s
+Ran 41 tests in 0.148s
 
 OK
 
 ===== 1. images, and no copy of Rich inside =====
-sha256:266a4f55ad34e27db8ef142d198b37b337ff014b3c2bd640a760e0384fb311ec
-sha256:4d39da587694e4c4a3e7f8fe5c9c42ec2309914415cddef47495d7daf49f1352
+sha256:2de1ca8b512841294472bd3e1c0561a18c06f9d2ef71a725ed1966d39bcc9ffe
+sha256:f1700f158c8be532ca70e1f8d3002eb9b58d1e7073b7d52946304ac8a7d13d82
 scan_rich: package=rich root=/ files=8168 archives=0 hits=0
 Python 3.13.16
 git version 2.47.3
@@ -53,13 +60,13 @@ import rich: fails, as it must
 RICH COPY: /usr/local/lib/python3.13/site-packages/pip/_vendor/rich/console.py
 RICH COPY: /usr/local/lib/python3.13/site-packages/pip/_vendor/rich/prompt.py
 scan_rich: package=rich root=/ files=4978 archives=1 hits=6
-RICH COPY: /home/dev/fleet/.work/bench/proof-20261107T003542Z/planted/a.zip!x/rich/prompt.py
-RICH COPY: /home/dev/fleet/.work/bench/proof-20261107T003542Z/planted/rich/console.py
-scan_rich: package=rich root=/home/dev/fleet/.work/bench/proof-20261107T003542Z/planted files=2 archives=1 hits=2
+RICH COPY: /home/dev/fleet/.work/bench/proof-20261107T074859Z/planted/a.zip!x/rich/prompt.py
+RICH COPY: /home/dev/fleet/.work/bench/proof-20261107T074859Z/planted/rich/console.py
+scan_rich: package=rich root=/home/dev/fleet/.work/bench/proof-20261107T074859Z/planted files=2 archives=1 hits=2
 
 ===== 2. sandbox: mounts, egress allowlist, pinned binary =====
-00:35:56 sandbox: network fleet-bench-check-sandbox (internal), proxy allows ['api.anthropic.com']
-container fleet-bench-check-sandbox-agent-1 ip 172.19.0.3
+07:49:06 sandbox: network fleet-bench-check-sandbox (internal), proxy allows ['api.anthropic.com']
+container fleet-bench-check-sandbox-agent-1 ip 172.18.0.3
 PASS  the agents' network is internal
 PASS  the workspace is the only writable mount: ['/workspace']
 PASS  read-only mounts are only the test slot and the pinned binary: ['/bench-slot', '/usr/local/bin/claude']
@@ -92,56 +99,54 @@ PASS  the proxy logged every blocked host, attributed to the agent: {'agent-1': 
 sandbox check: ALL PASSED
 
 ===== 3. fake agent: S0, all 8 tasks =====
-00:36:05 run fake-s0-733287: setup=S0 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=9.40
-00:36:07 sandbox: network fleet-bench-fake-s0-733287 (internal), proxy allows ['api.anthropic.com']
-00:36:12 agent-1 tty-interactive: agent start (attempt 0)
-00:36:35 agent-1 tty-interactive: landed 01eedba3b5
-00:36:37 agent-1 softwrap-style: agent start (attempt 0)
-00:37:01 agent-1 softwrap-style: not landed: red_suite 
-00:37:01 agent-1 softwrap-style: agent start (attempt 1)
-00:37:21 agent-1 softwrap-style: landed ee7b53b9d2
-00:37:22 agent-1 print-empty-end: agent start (attempt 0)
-00:37:43 agent-1 print-empty-end: landed 39224f50cd
-00:37:43 agent-1 live-empty: agent start (attempt 0)
-00:38:07 agent-1 live-empty: landed 64dd4481df
-00:38:07 agent-1 progress-disabled: agent start (attempt 0)
-00:38:30 agent-1 progress-disabled: landed fb61cb8393
-00:38:31 agent-1 proxy-isatty: agent start (attempt 0)
-00:39:08 agent-1 proxy-isatty: landed 4090b2389c
-00:39:09 agent-1 prompt-case: agent start (attempt 0)
-00:39:42 agent-1 prompt-case: landed fbf3973da3
-00:39:43 agent-1 panel-title-bg: agent start (attempt 0)
-00:40:04 agent-1 panel-title-bg: not landed: red_suite 
-00:40:04 agent-1 panel-title-bg: agent start (attempt 1)
-00:40:25 agent-1 panel-title-bg: landed 8dda832f7b
-00:40:25 all agents stopped after 253.0s; scoring
-00:40:40 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S0 run fake-s0-733287 (FAKE AGENT, synthetic tokens)
+07:49:10 run fake-s0-cf6dad: setup=S0 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=4.46
+07:49:11 sandbox: network fleet-bench-fake-s0-cf6dad (internal), proxy allows ['api.anthropic.com']
+07:49:14 agent-1 tty-interactive: agent start (attempt 0)
+07:49:30 agent-1 tty-interactive: landed effc6469e0
+07:49:31 agent-1 softwrap-style: agent start (attempt 0)
+07:49:47 agent-1 softwrap-style: landed a9886e4d87
+07:49:48 agent-1 print-empty-end: agent start (attempt 0)
+07:50:05 agent-1 print-empty-end: landed 59c4949914
+07:50:06 agent-1 live-empty: agent start (attempt 0)
+07:50:23 agent-1 live-empty: landed 3c67e497a7
+07:50:24 agent-1 progress-disabled: agent start (attempt 0)
+07:50:41 agent-1 progress-disabled: landed b0455abb03
+07:50:41 agent-1 proxy-isatty: agent start (attempt 0)
+07:51:11 agent-1 proxy-isatty: landed 2c34de95f2
+07:51:11 agent-1 prompt-case: agent start (attempt 0)
+07:51:36 agent-1 prompt-case: landed 4cb597f508
+07:51:37 agent-1 panel-title-bg: agent start (attempt 0)
+07:52:05 agent-1 panel-title-bg: not landed: red_suite 
+07:52:05 agent-1 panel-title-bg: agent start (attempt 1)
+07:52:22 agent-1 panel-title-bg: landed 95b99706bf
+07:52:22 all agents stopped after 188.3s; scoring
+07:52:34 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S0 run fake-s0-cf6dad (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 1
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
 - Hidden tests: 8/8 tasks pass (100%); landed: 8/8
-- Wall-clock: 253.0 s to last landing; reported throttle waits 1.5 s; load 9.4 at start, 8.14 at end
-- CPU-seconds: agents 21.3, landing suites 96.4 (10 runs), agents' own pytest 14.7 (2 runs, 2 full)
-- Tokens: input 1.0k, cache write 2.0k, cache read 10.0k, output 500, total 13.5k; cache writes 15.4% of input-side tokens and None of cost
-- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.10; difference $-0.1000 (-100.0%); no price for ['claude-fake']
-- Tools: {'Read': 22, 'Bash': 12, 'Edit': 10}; exploration before the first edit: 36 tokens
-- Tokens per hidden-test-passing task: 1.7k; wasted (never landed): 0; rework (fix rounds): 2.7k over 2 rounds
-- Conflicts: 0; red suites at landing: 2; rejections: {'red_suite': 2}
+- Wall-clock: 188.3 s to last landing; reported throttle waits 1.5 s; load 4.46 at start, 3.57 at end
+- CPU-seconds: agents 19.8, landing suites 89.2 (10 runs), agents' own pytest 13.6 (2 runs, 2 full)
+- Tokens: input 900, cache write 1.8k, cache read 9.0k, output 450, total 12.2k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.09; difference $-0.0900 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 20, 'Bash': 11, 'Edit': 9}; exploration before the first edit: 36 tokens
+- Tokens per hidden-test-passing task: 1.5k; wasted (never landed): 0; rework (fix rounds): 1.4k over 1 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'red_suite': 1}
 - Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
 - Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
 - Egress: allowed {}, blocked 0 
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.41 | 0.34 | Read:3 Edit:1 Bash:1 | - |
-| softwrap-style | agent-1 | landed | pass | 1 | red_suite | 2.7k | 4 | $0.02 | 6 | 9.44 | 0.43 | Read:4 Edit:2 Bash:2 | - |
-| print-empty-end | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.4 | 0.24 | Read:3 Edit:1 Bash:1 | - |
-| live-empty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.22 | 0.21 | Read:2 Edit:1 Bash:1 | - |
-| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.97 | 0.2 | Read:2 Edit:1 Bash:1 | - |
-| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 19.91 | 9.21 | Read:2 Bash:2 Edit:1 | - |
-| prompt-case | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 15.46 | 6.82 | Read:2 Bash:2 Edit:1 | - |
-| panel-title-bg | agent-1 | landed | pass | 1 | red_suite | 2.7k | 4 | $0.02 | 6 | 6.65 | 0.46 | Read:4 Edit:2 Bash:2 | - |
+| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.16 | 0.32 | Read:3 Edit:1 Bash:1 | - |
+| softwrap-style | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.38 | 0.23 | Read:2 Edit:1 Bash:1 | - |
+| print-empty-end | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.24 | 0.25 | Read:3 Edit:1 Bash:1 | - |
+| live-empty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.99 | 0.21 | Read:2 Edit:1 Bash:1 | - |
+| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.79 | 0.22 | Read:2 Edit:1 Bash:1 | - |
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 16.84 | 8.86 | Read:2 Bash:2 Edit:1 | - |
+| prompt-case | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 12.28 | 6.01 | Read:2 Bash:2 Edit:1 | - |
+| panel-title-bg | agent-1 | landed | pass | 1 | red_suite | 2.7k | 4 | $0.02 | 6 | 6.18 | 0.43 | Read:4 Edit:2 Bash:2 | - |
 
 ## assertions: S0 on fake-S0
 PASS  run completed with no harness errors: []
@@ -151,8 +156,8 @@ PASS  test slot held: no two full-suite runs overlapped: 22
 PASS  per-invocation tokens add up to the CLI's session totals: []
 PASS  CPU-seconds recorded for agents and scoring
 PASS  no egress blocked: []
-PASS  fake tokens equal 10 invocations of the known usage: {'input': 1000, 'cache_write': 2000, 'cache_read': 10000, 'output': 500}
-PASS  cost equals invocations x $0.01: 0.1
+PASS  fake tokens equal 9 invocations of the known usage: {'input': 900, 'cache_write': 1800, 'cache_read': 9000, 'output': 450}
+PASS  cost equals invocations x $0.01: 0.09
 PASS  model string comes from the result: ['claude-fake']
 PASS  tokens per landed = all tokens / hidden-passing tasks
 PASS  all 8 tasks landed
@@ -162,97 +167,98 @@ PASS  no broken-trunk events
 PASS  no regressions on the final trunk: []
 PASS  the deliberately broken task was caught by the suite and sent back: ['red_suite']
 PASS  the failure named the broken test: ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape']
+PASS  the rejection counted only after the lane's full-suite rerun also failed: [{'task': 'panel-title-bg', 'at': 'land-panel-title-bg', 'first_exit': 1, 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property'], 'failed_count': 4, 'rerun_exit': 1, 'rerun_passed': False}]
 PASS  one agent
 PASS  no conflicts in a serial run
 ## S0: ok
 
 ===== 4. fake agent: S2, all 8 tasks, 4 agents =====
-00:42:55 run fake-s2-d17012: setup=S2 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=8.14
-00:42:57 sandbox: network fleet-bench-fake-s2-d17012 (internal), proxy allows ['api.anthropic.com']
-00:43:09 agent-3 print-empty-end: agent start (attempt 0)
-00:43:09 agent-1 tty-interactive: agent start (attempt 0)
-00:43:09 agent-2 softwrap-style: agent start (attempt 0)
-00:43:09 agent-4 live-empty: agent start (attempt 0)
-00:43:30 agent-3 print-empty-end: landed d5f2191566
-00:43:31 agent-3 progress-disabled: agent start (attempt 0)
-00:43:31 agent-1 tty-interactive: not landed: conflict ['CHANGELOG.md', 'rich/console.py']
-00:43:31 agent-1 tty-interactive: agent start (attempt 1)
-00:43:32 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:43:32 agent-2 softwrap-style: agent start (attempt 1)
-00:43:32 agent-4 live-empty: not landed: conflict ['CHANGELOG.md']
-00:43:32 agent-4 live-empty: agent start (attempt 1)
-00:43:52 agent-4 live-empty: landed 97d5ad35ce
-00:43:53 agent-1 tty-interactive: not landed: conflict ['CHANGELOG.md']
-00:43:53 agent-1 tty-interactive: agent start (attempt 2)
-00:43:53 agent-3 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:43:53 agent-3 progress-disabled: agent start (attempt 1)
-00:43:53 agent-4 proxy-isatty: agent start (attempt 0)
-00:43:53 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:43:53 agent-2 softwrap-style: agent start (attempt 2)
-00:44:13 agent-1 tty-interactive: landed 23ef44eb2d
-00:44:14 agent-3 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:44:14 agent-3 progress-disabled: agent start (attempt 2)
-00:44:14 agent-1 prompt-case: agent start (attempt 0)
-00:44:15 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:44:15 agent-2 softwrap-style: agent start (attempt 3)
-00:44:39 agent-2 softwrap-style: landed 8aac695345
-00:44:40 agent-2 panel-title-bg: agent start (attempt 0)
-00:44:40 agent-3 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:44:40 agent-3 progress-disabled: agent start (attempt 3)
-00:44:41 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
-00:44:41 agent-4 proxy-isatty: agent start (attempt 1)
-00:45:06 agent-2 panel-title-bg: not landed: red_suite 
-00:45:06 agent-2 panel-title-bg: agent start (attempt 1)
-00:45:21 agent-4 proxy-isatty: landed 93f2db7d6c
-00:45:21 agent-3 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:45:21 agent-3 progress-disabled: agent start (attempt 4)
-00:45:21 agent-1 prompt-case: not landed: conflict ['CHANGELOG.md']
-00:45:21 agent-1 prompt-case: agent start (attempt 1)
-00:45:22 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:45:22 agent-2 panel-title-bg: agent start (attempt 2)
-00:45:43 agent-3 progress-disabled: landed 3084378240
-00:45:44 agent-1 prompt-case: not landed: conflict ['CHANGELOG.md']
-00:45:44 agent-1 prompt-case: agent start (attempt 2)
-00:45:45 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:45:45 agent-2 panel-title-bg: agent start (attempt 3)
-00:46:04 agent-1 prompt-case: landed 56356c2d76
-00:46:05 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:46:05 agent-2 panel-title-bg: agent start (attempt 4)
-00:46:28 agent-2 panel-title-bg: landed b312d9b9ef
-00:46:28 all agents stopped after 200.0s; scoring
-00:46:50 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S2 run fake-s2-d17012 (FAKE AGENT, synthetic tokens)
+07:54:25 run fake-s2-8f9f93: setup=S2 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=3.57
+07:54:26 sandbox: network fleet-bench-fake-s2-8f9f93 (internal), proxy allows ['api.anthropic.com']
+07:54:32 agent-3 print-empty-end: agent start (attempt 0)
+07:54:32 agent-4 live-empty: agent start (attempt 0)
+07:54:32 agent-1 tty-interactive: agent start (attempt 0)
+07:54:32 agent-2 softwrap-style: agent start (attempt 0)
+07:54:49 agent-1 tty-interactive: landed 13f5e1c1d1
+07:54:50 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md', 'rich/console.py']
+07:54:50 agent-3 print-empty-end: agent start (attempt 1)
+07:54:50 agent-1 progress-disabled: agent start (attempt 0)
+07:54:50 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+07:54:50 agent-2 softwrap-style: agent start (attempt 1)
+07:54:50 agent-4 live-empty: not landed: conflict ['CHANGELOG.md']
+07:54:50 agent-4 live-empty: agent start (attempt 1)
+07:55:07 agent-4 live-empty: landed e060fefb89
+07:55:07 agent-4 proxy-isatty: agent start (attempt 0)
+07:55:07 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md']
+07:55:07 agent-3 print-empty-end: agent start (attempt 2)
+07:55:07 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+07:55:07 agent-1 progress-disabled: agent start (attempt 1)
+07:55:08 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+07:55:08 agent-2 softwrap-style: agent start (attempt 2)
+07:55:24 agent-3 print-empty-end: landed 2c808da661
+07:55:24 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+07:55:24 agent-1 progress-disabled: agent start (attempt 2)
+07:55:24 agent-3 prompt-case: agent start (attempt 0)
+07:55:24 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+07:55:24 agent-2 softwrap-style: agent start (attempt 3)
+07:55:43 agent-2 softwrap-style: landed c3fd542d57
+07:55:44 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+07:55:44 agent-1 progress-disabled: agent start (attempt 3)
+07:55:44 agent-2 panel-title-bg: agent start (attempt 0)
+07:55:44 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
+07:55:44 agent-4 proxy-isatty: agent start (attempt 1)
+07:56:16 agent-2 panel-title-bg: not landed: red_suite 
+07:56:16 agent-2 panel-title-bg: agent start (attempt 1)
+07:56:28 agent-1 progress-disabled: landed 7ca658bb86
+07:56:28 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
+07:56:28 agent-4 proxy-isatty: agent start (attempt 2)
+07:56:29 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
+07:56:29 agent-3 prompt-case: agent start (attempt 1)
+07:56:29 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+07:56:29 agent-2 panel-title-bg: agent start (attempt 2)
+07:56:45 agent-4 proxy-isatty: landed 3c534d4347
+07:56:45 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
+07:56:45 agent-3 prompt-case: agent start (attempt 2)
+07:56:45 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+07:56:45 agent-2 panel-title-bg: agent start (attempt 3)
+07:57:01 agent-3 prompt-case: landed beda02b649
+07:57:02 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+07:57:02 agent-2 panel-title-bg: agent start (attempt 4)
+07:57:20 agent-2 panel-title-bg: landed 8503307fa8
+07:57:20 all agents stopped after 168.0s; scoring
+07:57:33 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S2 run fake-s2-8f9f93 (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 1
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
 - Hidden tests: 8/8 tasks pass (100%); landed: 8/8
-- Wall-clock: 200.0 s to last landing; reported throttle waits 3.0 s; load 8.14 at start, 10.74 at end
-- CPU-seconds: agents 32.9, landing suites 85.2 (9 runs), agents' own pytest 17.7 (2 runs, 2 full)
+- Wall-clock: 168.0 s to last landing; reported throttle waits 3.5 s; load 3.57 at start, 3.31 at end
+- CPU-seconds: agents 30.4, landing suites 90.5 (10 runs), agents' own pytest 15.9 (2 runs, 2 full)
 - Tokens: input 2.5k, cache write 5.0k, cache read 25.0k, output 1.2k, total 33.8k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.25; difference $-0.2500 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 52, 'Bash': 27, 'Edit': 25}; exploration before the first edit: 36 tokens
 - Tokens per hidden-test-passing task: 4.2k; wasted (never landed): 0; rework (fix rounds): 22.9k over 17 rounds
 - Conflicts: 16; red suites at landing: 1; rejections: {'conflict': 16, 'red_suite': 1}
 - Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
-- Test slot: 21 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
+- Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
 - Egress: allowed {}, blocked 0 
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tty-interactive | agent-1 | landed | pass | 2 | conflict,conflict | 4.0k | 6 | $0.03 | 9 | 12.0 | 0.77 | Read:7 Edit:3 Bash:3 | - |
-| softwrap-style | agent-2 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 17.52 | 0.99 | Read:8 Edit:4 Bash:4 | - |
-| print-empty-end | agent-3 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.73 | 0.27 | Read:3 Edit:1 Bash:1 | - |
-| live-empty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 8.79 | 0.51 | Read:4 Edit:2 Bash:2 | - |
-| progress-disabled | agent-3 | landed | pass | 4 | conflict,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 22.74 | 1.15 | Read:10 Edit:5 Bash:5 | - |
-| proxy-isatty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 34.43 | 9.79 | Read:4 Bash:3 Edit:2 | - |
-| prompt-case | agent-1 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 43.2 | 10.04 | Read:6 Bash:4 Edit:3 | - |
-| panel-title-bg | agent-2 | landed | pass | 4 | red_suite,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 22.82 | 1.11 | Read:10 Edit:5 Bash:5 | - |
+| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.28 | 0.39 | Read:3 Edit:1 Bash:1 | - |
+| softwrap-style | agent-2 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 16.97 | 0.95 | Read:8 Edit:4 Bash:4 | - |
+| print-empty-end | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 6 | $0.03 | 9 | 12.94 | 0.84 | Read:7 Edit:3 Bash:3 | - |
+| live-empty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 8.55 | 0.56 | Read:4 Edit:2 Bash:2 | - |
+| progress-disabled | agent-1 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 17.04 | 0.83 | Read:8 Edit:4 Bash:4 | - |
+| proxy-isatty | agent-4 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 30.14 | 8.6 | Read:6 Bash:4 Edit:3 | - |
+| prompt-case | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 34.14 | 9.36 | Read:6 Bash:4 Edit:3 | - |
+| panel-title-bg | agent-2 | landed | pass | 4 | red_suite,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 21.23 | 1.09 | Read:10 Edit:5 Bash:5 | - |
 
 ## assertions: S2 on fake-S2
 PASS  run completed with no harness errors: []
 PASS  8 tasks recorded
 PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
-PASS  test slot held: no two full-suite runs overlapped: 21
+PASS  test slot held: no two full-suite runs overlapped: 22
 PASS  per-invocation tokens add up to the CLI's session totals: []
 PASS  CPU-seconds recorded for agents and scoring
 PASS  no egress blocked: []
@@ -267,6 +273,7 @@ PASS  no broken-trunk events
 PASS  no regressions on the final trunk: []
 PASS  the deliberately broken task was caught by the suite and sent back: ['red_suite', 'conflict', 'conflict', 'conflict']
 PASS  the failure named the broken test: ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape']
+PASS  the rejection counted only after the lane's full-suite rerun also failed: [{'task': 'panel-title-bg', 'at': 'land-panel-title-bg', 'first_exit': 1, 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property'], 'failed_count': 4, 'rerun_exit': 1, 'rerun_passed': False}]
 PASS  four agents
 PASS  rebase conflicts happened and were resolved: 16
 PASS  the two console.py conflict tasks did conflict in rich/console.py: ['CHANGELOG.md', 'rich/console.py']
@@ -275,93 +282,93 @@ PASS  wasted tokens are zero when everything lands
 ## S2: ok
 
 ===== 5. fake agent: S4, all 8 tasks, 4 agents =====
-00:49:35 run fake-s4-309a53: setup=S4 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=10.68
-00:49:38 sandbox: network fleet-bench-fake-s4-309a53 (internal), proxy allows ['api.anthropic.com']
-00:49:53 agent-1 tty-interactive: agent start (attempt 0)
-00:49:53 agent-2 softwrap-style: agent start (attempt 0)
-00:49:53 agent-3 print-empty-end: agent start (attempt 0)
-00:49:53 agent-4 live-empty: agent start (attempt 0)
-00:50:17 agent-1 tty-interactive: landed 9293e73021
-00:50:18 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:50:18 agent-2 softwrap-style: agent start (attempt 1)
-00:50:18 agent-1 progress-disabled: agent start (attempt 0)
-00:50:18 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md', 'rich/console.py']
-00:50:18 agent-3 print-empty-end: agent start (attempt 1)
-00:50:19 agent-4 live-empty: not landed: conflict ['CHANGELOG.md']
-00:50:19 agent-4 live-empty: agent start (attempt 1)
-00:50:41 agent-4 live-empty: landed 53aa18aafc
-00:50:42 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md']
-00:50:42 agent-3 print-empty-end: agent start (attempt 2)
-00:50:42 agent-4 proxy-isatty: agent start (attempt 0)
-00:50:42 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:50:42 agent-1 progress-disabled: agent start (attempt 1)
-00:50:42 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:50:42 agent-2 softwrap-style: agent start (attempt 2)
-00:51:05 agent-3 print-empty-end: landed 6323dbc5e1
-00:51:07 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:51:07 agent-1 progress-disabled: agent start (attempt 2)
-00:51:07 agent-3 prompt-case: agent start (attempt 0)
-00:51:07 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
-00:51:07 agent-2 softwrap-style: agent start (attempt 3)
-00:51:35 agent-2 softwrap-style: landed 68285e5aaa
-00:51:36 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
-00:51:36 agent-1 progress-disabled: agent start (attempt 3)
-00:51:36 agent-2 panel-title-bg: agent start (attempt 0)
-00:51:37 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
-00:51:37 agent-4 proxy-isatty: agent start (attempt 1)
-00:52:04 agent-2 panel-title-bg: not landed: red_suite 
-00:52:04 agent-2 panel-title-bg: agent start (attempt 1)
-00:52:22 agent-1 progress-disabled: landed 4290aea3f6
-00:52:23 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
-00:52:23 agent-4 proxy-isatty: agent start (attempt 2)
-00:52:23 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
-00:52:23 agent-3 prompt-case: agent start (attempt 1)
-00:52:24 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:52:24 agent-2 panel-title-bg: agent start (attempt 2)
-00:52:43 agent-4 proxy-isatty: landed 70db4f564e
-00:52:43 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
-00:52:43 agent-3 prompt-case: agent start (attempt 2)
-00:52:43 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:52:43 agent-2 panel-title-bg: agent start (attempt 3)
-00:53:03 agent-3 prompt-case: landed ae94f976da
-00:53:04 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-00:53:04 agent-2 panel-title-bg: agent start (attempt 4)
-00:53:30 agent-2 panel-title-bg: landed b66c9df205
-00:53:30 all agents stopped after 218.4s; scoring
-00:53:55 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S4 run fake-s4-309a53 (FAKE AGENT, synthetic tokens)
+07:59:25 run fake-s4-2b8bff: setup=S4 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=3.31
+07:59:27 sandbox: network fleet-bench-fake-s4-2b8bff (internal), proxy allows ['api.anthropic.com']
+07:59:33 agent-4 live-empty: agent start (attempt 0)
+07:59:33 agent-1 tty-interactive: agent start (attempt 0)
+07:59:33 agent-2 softwrap-style: agent start (attempt 0)
+07:59:33 agent-3 print-empty-end: agent start (attempt 0)
+07:59:51 agent-1 tty-interactive: landed c46f7d42e7
+07:59:52 agent-1 progress-disabled: agent start (attempt 0)
+07:59:52 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md', 'rich/console.py']
+07:59:52 agent-3 print-empty-end: agent start (attempt 1)
+07:59:52 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+07:59:52 agent-2 softwrap-style: agent start (attempt 1)
+07:59:52 agent-4 live-empty: not landed: conflict ['CHANGELOG.md']
+07:59:52 agent-4 live-empty: agent start (attempt 1)
+08:00:10 agent-4 live-empty: landed ff0359eb16
+08:00:11 agent-4 proxy-isatty: agent start (attempt 0)
+08:00:11 agent-3 print-empty-end: not landed: conflict ['CHANGELOG.md']
+08:00:11 agent-3 print-empty-end: agent start (attempt 2)
+08:00:12 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+08:00:12 agent-1 progress-disabled: agent start (attempt 1)
+08:00:12 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+08:00:12 agent-2 softwrap-style: agent start (attempt 2)
+08:00:29 agent-3 print-empty-end: landed 00dc6aca86
+08:00:29 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+08:00:29 agent-1 progress-disabled: agent start (attempt 2)
+08:00:29 agent-3 prompt-case: agent start (attempt 0)
+08:00:30 agent-2 softwrap-style: not landed: conflict ['CHANGELOG.md']
+08:00:30 agent-2 softwrap-style: agent start (attempt 3)
+08:00:50 agent-2 softwrap-style: landed 62808e7eb3
+08:00:51 agent-2 panel-title-bg: agent start (attempt 0)
+08:00:51 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+08:00:51 agent-1 progress-disabled: agent start (attempt 3)
+08:00:51 agent-4 proxy-isatty: not landed: conflict ['CHANGELOG.md']
+08:00:51 agent-4 proxy-isatty: agent start (attempt 1)
+08:01:22 agent-2 panel-title-bg: not landed: red_suite 
+08:01:22 agent-2 panel-title-bg: agent start (attempt 1)
+08:01:36 agent-4 proxy-isatty: landed efedf6b598
+08:01:36 agent-1 progress-disabled: not landed: conflict ['CHANGELOG.md']
+08:01:36 agent-1 progress-disabled: agent start (attempt 4)
+08:01:36 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
+08:01:36 agent-3 prompt-case: agent start (attempt 1)
+08:01:36 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+08:01:36 agent-2 panel-title-bg: agent start (attempt 2)
+08:01:53 agent-1 progress-disabled: landed 75b72718d8
+08:01:54 agent-3 prompt-case: not landed: conflict ['CHANGELOG.md']
+08:01:54 agent-3 prompt-case: agent start (attempt 2)
+08:01:54 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+08:01:54 agent-2 panel-title-bg: agent start (attempt 3)
+08:02:10 agent-3 prompt-case: landed 1d00df3da6
+08:02:10 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+08:02:10 agent-2 panel-title-bg: agent start (attempt 4)
+08:02:28 agent-2 panel-title-bg: landed 8b1e6af602
+08:02:28 all agents stopped after 175.7s; scoring
+08:02:42 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S4 run fake-s4-2b8bff (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 1
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
 - Hidden tests: 8/8 tasks pass (100%); landed: 8/8
-- Wall-clock: 218.4 s to last landing; reported throttle waits 3.5 s; load 10.68 at start, 10.75 at end
-- CPU-seconds: agents 33.1, landing suites 88.8 (9 runs), agents' own pytest 18.0 (2 runs, 2 full)
+- Wall-clock: 175.7 s to last landing; reported throttle waits 3.0 s; load 3.31 at start, 3.3 at end
+- CPU-seconds: agents 32.2, landing suites 95.1 (10 runs), agents' own pytest 16.7 (2 runs, 2 full)
 - Tokens: input 2.5k, cache write 5.0k, cache read 25.0k, output 1.2k, total 33.8k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.25; difference $-0.2500 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 52, 'Bash': 27, 'Edit': 25}; exploration before the first edit: 36 tokens
 - Tokens per hidden-test-passing task: 4.2k; wasted (never landed): 0; rework (fix rounds): 22.9k over 17 rounds
 - Conflicts: 16; red suites at landing: 1; rejections: {'conflict': 16, 'red_suite': 1}
 - Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
-- Test slot: 21 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
+- Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
 - Egress: allowed {}, blocked 0 
 - Lease compliance: {'changed_files': 21, 'inside_lease': 8, 'share': 0.381}
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.41 | 0.25 | Read:3 Edit:1 Bash:1 | - |
-| softwrap-style | agent-2 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 18.81 | 0.98 | Read:8 Edit:4 Bash:4 | - |
-| print-empty-end | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 6 | $0.03 | 9 | 13.8 | 0.83 | Read:7 Edit:3 Bash:3 | - |
-| live-empty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 8.93 | 0.56 | Read:4 Edit:2 Bash:2 | - |
-| progress-disabled | agent-1 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 19.6 | 0.93 | Read:8 Edit:4 Bash:4 | - |
-| proxy-isatty | agent-4 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 42.65 | 10.35 | Read:6 Bash:4 Edit:3 | - |
-| prompt-case | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 46.74 | 9.99 | Read:6 Bash:4 Edit:3 | - |
-| panel-title-bg | agent-2 | landed | pass | 4 | red_suite,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 22.28 | 1.14 | Read:10 Edit:5 Bash:5 | - |
+| tty-interactive | agent-1 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.29 | 0.35 | Read:3 Edit:1 Bash:1 | - |
+| softwrap-style | agent-2 | landed | pass | 3 | conflict,conflict,conflict | 5.4k | 4 | $0.04 | 12 | 17.16 | 1.1 | Read:8 Edit:4 Bash:4 | - |
+| print-empty-end | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 6 | $0.03 | 9 | 13.07 | 0.87 | Read:7 Edit:3 Bash:3 | - |
+| live-empty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 8.48 | 0.54 | Read:4 Edit:2 Bash:2 | - |
+| progress-disabled | agent-1 | landed | pass | 4 | conflict,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 21.6 | 1.12 | Read:10 Edit:5 Bash:5 | - |
+| proxy-isatty | agent-4 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 29.5 | 9.33 | Read:4 Bash:3 Edit:2 | - |
+| prompt-case | agent-3 | landed | pass | 2 | conflict,conflict | 4.0k | 4 | $0.03 | 9 | 35.4 | 9.58 | Read:6 Bash:4 Edit:3 | - |
+| panel-title-bg | agent-2 | landed | pass | 4 | red_suite,conflict,conflict,conflict | 6.8k | 4 | $0.05 | 15 | 21.35 | 1.17 | Read:10 Edit:5 Bash:5 | - |
 
 ## assertions: S4 on fake-S4
 PASS  run completed with no harness errors: []
 PASS  8 tasks recorded
 PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
-PASS  test slot held: no two full-suite runs overlapped: 21
+PASS  test slot held: no two full-suite runs overlapped: 22
 PASS  per-invocation tokens add up to the CLI's session totals: []
 PASS  CPU-seconds recorded for agents and scoring
 PASS  no egress blocked: []
@@ -376,6 +383,7 @@ PASS  no broken-trunk events
 PASS  no regressions on the final trunk: []
 PASS  the deliberately broken task was caught by the suite and sent back: ['red_suite', 'conflict', 'conflict', 'conflict']
 PASS  the failure named the broken test: ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape']
+PASS  the rejection counted only after the lane's full-suite rerun also failed: [{'task': 'panel-title-bg', 'at': 'land-panel-title-bg', 'first_exit': 1, 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property'], 'failed_count': 4, 'rerun_exit': 1, 'rerun_passed': False}]
 PASS  four agents
 PASS  rebase conflicts happened and were resolved: 16
 PASS  the two console.py conflict tasks did conflict in rich/console.py: ['CHANGELOG.md', 'rich/console.py']
@@ -386,58 +394,58 @@ PASS  lease compliance is reported: {'changed_files': 21, 'inside_lease': 8, 'sh
 ## S4: ok
 
 ===== 6. fake agent: S1, all 8 tasks, 4 agents, one checkout =====
-00:56:31 run fake-s1-a0ccae: setup=S1 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=10.85
-00:56:35 sandbox: network fleet-bench-fake-s1-a0ccae (internal), proxy allows ['api.anthropic.com']
-00:56:49 agent-1 tty-interactive: agent start (attempt 0)
-00:56:49 agent-3 print-empty-end: agent start (attempt 0)
-00:56:49 agent-2 softwrap-style: agent start (attempt 0)
-00:56:49 agent-4 live-empty: agent start (attempt 0)
-00:56:56 agent-3 print-empty-end: landed None
-00:56:56 agent-3 progress-disabled: agent start (attempt 0)
-00:56:56 agent-1 tty-interactive: landed None
-00:56:56 agent-1 proxy-isatty: agent start (attempt 0)
-00:56:56 agent-2 softwrap-style: landed None
-00:56:56 agent-2 prompt-case: agent start (attempt 0)
-00:56:57 agent-4 live-empty: landed None
-00:56:57 agent-4 panel-title-bg: agent start (attempt 0)
-00:57:00 agent-4 panel-title-bg: landed None
-00:57:02 agent-3 progress-disabled: landed None
-00:57:19 agent-1 proxy-isatty: landed None
-00:57:27 agent-2 prompt-case: landed None
-00:57:27 all agents stopped after 38.5s; scoring
-00:57:50 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S1 run fake-s1-a0ccae (FAKE AGENT, synthetic tokens)
+08:04:36 run fake-s1-1c002b: setup=S1 tasks=['tty-interactive', 'softwrap-style', 'print-empty-end', 'live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case', 'panel-title-bg'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=3.30
+08:04:38 sandbox: network fleet-bench-fake-s1-1c002b (internal), proxy allows ['api.anthropic.com']
+08:04:42 agent-1 tty-interactive: agent start (attempt 0)
+08:04:42 agent-2 softwrap-style: agent start (attempt 0)
+08:04:42 agent-3 print-empty-end: agent start (attempt 0)
+08:04:42 agent-4 live-empty: agent start (attempt 0)
+08:04:47 agent-1 tty-interactive: landed None
+08:04:47 agent-1 progress-disabled: agent start (attempt 0)
+08:04:47 agent-3 print-empty-end: landed None
+08:04:47 agent-3 proxy-isatty: agent start (attempt 0)
+08:04:47 agent-2 softwrap-style: landed None
+08:04:47 agent-2 prompt-case: agent start (attempt 0)
+08:04:48 agent-4 live-empty: landed None
+08:04:48 agent-4 panel-title-bg: agent start (attempt 0)
+08:04:51 agent-4 panel-title-bg: landed None
+08:04:53 agent-1 progress-disabled: landed None
+08:05:03 agent-2 prompt-case: landed None
+08:05:11 agent-3 proxy-isatty: landed None
+08:05:11 all agents stopped after 28.1s; scoring
+08:05:25 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S1 run fake-s1-1c002b (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
-- Hidden tests: 7/8 tasks pass (88%); landed: 6/8
-- Wall-clock: 38.5 s to last landing; reported throttle waits 1.5 s; load 10.85 at start, 9.41 at end
-- CPU-seconds: agents 19.7, landing suites 0 (0 runs), agents' own pytest 16.2 (2 runs, 2 full)
+- Hidden tests: 7/8 tasks pass (88%); landed: 7/8
+- Wall-clock: 28.1 s to last landing; reported throttle waits 1.5 s; load 3.3 at start, 3.32 at end
+- CPU-seconds: agents 18.4, landing suites 0 (0 runs), agents' own pytest 14.8 (2 runs, 2 full)
 - Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.08; difference $-0.0800 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 18, 'Bash': 10, 'Edit': 8}; exploration before the first edit: 36 tokens
-- Tokens per hidden-test-passing task: 1.5k; wasted (never landed): 2.7k; rework (fix rounds): 0 over 0 rounds
+- Tokens per hidden-test-passing task: 1.5k; wasted (never landed): 1.4k; rework (fix rounds): 0 over 0 rounds
 - Conflicts: 0; red suites at landing: 0; rejections: none
 - Broken-trunk events: 3; regressions on final trunk: 4; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
-- Test slot: 18 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
+- Test slot: 19 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
 - Egress: allowed {}, blocked 0 
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tty-interactive | agent-1 | landed | FAIL | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.82 | 0.41 | Read:3 Edit:1 Bash:1 | - |
-| softwrap-style | agent-2 | no_commit | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.44 | 0.23 | Read:2 Edit:1 Bash:1 | - |
-| print-empty-end | agent-3 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 5.01 | 0.24 | Read:3 Edit:1 Bash:1 | - |
-| live-empty | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.58 | 0.23 | Read:2 Edit:1 Bash:1 | - |
-| progress-disabled | agent-3 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.23 | 0.22 | Read:2 Edit:1 Bash:1 | - |
-| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 22.31 | 8.81 | Read:2 Bash:2 Edit:1 | - |
-| prompt-case | agent-2 | no_commit | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 29.95 | 8.75 | Read:2 Bash:2 Edit:1 | - |
-| panel-title-bg | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 2.88 | 0.22 | Read:2 Edit:1 Bash:1 | - |
+| tty-interactive | agent-1 | landed | FAIL | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.39 | 0.37 | Read:3 Edit:1 Bash:1 | - |
+| softwrap-style | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.56 | 0.21 | Read:2 Edit:1 Bash:1 | - |
+| print-empty-end | agent-3 | landed | pass | 0 | - | 1.4k | 6 | $0.01 | 3 | 4.39 | 0.25 | Read:3 Edit:1 Bash:1 | - |
+| live-empty | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.18 | 0.26 | Read:2 Edit:1 Bash:1 | - |
+| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.88 | 0.22 | Read:2 Edit:1 Bash:1 | - |
+| proxy-isatty | agent-3 | no_commit | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 22.95 | 7.45 | Read:2 Bash:2 Edit:1 | - |
+| prompt-case | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 15.06 | 8.77 | Read:2 Bash:2 Edit:1 | - |
+| panel-title-bg | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 2.63 | 0.23 | Read:2 Edit:1 Bash:1 | - |
 
 ## assertions: S1 on fake-S1
 PASS  run completed with no harness errors: []
 PASS  8 tasks recorded
 PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
-PASS  test slot held: no two full-suite runs overlapped: 18
+PASS  test slot held: no two full-suite runs overlapped: 19
 PASS  per-invocation tokens add up to the CLI's session totals: []
 PASS  CPU-seconds recorded for agents and scoring
 PASS  no egress blocked: []
@@ -448,44 +456,44 @@ PASS  regressions remain on the final trunk: 4
 ## S1: ok
 
 ===== 7. failure paths =====
-01:00:10 run fake-hopeless-c6af3a: setup=S2 tasks=['proxy-isatty', 'panel-title-bg'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=9.85
-01:00:13 sandbox: network fleet-bench-fake-hopeless-c6af3a (internal), proxy allows ['api.anthropic.com']
-01:00:26 agent-1 proxy-isatty: agent start (attempt 0)
-01:00:26 agent-2 panel-title-bg: agent start (attempt 0)
-01:00:48 agent-2 panel-title-bg: not landed: red_suite 
-01:00:48 agent-2 panel-title-bg: agent start (attempt 1)
-01:01:10 agent-2 panel-title-bg: not landed: red_suite 
-01:01:10 agent-2 panel-title-bg: agent start (attempt 2)
-01:01:25 agent-1 proxy-isatty: landed 440afa04b7
-01:01:25 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
-01:01:25 all agents stopped after 60.2s; scoring
-01:01:41 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S2 run fake-hopeless-c6af3a (FAKE AGENT, synthetic tokens)
+08:07:20 run fake-hopeless-70d5f0: setup=S2 tasks=['proxy-isatty', 'panel-title-bg'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=3.32
+08:07:22 sandbox: network fleet-bench-fake-hopeless-70d5f0 (internal), proxy allows ['api.anthropic.com']
+08:07:25 agent-2 panel-title-bg: agent start (attempt 0)
+08:07:25 agent-1 proxy-isatty: agent start (attempt 0)
+08:08:00 agent-2 panel-title-bg: not landed: red_suite 
+08:08:00 agent-2 panel-title-bg: agent start (attempt 1)
+08:08:13 agent-1 proxy-isatty: landed 94b8159908
+08:08:14 agent-2 panel-title-bg: not landed: conflict ['CHANGELOG.md']
+08:08:14 agent-2 panel-title-bg: agent start (attempt 2)
+08:08:46 agent-2 panel-title-bg: not landed: red_suite 
+08:08:46 all agents stopped after 81.0s; scoring
+08:08:59 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S2 run fake-hopeless-70d5f0 (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 2
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
 - Hidden tests: 1/2 tasks pass (50%); landed: 1/2
-- Wall-clock: 60.2 s to last landing; reported throttle waits 0.5 s; load 9.85 at start, 9.55 at end
-- CPU-seconds: agents 12.1, landing suites 30.3 (3 runs), agents' own pytest 9.0 (1 runs, 1 full)
+- Wall-clock: 81.0 s to last landing; reported throttle waits 0.5 s; load 3.32 at start, 3.19 at end
+- CPU-seconds: agents 11.5, landing suites 46.4 (5 runs), agents' own pytest 8.4 (1 runs, 1 full)
 - Tokens: input 400, cache write 800, cache read 4.0k, output 200, total 5.4k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.04; difference $-0.0400 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 8, 'Bash': 5, 'Edit': 4}; exploration before the first edit: 8 tokens
 - Tokens per hidden-test-passing task: 5.4k; wasted (never landed): 4.0k; rework (fix rounds): 2.7k over 2 rounds
 - Conflicts: 1; red suites at landing: 2; rejections: {'red_suite': 2, 'conflict': 1}
 - Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
-- Test slot: 9 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Test slot: 11 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
 - Egress: allowed {}, blocked 0 
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 30.62 | 9.8 | Read:2 Bash:2 Edit:1 | - |
-| panel-title-bg | agent-2 | rejected_budget | FAIL | 2 | red_suite,red_suite,conflict | 4.0k | 4 | $0.03 | 9 | 12.76 | 0.84 | Read:6 Edit:3 Bash:3 | - |
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 24.06 | 9.17 | Read:2 Bash:2 Edit:1 | - |
+| panel-title-bg | agent-2 | rejected_budget | FAIL | 2 | red_suite,conflict,red_suite | 4.0k | 4 | $0.03 | 9 | 11.86 | 0.81 | Read:6 Edit:3 Bash:3 | - |
 
 ## assertions: hopeless on fake-hopeless
 PASS  run completed with no harness errors: []
 PASS  2 tasks recorded
 PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
-PASS  test slot held: no two full-suite runs overlapped: 9
+PASS  test slot held: no two full-suite runs overlapped: 11
 PASS  per-invocation tokens add up to the CLI's session totals: []
 PASS  CPU-seconds recorded for agents and scoring
 PASS  no egress blocked: []
@@ -500,21 +508,21 @@ PASS  the good task still landed and passes
 PASS  its tokens count as wasted: 4050
 PASS  the wasted tokens stay in the numerator of tokens per landed change (F7)
 ## hopeless: ok
-01:02:23 run fake-hang-fe9b05: setup=S0 tasks=['progress-disabled', 'proxy-isatty'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=9.98
-01:02:25 sandbox: network fleet-bench-fake-hang-fe9b05 (internal), proxy allows ['api.anthropic.com']
-01:02:31 agent-1 progress-disabled: agent start (attempt 0)
-01:02:40 agent-1 progress-disabled: invocation failed: exit=124 subtype=None terminal=None api_status=None errors=[]
-01:02:41 agent-1 proxy-isatty: agent start (attempt 0)
-01:03:04 agent-1 proxy-isatty: landed 8eecd40c03
-01:03:04 all agents stopped after 34.0s; scoring
-01:03:21 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S0 run fake-hang-fe9b05 (FAKE AGENT, synthetic tokens)
+08:09:29 run fake-hang-34640f: setup=S0 tasks=['progress-disabled', 'proxy-isatty'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=3.19
+08:09:30 sandbox: network fleet-bench-fake-hang-34640f (internal), proxy allows ['api.anthropic.com']
+08:09:32 agent-1 progress-disabled: agent start (attempt 0)
+08:09:41 agent-1 progress-disabled: invocation failed: exit=124 subtype=None terminal=None api_status=None errors=[]
+08:09:41 agent-1 proxy-isatty: agent start (attempt 0)
+08:10:00 agent-1 proxy-isatty: landed 4eeb12af05
+08:10:00 all agents stopped after 27.9s; scoring
+08:10:14 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S0 run fake-hang-34640f (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
 - Hidden tests: 1/2 tasks pass (50%); landed: 1/2
-- Wall-clock: 34.0 s to last landing; reported throttle waits 0.5 s; load 9.98 at start, 12.47 at end
-- CPU-seconds: agents 1.3, landing suites 10.0 (1 runs), agents' own pytest 0 (0 runs, 0 full)
+- Wall-clock: 27.9 s to last landing; reported throttle waits 0.5 s; load 3.19 at start, 3.61 at end
+- CPU-seconds: agents 1.3, landing suites 9.2 (1 runs), agents' own pytest 0 (0 runs, 0 full)
 - Tokens: input 102, cache write 200, cache read 1.0k, output 52, total 1.4k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.01; difference $-0.0100 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 4, 'Edit': 1, 'Bash': 1}; exploration before the first edit: 8 tokens
@@ -526,8 +534,8 @@ PASS  the wasted tokens stay in the numerator of tokens per landed change (F7)
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| progress-disabled | agent-1 | agent_failed | FAIL | 0 | - | 4 | 4 | $0.00 | 0 | 8.21 | 0.18 | Read:2 | - |
-| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.82 | 0.24 | Read:2 Edit:1 Bash:1 | - |
+| progress-disabled | agent-1 | agent_failed | FAIL | 0 | - | 4 | 4 | $0.00 | 0 | 8.15 | 0.16 | Read:2 | - |
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.6 | 0.22 | Read:2 Edit:1 Bash:1 | - |
 
 ## assertions: hang on fake-hang
 PASS  run completed with no harness errors: []
@@ -541,25 +549,25 @@ PASS  the timed-out agent is recorded as failed, with timeout's exit code: 124
 PASS  its partial usage is marked as a lower bound
 PASS  the run carried on
 ## hang: ok
-01:04:04 run fake-union-a9c17d: setup=S2 tasks=['live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=12.19
-01:04:06 sandbox: network fleet-bench-fake-union-a9c17d (internal), proxy allows ['api.anthropic.com']
-01:04:20 agent-4 prompt-case: agent start (attempt 0)
-01:04:20 agent-2 progress-disabled: agent start (attempt 0)
-01:04:20 agent-1 live-empty: agent start (attempt 0)
-01:04:20 agent-3 proxy-isatty: agent start (attempt 0)
-01:04:44 agent-2 progress-disabled: landed 2f4bbef670
-01:05:17 agent-1 live-empty: landed ed62050d64
-01:05:33 agent-4 prompt-case: landed 048e3df17c
-01:05:50 agent-3 proxy-isatty: landed 0900acec97
-01:05:50 all agents stopped after 91.0s; scoring
-01:06:11 scoring: base trunk {'passed': 945, 'skipped': 25}
-# S2 run fake-union-a9c17d (FAKE AGENT, synthetic tokens)
+08:10:44 run fake-union-09c8ef: setup=S2 tasks=['live-empty', 'progress-disabled', 'proxy-isatty', 'prompt-case'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=3.61
+08:10:46 sandbox: network fleet-bench-fake-union-09c8ef (internal), proxy allows ['api.anthropic.com']
+08:10:52 agent-1 live-empty: agent start (attempt 0)
+08:10:52 agent-2 progress-disabled: agent start (attempt 0)
+08:10:52 agent-3 proxy-isatty: agent start (attempt 0)
+08:10:52 agent-4 prompt-case: agent start (attempt 0)
+08:11:11 agent-1 live-empty: landed 0f8ff0e849
+08:11:40 agent-2 progress-disabled: landed 69641fe0e7
+08:11:52 agent-4 prompt-case: landed 66bd06f1b4
+08:12:06 agent-3 proxy-isatty: landed ffc2ad1d23
+08:12:06 all agents stopped after 74.4s; scoring
+08:12:20 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S2 run fake-union-09c8ef (FAKE AGENT, synthetic tokens)
 
-- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky in scoring: 0 
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
 - Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
 - Hidden tests: 4/4 tasks pass (100%); landed: 4/4
-- Wall-clock: 91.0 s to last landing; reported throttle waits 0.5 s; load 12.19 at start, 9.87 at end
-- CPU-seconds: agents 22.0, landing suites 39.4 (4 runs), agents' own pytest 17.7 (2 runs, 2 full)
+- Wall-clock: 74.4 s to last landing; reported throttle waits 0.5 s; load 3.61 at start, 3.47 at end
+- CPU-seconds: agents 21.1, landing suites 39.0 (4 runs), agents' own pytest 17.1 (2 runs, 2 full)
 - Tokens: input 400, cache write 800, cache read 4.0k, output 200, total 5.4k; cache writes 15.4% of input-side tokens and None of cost
 - Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.04; difference $-0.0400 (-100.0%); no price for ['claude-fake']
 - Tools: {'Read': 8, 'Bash': 6, 'Edit': 4}; exploration before the first edit: 16 tokens
@@ -571,10 +579,10 @@ PASS  the run carried on
 
 | task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| live-empty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.48 | 0.33 | Read:2 Edit:1 Bash:1 | - |
-| progress-disabled | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.29 | 0.27 | Read:2 Edit:1 Bash:1 | - |
-| proxy-isatty | agent-3 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 41.17 | 9.84 | Read:2 Bash:2 Edit:1 | - |
-| prompt-case | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 32.75 | 9.47 | Read:2 Bash:2 Edit:1 | - |
+| live-empty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.21 | 0.22 | Read:2 Edit:1 Bash:1 | - |
+| progress-disabled | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.94 | 0.24 | Read:2 Edit:1 Bash:1 | - |
+| proxy-isatty | agent-3 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 35.29 | 9.41 | Read:2 Bash:2 Edit:1 | - |
+| prompt-case | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 27.32 | 9.28 | Read:2 Bash:2 Edit:1 | - |
 
 ## assertions: union on fake-union
 PASS  run completed with no harness errors: []
@@ -593,19 +601,19 @@ PASS  no CHANGELOG conflict on four independent tasks: {}
 PASS  all landed and pass
 ## union: ok
 --- a token about to expire is refused, with instructions, before anything starts
-01:07:46 run refused-299d65: setup=S0 tasks=['proxy-isatty'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=False load=10.28
-refused: the access token in /home/dev/fleet/.work/bench/proof-20261107T003542Z/short.json has 1 min left, less than the 25 min one agent may run. Containers are not allowed to refresh it. Use Claude Code once on the host so it refreshes its login (for example `claude auth status`, then any prompt), check `~/.claude/.credentials.json` has a later expiry, and rerun.
+08:13:27 run refused-04585b: setup=S0 tasks=['proxy-isatty'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=False load=3.51
+refused: the access token in /home/dev/fleet/.work/bench/proof-20261107T074859Z/short.json has 1 min left, less than the 25 min one agent may run. Containers are not allowed to refresh it. Use Claude Code once on the host so it refreshes its login (for example `claude auth status`, then any prompt), check `~/.claude/.credentials.json` has a later expiry, and rerun.
 
 ===== 8. comparison table, fake agent =====
 run      workload  setup  agents  pass  land  wall s  throttle s  cpu s  input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
 -------  --------  -----  ------  ----  ----  ------  ----------  -----  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
-fake-S0  tasks     S0*    1       8/8   8/8   253.0   1.5         117.7  1.0k   2.0k     10.0k    500     1.7k        0       36       $0.00  $0.10     15%       0      2    0       0      0     0        -   
-fake-S2  tasks     S2*    4       8/8   8/8   200.0   3.0         118.1  2.5k   5.0k     25.0k    1.2k    4.2k        0       36       $0.00  $0.25     15%       16     1    0       0      0     0        -   
-fake-S4  tasks     S4*    4       8/8   8/8   218.4   3.5         121.9  2.5k   5.0k     25.0k    1.2k    4.2k        0       36       $0.00  $0.25     15%       16     1    0       0      0     0        -   
-fake-S1  tasks     S1*    4       7/8   6/8   38.5    1.5         19.7   800    1.6k     8.0k     400     1.5k        2.7k    36       $0.00  $0.08     15%       0      0    3       0      4     0        -   
+fake-S0  tasks     S0*    1       8/8   8/8   188.3   1.5         109.0  900    1.8k     9.0k     450     1.5k        0       36       $0.00  $0.09     15%       0      1    0       0      0     0        -   
+fake-S2  tasks     S2*    4       8/8   8/8   168.0   3.5         120.9  2.5k   5.0k     25.0k    1.2k    4.2k        0       36       $0.00  $0.25     15%       16     1    0       0      0     0        -   
+fake-S4  tasks     S4*    4       8/8   8/8   175.7   3.0         127.3  2.5k   5.0k     25.0k    1.2k    4.2k        0       36       $0.00  $0.25     15%       16     1    0       0      0     0        -   
+fake-S1  tasks     S1*    4       7/8   7/8   28.1    1.5         18.4   800    1.6k     8.0k     400     1.5k        1.4k    36       $0.00  $0.08     15%       0      0    3       0      4     0        -   
 * = fake agent, synthetic tokens
 
-Workload tasks: 4 run(s), {'S0': 1, 'S2': 1, 'S4': 1, 'S1': 1}; load at start [9.4, 8.14, 10.68, 10.85], DIFFERS; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
+Workload tasks: 4 run(s), {'S0': 1, 'S2': 1, 'S4': 1, 'S1': 1}; load at start [4.46, 3.57, 3.31, 3.3], similar; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
 
 Paired per-task differences against S0, mean over each setup's runs (B - S0):
 
@@ -613,31 +621,31 @@ S2 - S0: 1 vs 1 run(s), 8 common task(s)
 task               hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
 live-empty         1.00            1.00            +0.00             1.4k       2.7k       +1.4k        0.01     0.02     +0.01      0.00           1.00           +1.00          
 panel-title-bg     1.00            1.00            +0.00             2.7k       6.8k       +4.0k        0.02     0.05     +0.03      1.00           4.00           +3.00          
-print-empty-end    1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
-progress-disabled  1.00            1.00            +0.00             1.4k       6.8k       +5.4k        0.01     0.05     +0.04      0.00           4.00           +4.00          
+print-empty-end    1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
+progress-disabled  1.00            1.00            +0.00             1.4k       5.4k       +4.0k        0.01     0.04     +0.03      0.00           3.00           +3.00          
 prompt-case        1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
-proxy-isatty       1.00            1.00            +0.00             1.4k       2.7k       +1.4k        0.01     0.02     +0.01      0.00           1.00           +1.00          
-softwrap-style     1.00            1.00            +0.00             2.7k       5.4k       +2.7k        0.02     0.04     +0.02      1.00           3.00           +2.00          
-tty-interactive    1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
+proxy-isatty       1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
+softwrap-style     1.00            1.00            +0.00             1.4k       5.4k       +4.0k        0.01     0.04     +0.03      0.00           3.00           +3.00          
+tty-interactive    1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
   hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
-  tokens: mean paired difference +2531.250; one run per setup, so no interval
-  computed cost, $: mean paired difference +0.019; one run per setup, so no interval
-  rejections: mean paired difference +1.875; one run per setup, so no interval
+  tokens: mean paired difference +2700.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.020; one run per setup, so no interval
+  rejections: mean paired difference +2.000; one run per setup, so no interval
 
 S4 - S0: 1 vs 1 run(s), 8 common task(s)
 task               hidden_pass S0  hidden_pass S4  hidden_pass diff  tokens S0  tokens S4  tokens diff  cost S0  cost S4  cost diff  rejections S0  rejections S4  rejections diff
 live-empty         1.00            1.00            +0.00             1.4k       2.7k       +1.4k        0.01     0.02     +0.01      0.00           1.00           +1.00          
 panel-title-bg     1.00            1.00            +0.00             2.7k       6.8k       +4.0k        0.02     0.05     +0.03      1.00           4.00           +3.00          
 print-empty-end    1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
-progress-disabled  1.00            1.00            +0.00             1.4k       5.4k       +4.0k        0.01     0.04     +0.03      0.00           3.00           +3.00          
+progress-disabled  1.00            1.00            +0.00             1.4k       6.8k       +5.4k        0.01     0.05     +0.04      0.00           4.00           +4.00          
 prompt-case        1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
-proxy-isatty       1.00            1.00            +0.00             1.4k       4.0k       +2.7k        0.01     0.03     +0.02      0.00           2.00           +2.00          
-softwrap-style     1.00            1.00            +0.00             2.7k       5.4k       +2.7k        0.02     0.04     +0.02      1.00           3.00           +2.00          
+proxy-isatty       1.00            1.00            +0.00             1.4k       2.7k       +1.4k        0.01     0.02     +0.01      0.00           1.00           +1.00          
+softwrap-style     1.00            1.00            +0.00             1.4k       5.4k       +4.0k        0.01     0.04     +0.03      0.00           3.00           +3.00          
 tty-interactive    1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
   hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
-  tokens: mean paired difference +2531.250; one run per setup, so no interval
-  computed cost, $: mean paired difference +0.019; one run per setup, so no interval
-  rejections: mean paired difference +1.875; one run per setup, so no interval
+  tokens: mean paired difference +2700.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.020; one run per setup, so no interval
+  rejections: mean paired difference +2.000; one run per setup, so no interval
 
 S1 - S0: 1 vs 1 run(s), 8 common task(s)
 task               hidden_pass S0  hidden_pass S1  hidden_pass diff  tokens S0  tokens S1  tokens diff  cost S0  cost S1  cost diff  rejections S0  rejections S1  rejections diff
@@ -647,26 +655,26 @@ print-empty-end    1.00            1.00            +0.00             1.4k       
 progress-disabled  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
 prompt-case        1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
 proxy-isatty       1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
-softwrap-style     1.00            1.00            +0.00             2.7k       1.4k       -1.4k        0.02     0.01     -0.01      1.00           0.00           -1.00          
+softwrap-style     1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
 tty-interactive    1.00            0.00            -1.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
   hidden tests pass (1/0): mean paired difference -0.125; one run per setup, so no interval
-  tokens: mean paired difference -337.500; one run per setup, so no interval
-  computed cost, $: mean paired difference -0.003; one run per setup, so no interval
-  rejections: mean paired difference -0.250; one run per setup, so no interval
+  tokens: mean paired difference -168.750; one run per setup, so no interval
+  computed cost, $: mean paired difference -0.001; one run per setup, so no interval
+  rejections: mean paired difference -0.125; one run per setup, so no interval
 
 Task order per setup: [('S0', 'fixed'), ('S1', 'fixed'), ('S2', 'fixed'), ('S4', 'fixed')]
 
 Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
-  S0 vs S1: mean 0.68 over 6 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.44, progress-disabled 0.36, proxy-isatty 1.00, tty-interactive 0.49
-  S0 vs S2: mean 0.98 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 0.90, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 0.94
+  S0 vs S1: mean 0.72 over 7 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.74, progress-disabled 0.36, prompt-case 0.13, softwrap-style 1.00, tty-interactive 1.00
+  S0 vs S2: mean 0.99 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 0.96, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 1.00
   S0 vs S4: mean 0.99 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 0.96, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 1.00
-  S1 vs S2: mean 0.67 over 6 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.38, progress-disabled 0.36, proxy-isatty 1.00, tty-interactive 0.45
-  S1 vs S4: mean 0.69 over 6 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.47, progress-disabled 0.36, proxy-isatty 1.00, tty-interactive 0.49
-  S2 vs S4: mean 0.97 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 0.86, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 0.94
+  S1 vs S2: mean 0.71 over 7 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.71, progress-disabled 0.36, prompt-case 0.13, softwrap-style 1.00, tty-interactive 1.00
+  S1 vs S4: mean 0.71 over 7 tasks: live-empty 1.00, panel-title-bg 0.80, print-empty-end 0.71, progress-disabled 0.36, prompt-case 0.13, softwrap-style 1.00, tty-interactive 1.00
+  S2 vs S4: mean 1.00 over 8 tasks: live-empty 1.00, panel-title-bg 1.00, print-empty-end 1.00, progress-disabled 1.00, prompt-case 1.00, proxy-isatty 1.00, softwrap-style 1.00, tty-interactive 1.00
 
-Tool calls per run (workload/setup): {"tasks/S0": {"Read": 22, "Bash": 12, "Edit": 10}, "tasks/S2": {"Read": 52, "Bash": 27, "Edit": 25}, "tasks/S4": {"Read": 52, "Bash": 27, "Edit": 25}, "tasks/S1": {"Read": 18, "Bash": 10, "Edit": 8}}
+Tool calls per run (workload/setup): {"tasks/S0": {"Read": 20, "Bash": 11, "Edit": 9}, "tasks/S2": {"Read": 52, "Bash": 27, "Edit": 25}, "tasks/S4": {"Read": 52, "Bash": 27, "Edit": 25}, "tasks/S1": {"Read": 18, "Bash": 10, "Edit": 8}}
 
-no token in: /home/dev/fleet/.work/bench/proof-20261107T003542Z
+no token in: /home/dev/fleet/.work/bench/proof-20261107T074859Z
 
 ===== real runs skipped (M5_SKIP_REAL=1) =====
-M5 FAKE-AGENT PROOF PASSED; transcript at /home/dev/fleet/.work/bench/proof-20261107T003542Z/transcript.txt
+M5 FAKE-AGENT PROOF PASSED; transcript at /home/dev/fleet/.work/bench/proof-20261107T074859Z/transcript.txt
