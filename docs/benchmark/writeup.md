@@ -55,6 +55,9 @@ Fixed in advance and kept here whatever the result:
 
 | workload | setup | run id | machine | complete | note |
 |---|---|---|---|---|---|
+| fastmcp | S0 (calibration) | s0-fastmcp-2d9f50 | development box, 4c/7.7 GB | yes | 8/8 hidden pass; `docs/proof/calibration-fastmcp/` |
+| dspy | S0 (calibration) | s0-dspy (run.json) | development box | yes | 7/8 hidden pass; `docs/proof/calibration-dspy/` |
+| langchain_v1 | S0 (calibration) | s0-langchain_v1 (run.json) | development box | yes | 8/8 hidden pass; `docs/proof/calibration-langchain_v1/` |
 
 _To fill: all runs, including calibration (labelled), aborted and instrument-failed ones._
 
