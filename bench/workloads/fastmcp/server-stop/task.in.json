@@ -1,0 +1,13 @@
+{
+  "title": "Stop a running HTTP server from code",
+  "issue": {"number": 946, "url": "https://github.com/PrefectHQ/fastmcp/issues/946", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["def stop", "should_exit", "wait_until_running", "is_running"], "pr_searches": ["stop method server", "shutdown server stop", "should_exit"], "findings": "No stop, is_running or wait_until_running on FastMCP or the transport mixin at the pin. Related PRs (#6258, #4943) concern signal handling and are closed; none adds a programmatic stop."},
+  "interface": ["FastMCP.stop", "FastMCP.is_running", "FastMCP.wait_until_running", "FastMCP.wait_until_stopped"],
+  "modules": [],
+  "leak": [["wait_until_running", "fastmcp_slim"], ["wait_until_stopped", "fastmcp_slim"]],
+  "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "stopping an HTTP server that is running on a background thread from code, from any thread, so the run call returns cleanly and the lifespan teardown runs, plus a way to wait until it is accepting connections.",
+            "names": ["wait_until_running", "wait_until_stopped", "is_running", "stop"]}
+}

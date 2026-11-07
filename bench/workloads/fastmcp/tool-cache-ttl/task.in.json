@@ -1,0 +1,13 @@
+{
+  "title": "Per-component cache lifetimes in ResponseCachingMiddleware",
+  "issue": {"number": 2441, "url": "https://github.com/PrefectHQ/fastmcp/issues/2441", "labels": ["enhancement", "server"]},
+  "novelty": {"grep_at_pin": ["tool_ttls", "resource_ttls", "per-tool ttl in caching.py"], "pr_searches": ["per tool ttl caching", "tool ttl ResponseCachingMiddleware"], "findings": "caching.py has one ttl per operation at the pin. Related PRs (#4705, #4396, #4397) are about not caching errors; none adds per-tool lifetimes."},
+  "interface": ["CallToolSettings.tool_ttls", "ReadResourceSettings.resource_ttls", "GetPromptSettings.prompt_ttls", "ResponseCachingMiddleware.resolve_ttl"],
+  "modules": [],
+  "leak": [["tool_ttls", null], ["resource_ttls", null], ["prompt_ttls", null]],
+  "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "in the response caching middleware, giving individual tools, resources and prompts their own cache lifetime, by exact name or by pattern, with zero meaning never cached, rather than one lifetime per operation.",
+            "names": ["tool_ttls", "resource_ttls", "prompt_ttls", "resolve_ttl"]}
+}

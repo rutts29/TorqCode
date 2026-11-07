@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): stopping an HTTP server that is running on a background thread from code, from any thread, so the run call returns cleanly and the lifespan teardown runs, plus a way to wait until it is accepting connections.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:46Z",
+ "answer": {
+  "duration_api_ms": 26841,
+  "stop_reason": "end_turn",
+  "session_id": "0e7c02b6-d885-4b4f-92cd-a7a2e72e189c",
+  "total_cost_usd": 0.0427591,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 309,
+   "cache_read_input_tokens": 1291,
+   "output_tokens": 4139,
+   "output_tokens_details": {
+    "thinking_tokens": 1241
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 309,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4139,
+    "cacheReadInputTokens": 1291,
+    "cacheCreationInputTokens": 309,
+    "webSearchRequests": 0,
+    "costUSD": 0.0427591,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1241,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 309,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so the existing `run_http_async` body below is a sketch. Adapt the surrounding lines to the real v4 code.\n\n### `fastmcp/server/controller.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport threading\nfrom typing import TYPE_CHECKING\n\nimport uvicorn\n\nif TYPE_CHECKING:\n    from collections.abc import Sequence\n    import socket\n\n\nclass ServerController:\n    \"\"\"Thread-safe handle for stopping a running HTTP server and waiting for readiness.\"\"\"\n\n    def __init__(self) -> None:\n        self._lock = threading.Lock()\n        self._server: uvicorn.Server | None = None\n        self._stop_requested = False\n        self._ready = threading.Event()\n        self._settled = threading.Event()  # set when ready OR finished\n        self._finished = threading.Event()\n        self._port: int | None = None\n\n    # ---- public API (any thread) ----\n    def stop(self) -> None:\n        \"\"\"Request graceful shutdown. Idempotent; safe from any thread.\n\n        The `run_http_async` call returns normally after lifespan teardown.\n        \"\"\"\n        with self._lock:\n            self._stop_requested = True\n            server = self._server\n        if server is not None:\n            server.should_exit = True\n\n    def wait_until_ready(self, timeout: float | None = None) -> bool:\n        \"\"\"Block until the server accepts connections.\n\n        Returns True if ready, False on timeout or if the server exited first.\n        \"\"\"\n        self._settled.wait(timeout)\n        return self._ready.is_set()\n\n    def wait_until_stopped(self, timeout: float | None = None) -> bool:\n        return self._finished.wait(timeout)\n\n    @property\n    def is_ready(self) -> bool:\n        return self._ready.is_set() and not self._finished.is_set()\n\n    @property\n    def port(self) -> int | None:\n        \"\"\"Bound port (useful when started with port=0).\"\"\"\n        return self._port\n\n    # ---- internal hooks ----\n    def _attach(self, server: uvicorn.Server) -> None:\n        with self._lock:\n            self._server = server\n            if self._stop_requested:\n                server.should_exit = True\n\n    def _mark_ready(self, server: uvicorn.Server) -> None:\n        try:\n            self._port = server.servers[0].sockets[0].getsockname()[1]\n        except Exception:\n            pass\n        self._ready.set()\n        self._settled.set()\n\n    def _mark_finished(self) -> None:\n        self._finished.set()\n        self._settled.set()\n\n\nclass ControlledUvicornServer(uvicorn.Server):\n    def __init__(self, config: uvicorn.Config, controller: ServerController) -> None:\n        super().__init__(config)\n        self._controller = controller\n        controller._attach(self)\n\n    async def startup(self, sockets: Sequence[socket.socket] | None = None) -> None:\n        await super().startup(sockets=sockets)\n        if self.started and not self.should_exit:\n            self._controller._mark_ready(self)\n        elif self.started:\n            # stop requested during startup; still let uvicorn shut down cleanly\n            self._controller._mark_ready(self)\n```\n\n### `fastmcp/server/server.py` (changed)\n\n```python\n# new import\nfrom fastmcp.server.controller import ControlledUvicornServer, ServerController\n\n\nclass FastMCP(...):\n    async def run_http_async(\n        self,\n        show_banner: bool = True,\n        transport: Literal[\"http\", \"streamable-http\", \"sse\"] = \"http\",\n        host: str | None = None,\n        port: int | None = None,\n        log_level: str | None = None,\n        path: str | None = None,\n        uvicorn_config: dict[str, Any] | None = None,\n        stateless_http: bool | None = None,\n        controller: ServerController | None = None,   # NEW\n    ) -> None:\n        host = host or settings.host\n        port = port if port is not None else settings.port\n        # ... existing banner / app construction ...\n        app = self.http_app(path=path, transport=transport, stateless_http=stateless_http)\n\n        config_kwargs: dict[str, Any] = {\n            \"timeout_graceful_shutdown\": 2,\n            \"lifespan\": \"on\",\n        }\n        config_kwargs.update(uvicorn_config or {})\n        config = uvicorn.Config(app, host=host, port=port,\n                                log_level=log_level or settings.log_level.lower(),\n                                **config_kwargs)\n\n        if controller is None:\n            server = uvicorn.Server(config)\n            await server.serve()\n            return\n\n        server = ControlledUvicornServer(config, controller)\n        try:\n            await server.serve()   # returns normally once should_exit is set; lifespan teardown runs\n        finally:\n            controller._mark_finished()\n\n    def run_in_background(\n        self,\n        transport: Literal[\"http\", \"streamable-http\", \"sse\"] = \"http\",\n        *,\n        ready_timeout: float | None = 10.0,\n        **run_kwargs: Any,\n    ) -> \"BackgroundServer\":\n        \"\"\"Start the HTTP server on a daemon thread and wait until it accepts connections.\"\"\"\n        from fastmcp.server.background import BackgroundServer\n\n        bg = BackgroundServer(self, transport=transport, **run_kwargs)\n        bg.start(ready_timeout=ready_timeout)\n        return bg\n```\n\n### `fastmcp/server/background.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport asyncio\nimport threading\nfrom typing import TYPE_CHECKING, Any\n\nfrom fastmcp.server.controller import ServerController\n\nif TYPE_CHECKING:\n    from fastmcp.server.server import FastMCP\n\n\nclass BackgroundServer:\n    \"\"\"Runs a FastMCP HTTP server on its own thread with an owned event loop.\"\"\"\n\n    def __init__(self, server: FastMCP, **run_kwargs: Any) -> None:\n        self._server = server\n        self._run_kwargs = run_kwargs\n        self.controller = ServerController()\n        self._thread: threading.Thread | None = None\n        self._error: BaseException | None = None\n\n    def _target(self) -> None:\n        try:\n            asyncio.run(\n                self._server.run_http_async(\n                    show_banner=False, controller=self.controller, **self._run_kwargs\n                )\n            )\n        except BaseException as e:  # incl. SystemExit from bind failure\n            self._error = e\n        finally:\n            self.controller._mark_finished()\n\n    def start(self, ready_timeout: float | None = 10.0) -> None:\n        if self._thread is not None:\n            raise RuntimeError(\"Server already started\")\n        self._thread = threading.Thread(\n            target=self._target, name=\"fastmcp-http\", daemon=True\n        )\n        self._thread.start()\n        if not self.controller.wait_until_ready(ready_timeout):\n            self.controller.stop()\n            self._thread.join(5)\n            if self._error is not None:\n                raise RuntimeError(\"Server failed to start\") from self._error\n            raise TimeoutError(\"Server did not become ready in time\")\n\n    def wait_until_ready(self, timeout: float | None = None) -> bool:\n        return self.controller.wait_until_ready(timeout)\n\n    def stop(self, timeout: float | None = 10.0) -> None:\n        \"\"\"Signal shutdown and join the thread (don't call from the server thread itself).\"\"\"\n        self.controller.stop()\n        if self._thread is not None and self._thread is not threading.current_thread():\n            self._thread.join(timeout)\n            if self._thread.is_alive():\n                raise TimeoutError(\"Server thread did not stop in time\")\n        if self._error is not None and not isinstance(self._error, SystemExit):\n            raise self._error\n\n    @property\n    def port(self) -> int | None:\n        return self.controller.port\n\n    @property\n    def url(self) -> str | None:\n        p = self.port\n        host = self._run_kwargs.get(\"host\") or \"127.0.0.1\"\n        path = self._run_kwargs.get(\"path\") or \"/mcp\"\n        return f\"http://{host}:{p}{path}\" if p else None\n\n    def __enter__(self) -> BackgroundServer:\n        return self\n\n    def __exit__(self, *exc: object) -> None:\n        self.stop()\n```\n\nUsage:\n\n```python\nwith mcp.run_in_background(host=\"127.0.0.1\", port=0) as srv:\n    client_url = srv.url   # ready already; leaving the block stops and joins\n```\n\nOr stop from any thread when you manage the run yourself:\n\n```python\nctl = ServerController()\nthreading.Thread(target=lambda: asyncio.run(mcp.run_http_async(controller=ctl))).start()\nctl.wait_until_ready(5)\nctl.stop()\n```",
+  "ttft_ms": 12452,
+  "type": "result",
+  "duration_ms": 27213,
+  "uuid": "95cdf559-64e4-4654-b7c3-162815b597a0",
+  "ttft_stream_ms": 2673,
+  "time_to_request_ms": 426,
+  "first_content_frame_ms": 2674,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

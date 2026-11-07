@@ -1,0 +1,149 @@
+diff --git a/fastmcp_slim/fastmcp/tools/__init__.py b/fastmcp_slim/fastmcp/tools/__init__.py
+index d3f7303..1c8f377 100644
+--- a/fastmcp_slim/fastmcp/tools/__init__.py
++++ b/fastmcp_slim/fastmcp/tools/__init__.py
+@@ -1,5 +1,6 @@
+ from .function_tool import FunctionTool, tool
+ from .base import InputRequiredToolResult, Tool, ToolResult
++from .param_groups import exactly_one_of, require_one_of
+ from .tool_transform import forward, forward_raw
+ 
+ __all__ = [
+@@ -7,7 +8,9 @@ __all__ = [
+     "InputRequiredToolResult",
+     "Tool",
+     "ToolResult",
++    "exactly_one_of",
+     "forward",
+     "forward_raw",
++    "require_one_of",
+     "tool",
+ ]
+diff --git a/fastmcp_slim/fastmcp/tools/function_tool.py b/fastmcp_slim/fastmcp/tools/function_tool.py
+index 872d313..b69e6d4 100644
+--- a/fastmcp_slim/fastmcp/tools/function_tool.py
++++ b/fastmcp_slim/fastmcp/tools/function_tool.py
+@@ -38,6 +38,7 @@ from fastmcp.tools.base import (
+     ToolResult,
+ )
+ from fastmcp.tools.function_parsing import ParsedFunction, _is_object_schema
++from fastmcp.tools.param_groups import apply_param_groups, check_param_groups
+ from fastmcp.utilities.async_utils import (
+     call_sync_fn_in_threadpool,
+     is_coroutine_function,
+@@ -409,7 +410,7 @@ class FunctionTool(Tool):
+             if metadata.description is not None
+             else parsed_fn.description,
+             icons=metadata.icons,
+-            parameters=parsed_fn.input_schema,
++            parameters=apply_param_groups(parsed_fn.fn, parsed_fn.input_schema),
+             output_schema=final_output_schema,
+             annotations=metadata.annotations,
+             tags=metadata.tags or set(),
+@@ -432,6 +433,8 @@ class FunctionTool(Tool):
+         """
+         from fastmcp.server.dependencies import without_injected_parameters
+ 
++        check_param_groups(self.fn, arguments)
++
+         # A sync generator's body runs during iteration, not creation. Consume
+         # it inside the original invocation, before dispatch/DI can finish.
+         body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+diff --git a/fastmcp_slim/fastmcp/tools/param_groups.py b/fastmcp_slim/fastmcp/tools/param_groups.py
+new file mode 100644
+index 0000000..7cd871a
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/tools/param_groups.py
+@@ -0,0 +1,92 @@
++"""Declare that some of a tool's optional parameters are alternatives."""
++
++from __future__ import annotations
++
++from collections.abc import Callable, Mapping
++from typing import Any, Literal, NamedTuple, TypeVar
++
++from fastmcp.exceptions import ValidationError
++
++F = TypeVar("F", bound=Callable[..., Any])
++
++_GROUPS_ATTR = "__fastmcp_param_groups__"
++
++
++class _Group(NamedTuple):
++    keyword: Literal["anyOf", "oneOf"]
++    names: tuple[str, ...]
++
++
++def _decorator(
++    keyword: Literal["anyOf", "oneOf"], names: tuple[str, ...]
++) -> Callable[[F], F]:
++    if len(names) < 2:
++        raise ValueError(f"A parameter group needs at least two names, got {names!r}")
++
++    def decorate(fn: F) -> F:
++        # Closest to the function first, because decorators apply from the inside out.
++        setattr(fn, _GROUPS_ATTR, [*param_groups(fn), _Group(keyword, names)])
++        return fn
++
++    return decorate
++
++
++def require_one_of(*names: str) -> Callable[[F], F]:
++    """At least one of these parameters must be given. Apply below ``@mcp.tool``."""
++    return _decorator("anyOf", names)
++
++
++def exactly_one_of(*names: str) -> Callable[[F], F]:
++    """Exactly one of these parameters must be given. Apply below ``@mcp.tool``."""
++    return _decorator("oneOf", names)
++
++
++def param_groups(fn: Any) -> list[_Group]:
++    """The groups declared on a tool function, closest decorator first."""
++    return getattr(fn, _GROUPS_ATTR, [])
++
++
++def apply_param_groups(fn: Any, schema: dict[str, Any]) -> dict[str, Any]:
++    """Check the function's groups against its input schema, and add them to it.
++
++    Raises:
++        ValueError: If a group names something that is not an optional parameter.
++    """
++    groups = param_groups(fn)
++    if not groups:
++        return schema
++    properties = schema.get("properties", {})
++    required = schema.get("required", [])
++    for group in groups:
++        for name in group.names:
++            if name not in properties:
++                raise ValueError(
++                    f"Parameter group names {name!r}, which is not a parameter of the tool"
++                )
++            if name in required:
++                raise ValueError(
++                    f"Parameter group names {name!r}, which is always required"
++                )
++
++    entries = [
++        {group.keyword: [{"required": [name]} for name in group.names]}
++        for group in groups
++    ]
++    if len(entries) == 1:
++        return {**schema, **entries[0]}
++    return {**schema, "allOf": entries}
++
++
++def check_param_groups(fn: Any, arguments: Mapping[str, Any]) -> None:
++    """Raise if a call's arguments do not satisfy the function's groups.
++
++    Raises:
++        ValidationError: If a group is not satisfied. An explicit None is not given.
++    """
++    for group in param_groups(fn):
++        given = sum(arguments.get(name) is not None for name in group.names)
++        listed = ", ".join(group.names)
++        if group.keyword == "anyOf" and given == 0:
++            raise ValidationError(f"At least one of these is required: {listed}")
++        if group.keyword == "oneOf" and given != 1:
++            raise ValidationError(f"Exactly one of these is required: {listed}")

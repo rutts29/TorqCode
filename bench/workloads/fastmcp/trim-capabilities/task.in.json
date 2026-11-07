@@ -1,0 +1,13 @@
+{
+  "title": "Advertise only the capabilities a server actually has",
+  "issue": {"number": 6080, "url": "https://github.com/PrefectHQ/fastmcp/issues/6080", "labels": ["enhancement", "server"]},
+  "novelty": {"grep_at_pin": ["trim_capabilities", "get_capabilities in low_level.py"], "pr_searches": ["capabilities tools-only", "advertise capabilities"], "findings": "low_level.py get_capabilities advertises by handler at the pin, unconditionally. Open PR #5062 only gates the MCP Apps extension, which this task leaves alone; #5311 concerns list_changed flags over stdio."},
+  "interface": ["Settings.trim_capabilities"],
+  "modules": [],
+  "leak": [["trim_capabilities", null]],
+  "expect_on_trunk": "trim_capabilities",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "a setting that makes a server advertise tools, resources and prompts in its initialize capabilities only when it actually has them, and never advertise logging, computed from what is registered, including mounted servers.",
+            "names": ["trim_capabilities", "FASTMCP_TRIM_CAPABILITIES"]}
+}

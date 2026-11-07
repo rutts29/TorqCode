@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): in the response caching middleware, giving individual tools, resources and prompts their own cache lifetime, by exact name or by pattern, with zero meaning never cached, rather than one lifetime per operation.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:31:04Z",
+ "answer": {
+  "duration_api_ms": 17140,
+  "stop_reason": "end_turn",
+  "session_id": "8bd433b3-adc5-4b8b-96b7-c674bb899210",
+  "total_cost_usd": 0.028414900000000003,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 490,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 2634,
+   "output_tokens_details": {
+    "thinking_tokens": 636
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 490,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2634,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 490,
+    "webSearchRequests": 0,
+    "costUSD": 0.028414900000000003,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 636,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 490,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the surrounding names (`CallToolSettings`, `_matches_tool_cache_settings`, `self._backend`, and so on) may differ slightly from your tree. The new pieces are self-contained.\n\n**`fastmcp/server/middleware/caching.py`**: new helpers and changed settings\n\n```python\nfrom __future__ import annotations\n\nfrom collections.abc import Mapping\nfrom fnmatch import fnmatchcase\nfrom typing import TypedDict\n\n\nclass TTLOverrides(dict[str, float]):\n    \"\"\"Maps an exact name or a glob pattern to a TTL in seconds.\n\n    0 means \"never cache\". Exact names win over patterns. Among patterns,\n    the first one in insertion order that matches wins.\n    \"\"\"\n\n    def __init__(self, mapping: Mapping[str, float] | None = None) -> None:\n        super().__init__()\n        for key, ttl in (mapping or {}).items():\n            if ttl < 0:\n                raise ValueError(f\"TTL for {key!r} must be >= 0, got {ttl}\")\n            self[key] = ttl\n\n    def resolve(self, name: str, default: float) -> float:\n        if name in self:\n            return self[name]\n        for pattern, ttl in self.items():\n            if _is_pattern(pattern) and fnmatchcase(name, pattern):\n                return ttl\n        return default\n\n\ndef _is_pattern(s: str) -> bool:\n    return any(c in s for c in \"*?[\")\n\n\nclass CallToolSettings(TypedDict, total=False):\n    enabled: bool\n    ttl: float\n    included_tools: list[str]\n    excluded_tools: list[str]\n    ttl_overrides: Mapping[str, float]  # NEW: per-tool / pattern TTLs\n\n\nclass ReadResourceSettings(TypedDict, total=False):\n    enabled: bool\n    ttl: float\n    ttl_overrides: Mapping[str, float]  # NEW: matched against the resource URI\n\n\nclass GetPromptSettings(TypedDict, total=False):\n    enabled: bool\n    ttl: float\n    ttl_overrides: Mapping[str, float]  # NEW: matched against the prompt name\n```\n\n**Same module**: `ResponseCachingMiddleware` changes\n\n```python\nclass ResponseCachingMiddleware(Middleware):\n    def __init__(\n        self,\n        cache_storage=None,\n        call_tool_settings: CallToolSettings | None = None,\n        read_resource_settings: ReadResourceSettings | None = None,\n        get_prompt_settings: GetPromptSettings | None = None,\n        **other_settings,\n    ) -> None:\n        ...  # existing setup\n        self._tool_ttls = TTLOverrides(\n            (call_tool_settings or {}).get(\"ttl_overrides\")\n        )\n        self._resource_ttls = TTLOverrides(\n            (read_resource_settings or {}).get(\"ttl_overrides\")\n        )\n        self._prompt_ttls = TTLOverrides(\n            (get_prompt_settings or {}).get(\"ttl_overrides\")\n        )\n\n    def _ttl_for(self, overrides: TTLOverrides, name: str, default: float) -> float:\n        return overrides.resolve(name, default)\n\n    async def on_call_tool(self, context, call_next):\n        name = context.message.name\n        if not self._matches_tool_cache_settings(tool_name=name):\n            return await call_next(context)\n\n        ttl = self._ttl_for(self._tool_ttls, name, self._call_tool_ttl)\n        if ttl == 0:  # never cached: skip read and write\n            return await call_next(context)\n\n        key = self._make_key(context)  # existing key derivation\n        if (cached := await self._backend.get(key=key, collection=\"tools/call\")):\n            return cached\n\n        result = await call_next(context)\n        await self._backend.put(\n            key=key, value=result, collection=\"tools/call\", ttl=ttl\n        )\n        return result\n\n    async def on_read_resource(self, context, call_next):\n        uri = str(context.message.uri)\n        ttl = self._ttl_for(self._resource_ttls, uri, self._read_resource_ttl)\n        if ttl == 0:\n            return await call_next(context)\n\n        key = self._make_key(context)\n        if (cached := await self._backend.get(key=key, collection=\"resources/read\")):\n            return cached\n\n        result = await call_next(context)\n        await self._backend.put(\n            key=key, value=result, collection=\"resources/read\", ttl=ttl\n        )\n        return result\n\n    async def on_get_prompt(self, context, call_next):\n        name = context.message.name\n        ttl = self._ttl_for(self._prompt_ttls, name, self._get_prompt_ttl)\n        if ttl == 0:\n            return await call_next(context)\n\n        key = self._make_key(context)\n        if (cached := await self._backend.get(key=key, collection=\"prompts/get\")):\n            return cached\n\n        result = await call_next(context)\n        await self._backend.put(\n            key=key, value=result, collection=\"prompts/get\", ttl=ttl\n        )\n        return result\n```\n\n**Usage**\n\n```python\nmcp.add_middleware(\n    ResponseCachingMiddleware(\n        call_tool_settings={\n            \"ttl\": 300,\n            \"ttl_overrides\": {\n                \"get_stock_price\": 5,   # exact name\n                \"random_*\": 0,          # pattern, never cached\n                \"report_*\": 3600,\n            },\n        },\n        read_resource_settings={\n            \"ttl\": 60,\n            \"ttl_overrides\": {\"config://*\": 600, \"metrics://live/*\": 0},\n        },\n        get_prompt_settings={\"ttl_overrides\": {\"greeting\": 86400}},\n    )\n)\n```\n\nNotes:\n- Resource patterns match the URI string, since resources have no stable name at read time for templates.\n- Invalid (negative) TTLs raise `ValueError` at construction.\n- `included_tools` and `excluded_tools` still apply first. An excluded tool is never cached regardless of overrides.",
+  "ttft_ms": 6791,
+  "type": "result",
+  "duration_ms": 17311,
+  "uuid": "d6dc27e9-6404-4ebe-aaab-3e2ac34a810d",
+  "ttft_stream_ms": 1340,
+  "time_to_request_ms": 160,
+  "first_content_frame_ms": 1341,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

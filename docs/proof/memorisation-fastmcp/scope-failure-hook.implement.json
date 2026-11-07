@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): letting an application customise the error and the scopes reported when the authorization middleware finds a token is missing scopes, through a handler given to that middleware, plus a helper that formats the RFC 6750 challenge header.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:37Z",
+ "answer": {
+  "duration_api_ms": 23067,
+  "stop_reason": "end_turn",
+  "session_id": "b81c407e-a227-43a8-aa66-b242b771cd8b",
+  "total_cost_usd": 0.0373069,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 493,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3522,
+   "output_tokens_details": {
+    "thinking_tokens": 853
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 493,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3522,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 493,
+    "webSearchRequests": 0,
+    "costUSD": 0.0373069,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 853,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 493,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so the existing `AuthMiddleware` internals (`auth` checks, `AuthorizationError`, the `on_*` hooks) are assumed. Adjust the integration points to match the real code.\n\n**`fastmcp/server/auth/challenge.py`** (new)\n\n```python\nfrom __future__ import annotations\n\nfrom collections.abc import Iterable\n\n_UNSAFE = str.maketrans({\"\\\\\": \"\\\\\\\\\", '\"': '\\\\\"', \"\\r\": \" \", \"\\n\": \" \"})\n\n\ndef _quote(value: str) -> str:\n    return '\"' + value.translate(_UNSAFE) + '\"'\n\n\ndef format_bearer_challenge(\n    *,\n    realm: str | None = None,\n    error: str | None = None,\n    error_description: str | None = None,\n    error_uri: str | None = None,\n    scopes: Iterable[str] | None = None,\n    resource_metadata: str | None = None,\n) -> str:\n    \"\"\"Build an RFC 6750 section 3 `WWW-Authenticate: Bearer ...` value.\n\n    Scopes are space-delimited in a single `scope` parameter. Parameter\n    values are quoted and escaped; CR/LF are stripped to prevent header\n    injection.\n    \"\"\"\n    params: list[tuple[str, str]] = []\n    if realm:\n        params.append((\"realm\", realm))\n    if error:\n        params.append((\"error\", error))\n    if error_description:\n        params.append((\"error_description\", error_description))\n    if error_uri:\n        params.append((\"error_uri\", error_uri))\n    if scopes:\n        params.append((\"scope\", \" \".join(dict.fromkeys(scopes))))\n    if resource_metadata:\n        params.append((\"resource_metadata\", resource_metadata))\n\n    if not params:\n        return \"Bearer\"\n    return \"Bearer \" + \", \".join(f\"{k}={_quote(v)}\" for k, v in params)\n```\n\n**`fastmcp/server/auth/errors.py`** (new)\n\n```python\nfrom __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Sequence\nfrom dataclasses import dataclass, field\nfrom typing import Any, Union\n\nfrom fastmcp.exceptions import AuthorizationError\nfrom fastmcp.server.auth.challenge import format_bearer_challenge\n\n\nclass InsufficientScopeError(AuthorizationError):\n    \"\"\"Raised when a valid token lacks required scopes (RFC 6750 `insufficient_scope`).\"\"\"\n\n    def __init__(\n        self,\n        message: str = \"The request requires higher privileges than provided by the access token.\",\n        *,\n        scopes: Sequence[str] = (),\n        realm: str | None = None,\n        resource_metadata: str | None = None,\n        error_uri: str | None = None,\n    ) -> None:\n        super().__init__(message)\n        self.error = \"insufficient_scope\"\n        self.error_description = message\n        self.scopes = tuple(scopes)\n        self.realm = realm\n        self.resource_metadata = resource_metadata\n        self.error_uri = error_uri\n\n    @property\n    def status_code(self) -> int:\n        return 403\n\n    @property\n    def www_authenticate(self) -> str:\n        return format_bearer_challenge(\n            realm=self.realm,\n            error=self.error,\n            error_description=self.error_description,\n            error_uri=self.error_uri,\n            scopes=self.scopes,\n            resource_metadata=self.resource_metadata,\n        )\n\n\n@dataclass(frozen=True)\nclass InsufficientScopeContext:\n    \"\"\"Information passed to an `on_insufficient_scope` handler.\"\"\"\n\n    required_scopes: tuple[str, ...]\n    token_scopes: tuple[str, ...]\n    component: Any  # the tool/resource/prompt being accessed\n    middleware_context: Any = field(repr=False, default=None)\n\n    @property\n    def missing_scopes(self) -> tuple[str, ...]:\n        have = set(self.token_scopes)\n        return tuple(s for s in self.required_scopes if s not in have)\n\n\n# Return a custom error to raise, or None to use the default error.\nInsufficientScopeHandler = Callable[\n    [InsufficientScopeContext],\n    Union[InsufficientScopeError, None, Awaitable[Union[InsufficientScopeError, None]]],\n]\n```\n\n**`fastmcp/server/middleware/authorization.py`** (changed)\n\n```python\nfrom __future__ import annotations\n\nimport inspect\nfrom typing import Any\n\nfrom fastmcp.server.auth.errors import (\n    InsufficientScopeContext,\n    InsufficientScopeError,\n    InsufficientScopeHandler,\n)\n# ...existing imports (Middleware, AuthorizationError, AuthCheck, get_access_token, ...)\n\n\nclass AuthMiddleware(Middleware):\n    def __init__(\n        self,\n        auth: AuthCheck | list[AuthCheck] | None = None,\n        *,\n        on_insufficient_scope: InsufficientScopeHandler | None = None,\n        realm: str | None = None,\n        resource_metadata_url: str | None = None,\n        # ...existing params\n    ) -> None:\n        # ...existing init\n        self._on_insufficient_scope = on_insufficient_scope\n        self._realm = realm\n        self._resource_metadata_url = resource_metadata_url\n\n    async def _build_scope_error(\n        self, context: Any, component: Any, required: tuple[str, ...]\n    ) -> InsufficientScopeError | None:\n        \"\"\"Return an InsufficientScopeError if the token is missing scopes, else None.\"\"\"\n        token = get_access_token()\n        if token is None:\n            return None\n        sctx = InsufficientScopeContext(\n            required_scopes=required,\n            token_scopes=tuple(token.scopes or ()),\n            component=component,\n            middleware_context=context,\n        )\n        if not sctx.missing_scopes:\n            return None\n\n        default = InsufficientScopeError(\n            f\"Missing required scopes: {' '.join(sctx.missing_scopes)}\",\n            scopes=sctx.required_scopes,\n            realm=self._realm,\n            resource_metadata=self._resource_metadata_url,\n        )\n        if self._on_insufficient_scope is None:\n            return default\n\n        result = self._on_insufficient_scope(sctx)\n        if inspect.isawaitable(result):\n            result = await result\n        if result is None:\n            return default\n        # Fill in application-wide defaults the handler left unset.\n        result.realm = result.realm or self._realm\n        result.resource_metadata = result.resource_metadata or self._resource_metadata_url\n        return result\n\n    async def _authorize(self, context: Any, component: Any) -> None:\n        \"\"\"Run checks; convert scope failures into InsufficientScopeError.\"\"\"\n        try:\n            self._run_checks(context, component)  # existing check logic\n        except InsufficientScopeError:\n            raise\n        except AuthorizationError as exc:\n            required = tuple(self._required_scopes_for(component))  # from require_scopes checks\n            err = await self._build_scope_error(context, component, required) if required else None\n            if err is not None:\n                raise err from exc\n            raise\n```\n\nUsage:\n\n```python\ndef handler(ctx: InsufficientScopeContext) -> InsufficientScopeError | None:\n    return InsufficientScopeError(\n        f\"Need: {', '.join(ctx.missing_scopes)}\",\n        scopes=ctx.required_scopes,  # scopes reported in the challenge\n    )\n\nmcp.add_middleware(AuthMiddleware(auth=require_scopes(\"admin\"),\n                                  on_insufficient_scope=handler,\n                                  realm=\"my-api\"))\n```\n\nIntegration notes:\n- `_required_scopes_for` should read the `required_scopes` that `require_scopes(...)` checks carry. Add that attribute to those checks if it isn't already there.\n- The HTTP layer should turn `InsufficientScopeError` into a 403 with `exc.www_authenticate` as the `WWW-Authenticate` header.",
+  "ttft_ms": 10254,
+  "type": "result",
+  "duration_ms": 24526,
+  "uuid": "bf427087-b454-4d28-9a5c-ea77c8a2b1ce",
+  "ttft_stream_ms": 3218,
+  "time_to_request_ms": 1884,
+  "first_content_frame_ms": 3219,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,139 @@
+{
+  "id": "server-unmount",
+  "order": 1,
+  "title": "Unmount a mounted server",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2154,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2154",
+      "labels": [
+        "enhancement",
+        "server",
+        "v3"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "unmount",
+        "remove_provider"
+      ],
+      "pr_searches": [
+        "unmount",
+        "remove_provider"
+      ],
+      "findings": "No unmount or remove_provider anywhere in fastmcp_slim at the pin. PR search for unmount finds only #861 (prefix logic, unrelated)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_server_unmount.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_server_unmount.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_unmount_by_server_removes_every_kind_of_component",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_unmount_by_namespace_leaves_other_components_alone",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_same_server_mounted_twice_and_both_selectors",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_empty_namespace_selects_mounts_without_a_namespace",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_no_selector_and_no_match_raise_and_change_nothing",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_add_provider_is_never_removed_by_unmount",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_tool_names_mount_and_remount",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_connected_session_sees_the_change_without_reconnecting",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_unmount_async_inside_a_request_notifies_the_session",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_unmount_async_failure_sends_nothing_and_outside_a_request_is_quiet",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_unmount.py::test_remove_provider_goes_by_identity",
+        "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.unmount",
+    "FastMCP.unmount_async",
+    "AggregateProvider.remove_provider"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "def unmount",
+      "path": null
+    },
+    {
+      "token": "remove_provider",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 83,
+    "solution_patch_lines": 145,
+    "hidden_test_lines": 234,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "undoing a mount at runtime: removing a previously mounted sub-server from a parent server, selected by server object or by namespace, so that its tools, resources and prompts disappear from connected clients.",
+    "names": [
+      "unmount",
+      "unmount_async",
+      "remove_provider"
+    ]
+  }
+}

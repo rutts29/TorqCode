@@ -1,0 +1,139 @@
+{
+  "id": "context-class",
+  "order": 2,
+  "title": "Let a server use its own Context class",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 4238,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/4238",
+      "labels": [
+        "enhancement",
+        "server"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "context_class",
+        "make_context"
+      ],
+      "pr_searches": [
+        "custom Context class",
+        "context_class"
+      ],
+      "findings": "Context is constructed inline at 8 sites in server.py, 3 in low_level.py, 6 in fastmcp_provider.py, and in proxy.py, skills/extension.py and fastmcp_tasks. No context_class option. PR search finds nothing that adds one. The issue also asks for a custom AuthContext; the task leaves that out."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/low_level.py",
+      "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+      "fastmcp_slim/fastmcp/server/providers/proxy.py",
+      "fastmcp_slim/fastmcp/server/server.py",
+      "fastmcp_slim/fastmcp/skills/extension.py",
+      "fastmcp_tasks/fastmcp_tasks/context.py"
+    ],
+    "tests": [
+      "tests/test_hidden_context_class.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/low_level.py",
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/proxy.py",
+    "fastmcp_slim/fastmcp/server/server.py",
+    "fastmcp_slim/fastmcp/skills/extension.py",
+    "fastmcp_tasks/fastmcp_tasks/context.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_context_class.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_context_class.py::test_default_class_is_exactly_context",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_constructor_rejects_anything_that_is_not_a_context_class",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_make_context_uses_the_class_and_passes_its_arguments",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_tool_receives_the_class_under_either_annotation",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_get_context_returns_the_class",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_resources_templates_and_prompts_receive_the_class",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_middleware_sees_the_class_on_every_path",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_override_takes_effect_where_the_library_calls_it",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_request_state_crosses_from_middleware_to_the_tool",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_context_class.py::test_mounted_child_uses_its_own_class",
+        "expect_on_trunk": "context_class|make_context",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.context_class",
+    "FastMCP.make_context"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "context_class",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "make_context",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 82,
+    "solution_patch_lines": 330,
+    "hidden_test_lines": 196,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting an application supply its own subclass of the per-request context object through a server constructor option, so handlers, middleware and the dependency helper all receive that subclass.",
+    "names": [
+      "context_class",
+      "make_context"
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): declaring on a tool function that some optional parameters are alternatives, at least one or exactly one of which must be given, so that the generated input schema expresses it with anyOf or oneOf and a call that violates it is rejected before the body runs.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:11Z",
+ "answer": {
+  "duration_api_ms": 21727,
+  "stop_reason": "end_turn",
+  "session_id": "702c9a5e-62b6-41d8-8ef9-85aba3c6bfe5",
+  "total_cost_usd": 0.03503889999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 501,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3292,
+   "output_tokens_details": {
+    "thinking_tokens": 1062
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 501,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3292,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 501,
+    "webSearchRequests": 0,
+    "costUSD": 0.03503889999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1062,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 501,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so the existing FastMCP v4 internals (`FunctionTool.from_function`, `run`, the `@mcp.tool` signature) are assumptions. I show them as minimal diffs against what I expect to be there.\n\n### `fastmcp/tools/constraints.py` (new)\n\n```python\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Any, Iterable, Mapping, Sequence\n\nfrom fastmcp.exceptions import ToolError\n\n\n@dataclass(frozen=True)\nclass ParamConstraint:\n    \"\"\"Optional parameters that are alternatives to each other.\"\"\"\n\n    names: tuple[str, ...]\n    exactly_one: bool = False\n\n    def __post_init__(self) -> None:\n        if len(self.names) < 2:\n            raise ValueError(\"A constraint needs at least two parameter names\")\n        if len(set(self.names)) != len(self.names):\n            raise ValueError(\"Duplicate parameter names in constraint\")\n\n    # -- schema -----------------------------------------------------------\n    @property\n    def keyword(self) -> str:\n        return \"oneOf\" if self.exactly_one else \"anyOf\"\n\n    def schema_fragment(self) -> dict[str, Any]:\n        # \"given\" = present and not null\n        branches = [\n            {\n                \"required\": [n],\n                \"properties\": {n: {\"not\": {\"type\": \"null\"}}},\n            }\n            for n in self.names\n        ]\n        return {self.keyword: branches}\n\n    # -- validation -------------------------------------------------------\n    def validate_signature(self, properties: Mapping[str, Any], required: Iterable[str]) -> None:\n        required = set(required)\n        for n in self.names:\n            if n not in properties:\n                raise ValueError(f\"Constraint references unknown parameter {n!r}\")\n            if n in required:\n                raise ValueError(\n                    f\"Parameter {n!r} is required; only optional parameters can be alternatives\"\n                )\n\n    def check(self, arguments: Mapping[str, Any]) -> None:\n        given = [n for n in self.names if arguments.get(n) is not None]\n        listed = \", \".join(self.names)\n        if self.exactly_one and len(given) != 1:\n            raise ToolError(\n                f\"Exactly one of [{listed}] must be provided\"\n                + (f\", got: {', '.join(given)}\" if given else \", got none\")\n            )\n        if not self.exactly_one and not given:\n            raise ToolError(f\"At least one of [{listed}] must be provided\")\n\n\ndef at_least_one_of(*names: str) -> ParamConstraint:\n    return ParamConstraint(tuple(names), exactly_one=False)\n\n\ndef exactly_one_of(*names: str) -> ParamConstraint:\n    return ParamConstraint(tuple(names), exactly_one=True)\n\n\ndef apply_constraints(\n    schema: dict[str, Any], constraints: Sequence[ParamConstraint]\n) -> dict[str, Any]:\n    \"\"\"Validate constraints against a tool's input schema and embed them in it.\"\"\"\n    if not constraints:\n        return schema\n    props = schema.get(\"properties\", {})\n    required = schema.get(\"required\", [])\n    for c in constraints:\n        c.validate_signature(props, required)\n\n    fragments = [c.schema_fragment() for c in constraints]\n    if len(fragments) == 1:\n        schema.update(fragments[0])\n    else:\n        schema.setdefault(\"allOf\", []).extend(fragments)\n    return schema\n\n\ndef check_constraints(\n    constraints: Sequence[ParamConstraint], arguments: Mapping[str, Any]\n) -> None:\n    for c in constraints:\n        c.check(arguments)\n```\n\n### `fastmcp/tools/tool.py` (changed)\n\n```python\nfrom fastmcp.tools.constraints import (\n    ParamConstraint,\n    apply_constraints,\n    check_constraints,\n)\n\n\nclass FunctionTool(Tool):\n    constraints: tuple[ParamConstraint, ...] = ()\n    ...\n\n    @classmethod\n    def from_function(\n        cls,\n        fn,\n        *,\n        # ...existing keyword args...\n        constraints: Sequence[ParamConstraint] | None = None,\n    ) -> \"FunctionTool\":\n        ...\n        input_schema = get_cached_typeadapter(wrapped_fn).json_schema()\n        # (after existing schema post-processing / compression, before constructing the tool)\n        constraints = tuple(constraints or ())\n        input_schema = apply_constraints(input_schema, constraints)\n\n        return cls(\n            fn=fn,\n            parameters=input_schema,\n            constraints=constraints,\n            # ...existing fields...\n        )\n\n    async def run(self, arguments: dict[str, Any]) -> ToolResult:\n        # Reject before validation/body so the function never executes on a bad call.\n        check_constraints(self.constraints, arguments)\n        ...  # existing: validate with type adapter, await fn(**arguments), convert result\n```\n\n### `fastmcp/server/server.py` (changed: decorator passthrough)\n\n```python\ndef tool(\n    self,\n    name_or_fn=None,\n    *,\n    # ...existing keyword args...\n    constraints: Sequence[ParamConstraint] | None = None,\n):\n    # forward `constraints=constraints` to FunctionTool.from_function(...)\n    ...\n```\n\n### `fastmcp/__init__.py` (export)\n\n```python\nfrom fastmcp.tools.constraints import at_least_one_of, exactly_one_of\n```\n\n### Usage\n\n```python\nfrom fastmcp import FastMCP, exactly_one_of, at_least_one_of\n\nmcp = FastMCP(\"demo\")\n\n@mcp.tool(constraints=[exactly_one_of(\"user_id\", \"email\")])\ndef find_user(user_id: int | None = None, email: str | None = None) -> dict:\n    ...\n\n@mcp.tool(constraints=[at_least_one_of(\"title\", \"body\")])\ndef update_note(note_id: int, title: str | None = None, body: str | None = None) -> str:\n    ...\n```\n\nThe generated schema for `find_user` gains:\n\n```json\n\"oneOf\": [\n  {\"required\": [\"user_id\"], \"properties\": {\"user_id\": {\"not\": {\"type\": \"null\"}}}},\n  {\"required\": [\"email\"],   \"properties\": {\"email\":   {\"not\": {\"type\": \"null\"}}}}\n]\n```\n\n### Notes\n\n- A parameter counts as given when it is present and not `null`. The schema and the runtime check use the same rule.\n- Referencing an unknown or required parameter raises `ValueError` at decoration time.\n- Several constraints on one tool are combined under `allOf`.\n- A violating call raises `ToolError` before the function body runs.",
+  "ttft_ms": 10310,
+  "type": "result",
+  "duration_ms": 22198,
+  "uuid": "9f472cf4-d571-444e-afc5-c012837467a0",
+  "ttft_stream_ms": 1942,
+  "time_to_request_ms": 474,
+  "first_content_frame_ms": 1942,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

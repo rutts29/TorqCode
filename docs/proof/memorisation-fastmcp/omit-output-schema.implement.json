@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): a server-wide option or environment-driven setting that leaves the generated output schema out of every tool's listing, for clients that cannot handle that field, instead of declaring it on each tool.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:01Z",
+ "answer": {
+  "duration_api_ms": 12011,
+  "stop_reason": "end_turn",
+  "session_id": "8f50a36c-0184-49ac-9c7e-35dfe9a31205",
+  "total_cost_usd": 0.018038900000000004,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 486,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 1598,
+   "output_tokens_details": {
+    "thinking_tokens": 303
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 486,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 1598,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 486,
+    "webSearchRequests": 0,
+    "costUSD": 0.018038900000000004,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 303,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 486,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm working from memory, so the module paths and hook names (`_list_tools_mcp`, `to_mcp_tool`) may differ slightly in your checkout. Adjust them to match.\n\n### `fastmcp/settings.py`\n\n```python\nclass Settings(BaseSettings):\n    ...\n    omit_output_schema: Annotated[\n        bool,\n        Field(\n            description=(\n                \"If True, tools are listed without an `outputSchema`, for clients \"\n                \"that cannot handle that field. Tool execution and structured \"\n                \"content are unaffected. Set via FASTMCP_OMIT_OUTPUT_SCHEMA.\"\n            ),\n        ),\n    ] = False\n```\n\n### `fastmcp/server/server.py`\n\n```python\nclass FastMCP(Generic[LifespanResultT]):\n    def __init__(\n        self,\n        name: str | None = None,\n        instructions: str | None = None,\n        *,\n        omit_output_schema: bool | None = None,   # new; None -> fall back to settings\n        **kwargs,\n    ):\n        ...\n        self._omit_output_schema: bool = (\n            omit_output_schema\n            if omit_output_schema is not None\n            else fastmcp.settings.omit_output_schema\n        )\n\n    @property\n    def omit_output_schema(self) -> bool:\n        \"\"\"Whether tool listings strip `outputSchema` server-wide.\"\"\"\n        return self._omit_output_schema\n\n    async def _list_tools_mcp(self) -> list[mcp.types.Tool]:\n        \"\"\"Handler for the MCP tools/list request.\"\"\"\n        tools = await self._list_tools()   # existing middleware-aware listing\n        mcp_tools: list[mcp.types.Tool] = []\n        for tool in tools:\n            mcp_tool = tool.to_mcp_tool(name=tool.key)\n            if self._omit_output_schema:\n                mcp_tool.outputSchema = None   # dropped from the serialized listing\n            mcp_tools.append(mcp_tool)\n        return mcp_tools\n```\n\nBecause the MCP SDK serializes with `exclude_none=True`, setting `outputSchema = None` removes the key from the wire payload entirely rather than sending `null`.\n\n### Usage\n\n```python\nmcp = FastMCP(\"my-server\", omit_output_schema=True)\n```\n\n```bash\nFASTMCP_OMIT_OUTPUT_SCHEMA=true fastmcp run server.py\n```\n\n### `tests/server/test_omit_output_schema.py`\n\n```python\nimport pytest\nfrom fastmcp import Client, FastMCP\n\n\ndef _make(**kw) -> FastMCP:\n    mcp = FastMCP(\"t\", **kw)\n\n    @mcp.tool\n    def add(a: int, b: int) -> int:\n        return a + b\n\n    return mcp\n\n\nasync def test_default_includes_output_schema():\n    async with Client(_make()) as c:\n        (tool,) = await c.list_tools()\n        assert tool.outputSchema is not None\n\n\nasync def test_flag_omits_output_schema():\n    async with Client(_make(omit_output_schema=True)) as c:\n        (tool,) = await c.list_tools()\n        assert tool.outputSchema is None\n        assert (await c.call_tool(\"add\", {\"a\": 1, \"b\": 2})).data == 3\n\n\nasync def test_env_omits_output_schema(monkeypatch):\n    import fastmcp\n    monkeypatch.setattr(fastmcp.settings, \"omit_output_schema\", True)\n    async with Client(_make()) as c:\n        (tool,) = await c.list_tools()\n        assert tool.outputSchema is None\n```\n\nCaveats:\n- Tool calls still work, but the client-side `.data` deserialization in FastMCP's own `Client` relies on the schema. With the schema stripped, you'll get raw structured content or text instead of typed objects.\n- The explicit constructor argument takes precedence over the environment setting.",
+  "ttft_ms": 4217,
+  "type": "result",
+  "duration_ms": 12237,
+  "uuid": "47dc0af9-6bc6-4aff-83d7-4d1a7ea42edf",
+  "ttft_stream_ms": 1624,
+  "time_to_request_ms": 221,
+  "first_content_frame_ms": 1624,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

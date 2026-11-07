@@ -1,0 +1,13 @@
+{
+  "title": "A server-wide switch to leave out tool output schemas",
+  "issue": {"number": 2654, "url": "https://github.com/PrefectHQ/fastmcp/issues/2654", "labels": ["enhancement", "server"], "also": "https://github.com/PrefectHQ/fastmcp/issues/3834"},
+  "novelty": {"grep_at_pin": ["omit_output_schema", "output_schema in settings.py"], "pr_searches": ["disable outputSchema", "omit output schema setting"], "findings": "No such setting or constructor option at the pin; settings.py has no output_schema field. PR search finds only dependency bumps and release notes."},
+  "interface": ["FastMCP.omit_output_schema", "Settings.omit_output_schema", "Tool.from_tool(output_schema=False)"],
+  "modules": [],
+  "leak": [["omit_output_schema", null]],
+  "expect_on_trunk": "omit_output_schema",
+  "expect": {"test_transformed_tool_with_output_schema_false_has_no_structured_content": "output_schema|Validation|assert", "test_transformed_tool_with_output_schema_false_on_a_non_dict_tool": "output_schema|Validation|assert"},
+  "estimate": "S",
+  "probe": {"description": "a server-wide option or environment-driven setting that leaves the generated output schema out of every tool's listing, for clients that cannot handle that field, instead of declaring it on each tool.",
+            "names": ["omit_output_schema", "FASTMCP_OMIT_OUTPUT_SCHEMA"]}
+}

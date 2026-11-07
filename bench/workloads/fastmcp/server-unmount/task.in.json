@@ -1,0 +1,13 @@
+{
+  "title": "Unmount a mounted server",
+  "issue": {"number": 2154, "url": "https://github.com/PrefectHQ/fastmcp/issues/2154", "labels": ["enhancement", "server", "v3"]},
+  "novelty": {"grep_at_pin": ["unmount", "remove_provider"], "pr_searches": ["unmount", "remove_provider"], "findings": "No unmount or remove_provider anywhere in fastmcp_slim at the pin. PR search for unmount finds only #861 (prefix logic, unrelated)."},
+  "interface": ["FastMCP.unmount", "FastMCP.unmount_async", "AggregateProvider.remove_provider"],
+  "modules": [],
+  "leak": [["def unmount", null], ["remove_provider", "fastmcp_slim"]],
+  "expect_on_trunk": "has no attribute '(unmount|unmount_async|remove_provider)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "undoing a mount at runtime: removing a previously mounted sub-server from a parent server, selected by server object or by namespace, so that its tools, resources and prompts disappear from connected clients.",
+            "names": ["unmount", "unmount_async", "remove_provider"]}
+}

@@ -1,0 +1,148 @@
+{
+  "id": "tool-cache-ttl",
+  "order": 6,
+  "title": "Per-component cache lifetimes in ResponseCachingMiddleware",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2441,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2441",
+      "labels": [
+        "enhancement",
+        "server"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "tool_ttls",
+        "resource_ttls",
+        "per-tool ttl in caching.py"
+      ],
+      "pr_searches": [
+        "per tool ttl caching",
+        "tool ttl ResponseCachingMiddleware"
+      ],
+      "findings": "caching.py has one ttl per operation at the pin. Related PRs (#4705, #4396, #4397) are about not caching errors; none adds per-tool lifetimes."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/middleware/caching.py"
+    ],
+    "tests": [
+      "tests/test_hidden_tool_cache_ttl.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/middleware/caching.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_tool_cache_ttl.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_exact_name_sets_a_shorter_lifetime_than_the_operation",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_exact_name_can_be_longer_than_the_operation",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_pattern_matches_and_exact_beats_pattern",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_first_matching_pattern_in_dictionary_order_wins",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_patterns_are_case_sensitive",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_zero_means_never_cached_for_that_tool_only",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_excluded_tool_stays_uncached_whatever_tool_ttls_says",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_resource_ttls_match_the_uri",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_prompt_ttls_match_the_name",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_bad_values_are_rejected_by_the_constructor",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_resolve_ttl_reports_what_would_apply",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_cache_ttl.py::test_resolve_ttl_reports_zero_for_a_disabled_or_excluded_tool",
+        "expect_on_trunk": "assert|DID NOT RAISE|Failed|resolve_ttl",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "CallToolSettings.tool_ttls",
+    "ReadResourceSettings.resource_ttls",
+    "GetPromptSettings.prompt_ttls",
+    "ResponseCachingMiddleware.resolve_ttl"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "tool_ttls",
+      "path": null
+    },
+    {
+      "token": "resource_ttls",
+      "path": null
+    },
+    {
+      "token": "prompt_ttls",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 67,
+    "solution_patch_lines": 155,
+    "hidden_test_lines": 215,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "in the response caching middleware, giving individual tools, resources and prompts their own cache lifetime, by exact name or by pattern, with zero meaning never cached, rather than one lifetime per operation.",
+    "names": [
+      "tool_ttls",
+      "resource_ttls",
+      "prompt_ttls",
+      "resolve_ttl"
+    ]
+  }
+}

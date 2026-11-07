@@ -1,0 +1,145 @@
+{
+  "id": "server-stop",
+  "order": 4,
+  "title": "Stop a running HTTP server from code",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 946,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/946",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "def stop",
+        "should_exit",
+        "wait_until_running",
+        "is_running"
+      ],
+      "pr_searches": [
+        "stop method server",
+        "shutdown server stop",
+        "should_exit"
+      ],
+      "findings": "No stop, is_running or wait_until_running on FastMCP or the transport mixin at the pin. Related PRs (#6258, #4943) concern signal handling and are closed; none adds a programmatic stop."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/mixins/transport.py"
+    ],
+    "tests": [
+      "tests/test_hidden_server_stop.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/mixins/transport.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_server_stop.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_server_stop.py::test_not_running_before_start",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_stop_from_another_thread_ends_the_run_cleanly",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_server_answers_requests_until_stopped",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_second_stop_during_shutdown_returns_false",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_lifespan_teardown_runs",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_stop_with_nothing_running_does_not_affect_a_later_run",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_server_can_run_again_after_a_stop",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_stop_reaches_every_active_run",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_each_server_tracks_its_own_runs",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_stop_from_inside_a_tool_lets_the_response_finish",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_sse_transport_can_be_stopped_too",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_server_stop.py::test_wait_until_stopped",
+        "expect_on_trunk": "has no attribute '(stop|is_running|wait_until_running|wait_until_stopped)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.stop",
+    "FastMCP.is_running",
+    "FastMCP.wait_until_running",
+    "FastMCP.wait_until_stopped"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "wait_until_running",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "wait_until_stopped",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 77,
+    "solution_patch_lines": 123,
+    "hidden_test_lines": 226,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "stopping an HTTP server that is running on a background thread from code, from any thread, so the run call returns cleanly and the lifespan teardown runs, plus a way to wait until it is accepting connections.",
+    "names": [
+      "wait_until_running",
+      "wait_until_stopped",
+      "is_running",
+      "stop"
+    ]
+  }
+}

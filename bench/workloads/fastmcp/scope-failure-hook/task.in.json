@@ -1,0 +1,13 @@
+{
+  "title": "Customise the response when a token lacks a required scope",
+  "issue": {"number": 4334, "url": "https://github.com/PrefectHQ/fastmcp/issues/4334", "labels": ["enhancement", "auth"]},
+  "novelty": {"grep_at_pin": ["on_insufficient_scope", "www_authenticate", "InsufficientScopeError"], "pr_searches": ["insufficient_scope hook", "on_insufficient_scope", "insufficient scope custom"], "findings": "AuthMiddleware raises a fixed InsufficientScopeError at three sites at the pin, with no hook. #4623 added the error itself (SEP-2350); nothing lets an application change it."},
+  "interface": ["AuthMiddleware(on_insufficient_scope=)", "InsufficientScopeHandler", "InsufficientScopeError.www_authenticate"],
+  "modules": [],
+  "leak": [["on_insufficient_scope", null], ["InsufficientScopeHandler", null], ["def www_authenticate", null]],
+  "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting an application customise the error and the scopes reported when the authorization middleware finds a token is missing scopes, through a handler given to that middleware, plus a helper that formats the RFC 6750 challenge header.",
+            "names": ["on_insufficient_scope", "InsufficientScopeHandler", "www_authenticate"]}
+}

@@ -1,0 +1,145 @@
+{
+  "id": "require-one-of",
+  "order": 8,
+  "title": "Tools whose parameters are alternatives",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 5787,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/5787",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "require_one_of",
+        "exactly_one_of",
+        "anyOf in tools/function_tool.py"
+      ],
+      "pr_searches": [
+        "anyOf required parameters",
+        "mutually exclusive parameters tool"
+      ],
+      "findings": "No declarative group at the pin. PR search finds #4876 (anyOf in generated CLIs, a different problem) and #4691 (elicitation by annotation)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/tools/__init__.py",
+      "fastmcp_slim/fastmcp/tools/function_tool.py",
+      "fastmcp_slim/fastmcp/tools/param_groups.py"
+    ],
+    "tests": [
+      "tests/test_hidden_require_one_of.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/tools/__init__.py",
+    "fastmcp_slim/fastmcp/tools/function_tool.py",
+    "fastmcp_slim/fastmcp/tools/param_groups.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_require_one_of.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_require_one_of_schema_at_top_level",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_schema_reaches_clients",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_exactly_one_of_schema",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_several_groups_use_all_of_closest_decorator_first",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_decorator_returns_the_same_function_and_checks_its_arguments",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_unknown_injected_and_required_parameters_are_rejected_at_creation",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_any_alternative_satisfies_require_one_of",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_missing_all_fails_before_the_body_runs_and_names_the_group",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_explicit_null_counts_as_not_given",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_exactly_one_rejects_none_and_more_than_one",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_every_group_is_checked",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_require_one_of.py::test_enforced_through_a_mount_and_with_tool_from_function",
+        "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fastmcp.tools.require_one_of",
+    "fastmcp.tools.exactly_one_of",
+    "require_one_of",
+    "exactly_one_of"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "require_one_of",
+      "path": null
+    },
+    {
+      "token": "exactly_one_of",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 75,
+    "solution_patch_lines": 149,
+    "hidden_test_lines": 199,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "declaring on a tool function that some optional parameters are alternatives, at least one or exactly one of which must be given, so that the generated input schema expresses it with anyOf or oneOf and a call that violates it is rejected before the body runs.",
+    "names": [
+      "require_one_of",
+      "exactly_one_of"
+    ]
+  }
+}

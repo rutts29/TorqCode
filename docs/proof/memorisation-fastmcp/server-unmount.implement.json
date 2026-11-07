@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): undoing a mount at runtime: removing a previously mounted sub-server from a parent server, selected by server object or by namespace, so that its tools, resources and prompts disappear from connected clients.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:38Z",
+ "answer": {
+  "duration_api_ms": 17095,
+  "stop_reason": "end_turn",
+  "session_id": "6e7ea1f1-1c63-45f3-9bb1-7ea448e935ef",
+  "total_cost_usd": 0.025068900000000005,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 309,
+   "cache_read_input_tokens": 1289,
+   "output_tokens": 2370,
+   "output_tokens_details": {
+    "thinking_tokens": 516
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 309,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2370,
+    "cacheReadInputTokens": 1289,
+    "cacheCreationInputTokens": 309,
+    "webSearchRequests": 0,
+    "costUSD": 0.025068900000000005,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 516,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 309,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm working from memory, so the internals I touch (`providers`, `FastMCPProvider`, the namespace transform, session tracking) are assumptions about the v3/v4 provider architecture. Adjust names to match the actual code.\n\n**`fastmcp/server/mounting.py`** (new)\n\n```python\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from fastmcp.server.providers import Provider\n    from fastmcp.server.server import FastMCP\n\n\n@dataclass(frozen=True, eq=False)\nclass MountRecord:\n    \"\"\"Bookkeeping for one mount, so it can be undone later.\"\"\"\n\n    server: FastMCP\n    namespace: str | None\n    provider: Provider  # the provider that was registered on the parent\n```\n\n**`fastmcp/server/server.py`** (changed)\n\n```python\nfrom fastmcp.server.mounting import MountRecord\n\n\nclass FastMCP(...):\n    def __init__(self, ...):\n        ...\n        self._mounts: list[MountRecord] = []\n\n    def mount(self, server: FastMCP, namespace: str | None = None, **kwargs) -> MountRecord:\n        \"\"\"Mount a sub-server. (Existing behavior, now records the mount.)\"\"\"\n        provider = FastMCPProvider(server)\n        if namespace:\n            provider = provider.with_transforms(Namespace(namespace))  # existing mechanism\n        self.add_provider(provider)\n        record = MountRecord(server=server, namespace=namespace, provider=provider)\n        self._mounts.append(record)\n        self._invalidate_component_caches()\n        self._notify_list_changed()\n        return record\n\n    def unmount(\n        self,\n        target: FastMCP | str | None = None,\n        *,\n        namespace: str | None = None,\n        server: FastMCP | None = None,\n    ) -> int:\n        \"\"\"Remove previously mounted sub-server(s) at runtime.\n\n        Select by server object (positional FastMCP or ``server=``) or by\n        namespace (positional str or ``namespace=``). Passing a server removes\n        every mount of it; passing a namespace removes every mount under it.\n        If both are given, a mount must match both.\n\n        Returns the number of mounts removed. Raises ``ValueError`` if nothing\n        matched, so typos don't pass silently.\n        \"\"\"\n        if isinstance(target, FastMCP):\n            if server is not None:\n                raise TypeError(\"server given twice\")\n            server = target\n        elif isinstance(target, str):\n            if namespace is not None:\n                raise TypeError(\"namespace given twice\")\n            namespace = target\n        elif target is not None:\n            raise TypeError(\"target must be a FastMCP instance or a namespace string\")\n\n        if server is None and namespace is None:\n            raise TypeError(\"unmount() requires a server or a namespace\")\n\n        matched = [\n            m\n            for m in self._mounts\n            if (server is None or m.server is server)\n            and (namespace is None or m.namespace == namespace)\n        ]\n        if not matched:\n            raise ValueError(\n                f\"No mount found for server={getattr(server, 'name', None)!r}, \"\n                f\"namespace={namespace!r}\"\n            )\n\n        for record in matched:\n            self._mounts.remove(record)\n            self.remove_provider(record.provider)\n\n        self._invalidate_component_caches()\n        self._notify_list_changed()\n        return len(matched)\n\n    def remove_provider(self, provider) -> None:\n        \"\"\"Counterpart to add_provider.\"\"\"\n        try:\n            self.providers.remove(provider)\n        except ValueError:\n            raise ValueError(\"Provider is not registered on this server\") from None\n\n    def _invalidate_component_caches(self) -> None:\n        # Drop any cached tool/resource/prompt listings and lookups.\n        for attr in (\"_tool_cache\", \"_resource_cache\", \"_prompt_cache\"):\n            cache = getattr(self, attr, None)\n            if cache is not None:\n                cache.clear()\n\n    def _notify_list_changed(self) -> None:\n        \"\"\"Tell connected clients to re-list tools, resources and prompts.\"\"\"\n        import anyio\n        import mcp.types as mt\n\n        async def _send() -> None:\n            for session in list(self._active_sessions):  # weak set maintained by the session manager\n                for note in (\n                    mt.ToolListChangedNotification(),\n                    mt.ResourceListChangedNotification(),\n                    mt.PromptListChangedNotification(),\n                ):\n                    try:\n                        await session.send_notification(mt.ServerNotification(note))\n                    except Exception:\n                        pass  # a dead session must not block the others\n\n        try:\n            anyio.from_thread.run(_send)  # called from a worker thread\n        except RuntimeError:\n            task_group = getattr(self, \"_task_group\", None)\n            if task_group is not None:\n                task_group.start_soon(_send)  # called from the event loop\n            # else: no server running, nobody to notify\n```\n\nUsage:\n\n```python\nparent.mount(weather, namespace=\"weather\")\nparent.unmount(\"weather\")          # by namespace\nparent.unmount(weather)            # by server object\nparent.unmount(server=weather, namespace=\"weather\")  # must match both\n```\n\nNotes:\n- Clients that honor `list_changed` re-fetch and see the components gone. Others see the change on their next list call.\n- In-flight calls to a removed component finish normally. New calls get \"unknown tool/resource/prompt\".\n- `_active_sessions` and `_task_group` are placeholders for however the server tracks live sessions in your tree.",
+  "ttft_ms": 6584,
+  "type": "result",
+  "duration_ms": 17821,
+  "uuid": "62a1f167-9c1c-4e8e-9c52-0fce0859ab11",
+  "ttft_stream_ms": 2303,
+  "time_to_request_ms": 729,
+  "first_content_frame_ms": 2304,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

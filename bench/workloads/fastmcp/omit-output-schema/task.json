@@ -1,0 +1,145 @@
+{
+  "id": "omit-output-schema",
+  "order": 3,
+  "title": "A server-wide switch to leave out tool output schemas",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2654,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2654",
+      "labels": [
+        "enhancement",
+        "server"
+      ],
+      "also": "https://github.com/PrefectHQ/fastmcp/issues/3834"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "omit_output_schema",
+        "output_schema in settings.py"
+      ],
+      "pr_searches": [
+        "disable outputSchema",
+        "omit output schema setting"
+      ],
+      "findings": "No such setting or constructor option at the pin; settings.py has no output_schema field. PR search finds only dependency bumps and release notes."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/server.py",
+      "fastmcp_slim/fastmcp/server/transforms/output_schema.py",
+      "fastmcp_slim/fastmcp/settings.py",
+      "fastmcp_slim/fastmcp/tools/base.py",
+      "fastmcp_slim/fastmcp/tools/tool_transform.py"
+    ],
+    "tests": [
+      "tests/test_hidden_omit_output_schema.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/server.py",
+    "fastmcp_slim/fastmcp/server/transforms/output_schema.py",
+    "fastmcp_slim/fastmcp/settings.py",
+    "fastmcp_slim/fastmcp/tools/base.py",
+    "fastmcp_slim/fastmcp/tools/tool_transform.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_omit_output_schema.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_on_lists_no_output_schema_and_off_still_does",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_server_level_accessors_show_no_schema",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_non_dict_result_has_text_and_no_structured_content",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_dict_result_keeps_structured_content_unwrapped",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_setting_is_the_default_and_the_constructor_overrides_it",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_environment_variable_sets_the_setting",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_setting_is_read_at_construction",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_parent_hides_schemas_of_a_mounted_child",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_child_with_option_on_under_a_parent_with_it_off",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_add_provider_tools_are_covered",
+        "expect_on_trunk": "omit_output_schema",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_transformed_tool_with_output_schema_false_has_no_structured_content",
+        "expect_on_trunk": "output_schema|Validation|assert",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_omit_output_schema.py::test_transformed_tool_with_output_schema_false_on_a_non_dict_tool",
+        "expect_on_trunk": "output_schema|Validation|assert",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.omit_output_schema",
+    "Settings.omit_output_schema",
+    "Tool.from_tool(output_schema=False)"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "omit_output_schema",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 64,
+    "solution_patch_lines": 166,
+    "hidden_test_lines": 152,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "a server-wide option or environment-driven setting that leaves the generated output schema out of every tool's listing, for clients that cannot handle that field, instead of declaring it on each tool.",
+    "names": [
+      "omit_output_schema",
+      "FASTMCP_OMIT_OUTPUT_SCHEMA"
+    ]
+  }
+}

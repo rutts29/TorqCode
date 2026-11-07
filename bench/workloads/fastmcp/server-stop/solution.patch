@@ -1,0 +1,123 @@
+diff --git a/fastmcp_slim/fastmcp/server/mixins/transport.py b/fastmcp_slim/fastmcp/server/mixins/transport.py
+index 4f7e5a3..f58bd69 100644
+--- a/fastmcp_slim/fastmcp/server/mixins/transport.py
++++ b/fastmcp_slim/fastmcp/server/mixins/transport.py
+@@ -3,6 +3,8 @@
+ from __future__ import annotations
+ 
+ import socket
++import threading
++import time
+ from collections.abc import Awaitable, Callable
+ from functools import partial
+ from typing import TYPE_CHECKING, Any, Literal
+@@ -64,12 +66,86 @@ def _resolve_allowed_hosts_for_run(
+     return configured_allowed_hosts
+ 
+ 
++# Guards every server's list of active HTTP runs. Held only for list operations.
++_http_runs_lock = threading.Lock()
++
++
+ class TransportMixin:
+     """Mixin providing transport-related methods for FastMCP.
+ 
+     Includes HTTP/stdio/SSE transport handling and custom HTTP routes.
+     """
+ 
++    # The uvicorn servers of this server's active HTTP runs. Created on first use, so a
++    # FastMCP that never serves HTTP carries nothing.
++    _http_runs: list[uvicorn.Server] | None = None
++
++    def stop(self: FastMCP) -> bool:
++        """Ask every active HTTP run of this server to shut down.
++
++        Safe from any thread or event loop, including a tool handler of this
++        server. Returns at once; in-flight requests finish within the server's
++        shutdown timeout, and the call that started each run then returns
++        normally. Stdio runs are not affected.
++
++        Returns:
++            True if at least one run was asked to stop by this call. False if none
++            was active, or if every active run had already been asked.
++        """
++        with _http_runs_lock:
++            pending = [run for run in self._http_runs or [] if not run.should_exit]
++            # uvicorn's main loop polls should_exit, so setting it is all stopping takes.
++            for run in pending:
++                run.should_exit = True
++        return bool(pending)
++
++    @property
++    def is_running(self: FastMCP) -> bool:
++        """Whether at least one HTTP run of this server is accepting connections."""
++        with _http_runs_lock:
++            return any(run.started for run in self._http_runs or [])
++
++    def wait_until_running(self: FastMCP, timeout: float | None = None) -> bool:
++        """Block until this server is accepting connections over HTTP.
++
++        Call this from a thread other than the one running the server.
++
++        Args:
++            timeout: Seconds to wait, or None to wait indefinitely.
++
++        Returns:
++            True once the server is running. False if the timeout passed first.
++        """
++        deadline = None if timeout is None else time.monotonic() + timeout
++        while not self.is_running:
++            if deadline is not None and time.monotonic() >= deadline:
++                return False
++            time.sleep(0.01)
++        return True
++
++    def wait_until_stopped(self: FastMCP, timeout: float | None = None) -> bool:
++        """Block until this server has no active HTTP run.
++
++        True at once if it never had one. A run stays active until it has finished
++        shutting down, so this covers the time between ``stop()`` and the port
++        being released. Call this from a thread other than the one running the
++        server.
++
++        Args:
++            timeout: Seconds to wait, or None to wait indefinitely.
++
++        Returns:
++            True once no run is active. False if the timeout passed first.
++        """
++        deadline = None if timeout is None else time.monotonic() + timeout
++        while True:
++            with _http_runs_lock:
++                if not self._http_runs:
++                    return True
++            if deadline is not None and time.monotonic() >= deadline:
++                return False
++            time.sleep(0.01)
++
+     async def run_async(
+         self: FastMCP,
+         transport: Transport | None = None,
+@@ -359,10 +435,18 @@ class TransportMixin:
+                     f"Starting MCP server {self.name!r} with transport {transport!r}{mode} on http://{display_host}:{port}/{path}"
+                 )
+ 
+-                if sockets is not None:
+-                    await server.serve(sockets=sockets)
+-                else:
+-                    await server.serve()
++                with _http_runs_lock:
++                    if self._http_runs is None:
++                        self._http_runs = []
++                    self._http_runs.append(server)
++                try:
++                    if sockets is not None:
++                        await server.serve(sockets=sockets)
++                    else:
++                        await server.serve()
++                finally:
++                    with _http_runs_lock:
++                        self._http_runs.remove(server)
+ 
+     def http_app(
+         self: FastMCP,

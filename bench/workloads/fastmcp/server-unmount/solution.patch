@@ -1,0 +1,145 @@
+diff --git a/fastmcp_slim/fastmcp/server/providers/aggregate.py b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+index 4df9100..953e1ad 100644
+--- a/fastmcp_slim/fastmcp/server/providers/aggregate.py
++++ b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+@@ -168,6 +168,25 @@ class AggregateProvider(Provider):
+                 scope.stack.enter_context(stack.pop_all())
+             self.providers.append(provider)
+ 
++    def remove_provider(self, provider: Provider) -> None:
++        """Remove a provider from this aggregate.
++
++        The provider is found by identity. Pass the object held in
++        ``self.providers``, which may be a wrapper of what ``add_provider`` was
++        given when that call applied a namespace or wrapped a server.
++
++        Args:
++            provider: The provider to remove.
++
++        Raises:
++            ValueError: If this exact provider is not in ``self.providers``.
++        """
++        for index, candidate in enumerate(self.providers):
++            if candidate is provider:
++                del self.providers[index]
++                return
++        raise ValueError(f"Provider {provider!r} is not in this aggregate")
++
+     def _validate_provider_extensions(self, provider: Provider) -> None:
+         """Require a provider's bundles in every active runtime using this aggregate."""
+         if not self._extension_scopes:
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index bb5c79f..c030b68 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -14,6 +14,7 @@ from contextlib import (
+     AbstractAsyncContextManager,
+     asynccontextmanager,
+ )
++from dataclasses import dataclass
+ from functools import partial
+ from pathlib import Path
+ from typing import (
+@@ -313,6 +314,15 @@ class StateValue(FastMCPBaseModel):
+     value: Any
+ 
+ 
++@dataclass(eq=False)
++class _Mount:
++    """One call to ``FastMCP.mount``: what was mounted, and what that added to providers."""
++
++    server: FastMCP[Any]
++    namespace: str
++    provider: Provider
++
++
+ class FastMCP(
+     AggregateProvider,
+     ExtensionsMixin,
+@@ -506,6 +516,7 @@ class FastMCP(
+         # server (capability advertisement), the tool-call path (interception),
+         # and the lifespan manager (extension lifespans).
+         self._extensions: dict[str, ServerExtension] = {}
++        self._mounts: list[_Mount] = []
+         self._auto_extensions: set[str] = set()
+         self._extension_methods: dict[str, tuple[str, ...]] = {}
+         self._extension_conflicts: set[str] = set()
+@@ -2414,6 +2425,78 @@ class FastMCP(
+         # Use add_provider with namespace (applies namespace in AggregateProvider)
+         self.add_provider(provider, namespace=namespace or "")
+ 
++        # add_provider may wrap what it was given, so remember what it stored.
++        self._mounts.append(_Mount(server, namespace or "", self.providers[-1]))
++
++    def unmount(
++        self,
++        server: FastMCP[LifespanResultT] | None = None,
++        *,
++        namespace: str | None = None,
++    ) -> int:
++        """Remove mounts made with :meth:`mount`.
++
++        The mounted components disappear from this server at once, including for
++        clients already connected. A lifespan that is already running keeps
++        running and ends with this server's. Providers added directly with
++        ``add_provider`` are never removed, even if they wrap the same server.
++
++        Args:
++            server: Select every mount of this server object.
++            namespace: Select every mount made with this namespace; ``""`` selects
++                mounts made without one. Combined with ``server``, a mount must
++                match both.
++
++        Returns:
++            The number of mounts removed.
++
++        Raises:
++            ValueError: If neither ``server`` nor ``namespace`` is given.
++            NotFoundError: If no mount matches.
++        """
++        if server is None and namespace is None:
++            raise ValueError("unmount() requires a server, a namespace, or both")
++
++        selected = [
++            mount
++            for mount in self._mounts
++            if (server is None or mount.server is server)
++            and (namespace is None or mount.namespace == namespace)
++        ]
++        if not selected:
++            raise NotFoundError(
++                f"No mount matches server={server!r}, namespace={namespace!r}"
++            )
++
++        for mount in selected:
++            self.remove_provider(mount.provider)
++            self._mounts.remove(mount)
++        return len(selected)
++
++    async def unmount_async(
++        self,
++        server: FastMCP[LifespanResultT] | None = None,
++        *,
++        namespace: str | None = None,
++    ) -> int:
++        """Remove mounts like :meth:`unmount`, and tell the current client.
++
++        Inside a request, this sends the tool, resource and prompt list-changed
++        notifications to that request's session. Outside a request it sends
++        nothing.
++
++        Returns:
++            The number of mounts removed.
++        """
++        removed = self.unmount(server, namespace=namespace)
++
++        context = fastmcp.server.context._current_context.get()
++        if context is not None and context.request_context is not None:
++            await context.send_notification(mcp_types.ToolListChangedNotification())
++            await context.send_notification(mcp_types.ResourceListChangedNotification())
++            await context.send_notification(mcp_types.PromptListChangedNotification())
++        return removed
++
+     @classmethod
+     def from_openapi(
+         cls,

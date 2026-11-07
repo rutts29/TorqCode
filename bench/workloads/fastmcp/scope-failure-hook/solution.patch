@@ -1,0 +1,174 @@
+diff --git a/fastmcp_slim/fastmcp/exceptions.py b/fastmcp_slim/fastmcp/exceptions.py
+index 3fa255a..ab9a8dd 100644
+--- a/fastmcp_slim/fastmcp/exceptions.py
++++ b/fastmcp_slim/fastmcp/exceptions.py
+@@ -113,6 +113,31 @@ class InsufficientScopeError(AuthorizationError):
+             message = f"Insufficient scope. Required: {named}"
+         super().__init__(message)
+ 
++    def www_authenticate(self, realm: str | None = None) -> str:
++        """The value of an RFC 6750 ``WWW-Authenticate`` header for this error.
++
++        Args:
++            realm: Optional realm, which comes first in the challenge.
++
++        Returns:
++            For example ``Bearer error="insufficient_scope", scope="a b",
++            error_description="..."``. The ``scope`` parameter is left out when
++            there are no required scopes.
++        """
++
++        def quoted(value: str) -> str:
++            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
++            return f'"{escaped}"'
++
++        params: list[str] = []
++        if realm is not None:
++            params.append(f"realm={quoted(realm)}")
++        params.append('error="insufficient_scope"')
++        if self.required_scopes:
++            params.append(f"scope={quoted(' '.join(self.required_scopes))}")
++        params.append(f"error_description={quoted(str(self))}")
++        return "Bearer " + ", ".join(params)
++
+ 
+ def to_mcp_error(exc: Exception, *, default_code: int = INTERNAL_ERROR) -> MCPError:
+     """Translate a FastMCP exception into a wire-format ``MCPError``.
+diff --git a/fastmcp_slim/fastmcp/server/middleware/authorization.py b/fastmcp_slim/fastmcp/server/middleware/authorization.py
+index 2fd7e92..b9644b7 100644
+--- a/fastmcp_slim/fastmcp/server/middleware/authorization.py
++++ b/fastmcp_slim/fastmcp/server/middleware/authorization.py
+@@ -23,9 +23,10 @@ Example:
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import logging
+-from collections.abc import Mapping, Sequence
+-from typing import Any
++from collections.abc import Awaitable, Callable, Mapping, Sequence
++from typing import Any, TypeAlias
+ 
+ import mcp_types as mt
+ 
+@@ -79,6 +80,12 @@ def _requested_version(meta: Mapping[str, Any] | None) -> VersionSpec | None:
+     return None
+ 
+ 
++InsufficientScopeHandler: TypeAlias = Callable[
++    [InsufficientScopeError, AuthContext],
++    InsufficientScopeError | None | Awaitable[InsufficientScopeError | None],
++]
++
++
+ class AuthMiddleware(Middleware):
+     """Global authorization middleware using callable checks.
+ 
+@@ -94,6 +101,10 @@ class AuthMiddleware(Middleware):
+     Args:
+         auth: A single auth check function or list of check functions.
+             All checks must pass for authorization to succeed (AND logic).
++        on_insufficient_scope: Called when a token lacks required scopes, with the
++            error about to be raised and the AuthContext. It may return a
++            replacement InsufficientScopeError, or None to keep the error. May be
++            async. An exception it raises propagates.
+ 
+     Example:
+         ```python
+@@ -110,8 +121,32 @@ class AuthMiddleware(Middleware):
+         ```
+     """
+ 
+-    def __init__(self, auth: AuthCheck | list[AuthCheck]) -> None:
++    def __init__(
++        self,
++        auth: AuthCheck | list[AuthCheck],
++        *,
++        on_insufficient_scope: InsufficientScopeHandler | None = None,
++    ) -> None:
+         self.auth = auth
++        self.on_insufficient_scope = on_insufficient_scope
++
++    async def _insufficient_scope(
++        self, error: InsufficientScopeError, ctx: AuthContext
++    ) -> InsufficientScopeError:
++        """The error to raise for a scope shortfall, after the application's handler."""
++        if self.on_insufficient_scope is None:
++            return error
++        result = self.on_insufficient_scope(error, ctx)
++        if inspect.isawaitable(result):
++            result = await result
++        if result is None:
++            return error
++        if not isinstance(result, InsufficientScopeError):
++            raise TypeError(
++                "on_insufficient_scope must return an InsufficientScopeError or None, "
++                f"got {result!r}"
++            )
++        return result
+ 
+     def _chain_shortfall(
+         self,
+@@ -240,12 +275,15 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
+-                    missing,
+-                    message=(
+-                        f"Authorization failed for tool '{tool_name}': "
+-                        f"insufficient scope (required: {', '.join(missing)})"
++                raise await self._insufficient_scope(
++                    InsufficientScopeError(
++                        missing,
++                        message=(
++                            f"Authorization failed for tool '{tool_name}': "
++                            f"insufficient scope (required: {', '.join(missing)})"
++                        ),
+                     ),
++                    ctx,
+                 )
+             raise AuthorizationError(
+                 f"Authorization failed for tool '{tool_name}': insufficient permissions"
+@@ -326,12 +364,15 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
+-                    missing,
+-                    message=(
+-                        f"Authorization failed for resource '{uri}': "
+-                        f"insufficient scope (required: {', '.join(missing)})"
++                raise await self._insufficient_scope(
++                    InsufficientScopeError(
++                        missing,
++                        message=(
++                            f"Authorization failed for resource '{uri}': "
++                            f"insufficient scope (required: {', '.join(missing)})"
++                        ),
+                     ),
++                    ctx,
+                 )
+             raise AuthorizationError(
+                 f"Authorization failed for resource '{uri}': insufficient permissions"
+@@ -436,12 +477,15 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
+-                    missing,
+-                    message=(
+-                        f"Authorization failed for prompt '{prompt_name}': "
+-                        f"insufficient scope (required: {', '.join(missing)})"
++                raise await self._insufficient_scope(
++                    InsufficientScopeError(
++                        missing,
++                        message=(
++                            f"Authorization failed for prompt '{prompt_name}': "
++                            f"insufficient scope (required: {', '.join(missing)})"
++                        ),
+                     ),
++                    ctx,
+                 )
+             raise AuthorizationError(
+                 f"Authorization failed for prompt '{prompt_name}': insufficient permissions"

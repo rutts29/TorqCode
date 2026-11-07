@@ -1,0 +1,155 @@
+diff --git a/fastmcp_slim/fastmcp/server/middleware/caching.py b/fastmcp_slim/fastmcp/server/middleware/caching.py
+index 1b43da5..50682c3 100644
+--- a/fastmcp_slim/fastmcp/server/middleware/caching.py
++++ b/fastmcp_slim/fastmcp/server/middleware/caching.py
+@@ -4,6 +4,7 @@ import base64
+ import hashlib
+ import json
+ from collections.abc import Mapping, Sequence
++from fnmatch import fnmatchcase
+ from logging import Logger
+ from typing import Any, TypedDict
+ 
+@@ -228,15 +229,44 @@ class CallToolSettings(SharedMethodSettings):
+ 
+     included_tools: NotRequired[list[str]]
+     excluded_tools: NotRequired[list[str]]
++    tool_ttls: NotRequired[dict[str, int]]
++    """Lifetime in seconds per tool name or pattern; 0 means never cached."""
+ 
+ 
+ class ReadResourceSettings(SharedMethodSettings):
+     """Configuration options for Resource-related caching."""
+ 
++    resource_ttls: NotRequired[dict[str, int]]
++    """Lifetime in seconds per resource URI or pattern; 0 means never cached."""
++
+ 
+ class GetPromptSettings(SharedMethodSettings):
+     """Configuration options for Prompt-related caching."""
+ 
++    prompt_ttls: NotRequired[dict[str, int]]
++    """Lifetime in seconds per prompt name or pattern; 0 means never cached."""
++
++
++def _validate_ttls(key: str, ttls: dict[str, int] | None) -> None:
++    """Reject a lifetime that is not a non-negative integer."""
++    for name, ttl in (ttls or {}).items():
++        if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 0:
++            raise ValueError(
++                f"{key}[{name!r}] must be a non-negative integer, got {ttl!r}"
++            )
++
++
++def _resolve_ttl(ttls: dict[str, int] | None, name: str, default: int) -> int:
++    """The lifetime for ``name``: an exact key, else the first matching pattern."""
++    if not ttls:
++        return default
++    if name in ttls:
++        return ttls[name]
++    for pattern, ttl in ttls.items():
++        if fnmatchcase(name, pattern):
++            return ttl
++    return default
++
+ 
+ class ResponseCachingStatistics(FastMCPBaseModel):
+     list_tools: KVStoreCollectionStatistics | None = Field(default=None)
+@@ -316,6 +346,11 @@ class ResponseCachingMiddleware(Middleware):
+         self._call_tool_settings: CallToolSettings = (
+             call_tool_settings or CallToolSettings()
+         )
++        _validate_ttls("tool_ttls", self._call_tool_settings.get("tool_ttls"))
++        _validate_ttls(
++            "resource_ttls", self._read_resource_settings.get("resource_ttls")
++        )
++        _validate_ttls("prompt_ttls", self._get_prompt_settings.get("prompt_ttls"))
+ 
+         self._list_tools_cache: PydanticAdapter[list[Tool]] = PydanticAdapter(
+             key_value=self._stats,
+@@ -506,6 +541,10 @@ class ResponseCachingMiddleware(Middleware):
+         if tool_result.is_error:
+             return tool_result
+ 
++        ttl = self.resolve_ttl("call_tool", tool_name)
++        if ttl == 0:
++            return tool_result
++
+         cacheable_tool_result: CacheableToolResult = CacheableToolResult.wrap(
+             value=tool_result
+         )
+@@ -513,7 +552,7 @@ class ResponseCachingMiddleware(Middleware):
+         await self._call_tool_cache.put(
+             key=cache_key,
+             value=cacheable_tool_result,
+-            ttl=self._call_tool_settings.get("ttl", ONE_HOUR_IN_SECONDS),
++            ttl=ttl,
+         )
+ 
+         return cacheable_tool_result.unwrap()
+@@ -557,12 +596,16 @@ class ResponseCachingMiddleware(Middleware):
+         if isinstance(value, InputRequiredResourceResult):
+             return value
+ 
++        ttl = self.resolve_ttl("read_resource", str(context.message.uri))
++        if ttl == 0:
++            return value
++
+         cached_value = CacheableResourceResult.wrap(value)
+ 
+         await self._read_resource_cache.put(
+             key=cache_key,
+             value=cached_value,
+-            ttl=self._read_resource_settings.get("ttl", ONE_HOUR_IN_SECONDS),
++            ttl=ttl,
+         )
+ 
+         return cached_value.unwrap()
+@@ -597,16 +640,46 @@ class ResponseCachingMiddleware(Middleware):
+         if isinstance(value, InputRequiredPromptResult):
+             return value
+ 
++        ttl = self.resolve_ttl("get_prompt", context.message.name)
++        if ttl == 0:
++            return value
++
+         cached_value = CacheablePromptResult.wrap(value)
+ 
+         await self._get_prompt_cache.put(
+             key=cache_key,
+             value=cached_value,
+-            ttl=self._get_prompt_settings.get("ttl", ONE_HOUR_IN_SECONDS),
++            ttl=ttl,
+         )
+ 
+         return cached_value.unwrap()
+ 
++    def resolve_ttl(self, operation: str, name: str) -> int:
++        """The lifetime in seconds a result would be stored for; 0 if it would not be.
++
++        Args:
++            operation: "call_tool", "read_resource" or "get_prompt".
++            name: The tool name, resource URI or prompt name.
++
++        Raises:
++            ValueError: For any other operation.
++        """
++        if operation == "call_tool":
++            settings, key = self._call_tool_settings, "tool_ttls"
++            if not self._matches_tool_cache_settings(tool_name=name):
++                return 0
++        elif operation == "read_resource":
++            settings, key = self._read_resource_settings, "resource_ttls"
++        elif operation == "get_prompt":
++            settings, key = self._get_prompt_settings, "prompt_ttls"
++        else:
++            raise ValueError(f"Unknown operation: {operation!r}")
++        if settings.get("enabled") is False:
++            return 0
++        return _resolve_ttl(
++            settings.get(key), name, settings.get("ttl", ONE_HOUR_IN_SECONDS)
++        )
++
+     def _matches_tool_cache_settings(self, tool_name: str) -> bool:
+         """Check if the tool matches the cache settings for tool calls."""
+ 

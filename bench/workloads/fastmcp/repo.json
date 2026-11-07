@@ -1,0 +1,49 @@
+{
+  "slug": "fastmcp",
+  "clone": "fastmcp",
+  "url": "https://github.com/PrefectHQ/fastmcp",
+  "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+  "pin_evidence": {
+    "upstream_ci": "https://github.com/PrefectHQ/fastmcp/actions/runs/42134295313",
+    "note": "push to main; 8 'Tests: Python ...' jobs ran and passed, none skipped. Tag: after v4.1.4, describe v4.2.0a3+."
+  },
+  "workdir": ".",
+  "sync": "uv sync --frozen",
+  "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+  "parallel_args": "-n 2 --dist worksteal",
+  "serial_args": "-n 0",
+  "env": {},
+  "hubs": [
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "universal_imports": [
+    "fastmcp_slim/fastmcp/__init__.py",
+    "fastmcp_slim/fastmcp/settings.py"
+  ],
+  "package_roots": [
+    "fastmcp_slim"
+  ],
+  "library": "FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4)",
+  "quarantine_extra": [
+    {
+      "node": "tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance",
+      "reason": "Asserts a wall-clock bound of under 1 s. Alone on the untouched pin at load 8 it failed 6 of 8 runs. It measures the box, not the code."
+    },
+    {
+      "node": "tests/test_mcp_config.py::test_multi_client_lifespan",
+      "reason": "Carries its own 15 s timeout mark, which --timeout does not change. At --timeout=30 it timed out in 3 of 3 runs at load 5-9 in the experiment and 1 of 10 in the gate at load 5-8, so it depends on the machine's load."
+    },
+    {
+      "node": "tests/test_mcp_config.py::test_multi_client_force_close",
+      "reason": "Carries its own 15 s timeout mark, which --timeout does not change. At --timeout=30 it timed out in 3 of 3 runs at load 5-9 in the experiment and 1 of 10 in the gate at load 5-8, so it depends on the machine's load."
+    }
+  ],
+  "verifier_departures": [
+    {
+      "from": "--timeout=5, in reviews/benchmark-repos-v3-review.md and upstream's CI",
+      "to": "--timeout=30",
+      "decided": "2026-11-07, coordinator",
+      "reason": "The 5 s flag is upstream's CI convenience on idle runners. On 4 shared vCPUs with agents running it measures the machine: each full validation hit a different test at the limit, so quarantining did not converge. Applies in every setup."
+    }
+  ]
+}

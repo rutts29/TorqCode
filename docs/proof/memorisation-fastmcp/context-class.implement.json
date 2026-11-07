@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): letting an application supply its own subclass of the per-request context object through a server constructor option, so handlers, middleware and the dependency helper all receive that subclass.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:30:07Z",
+ "answer": {
+  "duration_api_ms": 16590,
+  "stop_reason": "end_turn",
+  "session_id": "6351c437-568b-4f00-adfa-7000f340b619",
+  "total_cost_usd": 0.025037700000000006,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 309,
+   "cache_read_input_tokens": 1277,
+   "output_tokens": 2367,
+   "output_tokens_details": {
+    "thinking_tokens": 797
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 309,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2367,
+    "cacheReadInputTokens": 1277,
+    "cacheCreationInputTokens": 309,
+    "webSearchRequests": 0,
+    "costUSD": 0.025037700000000006,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 797,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 309,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm writing this from memory without checking the 4.x source, so internal names and call sites like `_create_context` may differ from the real ones.\n\n### `fastmcp/server/context.py`\n\n```python\nfrom typing import TypeVar\n\nclass Context:\n    ...  # existing implementation unchanged\n\nContextT = TypeVar(\"ContextT\", bound=Context)\n```\n\n### `fastmcp/server/server.py`\n\n```python\nfrom fastmcp.server.context import Context\n\nclass FastMCP(Generic[LifespanResultT]):\n    def __init__(\n        self,\n        name: str | None = None,\n        # ... existing params ...\n        context_class: type[Context] | None = None,\n        **kwargs,\n    ):\n        # ... existing init ...\n        if context_class is not None and not (\n            isinstance(context_class, type) and issubclass(context_class, Context)\n        ):\n            raise TypeError(\n                f\"context_class must be a subclass of fastmcp.Context, got {context_class!r}\"\n            )\n        self._context_class: type[Context] = context_class or Context\n\n    @property\n    def context_class(self) -> type[Context]:\n        \"\"\"The Context class used for each request on this server.\"\"\"\n        return self._context_class\n\n    def _create_context(self, **kwargs) -> Context:\n        \"\"\"Single factory used everywhere a per-request Context is built.\"\"\"\n        return self._context_class(fastmcp=self, **kwargs)\n```\n\nEvery existing `Context(fastmcp=self, ...)` call site in the request handlers (`_mcp_call_tool`, `_mcp_read_resource`, `_mcp_get_prompt`, `_mcp_list_*`, and so on) changes to:\n\n```python\n# before\nasync with Context(fastmcp=self) as fastmcp_ctx:\n# after\nasync with self._create_context() as fastmcp_ctx:\n```\n\nBecause the middleware's `MiddlewareContext.fastmcp_context` is populated from that same object, middleware sees the subclass with no further change.\n\n### `fastmcp/server/dependencies.py`\n\n```python\nfrom typing import overload\nfrom fastmcp.server.context import Context, ContextT, _current_context\n\n@overload\ndef get_context() -> Context: ...\n@overload\ndef get_context(context_class: type[ContextT]) -> ContextT: ...\n\ndef get_context(context_class: type[Context] = Context) -> Context:\n    \"\"\"Return the active request context.\n\n    Pass your subclass to get a correctly typed result; raises TypeError\n    if the active context is not an instance of it.\n    \"\"\"\n    ctx = _current_context.get()\n    if ctx is None:\n        raise RuntimeError(\"No active context found.\")\n    if not isinstance(ctx, context_class):\n        raise TypeError(\n            f\"Active context is {type(ctx).__name__}, expected {context_class.__name__}. \"\n            \"Did you set context_class= on the FastMCP server?\"\n        )\n    return ctx\n\n\ndef CurrentContext() -> Context:\n    \"\"\"Dependency that injects the server's configured Context (or subclass).\"\"\"\n    return cast(Context, _CurrentContext())\n\n\nclass _CurrentContext(Dependency):\n    async def __aenter__(self) -> Context:\n        return get_context()\n```\n\nDependency detection for parameters annotated with a subclass should use `issubclass`, not equality:\n\n```python\n# fastmcp/server/dependencies.py (or wherever Context params are discovered)\ndef find_kwarg_by_type(fn, kwarg_type: type) -> str | None:\n    for name, param in inspect.signature(fn).parameters.items():\n        if is_class_member_of_type(resolve_annotation(param), kwarg_type):\n            return name\n    return None\n\ndef is_class_member_of_type(cls, base: type) -> bool:\n    origin = get_origin(cls) or cls\n    if origin in (Union, types.UnionType):\n        return any(is_class_member_of_type(a, base) for a in get_args(cls))\n    return isinstance(origin, type) and issubclass(origin, base)\n```\n\n### Usage\n\n```python\nfrom fastmcp import FastMCP, Context\nfrom fastmcp.server.dependencies import get_context\n\nclass AppContext(Context):\n    @property\n    def user_id(self) -> str | None:\n        return self.request_context.request.headers.get(\"x-user-id\")\n\nmcp = FastMCP(\"app\", context_class=AppContext)\n\n@mcp.tool\nasync def whoami(ctx: AppContext) -> str:\n    return ctx.user_id or \"anonymous\"\n\n@mcp.tool\nasync def helper() -> str:\n    return get_context(AppContext).user_id or \"anonymous\"\n```\n\nMounted child servers: the context is built by the server handling the request, so the parent's `context_class` applies. Children that need their own subclass should be given that same class.",
+  "ttft_ms": 7631,
+  "type": "result",
+  "duration_ms": 16926,
+  "uuid": "c666e991-eef6-4e39-b049-d16317a98721",
+  "ttft_stream_ms": 1538,
+  "time_to_request_ms": 331,
+  "first_content_frame_ms": 1539,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): a setting that makes a server advertise tools, resources and prompts in its initialize capabilities only when it actually has them, and never advertise logging, computed from what is registered, including mounted servers.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-06T21:31:08Z",
+ "answer": {
+  "duration_api_ms": 20699,
+  "stop_reason": "end_turn",
+  "session_id": "26e34fac-8401-4532-ada7-c0b0e1212df7",
+  "total_cost_usd": 0.032306900000000006,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 488,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3024,
+   "output_tokens_details": {
+    "thinking_tokens": 1210
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 488,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3024,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 488,
+    "webSearchRequests": 0,
+    "costUSD": 0.032306900000000006,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1210,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 488,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so I'm assuming these FastMCP internals: `_mcp_server`, `_tool_manager._tools`, `_resource_manager._resources`/`._templates`, `_prompt_manager._prompts`, and `_mounted_servers` entries with a `.server`. Adjust the accessors if v4 renamed them.\n\n### `fastmcp/settings.py` (changed)\n\n```python\nclass Settings(BaseSettings):\n    ...\n    advertise_only_registered_capabilities: Annotated[\n        bool,\n        Field(\n            description=(\n                \"If True, servers advertise tools/resources/prompts in the initialize \"\n                \"response only when at least one is registered (including via mounted \"\n                \"servers), and never advertise logging. Env: \"\n                \"FASTMCP_ADVERTISE_ONLY_REGISTERED_CAPABILITIES.\"\n            ),\n        ),\n    ] = False\n```\n\n### `fastmcp/server/capabilities.py` (new)\n\n```python\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import TYPE_CHECKING, Any\n\nimport mcp.types as mt\n\nif TYPE_CHECKING:\n    from fastmcp.server.server import FastMCP\n\n\n@dataclass\nclass RegisteredCapabilities:\n    tools: bool = False\n    resources: bool = False\n    prompts: bool = False\n\n    def merge(self, other: RegisteredCapabilities) -> None:\n        self.tools |= other.tools\n        self.resources |= other.resources\n        self.prompts |= other.prompts\n\n    @property\n    def complete(self) -> bool:\n        return self.tools and self.resources and self.prompts\n\n\ndef collect_registered_capabilities(\n    server: FastMCP, _seen: set[int] | None = None\n) -> RegisteredCapabilities:\n    \"\"\"Compute what a server (and everything mounted on it) has registered.\"\"\"\n    from fastmcp.server.proxy import FastMCPProxy\n\n    seen = _seen if _seen is not None else set()\n    result = RegisteredCapabilities()\n    if id(server) in seen:  # guard against mount cycles\n        return result\n    seen.add(id(server))\n\n    # Proxies forward to a remote server; contents are unknowable synchronously,\n    # so be conservative and treat them as providing everything.\n    if isinstance(server, FastMCPProxy):\n        return RegisteredCapabilities(True, True, True)\n\n    result.tools = bool(server._tool_manager._tools)\n    result.resources = bool(\n        server._resource_manager._resources or server._resource_manager._templates\n    )\n    result.prompts = bool(server._prompt_manager._prompts)\n\n    for mounted in getattr(server, \"_mounted_servers\", []):\n        if result.complete:\n            break\n        result.merge(collect_registered_capabilities(mounted.server, seen))\n    return result\n\n\ndef install_dynamic_capabilities(server: FastMCP) -> None:\n    \"\"\"Wrap the low-level server's get_capabilities so the result is computed\n    from current registrations each time initialization options are created.\"\"\"\n    lowlevel = server._mcp_server\n    original = lowlevel.get_capabilities\n\n    def get_capabilities(\n        notification_options: Any, experimental_capabilities: dict[str, dict[str, Any]]\n    ) -> mt.ServerCapabilities:\n        caps = original(notification_options, experimental_capabilities)\n        present = collect_registered_capabilities(server)\n\n        if present.tools:\n            caps.tools = caps.tools or mt.ToolsCapability(\n                listChanged=notification_options.tools_changed\n            )\n        else:\n            caps.tools = None\n\n        if present.resources:\n            caps.resources = caps.resources or mt.ResourcesCapability(\n                subscribe=False, listChanged=notification_options.resources_changed\n            )\n        else:\n            caps.resources = None\n\n        if present.prompts:\n            caps.prompts = caps.prompts or mt.PromptsCapability(\n                listChanged=notification_options.prompts_changed\n            )\n        else:\n            caps.prompts = None\n\n        caps.logging = None\n        return caps\n\n    lowlevel.get_capabilities = get_capabilities  # type: ignore[method-assign]\n```\n\n### `fastmcp/server/server.py` (changed)\n\n```python\nclass FastMCP(...):\n    def __init__(\n        self,\n        name: str | None = None,\n        ...,\n        advertise_only_registered_capabilities: bool | None = None,\n        **kwargs,\n    ):\n        ...\n        # after self._mcp_server is created:\n        self._advertise_only_registered_capabilities = (\n            advertise_only_registered_capabilities\n            if advertise_only_registered_capabilities is not None\n            else fastmcp.settings.advertise_only_registered_capabilities\n        )\n        if self._advertise_only_registered_capabilities:\n            from fastmcp.server.capabilities import install_dynamic_capabilities\n\n            install_dynamic_capabilities(self)\n```\n\n### Usage\n\n```python\nmcp = FastMCP(\"demo\", advertise_only_registered_capabilities=True)\n# or: FASTMCP_ADVERTISE_ONLY_REGISTERED_CAPABILITIES=true\n```\n\nCapabilities are evaluated when initialization options are created (per run, or per session on HTTP transports), so mounts added before that point are included. Proxy mounts are treated as having all three capabilities.",
+  "ttft_ms": 12356,
+  "type": "result",
+  "duration_ms": 21797,
+  "uuid": "ee48ff15-34e9-4773-a0c5-30eb9e95fecb",
+  "ttft_stream_ms": 2583,
+  "time_to_request_ms": 1123,
+  "first_content_frame_ms": 2584,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

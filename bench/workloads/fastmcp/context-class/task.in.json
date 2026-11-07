@@ -1,0 +1,13 @@
+{
+  "title": "Let a server use its own Context class",
+  "issue": {"number": 4238, "url": "https://github.com/PrefectHQ/fastmcp/issues/4238", "labels": ["enhancement", "server"]},
+  "novelty": {"grep_at_pin": ["context_class", "make_context"], "pr_searches": ["custom Context class", "context_class"], "findings": "Context is constructed inline at 8 sites in server.py, 3 in low_level.py, 6 in fastmcp_provider.py, and in proxy.py, skills/extension.py and fastmcp_tasks. No context_class option. PR search finds nothing that adds one. The issue also asks for a custom AuthContext; the task leaves that out."},
+  "interface": ["FastMCP.context_class", "FastMCP.make_context"],
+  "modules": [],
+  "leak": [["context_class", "fastmcp_slim"], ["make_context", "fastmcp_slim"]],
+  "expect_on_trunk": "context_class|make_context",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting an application supply its own subclass of the per-request context object through a server constructor option, so handlers, middleware and the dependency helper all receive that subclass.",
+            "names": ["context_class", "make_context"]}
+}

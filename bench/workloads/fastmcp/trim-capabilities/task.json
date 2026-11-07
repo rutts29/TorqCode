@@ -1,0 +1,128 @@
+{
+  "id": "trim-capabilities",
+  "order": 5,
+  "title": "Advertise only the capabilities a server actually has",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 6080,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/6080",
+      "labels": [
+        "enhancement",
+        "server"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "trim_capabilities",
+        "get_capabilities in low_level.py"
+      ],
+      "pr_searches": [
+        "capabilities tools-only",
+        "advertise capabilities"
+      ],
+      "findings": "low_level.py get_capabilities advertises by handler at the pin, unconditionally. Open PR #5062 only gates the MCP Apps extension, which this task leaves alone; #5311 concerns list_changed flags over stdio."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/capabilities.py",
+      "fastmcp_slim/fastmcp/server/low_level.py",
+      "fastmcp_slim/fastmcp/settings.py"
+    ],
+    "tests": [
+      "tests/test_hidden_trim_capabilities.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/capabilities.py",
+    "fastmcp_slim/fastmcp/server/low_level.py",
+    "fastmcp_slim/fastmcp/settings.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_trim_capabilities.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_tools_only_server",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_setting_off_changes_nothing",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_environment_variable",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_each_kind_counts_and_an_empty_server_advertises_none",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_computed_when_asked_not_at_construction",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_mounted_server_counts_through_namespace_and_renames",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_unknown_provider_counts_as_everything",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_unknown_provider_inside_a_mount_counts_too",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_transform_on_the_server_counts_as_tools",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_trim_capabilities.py::test_requests_still_work_for_kinds_not_advertised",
+        "expect_on_trunk": "trim_capabilities",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Settings.trim_capabilities"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "trim_capabilities",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 92,
+    "solution_patch_lines": 131,
+    "hidden_test_lines": 152,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "a setting that makes a server advertise tools, resources and prompts in its initialize capabilities only when it actually has them, and never advertise logging, computed from what is registered, including mounted servers.",
+    "names": [
+      "trim_capabilities",
+      "FASTMCP_TRIM_CAPABILITIES"
+    ]
+  }
+}

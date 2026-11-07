@@ -1,0 +1,166 @@
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index bb5c79f..2c19063 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -333,6 +333,7 @@ class FastMCP(
+         middleware: Sequence[Middleware] | None = None,
+         providers: Sequence[Provider] | None = None,
+         transforms: Sequence[Transform] | None = None,
++        omit_output_schema: bool | None = None,
+         lifespan: LifespanCallable | Lifespan | None = None,
+         tools: Sequence[Tool | Callable[..., Any]] | None = None,
+         on_duplicate: DuplicateBehavior | None = None,
+@@ -378,6 +379,17 @@ class FastMCP(
+         for t in transforms or []:
+             self.add_transform(t)
+ 
++        self.omit_output_schema: bool = (
++            omit_output_schema
++            if omit_output_schema is not None
++            else fastmcp.settings.omit_output_schema
++        )
++        if self.omit_output_schema:
++            from fastmcp.server.transforms.output_schema import OmitOutputSchema
++
++            # Added last, so it is outermost and also covers what user transforms produce.
++            self.add_transform(OmitOutputSchema())
++
+         # Store mask_error_details for execution error handling
+         self._mask_error_details: bool = (
+             mask_error_details
+diff --git a/fastmcp_slim/fastmcp/server/transforms/output_schema.py b/fastmcp_slim/fastmcp/server/transforms/output_schema.py
+new file mode 100644
+index 0000000..fcdb703
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/server/transforms/output_schema.py
+@@ -0,0 +1,33 @@
++"""Serve tools without their output schemas."""
++
++from __future__ import annotations
++
++from collections.abc import Sequence
++
++from fastmcp.server.transforms import GetToolNext, Transform
++from fastmcp.tools.base import Tool
++from fastmcp.utilities.versions import VersionSpec
++
++
++class OmitOutputSchema(Transform):
++    """Serves every tool as if it were declared with ``output_schema=None``.
++
++    A copy of the tool carries the change, so both its listing and its call result
++    follow the rules for a tool with no output schema. The original is untouched,
++    and a mounted server still serves its own tools with their schemas.
++    """
++
++    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
++        return [_without_schema(tool) for tool in tools]
++
++    async def get_tool(
++        self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
++    ) -> Tool | None:
++        tool = await call_next(name, version=version)
++        return _without_schema(tool) if tool is not None else None
++
++
++def _without_schema(tool: Tool) -> Tool:
++    if tool.output_schema is None:
++        return tool
++    return tool.model_copy(update={"output_schema": None})
+diff --git a/fastmcp_slim/fastmcp/settings.py b/fastmcp_slim/fastmcp/settings.py
+index e58a28b..bf660e9 100644
+--- a/fastmcp_slim/fastmcp/settings.py
++++ b/fastmcp_slim/fastmcp/settings.py
+@@ -319,6 +319,19 @@ class Settings(BaseSettings):
+         ),
+     ] = False
+ 
++    omit_output_schema: Annotated[
++        bool,
++        Field(
++            description=inspect.cleandoc(
++                """
++                If True, servers serve every tool as if it had been declared with
++                output_schema=None, for clients that cannot handle the field. A
++                server's omit_output_schema constructor argument overrides this.
++                """
++            ),
++        ),
++    ] = False
++
+     show_server_banner: Annotated[
+         bool,
+         Field(
+diff --git a/fastmcp_slim/fastmcp/tools/base.py b/fastmcp_slim/fastmcp/tools/base.py
+index d75cc60..758473f 100644
+--- a/fastmcp_slim/fastmcp/tools/base.py
++++ b/fastmcp_slim/fastmcp/tools/base.py
+@@ -7,6 +7,7 @@ from typing import (
+     Annotated,
+     Any,
+     ClassVar,
++    Literal,
+ )
+ 
+ import mcp_types
+@@ -461,7 +462,7 @@ class Tool(FastMCPComponent):
+         description: str | NotSetT | None = NotSet,
+         tags: set[str] | None = None,
+         annotations: ToolAnnotations | NotSetT | None = NotSet,
+-        output_schema: dict[str, Any] | NotSetT | None = NotSet,
++        output_schema: dict[str, Any] | Literal[False] | NotSetT | None = NotSet,
+         meta: dict[str, Any] | NotSetT | None = NotSet,
+         transform_args: dict[str, ArgTransform] | None = None,
+         transform_fn: Callable[..., Any] | None = None,
+diff --git a/fastmcp_slim/fastmcp/tools/tool_transform.py b/fastmcp_slim/fastmcp/tools/tool_transform.py
+index fbba0fa..b2065c6 100644
+--- a/fastmcp_slim/fastmcp/tools/tool_transform.py
++++ b/fastmcp_slim/fastmcp/tools/tool_transform.py
+@@ -395,9 +395,19 @@ class TransformedTool(Tool):
+     forwarding_fn: SkipJsonSchema[
+         Callable[..., Any]
+     ]  # Always present, handles arg transformation
++    strip_structured_content: SkipJsonSchema[bool] = False
+     transform_args: dict[str, ArgTransform]
+ 
+     async def run(self, arguments: dict[str, Any]) -> ToolResult:
++        """Run the tool, leaving out structured content if the tool disabled it."""
++        result = await self._run_transformed(arguments)
++        if self.strip_structured_content and not isinstance(
++            result, InputRequiredToolResult
++        ):
++            return ToolResult(content=result.content, meta=result.meta)
++        return result
++
++    async def _run_transformed(self, arguments: dict[str, Any]) -> ToolResult:
+         """Run the tool with context set for forward() functions.
+ 
+         This method executes the tool's function while setting up the context
+@@ -502,7 +512,7 @@ class TransformedTool(Tool):
+         transform_fn: Callable[..., Any] | None = None,
+         transform_args: dict[str, ArgTransform] | None = None,
+         annotations: ToolAnnotations | NotSetT | None = NotSet,
+-        output_schema: dict[str, Any] | NotSetT | None = NotSet,
++        output_schema: dict[str, Any] | Literal[False] | NotSetT | None = NotSet,
+         meta: dict[str, Any] | NotSetT | None = NotSet,
+     ) -> TransformedTool:
+         """Create a transformed tool from a parent tool.
+@@ -615,7 +625,9 @@ class TransformedTool(Tool):
+             else:
+                 final_output_schema = tool.output_schema
+         else:
+-            final_output_schema = cast(dict | None, output_schema)
++            final_output_schema = (
++                None if output_schema is False else cast(dict | None, output_schema)
++            )
+ 
+         if transform_fn is None:
+             # User wants pure transformation - use forwarding_fn as the main function
+@@ -724,6 +736,7 @@ class TransformedTool(Tool):
+             icons=tool.icons,
+             parameters=final_schema,
+             output_schema=final_output_schema,
++            strip_structured_content=output_schema is False,
+             tags=tags or tool.tags,
+             annotations=final_annotations,
+             meta=final_meta,

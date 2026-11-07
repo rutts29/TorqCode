@@ -1,0 +1,50 @@
+# fastmcp at 6884153bfe; tasks (8): context-class, omit-output-schema, require-one-of, scope-failure-hook, server-stop, server-unmount, tool-cache-ttl, trim-capabilities
+# agents=4 landing=325.0s; leases cover source files in solution.patch
+
+## source files and size
+context-class        82 lines  fastmcp_slim/fastmcp/server/low_level.py fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py fastmcp_slim/fastmcp/server/providers/proxy.py fastmcp_slim/fastmcp/server/server.py fastmcp_slim/fastmcp/skills/extension.py fastmcp_tasks/fastmcp_tasks/context.py
+omit-output-schema   64 lines  fastmcp_slim/fastmcp/server/server.py fastmcp_slim/fastmcp/server/transforms/output_schema.py fastmcp_slim/fastmcp/settings.py fastmcp_slim/fastmcp/tools/base.py fastmcp_slim/fastmcp/tools/tool_transform.py
+require-one-of       75 lines  fastmcp_slim/fastmcp/tools/__init__.py fastmcp_slim/fastmcp/tools/function_tool.py fastmcp_slim/fastmcp/tools/param_groups.py
+scope-failure-hook   97 lines  fastmcp_slim/fastmcp/exceptions.py fastmcp_slim/fastmcp/server/middleware/authorization.py
+server-stop          77 lines  fastmcp_slim/fastmcp/server/mixins/transport.py
+server-unmount       83 lines  fastmcp_slim/fastmcp/server/providers/aggregate.py fastmcp_slim/fastmcp/server/server.py
+tool-cache-ttl       67 lines  fastmcp_slim/fastmcp/server/middleware/caching.py
+trim-capabilities    92 lines  fastmcp_slim/fastmcp/server/capabilities.py fastmcp_slim/fastmcp/server/low_level.py fastmcp_slim/fastmcp/settings.py
+
+## pairs
+context-class      x omit-output-schema  shared=server.py  universal=-  imports=extension.py~>server.py,fastmcp_provider.py->base.py,fastmcp_provider.py~>server.py,low_level.py~>server.py,proxy.py->base.py,proxy.py->server.py,server.py->base.py,server.py->low_level.py,server.py->settings.py(universal),server.py->tool_transform.py,server.py~>fastmcp_provider.py,server.py~>proxy.py
+context-class      x require-one-of      shared=-  universal=-  imports=server.py->function_tool.py
+context-class      x scope-failure-hook  shared=-  universal=-  imports=proxy.py->exceptions.py,server.py->exceptions.py
+context-class      x server-stop         shared=-  universal=-  imports=transport.py->fastmcp_provider.py,transport.py~>server.py
+context-class      x server-unmount      shared=server.py  universal=-  imports=aggregate.py~>fastmcp_provider.py,aggregate.py~>server.py,extension.py~>server.py,fastmcp_provider.py~>server.py,low_level.py~>server.py,proxy.py->aggregate.py,proxy.py->server.py,server.py->aggregate.py,server.py->low_level.py,server.py~>fastmcp_provider.py,server.py~>proxy.py
+context-class      x trim-capabilities   shared=low_level.py  universal=-  imports=low_level.py~>server.py,server.py->low_level.py,server.py->settings.py(universal)
+omit-output-schema x require-one-of      shared=-  universal=-  imports=__init__.py->base.py,__init__.py->tool_transform.py,base.py~>function_tool.py,function_tool.py->base.py,server.py->function_tool.py,tool_transform.py->function_tool.py
+omit-output-schema x scope-failure-hook  shared=-  universal=-  imports=authorization.py->base.py,base.py->exceptions.py,server.py->exceptions.py
+omit-output-schema x server-stop         shared=-  universal=-  imports=transport.py~>server.py
+omit-output-schema x server-unmount      shared=server.py  universal=-  imports=aggregate.py~>base.py,aggregate.py~>server.py,server.py->aggregate.py,server.py->base.py,server.py->settings.py(universal),server.py->tool_transform.py
+omit-output-schema x tool-cache-ttl      shared=-  universal=-  imports=caching.py->base.py
+omit-output-schema x trim-capabilities   shared=-  universal=settings.py  imports=low_level.py~>server.py,server.py->low_level.py,server.py->settings.py(universal)
+require-one-of     x scope-failure-hook  shared=-  universal=-  imports=function_tool.py->exceptions.py
+require-one-of     x server-unmount      shared=-  universal=-  imports=server.py->function_tool.py
+scope-failure-hook x server-unmount      shared=-  universal=-  imports=aggregate.py->exceptions.py,server.py->exceptions.py
+server-stop        x server-unmount      shared=-  universal=-  imports=transport.py~>server.py
+server-unmount     x trim-capabilities   shared=-  universal=-  imports=low_level.py~>server.py,server.py->low_level.py,server.py->settings.py(universal)
+
+lease-contending pairs: 4 on 2 files
+  fastmcp_slim/fastmcp/server/server.py: 3 pairs: [('context-class', 'omit-output-schema'), ('context-class', 'server-unmount'), ('omit-output-schema', 'server-unmount')]
+  fastmcp_slim/fastmcp/server/low_level.py: 1 pairs: [('context-class', 'trim-capabilities')]
+disjoint pairs (no shared source): 24, of which no import edge either: 11
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     83.3      48.3    1.72x        1.72x
+uniform      10    123.3      53.3    2.31x        2.31x
+uniform      20    203.3      76.3    2.67x        3.03x
+affine        5     83.3      47.8    1.74x        1.74x
+affine       10    123.3      52.4    2.36x        2.36x
+affine       20    203.3      75.0    2.71x        3.11x
+linear        5     83.3      47.4    1.76x        1.76x
+linear       10    123.3      51.4    2.40x        2.40x
+linear       20    203.3      73.8    2.76x        3.19x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS

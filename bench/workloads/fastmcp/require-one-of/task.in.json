@@ -1,0 +1,13 @@
+{
+  "title": "Tools whose parameters are alternatives",
+  "issue": {"number": 5787, "url": "https://github.com/PrefectHQ/fastmcp/issues/5787", "labels": ["enhancement"]},
+  "novelty": {"grep_at_pin": ["require_one_of", "exactly_one_of", "anyOf in tools/function_tool.py"], "pr_searches": ["anyOf required parameters", "mutually exclusive parameters tool"], "findings": "No declarative group at the pin. PR search finds #4876 (anyOf in generated CLIs, a different problem) and #4691 (elicitation by annotation)."},
+  "interface": ["fastmcp.tools.require_one_of", "fastmcp.tools.exactly_one_of", "require_one_of", "exactly_one_of"],
+  "modules": [],
+  "leak": [["require_one_of", null], ["exactly_one_of", null]],
+  "expect_on_trunk": "cannot import name '(require_one_of|exactly_one_of)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "declaring on a tool function that some optional parameters are alternatives, at least one or exactly one of which must be given, so that the generated input schema expresses it with anyOf or oneOf and a call that violates it is rejected before the body runs.",
+            "names": ["require_one_of", "exactly_one_of"]}
+}

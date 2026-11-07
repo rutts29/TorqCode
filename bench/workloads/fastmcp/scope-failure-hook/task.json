@@ -1,0 +1,149 @@
+{
+  "id": "scope-failure-hook",
+  "order": 7,
+  "title": "Customise the response when a token lacks a required scope",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 4334,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/4334",
+      "labels": [
+        "enhancement",
+        "auth"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "on_insufficient_scope",
+        "www_authenticate",
+        "InsufficientScopeError"
+      ],
+      "pr_searches": [
+        "insufficient_scope hook",
+        "on_insufficient_scope",
+        "insufficient scope custom"
+      ],
+      "findings": "AuthMiddleware raises a fixed InsufficientScopeError at three sites at the pin, with no hook. #4623 added the error itself (SEP-2350); nothing lets an application change it."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/exceptions.py",
+      "fastmcp_slim/fastmcp/server/middleware/authorization.py"
+    ],
+    "tests": [
+      "tests/test_hidden_scope_failure_hook.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/exceptions.py",
+    "fastmcp_slim/fastmcp/server/middleware/authorization.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_scope_failure_hook.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_returned_error_replaces_the_original",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_handler_receives_the_error_and_context",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_returning_none_keeps_the_original_error",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_async_handler_works",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_other_return_values_raise_type_error",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_exception_raised_by_the_handler_propagates",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_handler_covers_resource_reads_and_prompt_gets",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_handler_not_called_when_allowed_or_denied_for_other_reasons",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_handler_not_called_without_a_token",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_list_filtering_does_not_call_the_handler",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_www_authenticate_format",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_scope_failure_hook.py::test_www_authenticate_escapes_and_drops_an_empty_scope",
+        "expect_on_trunk": "on_insufficient_scope|www_authenticate",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "AuthMiddleware(on_insufficient_scope=)",
+    "InsufficientScopeHandler",
+    "InsufficientScopeError.www_authenticate"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "on_insufficient_scope",
+      "path": null
+    },
+    {
+      "token": "InsufficientScopeHandler",
+      "path": null
+    },
+    {
+      "token": "def www_authenticate",
+      "path": null
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 97,
+    "solution_patch_lines": 174,
+    "hidden_test_lines": 187,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting an application customise the error and the scopes reported when the authorization middleware finds a token is missing scopes, through a handler given to that middleware, plus a helper that formats the RFC 6750 challenge header.",
+    "names": [
+      "on_insufficient_scope",
+      "InsufficientScopeHandler",
+      "www_authenticate"
+    ]
+  }
+}

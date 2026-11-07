@@ -1,0 +1,255 @@
+{
+ "repo": "https://github.com/PrefectHQ/fastmcp",
+ "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+ "pin_evidence": {
+  "upstream_ci": "https://github.com/PrefectHQ/fastmcp/actions/runs/42134295313",
+  "note": "push to main; 8 'Tests: Python ...' jobs ran and passed, none skipped. Tag: after v4.1.4, describe v4.2.0a3+."
+ },
+ "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+ "parallel_args": "-n 2 --dist worksteal",
+ "serial_args": "-n 0",
+ "verifier_departures": [
+  {
+   "from": "--timeout=5, in reviews/benchmark-repos-v3-review.md and upstream's CI",
+   "to": "--timeout=30",
+   "decided": "2026-11-07, coordinator",
+   "reason": "The 5 s flag is upstream's CI convenience on idle runners. On 4 shared vCPUs with agents running it measures the machine: each full validation hit a different test at the limit, so quarantining did not converge. Applies in every setup."
+  }
+ ],
+ "env": {
+  "TZ": "UTC",
+  "LANG": "C.UTF-8",
+  "PYTHONHASHSEED": "0",
+  "HOME": "/tmp/home",
+  "TERM": "dumb",
+  "UV_OFFLINE": "1",
+  "UV_NO_SYNC": "1"
+ },
+ "modes": {
+  "parallel": {
+   "runs": [
+    {
+     "label": "parallel-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 329.3,
+     "load_start": 5.13,
+     "load_end": 6.97,
+     "at": "2026-11-07T04:26:05Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 1190,
+     "cpu_s": 513.4
+    },
+    {
+     "label": "parallel-2",
+     "rc": 1,
+     "stalled_after_report": false,
+     "wall_s": 320.2,
+     "load_start": 6.59,
+     "load_end": 7.04,
+     "at": "2026-11-07T04:31:40Z",
+     "counts": {
+      "passed": 10654,
+      "skipped": 7,
+      "failed": 1
+     },
+     "peak_rss_mb": 1237,
+     "cpu_s": 492.4
+    },
+    {
+     "label": "parallel-3",
+     "rc": 1,
+     "stalled_after_report": false,
+     "wall_s": 324.5,
+     "load_start": 6.87,
+     "load_end": 6.78,
+     "at": "2026-11-07T04:37:05Z",
+     "counts": {
+      "passed": 10654,
+      "skipped": 7,
+      "failed": 1
+     },
+     "peak_rss_mb": 1302,
+     "cpu_s": 487.9
+    },
+    {
+     "label": "parallel-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 325.6,
+     "load_start": 6.63,
+     "load_end": 6.47,
+     "at": "2026-11-07T04:42:35Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 1237,
+     "cpu_s": 490.5
+    },
+    {
+     "label": "parallel-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 324.1,
+     "load_start": 6.36,
+     "load_end": 8.24,
+     "at": "2026-11-07T04:48:06Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 1230,
+     "cpu_s": 489.6
+    }
+   ]
+  },
+  "serial": {
+   "runs": [
+    {
+     "label": "serial-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 488.7,
+     "load_start": 7.98,
+     "load_end": 5.4,
+     "at": "2026-11-07T04:53:36Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 773,
+     "cpu_s": 432.1
+    },
+    {
+     "label": "serial-2",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 474.6,
+     "load_start": 5.4,
+     "load_end": 5.16,
+     "at": "2026-11-07T05:01:49Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 717,
+     "cpu_s": 420.7
+    },
+    {
+     "label": "serial-3",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 471.1,
+     "load_start": 5.14,
+     "load_end": 5.02,
+     "at": "2026-11-07T05:09:49Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 709,
+     "cpu_s": 420.0
+    },
+    {
+     "label": "serial-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 477.9,
+     "load_start": 5.02,
+     "load_end": 5.71,
+     "at": "2026-11-07T05:17:45Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 742,
+     "cpu_s": 421.2
+    },
+    {
+     "label": "serial-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 474.2,
+     "load_start": 5.66,
+     "load_end": 4.6,
+     "at": "2026-11-07T05:25:48Z",
+     "counts": {
+      "passed": 10655,
+      "skipped": 7
+     },
+     "peak_rss_mb": 715,
+     "cpu_s": 422.0
+    }
+   ]
+  }
+ },
+ "tests_seen": 10662,
+ "quarantine_count": 3,
+ "quarantine": [
+  {
+   "node": "tests/test_mcp_config.py::test_multi_client_force_close",
+   "outcomes": {
+    "parallel": [
+     "passed",
+     "passed",
+     "failed",
+     "passed",
+     "passed"
+    ],
+    "serial": [
+     "passed",
+     "passed",
+     "passed",
+     "passed",
+     "passed"
+    ]
+   }
+  },
+  {
+   "node": "tests/test_mcp_config.py::test_multi_client_lifespan",
+   "outcomes": {
+    "parallel": [
+     "passed",
+     "failed",
+     "passed",
+     "passed",
+     "passed"
+    ],
+    "serial": [
+     "passed",
+     "passed",
+     "passed",
+     "passed",
+     "passed"
+    ]
+   }
+  },
+  {
+   "node": "tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance",
+   "outcomes": {
+    "parallel": [
+     "passed",
+     "passed",
+     "passed",
+     "passed",
+     "passed"
+    ],
+    "serial": [
+     "passed",
+     "passed",
+     "passed",
+     "passed",
+     "passed"
+    ]
+   },
+   "reason": "Asserts a wall-clock bound of under 1 s. Alone on the untouched pin at load 8 it failed 6 of 8 runs. It measures the box, not the code."
+  }
+ ],
+ "parallel_wall_median_s": 324.5,
+ "gate_wall_limit_s": 330.0,
+ "five_serial_five_parallel": true
+}
