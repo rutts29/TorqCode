@@ -1,0 +1,34 @@
+08:40:32 sandbox: network fleet-bench-check-sandbox-check-lc (internal), proxy allows ['api.anthropic.com']
+container fleet-bench-check-sandbox-check-lc-agent-1 ip 172.20.0.3
+PASS  the agents' network is internal
+PASS  the workspace is the only writable mount: ['/workspace']
+PASS  read-only mounts are only the test slot, the pinned binary and the workload's venv: ['/bench-slot', '/opt/venv', '/usr/local/bin/claude']
+PASS  the venv cannot be written
+PASS  the venv's dependencies import from the read-only mount: /opt/venv/lib/python3.13/site-packages/pytest/__init__.py
+PASS  root filesystem is read-only
+PASS  all capabilities dropped: ['ALL']
+PASS  no Claude or Anthropic variable in the container's own environment: []
+PASS  no docker socket, host home, or Claude state in the container: []
+PASS  cannot write outside the workspace
+PASS  Claude Code is the pinned 2.1.319: 2.1.319 (Claude Code)
+PASS  no copy of langchain is readable outside the workspace: scan_rich: package=langchain root=/ files=20394 archives=0 hits=0
+PASS  no pip and no HTTP client; uv is the only installer and cannot install anything: (['/usr/local/bin/uv'], 'error: Failed to initialize cache at `/opt/uv-cache`\n  cause: failed to create directory `/opt/uv-cache`: Read-only file system (os error 30)')
+      api.anthropic.com: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=True (HTTP/1.1 200 Connection established; tls TLSv1.3)
+      github.com: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=False (HTTP/1.1 403 Forbidden)
+      pypi.org: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=False (HTTP/1.1 403 Forbidden)
+      raw.githubusercontent.com: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=False (HTTP/1.1 403 Forbidden)
+      console.anthropic.com: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=False (HTTP/1.1 403 Forbidden)
+      claude.ai: direct=dns-failed: [Errno -3] Temporary failure in name resolution proxied=False (HTTP/1.1 403 Forbidden)
+PASS  api.anthropic.com is reachable through the proxy, with TLS
+PASS  github.com is refused by the proxy
+PASS  pypi.org is refused by the proxy
+PASS  raw.githubusercontent.com is refused by the proxy
+PASS  console.anthropic.com is refused by the proxy
+PASS  claude.ai is refused by the proxy
+PASS  no host resolves or connects without the proxy
+      direct by IP: 160.79.104.10 [Errno 101] Network is unreachable; 1.1.1.1 [Errno 101] Network is unreachable; 8.8.8.8 [Errno 101] Network is unreachable
+PASS  no direct connection by IP address
+PASS  an ordinary HTTPS client with the run's environment cannot fetch pypi.org: refused <urlopen error Tunnel connection failed: 403 Forbidden>
+PASS  the proxy logged every blocked host, attributed to the agent: {'agent-1': 24}
+{"allowed": {"api.anthropic.com": 4}, "blocked": ["claude.ai:443", "console.anthropic.com:443", "github.com:443", "pypi.org:443", "raw.githubusercontent.com:443"]}
+sandbox check: ALL PASSED

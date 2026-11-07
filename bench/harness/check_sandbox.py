@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import git  # noqa: E402
+import workload as workloads
 from sandbox import AGENT_ENV, CLAUDE_VERSION, PROXY_ALIAS, PROXY_PORT, Sandbox, docker  # noqa: E402
 
 BLOCKED = ("github.com", "pypi.org", "raw.githubusercontent.com", "console.anthropic.com", "claude.ai")
@@ -33,7 +34,11 @@ def main() -> int:
     workspace = work / "ws"
     workspace.mkdir(exist_ok=True)
     git(workspace, "init", "-q")
-    sandbox = Sandbox(run_id=f"check-{work.name}"[:30], run_dir=work, fake=False, suite_timeout_s=120)
+    # An optional second argument names a workload directory: the check then runs the
+    # repo image with that workload's venv mounted read-only at /opt/venv.
+    wl = workloads.load(sys.argv[2]) if len(sys.argv) > 2 else workloads.load()
+    sandbox = Sandbox(run_id=f"check-{work.name}"[:30], run_dir=work, fake=False, suite_timeout_s=120, workload=wl)
+    repo = wl.kind != "rich"
     try:
         sandbox.up()
         agent = sandbox.start_agent("agent-1", workspace, [])
@@ -46,8 +51,15 @@ def main() -> int:
         writable = sorted(d for d, m in mounts.items() if m["RW"])
         readonly = sorted(d for d, m in mounts.items() if not m["RW"])
         check("the workspace is the only writable mount", writable == ["/workspace"], writable)
-        check("read-only mounts are only the test slot and the pinned binary",
-              readonly == ["/bench-slot", "/usr/local/bin/claude"], readonly)
+        expected_ro = ["/bench-slot", "/opt/venv", "/usr/local/bin/claude"] if repo else ["/bench-slot", "/usr/local/bin/claude"]
+        check("read-only mounts are only the test slot, the pinned binary" + (" and the workload's venv" if repo else ""),
+              readonly == expected_ro, readonly)
+        if repo:
+            check("the venv cannot be written", agent.sh("touch /opt/venv/x 2>/dev/null", check=False).returncode != 0)
+            # The target package itself is an editable install that lives in the workspace, so
+            # a dependency every workload has is what proves the venv is the one in use.
+            where = agent.sh("/opt/venv/bin/python -c 'import pytest; print(pytest.__file__)'", check=False).stdout.strip()
+            check("the venv's dependencies import from the read-only mount", where.startswith("/opt/venv/"), where)
         check("root filesystem is read-only", info["HostConfig"]["ReadonlyRootfs"] is True)
         check("all capabilities dropped", info["HostConfig"]["CapDrop"] == ["ALL"], info["HostConfig"]["CapDrop"])
         leaked = [e.split("=")[0] for e in info["Config"]["Env"] if e.startswith(("ANTHROPIC", "CLAUDE"))]
@@ -60,10 +72,17 @@ def main() -> int:
         check("cannot write outside the workspace", agent.sh("touch /usr/x 2>/dev/null", check=False).returncode != 0)
         version = agent.sh("claude --version", env={"DISABLE_AUTOUPDATER": "1"}).stdout.strip()
         check(f"Claude Code is the pinned {CLAUDE_VERSION}", version.startswith(CLAUDE_VERSION), version)
-        scan = agent.sh("python /opt/bench/scan_rich.py / --exclude /workspace", check=False)
-        check("no copy of Rich is readable", scan.returncode == 0, scan.stdout.strip())
+        scan = agent.sh(wl.scan_command("/workspace", "/fake-tasks"), check=False)
+        check(f"no copy of {wl.leak_target} is readable outside the workspace", scan.returncode == 0, scan.stdout.strip())
         pip = agent.sh("python -m pip --version 2>&1; which pip uv curl wget 2>&1 || true", check=False).stdout
-        check("no package installer or HTTP client", "No module named pip" in pip and "/" not in pip.split("\n", 1)[1], "")
+        found = [t for t in pip.split("\n", 1)[1].split() if "/" in t]
+        if repo:  # uv is on PATH by design, offline and never syncing; nothing else may be
+            install = agent.sh("uv pip install --python /opt/venv/bin/python requests 2>&1 | tail -2", check=False)
+            check("no pip and no HTTP client; uv is the only installer and cannot install anything",
+                  "No module named pip" in pip and all(t.endswith("/uv") for t in found) and "Installed" not in install.stdout,
+                  (found, install.stdout.strip()[-160:]))
+        else:
+            check("no package installer or HTTP client", "No module named pip" in pip and not found, found)
 
         host_ip = socket.gethostbyname("api.anthropic.com")
         probe = agent.sh(f"python /opt/bench/net_probe.py {PROXY_ALIAS}:{PROXY_PORT} api.anthropic.com {' '.join(BLOCKED)}")

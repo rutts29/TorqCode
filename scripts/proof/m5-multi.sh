@@ -77,6 +77,8 @@ for d in ("bench/tasks", "bench/tasks-heavy", "bench/workloads/fastmcp", "bench/
     print(f"  ok {w.name}: base {base[:12]} = tree of {w.trunk_sha()[:12]}, one commit, no missing objects; suite timeout {w.suite_timeout_s}s; quarantine {len(w.quarantine())}")
 PY
 
+  python3 bench/harness/check_sandbox.py "$work/sandbox-repo" bench/workloads/langchain_v1 > "$work/sandbox-repo.txt" 2>&1 || die "repo-image sandbox check (see $work/sandbox-repo.txt)"
+  tail -1 "$work/sandbox-repo.txt"
   section "2. fake agent on bench/tasks-heavy, through the new workload path: S0 and S2"
   run --workload bench/tasks-heavy --setup S0 --fake-agent --fake-own-suite "" --out "$work/heavy-S0"
   assert heavy "$work/heavy-S0" || die "tasks-heavy S0"
