@@ -30,7 +30,11 @@ def pytest_plugins(site):
         cp.optionxform = str
         cp.read(path)
         if cp.has_section("pytest11"):
-            plugins += [value.strip().split(":")[0] for _, value in cp.items("pytest11")]
+            # Entry-point names, not module paths: `-p xdist` registers the plugin under the
+            # name other plugins look it up by (pytest-retry asks has_plugin("xdist") before it
+            # sets up its xdist workers); `-p xdist.plugin` registers it as "xdist.plugin" and
+            # that lookup fails, so every worker dies on start and the suite reports no tests.
+            plugins += [key for key, _ in cp.items("pytest11")]
     return plugins
 
 

@@ -51,7 +51,7 @@ The default image is one pytest for every project, and that does not fit a proje
 | `workdir` | pytest's directory and rootdir. Node ids are reported from the repo root, as `test_paths` and the test diff name them |
 | `pytest_config` | replaces `-c /fleet/pytest.ini` |
 | `pytest_args` | the project's own options: markers, ignores, its `-n 2`, the quarantine as `--deselect`, and its import mode |
-| `pytest_plugins` | every `pytest11` entry point of the venv's locked packages. Autoload stays off, so an entry point in a candidate's tree loads nothing |
+| `pytest_plugins` | every `pytest11` entry point of the venv's locked packages, by entry-point name (`xdist`, not `xdist.plugin`): plugins look each other up by that name, and pytest-retry's xdist workers die when it is missing. Autoload stays off, so an entry point in a candidate's tree loads nothing |
 | `pythonpath` | the venv's editable roots, from its `.pth` files and editable finders |
 | `git_trees` | make each tree a one-commit repo, because some tests call `git rev-parse` |
 | `env` | the project's environment, plus `FLEET_CHILD_PYTHON`, the Python of a venv shell in `/deps` whose site-packages is `/deps` itself. A project's tests start children with `sys.executable`, and some clients scrub the child's environment, so the interpreter has to find its packages by itself, as it does in the gate's venv. The launcher sets `sys.executable` and the children's `PYTHONPATH` to it; the checker's own process keeps its path order |
