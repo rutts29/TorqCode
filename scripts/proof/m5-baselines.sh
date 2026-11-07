@@ -10,6 +10,7 @@
 # non-zero. Run outputs stay under .work/bench/proof-*; the real runs' run.json and summaries are saved to
 # docs/proof/m5-real-smoke/.
 set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
 cd "$(git rev-parse --show-toplevel)"
 export DOCKER_CONTEXT=rootless
 

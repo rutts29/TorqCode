@@ -88,9 +88,37 @@ def _parse(lines):
     return run
 
 
+def _commit_tree(tree, env):
+    """Some projects' tests call `git rev-parse`, and the trees here are plain exports: make the tree a one-commit repo."""
+    for args in (["init", "-q", "-b", "main"], ["add", "-A", "-f"],
+                 ["-c", "user.name=fleet-verifier", "-c", "user.email=verifier@fleet.invalid", "commit", "-q", "--no-verify", "-m", "tree"]):
+        subprocess.run(["git", *args], cwd=tree, env=env, check=True, stdin=subprocess.DEVNULL, stdout=2, stderr=2)
+    shutil.rmtree(os.path.join(tree, ".git", "hooks"), ignore_errors=True)
+
+
+def _in_workdir(node, workdir):
+    return node[len(workdir) + 1 :] if workdir != "." and node.startswith(workdir + "/") else node
+
+
+def _from_workdir(run, workdir):
+    """Report ids from the repo root, as test_paths and the test diff name them."""
+    if workdir != ".":
+        for d in (run.outcomes, run.messages, run.collect_errors):
+            for k in list(d):
+                d[f"{workdir}/{k}"] = d.pop(k)
+
+
 def run_pytest(tree, targets, deadline, spec, scratch_root):
-    """Run pytest over `targets` inside `tree`. Raises CheckTimeout when `deadline` (monotonic) passes."""
+    """Run pytest over `targets` inside `tree`. Raises CheckTimeout when `deadline` (monotonic) passes.
+
+    Optional spec keys for a project with its own setup (verifier/README.md): `workdir` (the directory pytest runs in
+    and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`."""
     scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root)
+    workdir = spec.get("workdir", ".")
+    cwd = os.path.normpath(os.path.join(tree, workdir))
+    env = env_for(scratch, spec.get("env"))
+    if spec.get("git_trees"):
+        _commit_tree(tree, env)
     for d in ("home", "tmp"):
         os.mkdir(os.path.join(scratch, d))
     r, w = os.pipe()
@@ -98,12 +126,13 @@ def run_pytest(tree, targets, deadline, spec, scratch_root):
     cmd = [
         sys.executable, "-s", "-P", os.path.join(HOME, "fleet_verifier", "launch.py"), tree, str(w),
         json.dumps(spec.get("pythonpath", ["."])),
-        "-c", os.path.join(HOME, "pytest.ini"), "--rootdir", tree, "--confcutdir", tree,
+        "-c", spec.get("pytest_config") or os.path.join(HOME, "pytest.ini"), "--rootdir", cwd, "--confcutdir", cwd,
         "-p", "no:cacheprovider", "-p", "fleet_verifier.plugin", "--import-mode=append",
-        "--continue-on-collection-errors", "-q", "--basetemp", os.path.join(scratch, "base"), *plugins, *targets,
+        "--continue-on-collection-errors", "-q", "--basetemp", os.path.join(scratch, "base"), *plugins, *spec.get("pytest_args", []),
+        *[_in_workdir(t, workdir) for t in targets],
     ]
     start = time.monotonic()
-    proc = subprocess.Popen(cmd, cwd=tree, env=env_for(scratch, spec.get("env")), pass_fds=(w,), stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
                             stdout=2, stderr=2, start_new_session=True)
     os.close(w)
     buf, sel = b"", selectors.DefaultSelector()
@@ -130,4 +159,5 @@ def run_pytest(tree, targets, deadline, spec, scratch_root):
         shutil.rmtree(scratch, ignore_errors=True)
     run = _parse(buf.decode("utf-8", "replace").splitlines())
     run.seconds = round(time.monotonic() - start, 2)
+    _from_workdir(run, workdir)
     return run

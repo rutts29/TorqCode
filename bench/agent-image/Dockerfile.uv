@@ -1,0 +1,18 @@
+# fleet-bench-agent-uv: the one image for agents and suites on every repo workload (bench/workloads/<repo>).
+#
+#   docker build -t fleet-bench-base:dev -f bench/workloads/tools/Dockerfile.base bench/workloads/tools
+#   docker build -f bench/agent-image/Dockerfile.uv -t fleet-bench-agent-uv:dev bench/
+#
+# It adds to the gate's base image what the harness needs inside: the leak scan, the token pipe, the
+# egress probe and the test slot. The repo's venv is mounted read-only at /opt/venv, where the gate synced it.
+# Pip goes for the same reason as in the Rich image: nothing here installs anything. The wheel cache is not
+# mounted (uv refuses a read-only cache); UV_CACHE_DIR points at the tmpfs.
+FROM fleet-bench-base:dev
+RUN pip uninstall -y -q --disable-pip-version-check pip \
+ && rm -rf /usr/local/lib/python3.13/ensurepip /root/.cache
+COPY agent-image/scan_rich.py agent-image/agent_entry.sh agent-image/net_probe.py /opt/bench/
+COPY agent-image/bench_slot.py /opt/bench/py/bench_slot.py
+RUN chmod 0555 /opt/bench/agent_entry.sh
+ENV HOME=/root
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

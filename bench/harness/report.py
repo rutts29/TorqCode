@@ -1,6 +1,8 @@
 """run.json (stable schema, documented in bench/README.md), the per-run summary, the comparison table."""
 from __future__ import annotations
 
+import difflib
+import itertools
 import json
 import os
 import random
@@ -8,13 +10,47 @@ import re
 import time
 from pathlib import Path
 
+import pricing
 from common import SCHEMA_VERSION, Config
 from stream import TOKEN_CLASSES, add_tokens, sub_tokens, tokens_total, zero_tokens
 
-SECRET = re.compile(rb"sk-ant-[A-Za-z0-9_\-]+")
+# The shape of a real key or login token, sk-ant-oat01-... A repo's docs and an agent's test fixtures may hold
+# placeholders like sk-ant-... or sk-ant-test, and those are not secrets (langchain's trunk has one).
+SECRET_PATTERN = r"sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{20,}"
+SECRET = re.compile(SECRET_PATTERN.encode())
 
 
-def _task_row(rec: dict, score: dict) -> dict:
+def _add_usage(into: dict, usage_by_model: dict) -> dict:
+    for model, usage in usage_by_model.items():
+        slot = into.setdefault(model, pricing.zero_usage())
+        for c in pricing.CLASSES:
+            slot[c] += usage.get(c, 0)
+    return into
+
+
+def _exploration(invs: list[dict]) -> tuple[dict, dict | None]:
+    """Tokens before the task's first edit, and that edit. A session may spend whole invocations without one."""
+    tokens = zero_tokens()
+    for inv in invs:
+        tokens = add_tokens(tokens, inv["exploration_tokens"])
+        if inv["first_edit"]:
+            return tokens, {**inv["first_edit"], "attempt": inv.get("attempt")}
+    return tokens, None
+
+
+def cost_measures(usage: dict, reported: float) -> dict:
+    """The plan's primary measure with its cross-check: tokens by class x the official price, against the CLI's
+    own reported cost, and how much of the computed cost is cache writes."""
+    computed, unpriced = pricing.cost(usage)
+    writes_only = {m: {"cache_write_5m": u.get("cache_write_5m", 0), "cache_write_1h": u.get("cache_write_1h", 0)} for m, u in usage.items()}
+    write_cost, _ = pricing.cost(writes_only)
+    diff = computed - reported
+    return {"computed_usd": round(computed, 6), "reported_usd": round(reported, 6), "difference_usd": round(diff, 6),
+            "difference_pct": round(100 * diff / reported, 3) if reported else None, "unpriced_models": unpriced,
+            "cache_write_cost_share": round(write_cost / computed, 4) if computed else None, "price_source": pricing.source()}
+
+
+def _task_row(rec: dict, score: dict, probe: str | None = None) -> dict:
     invs = rec["invocations"]
     tokens, rework, cost = zero_tokens(), zero_tokens(), 0.0
     for i, inv in enumerate(invs):
@@ -23,9 +59,12 @@ def _task_row(rec: dict, score: dict) -> dict:
             rework = add_tokens(rework, inv["tokens"])
         cost += inv["cost_usd"]
     tools: dict[str, int] = {}
+    usage: dict[str, dict[str, int]] = {}
     for inv in invs:
+        _add_usage(usage, inv["usage_by_model"])
         for k, v in inv["tool_counts"].items():
             tools[k] = tools.get(k, 0) + v
+    exploration, edit = _exploration(invs)
     # The per-invocation figures must add up to the CLI's own running total for the session.
     finished = [i for i in invs if i["has_result"]]
     accounting_ok = not finished or finished[-1]["cumulative_tokens"] == tokens or len(finished) != len(invs)
@@ -45,6 +84,12 @@ def _task_row(rec: dict, score: dict) -> dict:
         "tokens_total": tokens_total(tokens),
         "rework_tokens": rework,
         "cost_usd": round(cost, 4),
+        "cost_computed_usd": round(pricing.cost(usage)[0], 4),
+        "usage_by_model": usage,
+        "exploration_tokens": exploration,
+        "exploration_tokens_total": tokens_total(exploration),
+        "first_edit": edit,
+        "memorisation_probe": probe,
         "turns": sum(i["num_turns"] for i in invs),
         "duration_ms": sum(i["duration_ms"] for i in invs),
         "duration_api_ms": sum(i["duration_api_ms"] for i in invs),
@@ -65,7 +110,7 @@ def _task_row(rec: dict, score: dict) -> dict:
         "invocations": [
             {k: i.get(k) for k in ("attempt", "resume", "exit", "failed", "subtype", "terminal_reason", "stop_reason",
                                    "api_error_status", "num_turns", "wall_s", "cpu_s", "started_s", "duration_ms",
-                                   "duration_api_ms", "throttle_ms", "cost_usd", "tokens", "cumulative_tokens", "cumulative_cost_usd", "usage_source", "message_tokens",
+                                   "duration_api_ms", "throttle_ms", "cost_usd", "cost_computed_usd", "first_edit", "exploration_tokens", "tokens", "cumulative_tokens", "cumulative_cost_usd", "usage_source", "message_tokens",
                                    "models", "malformed_lines", "lines", "log")}
             for i in invs
         ],
@@ -128,11 +173,20 @@ def lease_compliance(rows: list[dict], extras: dict) -> dict | None:
 
 def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, agent_tests, egress, sandbox, run_s,
               scoring_s, started_at, load_start, usage_before, usage_after, errors, aborted, env) -> dict:
-    rows = [_task_row(records[t["id"]], scored["per_task"][t["id"]]) for t in tasks]
+    workload = cfg.workload
+    probes = workload.probe_labels()
+    rows = [_task_row(records[t["id"]], scored["per_task"][t["id"]], probes["labels"].get(t["id"])) for t in tasks]
     tokens, cost, wasted = zero_tokens(), 0.0, zero_tokens()
     wasted_cost, rework = 0.0, zero_tokens()
+    usage: dict[str, dict[str, int]] = {}
+    tool_counts: dict[str, int] = {}
+    exploration = zero_tokens()
     for r in rows:
         tokens = add_tokens(tokens, r["tokens"])
+        exploration = add_tokens(exploration, r["exploration_tokens"])
+        _add_usage(usage, r["usage_by_model"])
+        for k, v in r["tool_counts"].items():
+            tool_counts[k] = tool_counts.get(k, 0) + v
         rework = add_tokens(rework, r["rework_tokens"])
         cost += r["cost_usd"]
         if not r["landed"]:
@@ -153,9 +207,11 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
     u0, u1 = usage_before, usage_after
     throttle_ms = sum(r["throttle_ms"] for r in rows)
     models = sorted({m for r in rows for i in r["invocations"] for m in (i["models"] or [])})
+    input_side = tokens["input"] + tokens["cache_write"] + tokens["cache_read"]
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
+        "workload": workload.describe(),
         "setup": cfg.setup,
         "fake_agent": cfg.fake,
         "complete": not (errors or aborted),
@@ -186,11 +242,23 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
             "scoring_suites_s": round(sum(s.cpu_s for s in score_suites), 1),
             "agent_pytest_runs": len(own_runs), "agent_full_suite_runs": sum(bool(r.get("full_suite")) for r in own_runs),
             "agent_pytest_cpu_s": round(sum(r["cpu_s"] for r in own_runs), 1),
+            "agent_pytest_exits": [r["exit"] for r in own_runs],
             "agent_slot_wait_s": round(sum(r["slot_wait_s"] for r in own_runs), 1),
         },
         "tokens": tokens,
         "tokens_total": tokens_total(tokens),
         "cost_usd": round(cost, 4),
+        "cost": cost_measures(usage, cost),
+        "cost_computed_usd": round(pricing.cost(usage)[0], 4),
+        "usage_by_model": usage,
+        "cache_write_share": round(tokens["cache_write"] / input_side, 4) if input_side else None,
+        "tool_counts": dict(sorted(tool_counts.items(), key=lambda kv: -kv[1])),
+        "exploration_tokens": exploration,
+        "exploration_tokens_total": tokens_total(exploration),
+        "memorisation": {"source": probes["source"], "labels": {t["id"]: probes["labels"].get(t["id"]) for t in tasks}},
+        "quarantine": {"count": len(workload.quarantine()), "tests": workload.quarantine(), "source": "the workload's quarantine.txt and repo.json quarantine_extra"},
+        "flaky": [*setup.landing_flaky(), *scored["flaky"]],
+        "landing_reruns": setup.landing_reruns,
         "tokens_per_landed_change": round(tokens_total(tokens) / n_pass) if n_pass else None,
         "tokens_per_landed_change_by_class": {c: round(tokens[c] / n_pass) for c in TOKEN_CLASSES} if n_pass else None,
         "wasted_tokens": wasted,
@@ -242,7 +310,8 @@ def secret_scan(run_dir: Path, setup) -> dict:
                 path.write_bytes(data)
     from common import git
     in_trunk: list[str] = []
-    for needle in ["sk-ant-", *(s.decode() for s in secrets)]:
+    in_trunk += git(setup.trunk, "grep", "-cE", SECRET_PATTERN, "main", check=False).stdout.strip().splitlines()
+    for needle in (s.decode() for s in secrets):
         in_trunk += git(setup.trunk, "grep", "-c", needle, "main", check=False).stdout.strip().splitlines()
     return {"hits": hits + len(in_trunk), "files": files + in_trunk}
 
@@ -255,14 +324,18 @@ def _k(n: int | None) -> str:
 
 def summary(run: dict) -> str:
     t = run["tokens"]
+    c = run["cost"]
     lines = [
         f"# {run['setup']} run {run['run_id']}{' (FAKE AGENT, synthetic tokens)' if run['fake_agent'] else ''}",
         "",
+        f"- Workload: {run['workload']['name']} at {str(run['workload']['pin'])[:12]}; suite: {run['workload']['verifier']}; quarantined tests: {run['quarantine']['count']}; flaky (passed on a rerun): {len(run['flaky'])} {[(f['stage'], f['test']) for f in run['flaky']] or ''}; landing suites rerun: {len(run['landing_reruns'])}",
         f"- Models: {', '.join(run['models']) or '-'} (requested {run['config']['model_requested']}, effort {run['config']['effort']}); agents: {run['config']['agents']}",
         f"- Hidden tests: {run['tasks_hidden_pass']}/{run['tasks_total']} tasks pass ({run['pass_rate']:.0%}); landed: {run['tasks_landed']}/{run['tasks_total']}",
         f"- Wall-clock: {run['wall']['run_s']} s to last landing; reported throttle waits {run['wall']['throttle_s']} s; load {run['environment']['load_start']} at start, {run['environment']['load_end']} at end",
         f"- CPU-seconds: agents {run['cpu']['agent_containers_s']}, landing suites {run['cpu']['landing_suites_s']} ({run['cpu']['landing_suite_runs']} runs), agents' own pytest {run['cpu']['agent_pytest_cpu_s']} ({run['cpu']['agent_pytest_runs']} runs, {run['cpu']['agent_full_suite_runs']} full)",
-        f"- Tokens: input {_k(t['input'])}, cache write {_k(t['cache_write'])}, cache read {_k(t['cache_read'])}, output {_k(t['output'])}, total {_k(run['tokens_total'])}; list-price cost ${run['cost_usd']:.2f}",
+        f"- Tokens: input {_k(t['input'])}, cache write {_k(t['cache_write'])}, cache read {_k(t['cache_read'])}, output {_k(t['output'])}, total {_k(run['tokens_total'])}; cache writes {run['cache_write_share'] if run['cache_write_share'] is None else f"{run['cache_write_share']:.1%}"} of input-side tokens and {c['cache_write_cost_share'] if c['cache_write_cost_share'] is None else f"{c['cache_write_cost_share']:.1%}"} of cost",
+        f"- Cost: computed ${c['computed_usd']:.2f} (tokens by class x official price, {c['price_source']['url']}, fetched {c['price_source']['fetched']}); Claude Code reported ${c['reported_usd']:.2f}; difference ${c['difference_usd']:+.4f} ({c['difference_pct']}%){f"; no price for {c['unpriced_models']}" if c['unpriced_models'] else ''}",
+        f"- Tools: {run['tool_counts'] or 'none'}; exploration before the first edit: {_k(run['exploration_tokens_total'])} tokens",
         f"- Tokens per hidden-test-passing task: {_k(run['tokens_per_landed_change'])}; wasted (never landed): {_k(run['wasted_tokens_total'])}; rework (fix rounds): {_k(run['rework_tokens_total'])} over {run['rework_rounds']} rounds",
         f"- Conflicts: {run['merge_conflicts']}; red suites at landing: {run['red_suites']}; rejections: {run['rejections_by_reason'] or 'none'}",
         f"- Broken-trunk events: {run['broken_trunk_events']}; regressions on final trunk: {run['regressions_count']}; agent-written tests: {run['scoring']['agent_written_tests']}",
@@ -280,12 +353,13 @@ def summary(run: dict) -> str:
     fleet = run.get("extras", {}).get("fleet")
     if fleet:
         lines += _fleet_summary(fleet)
-    lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | cost | turns | agent s | cpu s |",
-              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in run["tasks"]:
         rej = ",".join(x["reason"] for x in r["rejections"]) or "-"
         lines.append(f"| {r['id']} | {r['agent']} | {r['status']} | {'pass' if r['hidden_pass'] else 'FAIL'} | {r['fix_rounds']} | {rej} | "
-                     f"{_k(r['tokens_total'])} | ${r['cost_usd']:.2f} | {r['turns']} | {r['phases'].get('agent_s', 0)} | {r['cpu_s']} |")
+                     f"{_k(r['tokens_total'])} | {_k(r['exploration_tokens_total'])} | ${(r['cost_computed_usd'] or r['cost_usd']):.2f} | {r['turns']} | {r['phases'].get('agent_s', 0)} | {r['cpu_s']} | "
+                     f"{' '.join(f'{k}:{v}' for k, v in sorted(r['tool_counts'].items(), key=lambda kv: -kv[1]))} | {r['memorisation_probe'] or '-'} |")
     return "\n".join(lines) + "\n"
 
 
@@ -300,6 +374,7 @@ def _fleet_summary(f: dict) -> list[str]:
     return [
         f"- Fleet leases: waited {f['lease_wait_total_s']} s in all, per agent { {a: w['total_s'] for a, w in f['lease_waits'].items()} }; denials {f['lease_denials_by_reason'] or 'none'}; live at the end: {len(f['leases_live_at_end'])}",
         f"- Fleet landings: rejected {f['landings_rejected_by_reason'] or 'none'}; {f['verification_attempts']} verification attempts, {f['flaky_passes']} flaky passes; on average {mean('queue_wait_s')} s in the queue, {mean('verify_s')} s verifying",
+        f"- Fleet early warnings: {(f.get('edit_warnings') or {}).get('by_via') or 'none'}; cleared {(f.get('edit_warnings') or {}).get('cleared', 0)}; out-of-lease rejections at the fence: {f['lease_compliance']['out_of_lease_rejections']}",
         f"- Fleet hook: {f['hook_calls']} calls, {f['edit_checks']} edit checks, {f['edit_denials']} denied; needs-human: {f['human_interventions']} (each one a human intervention, rejected automatically)",
         f"- Fleet tools: {tools or 'none'}; board and digest returned {board_bytes} bytes in all",
     ]
@@ -325,7 +400,7 @@ def _bootstrap_ci(pairs_a: dict[str, list[float]], pairs_b: dict[str, list[float
 
 PAIRED_METRICS = (("hidden_pass", lambda t: float(t["hidden_pass"]), "hidden tests pass (1/0)"),
                   ("tokens", lambda t: float(t["tokens_total"]), "tokens"),
-                  ("cost", lambda t: float(t["cost_usd"]), "list-price cost, $"),
+                  ("cost", lambda t: float(t.get("cost_computed_usd") or t["cost_usd"]), "computed cost, $"),
                   ("rejections", lambda t: float(len(t["rejections"])), "rejections"))
 
 
@@ -380,22 +455,85 @@ def paired(runs: list[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _changed_lines(diff: str) -> list[str]:
+    """Which file, and what was added and removed. Blob ids, hunk offsets and context lines are left out: they
+    change with whatever else landed first, even when two setups made the same change."""
+    return [l for l in diff.splitlines() if l.startswith(("diff --git", "+", "-"))]
+
+
+def diff_similarity(a: str, b: str) -> float:
+    """difflib's ratio over changed lines: 1.0 when two landed diffs make the same change."""
+    return difflib.SequenceMatcher(None, _changed_lines(a), _changed_lines(b), autojunk=False).ratio()
+
+
+def landed_similarity(runs: list[tuple[Path, dict]]) -> str:
+    """Pairwise similarity of landed diffs across setups, per task, for tasks both runs landed. Runs of the same
+    setup are compared as well: that is the floor, what the same setup differs from itself by."""
+    pairs: dict[tuple[str, str], dict[str, list[float]]] = {}
+    for (da, ra), (db, rb) in itertools.combinations(runs, 2):
+        key = tuple(sorted((ra["setup"], rb["setup"])))
+        for t in {x["id"] for x in ra["tasks"]} & {x["id"] for x in rb["tasks"]}:
+            fa, fb = Path(da) / "landed-diffs" / f"{t}.diff", Path(db) / "landed-diffs" / f"{t}.diff"
+            if fa.exists() and fb.exists():
+                pairs.setdefault(key, {}).setdefault(t, []).append(diff_similarity(fa.read_text(errors="replace"), fb.read_text(errors="replace")))
+    if not pairs:
+        return ""
+    out = ["", "Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:"]
+    for (a, b), per_task in sorted(pairs.items()):
+        cells = ", ".join(f"{t} {sum(v) / len(v):.2f}" for t, v in sorted(per_task.items()))
+        mean = sum(sum(v) / len(v) for v in per_task.values()) / len(per_task)
+        out.append(f"  {a} vs {b}: mean {mean:.2f} over {len(per_task)} tasks: {cells}")
+    return "\n".join(out) + "\n"
+
+
+def comparison_label(name: str, runs: list[dict]) -> str:
+    """What every comparison must say about itself: which workload, how many runs, and whether its runs saw the
+    same load and the same day. Fake and real runs are flagged too."""
+    loads = [r["environment"].get("load_start") for r in runs]
+    dates = sorted({str(r["environment"].get("started_at", ""))[:10] for r in runs})
+    setups: dict[str, int] = {}
+    for r in runs:
+        setups[r["setup"]] = setups.get(r["setup"], 0) + 1
+    known = [x for x in loads if x is not None]
+    load_differs = bool(known) and max(known) - min(known) > 2
+    models = sorted({m for r in runs for m in r["models"]})
+    fake = sorted({r["fake_agent"] for r in runs})
+    return (f"Workload {name}: {len(runs)} run(s), {setups}; load at start {loads}, {'DIFFERS' if load_differs else 'similar'}; "
+            f"dates {dates}, {'DIFFER' if len(dates) > 1 else 'same day'}; models {models}"
+            f"{'; MIXES FAKE AND REAL RUNS' if len(fake) > 1 else '; fake agent' if fake == [True] else ''}")
+
+
+def _workload_of(run: dict) -> str:
+    return (run.get("workload") or {}).get("name", "tasks")  # runs from before workloads were all on bench/tasks
+
+
 def compare(run_dirs: list[Path]) -> str:
     runs = [json.loads((Path(d) / "run.json").read_text()) for d in run_dirs]
-    cols = ["run", "setup", "agents", "pass", "land", "wall s", "throttle s", "cpu s", "input", "cache w", "cache r", "output",
-            "tok/landed", "wasted", "cost", "confl", "red", "broken", "regr", "blocked", "5h %"]
+    cols = ["run", "workload", "setup", "agents", "pass", "land", "wall s", "throttle s", "cpu s", "input", "cache w", "cache r", "output",
+            "tok/landed", "wasted", "explore", "cost", "reported", "cw share", "confl", "red", "broken", "flaky", "regr", "blocked", "5h %"]
     rows = []
     for d, r in zip(run_dirs, runs):
         t, c, s = r["tokens"], r["cpu"], r["account"]
+        share = r.get("cache_write_share")
         rows.append([
-            Path(d).name, r["setup"] + ("*" if r["fake_agent"] else ""), r["config"]["agents"],
+            Path(d).name, _workload_of(r), r["setup"] + ("*" if r["fake_agent"] else ""), r["config"]["agents"],
             f"{r['tasks_hidden_pass']}/{r['tasks_total']}", f"{r['tasks_landed']}/{r['tasks_total']}", r["wall"]["run_s"], r["wall"]["throttle_s"],
             round(c["agent_containers_s"] + c["landing_suites_s"], 1),
             _k(t["input"]), _k(t["cache_write"]), _k(t["cache_read"]), _k(t["output"]),
-            _k(r["tokens_per_landed_change"]), _k(r["wasted_tokens_total"]), f"${r['cost_usd']:.2f}",
-            r["merge_conflicts"], r["red_suites"], r["broken_trunk_events"], r["regressions_count"],
+            _k(r["tokens_per_landed_change"]), _k(r["wasted_tokens_total"]), _k(r.get("exploration_tokens_total")),
+            f"${r['cost_computed_usd']:.2f}" if "cost_computed_usd" in r else "-", f"${r['cost_usd']:.2f}", f"{share:.0%}" if share is not None else "-",
+            r["merge_conflicts"], r["red_suites"], r["broken_trunk_events"], len(r.get("flaky", [])), r["regressions_count"],
             r["egress"]["blocked_total"], s["five_hour_delta_pct"] if s["five_hour_delta_pct"] is not None else "-",
         ])
     widths = [max(len(str(x)) for x in col) for col in zip(cols, *rows)]
     fmt = lambda row: "  ".join(str(x).ljust(w) for x, w in zip(row, widths))
-    return "\n".join([fmt(cols), fmt(["-" * w for w in widths]), *map(fmt, rows)]) + "\n* = fake agent, synthetic tokens\n" + paired(runs)
+    out = "\n".join([fmt(cols), fmt(["-" * w for w in widths]), *map(fmt, rows)]) + "\n* = fake agent, synthetic tokens\n"
+    by_workload: dict[str, list[tuple[Path, dict]]] = {}
+    for d, r in zip(run_dirs, runs):
+        by_workload.setdefault(_workload_of(r), []).append((Path(d), r))
+    # Tasks only pair within one workload, so no comparison ever crosses two.
+    for name, members in by_workload.items():
+        group = [r for _, r in members]
+        out += "\n" + comparison_label(name, group) + "\n" + paired(group) + landed_similarity(members)
+    tools = {f"{_workload_of(r)}/{r['setup']}": r.get("tool_counts") for r in runs}
+    return out + "\nTool calls per run (workload/setup): " + json.dumps(tools) + "\n"

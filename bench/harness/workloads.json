@@ -1,0 +1,40 @@
+{
+  "tasks": {
+    "leak_target": "rich",
+    "task_timeout_s": 1500,
+    "max_turns": 80,
+    "suite_timeout_s": 120,
+    "full_suite_min_items": 500,
+    "note": "Light reverse-PR tasks; fast smoke only. The defaults from before there was a calibration run."
+  },
+  "tasks-heavy": {
+    "leak_target": "rich",
+    "task_timeout_s": 900,
+    "max_turns": 60,
+    "suite_timeout_s": 120,
+    "full_suite_min_items": 500,
+    "probe_summary": "docs/proof/memorisation-control/summary.json",
+    "note": "From docs/proof/calibration-tasks-heavy: longest agent time 286 s and most turns 13, under load 9-10. Rule: timeout 2x, turns 1.5x, floors of 900 s and 60 turns. The floors decide here. S3 doubles the timeout, since its session also waits."
+  },
+  "fastmcp": {
+    "leak_target": "fastmcp",
+    "task_timeout_s": 1900,
+    "max_turns": 60,
+    "suite_timeout_s": 900,
+    "note": "A guess until this workload's own S0 calibration run. tasks-heavy's floors plus room for an agent's own full-suite run, which may wait for the slot: 900 s + about 3x the gate's median -n 2 wall. Task size does not raise it: these reference solutions are smaller than tasks-heavy's (median 80 lines against 184), but the code is less familiar."
+  },
+  "dspy": {
+    "leak_target": "dspy",
+    "task_timeout_s": 1400,
+    "max_turns": 60,
+    "suite_timeout_s": 600,
+    "note": "A guess until this workload's own S0 calibration run. tasks-heavy's floors plus room for an agent's own full-suite run, which may wait for the slot: 900 s + about 3x the gate's median -n 2 wall. Task size does not raise it: these reference solutions are smaller than tasks-heavy's (median 118 lines against 184), but the code is less familiar."
+  },
+  "langchain_v1": {
+    "leak_target": "langchain",
+    "task_timeout_s": 1100,
+    "max_turns": 60,
+    "suite_timeout_s": 300,
+    "note": "A guess until this workload's own S0 calibration run. tasks-heavy's floors plus room for an agent's own full-suite run, which may wait for the slot: 900 s + about 3x the gate's median -n 2 wall. Task size does not raise it: these reference solutions are smaller than tasks-heavy's (median 126 lines against 184), but the code is less familiar. fastmcp is a legitimate test dependency here, so it is not the leak target."
+  }
+}

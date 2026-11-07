@@ -118,3 +118,60 @@ def test_baseline_mode_round_trips(env):
 def test_bad_spec_is_reported_and_exits_nonzero(env):
     code, res = env(spec={"test_paths": ["../etc"]})
     assert code == 2 and codes(res) == ["bad_input"]
+
+
+def test_project_overlay_workdir_config_args_and_git(tmp_path, monkeypatch):
+    """A project below the repo root with its own config and options, from a spec overlay in /deps."""
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    (deps / "project.toml").write_text('[tool.pytest.ini_options]\nmarkers = ["slowish: not for here"]\n')
+    (deps / ".fleet-spec.json").write_text(json.dumps({
+        "workdir": "libs/app", "pytest_config": str(deps / "project.toml"), "git_trees": True,
+        "pythonpath": ["libs/app"],
+        "pytest_args": ["-m", "not slowish", "--deselect", "tests/test_app.py::test_quarantined"]}))
+    monkeypatch.setenv("FLEET_DEPS", str(deps))
+    files = {
+        "libs/app/app/__init__.py": "VALUE = 1\n",
+        "libs/app/tests/test_app.py": """
+            import subprocess
+            import pytest
+            from app import VALUE
+
+            def test_value():
+                assert VALUE == 1
+
+            def test_tree_is_a_git_repo():
+                assert subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True).returncode == 0
+
+            def test_ran_from_workdir():
+                import os
+                assert os.path.basename(os.getcwd()) == "app"
+
+            def test_a_child_python_can_import_the_project():
+                import sys
+                out = subprocess.run([sys.executable, "-c", "import app; print(app.VALUE)"], capture_output=True, text=True)
+                assert out.stdout.strip() == "1", out.stderr
+
+            @pytest.mark.slowish
+            def test_deselected_by_marker():
+                assert False
+
+            def test_quarantined():
+                assert False
+        """,
+    }
+    trunk = make_tree(tmp_path / "trunk", files)
+    cand = make_tree(tmp_path / "cand", {**files, "libs/app/app/__init__.py": "VALUE = 1\nOTHER = 2\n"})
+    spec = {"test_paths": ["libs/app/tests"], "timeout_seconds": 60, "baseline": None,
+            "env": {"PYTHONPATH": os.pathsep.join(p for p in sys.path if p), "FLEET_CHILD_PYTHON": sys.executable}}
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    (tmp_path / "work").mkdir()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli.main(["check", "--trunk", trunk, "--cand", cand, "--spec", str(tmp_path / "spec.json"), "--work", str(tmp_path / "work")])
+    res = json.loads(out.getvalue())
+    assert code == 0 and res["verdict"] == "pass", res
+    outcomes = res["baseline"]["outcomes"]
+    # Ids from the repo root; the marker and the deselect kept two tests out; git and cwd held inside the tests.
+    assert sorted(outcomes) == [f"libs/app/tests/test_app.py::{t}" for t in ("test_a_child_python_can_import_the_project", "test_ran_from_workdir", "test_tree_is_a_git_repo", "test_value")]
+    assert all(v == "passed" for v in outcomes.values()), outcomes

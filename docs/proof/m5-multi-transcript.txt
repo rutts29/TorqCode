@@ -1,0 +1,615 @@
+
+===== m5 multi-workload proof 20261107T053254Z =====
+harness commit base: 1e793a15f61f190ce4d838ee5e711a28ed9f3d32; load:  05:32:54 up 2 days, 21:48,  1 user,  load average: 4.25, 5.31, 5.45; cores: 4
+Load is from other builders' work on this box, so every timing below is an upper bound.
+  /bin/bash -c source /home/dev/.claude/shell-snapshots/snapshot-bash-1793992043902-8dpcys.sh 2>/dev/null || true && sho
+  python3 bench/workloads/tools/gate.py run fastmcp --parallel 5 --serial 5
+
+===== 0. unit tests and images =====
+Ran 41 tests in 0.125s
+
+OK
+Python 3.13.16
+uv 0.13.7 (x86_64-unknown-linux-musl)
+git version 2.47.3
+pip: gone
+
+===== 1. the leak scan on the base image, per repo target, with the venv mounted =====
+fastmcp: 8421 bytecode files in the venv
+scan_rich: package=fastmcp root=/ files=30856 archives=0 hits=0
+dspy: 3628 bytecode files in the venv
+scan_rich: package=dspy root=/ files=15436 archives=7 hits=0
+langchain_v1: 5930 bytecode files in the venv
+scan_rich: package=langchain root=/ files=20396 archives=0 hits=0
+--- negative control: fastmcp is a real install in langchain_v1's venv, so scanning for it must fail
+  FASTMCP COPY: /opt/venv/lib/python3.13/site-packages/fastmcp/__init__.py
+  scan_rich: package=fastmcp root=/ files=20396 archives=0 hits=1
+--- negative control: a planted copy of the target, and one inside a wheel
+  DSPY COPY: /tmp/x/dspy/__init__.py
+  scan_rich: package=dspy root=/tmp/x files=1 archives=0 hits=1
+--- trunk caches: self-contained, and the agents' base has the pin's tree with no history
+  ok tasks: base 8d35a7c21a7f = tree of 064180b2b53a, one commit, no missing objects; suite timeout 120s; quarantine 0
+  ok tasks-heavy: base 804160b8fcce = tree of 2973bca2fda5, one commit, no missing objects; suite timeout 120s; quarantine 0
+  ok fastmcp: base a5078634a677 = tree of 6884153bfe5b, one commit, no missing objects; suite timeout 974s; quarantine 7
+  ok dspy: base 32765fcec2c8 = tree of c4005960089a, one commit, no missing objects; suite timeout 600s; quarantine 0
+  ok langchain_v1: base cbc7f2a69f64 = tree of 98e4a0bd185c, one commit, no missing objects; suite timeout 300s; quarantine 0
+
+===== 2. fake agent on bench/tasks-heavy, through the new workload path: S0 and S2 =====
+05:33:11 run heavy-s0-c3b879: setup=S0 tasks=['print-json', 'console-pager', 'console-status', 'progress-file-io', 'progress-columns', 'table-vertical', 'prompt-module', 'logging-handler'] agents=4 workload=tasks-heavy model=claude-sonnet-5-5 fake=True load=4.77
+05:33:13 sandbox: network fleet-bench-heavy-s0-c3b879 (internal), proxy allows ['api.anthropic.com']
+05:33:15 agent-1 print-json: agent start (attempt 0)
+05:33:31 agent-1 print-json: landed 64ad02103e
+05:33:31 agent-1 console-pager: agent start (attempt 0)
+05:33:49 agent-1 console-pager: landed bef4c57c6b
+05:33:49 agent-1 console-status: agent start (attempt 0)
+05:34:07 agent-1 console-status: landed cb15c43f11
+05:34:08 agent-1 progress-file-io: agent start (attempt 0)
+05:34:25 agent-1 progress-file-io: landed 0b0974ac3d
+05:34:26 agent-1 progress-columns: agent start (attempt 0)
+05:34:43 agent-1 progress-columns: landed db8a395818
+05:34:44 agent-1 table-vertical: agent start (attempt 0)
+05:35:00 agent-1 table-vertical: landed 9fdec806c6
+05:35:01 agent-1 prompt-module: agent start (attempt 0)
+05:35:20 agent-1 prompt-module: landed 160073f05d
+05:35:20 agent-1 logging-handler: agent start (attempt 0)
+05:35:38 agent-1 logging-handler: landed f34ad3fcfe
+05:35:38 all agents stopped after 142.6s; scoring
+05:35:50 scoring: base trunk {'passed': 918, 'skipped': 25}
+# S0 run heavy-s0-c3b879 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks-heavy at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 142.6 s to last landing; reported throttle waits 0.0 s; load 4.77 at start, 5.33 at end
+- CPU-seconds: agents 4.8, landing suites 70.8 (8 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.08; difference $-0.0800 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 16, 'Edit': 8, 'Bash': 8}; exploration before the first edit: 32 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 18 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| print-json | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 2.88 | 0.35 | Read:2 Edit:1 Bash:1 | memorised |
+| console-pager | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.9 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+| console-status | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.44 | 0.21 | Read:2 Edit:1 Bash:1 | memorised |
+| progress-file-io | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.66 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+| progress-columns | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.49 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+| table-vertical | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.69 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+| prompt-module | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 6.14 | 0.22 | Read:2 Edit:1 Bash:1 | memorised |
+| logging-handler | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.3 | 0.22 | Read:2 Edit:1 Bash:1 | memorised |
+
+## assertions: heavy on heavy-S0
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 18
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload tasks-heavy: tasks-heavy
+PASS  the workload's pin and verifier are in run.json
+PASS  all 8 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'passed': 918, 'skipped': 25}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  the Rich image and the Rich leak target
+PASS  the control probe's labels reached run.json: {'print-json': 'memorised', 'console-pager': 'memorised', 'console-status': 'memorised', 'progress-file-io': 'memorised', 'progress-columns': 'memorised', 'table-vertical': 'memorised', 'prompt-module': 'memorised', 'logging-handler': 'memorised'}
+## heavy: ok
+05:37:44 run heavy-s2-03c34b: setup=S2 tasks=['print-json', 'console-pager', 'console-status', 'progress-file-io', 'progress-columns', 'table-vertical', 'prompt-module', 'logging-handler'] agents=4 workload=tasks-heavy model=claude-sonnet-5-5 fake=True load=5.33
+05:37:46 sandbox: network fleet-bench-heavy-s2-03c34b (internal), proxy allows ['api.anthropic.com']
+05:37:54 agent-4 progress-file-io: agent start (attempt 0)
+05:37:54 agent-1 print-json: agent start (attempt 0)
+05:37:54 agent-3 console-status: agent start (attempt 0)
+05:37:54 agent-2 console-pager: agent start (attempt 0)
+05:38:12 agent-1 print-json: landed 515bbf54aa
+05:38:13 agent-1 progress-columns: agent start (attempt 0)
+05:38:26 agent-4 progress-file-io: landed 0005d775eb
+05:38:27 agent-4 table-vertical: agent start (attempt 0)
+05:38:40 agent-3 console-status: landed 9e724444c5
+05:38:41 agent-3 prompt-module: agent start (attempt 0)
+05:38:53 agent-2 console-pager: landed 54d0556316
+05:38:54 agent-2 logging-handler: agent start (attempt 0)
+05:39:05 agent-1 progress-columns: landed 452da41e3e
+05:39:18 agent-4 table-vertical: landed 759e7aab10
+05:39:31 agent-3 prompt-module: landed e4ab36bdad
+05:39:44 agent-2 logging-handler: landed 75ad4cb8a3
+05:39:44 all agents stopped after 110.7s; scoring
+05:39:58 scoring: base trunk {'passed': 918, 'skipped': 25}
+# S2 run heavy-s2-03c34b (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks-heavy at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 110.7 s to last landing; reported throttle waits 0.0 s; load 5.33 at start, 5.16 at end
+- CPU-seconds: agents 5.7, landing suites 75.8 (8 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.08; difference $-0.0800 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 16, 'Edit': 8, 'Bash': 8}; exploration before the first edit: 32 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 18 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| print-json | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.04 | 0.33 | Read:2 Edit:1 Bash:1 | memorised |
+| console-pager | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 6.08 | 0.32 | Read:2 Edit:1 Bash:1 | memorised |
+| console-status | agent-3 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.7 | 0.33 | Read:2 Edit:1 Bash:1 | memorised |
+| progress-file-io | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.9 | 0.31 | Read:2 Edit:1 Bash:1 | memorised |
+| progress-columns | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.75 | 0.29 | Read:2 Edit:1 Bash:1 | memorised |
+| table-vertical | agent-4 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.68 | 0.21 | Read:2 Edit:1 Bash:1 | memorised |
+| prompt-module | agent-3 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 6.06 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+| logging-handler | agent-2 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.34 | 0.23 | Read:2 Edit:1 Bash:1 | memorised |
+
+## assertions: heavy on heavy-S2
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 18
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload tasks-heavy: tasks-heavy
+PASS  the workload's pin and verifier are in run.json
+PASS  all 8 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'passed': 918, 'skipped': 25}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  the Rich image and the Rich leak target
+PASS  the control probe's labels reached run.json: {'print-json': 'memorised', 'console-pager': 'memorised', 'console-status': 'memorised', 'progress-file-io': 'memorised', 'progress-columns': 'memorised', 'table-vertical': 'memorised', 'prompt-module': 'memorised', 'logging-handler': 'memorised'}
+## heavy: ok
+
+===== 3. report: labels, tool counts and similarity on the two runs =====
+run       workload     setup  agents  pass  land  wall s  throttle s  cpu s  input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
+--------  -----------  -----  ------  ----  ----  ------  ----------  -----  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
+heavy-S0  tasks-heavy  S0*    1       8/8   8/8   142.6   0.0         75.6   800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+heavy-S2  tasks-heavy  S2*    4       8/8   8/8   110.7   0.0         81.5   800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+* = fake agent, synthetic tokens
+
+Workload tasks-heavy: 2 run(s), {'S0': 1, 'S2': 1}; load at start [4.77, 5.33], similar; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 8 common task(s)
+task              hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+console-pager     1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+console-status    1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+logging-handler   1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+print-json        1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+progress-columns  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+progress-file-io  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+prompt-module     1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+table-vertical    1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +0.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.000; one run per setup, so no interval
+  rejections: mean paired difference +0.000; one run per setup, so no interval
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S0 vs S2: mean 1.00 over 8 tasks: console-pager 1.00, console-status 1.00, logging-handler 1.00, print-json 1.00, progress-columns 1.00, progress-file-io 1.00, prompt-module 1.00, table-vertical 1.00
+
+Tool calls per run (workload/setup): {"tasks-heavy/S0": {"Read": 16, "Edit": 8, "Bash": 8}, "tasks-heavy/S2": {"Read": 16, "Edit": 8, "Bash": 8}}
+
+
+===== 4. scoring: an injected intermittent failure, retried; a hard one still counts =====
+05:42:05 run flaky-338644: setup=S0 tasks=['proxy-isatty', 'prompt-case'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=5.15
+05:42:07 sandbox: network fleet-bench-flaky-338644 (internal), proxy allows ['api.anthropic.com']
+05:42:10 agent-1 proxy-isatty: agent start (attempt 0)
+05:42:30 agent-1 proxy-isatty: landed 9407a1cacf
+05:42:31 agent-1 prompt-case: agent start (attempt 0)
+05:42:48 agent-1 prompt-case: landed 4eb98371f0
+05:42:48 all agents stopped after 38.3s; scoring
+05:43:02 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S0 run flaky-338644 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 2 [('scoring', 'tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty'), ('scoring', 'tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty')]; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 38.3 s to last landing; reported throttle waits 0.5 s; load 5.15 at start, 6.07 at end
+- CPU-seconds: agents 1.4, landing suites 18.9 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'Edit': 2, 'Bash': 2}; exploration before the first edit: 8 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 1; regressions on final trunk: 0; agent-written tests: {'count': 2, 'passed': 2, 'failed': 0}
+- Test slot: 9 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.83 | 0.34 | Read:2 Edit:1 Bash:1 | - |
+| prompt-case | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.99 | 0.22 | Read:2 Edit:1 Bash:1 | - |
+
+## assertions: flaky-path on flaky
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 9
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+flaky in this run: [('tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty', 'score-commit-01'), ('tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty', 'score-commit-02')]
+PASS  both tasks landed: the injected tests pass in the landing suite
+PASS  the intermittent test failed once at each commit and is recorded as flaky by id: ['tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty', 'tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty']
+PASS  the first commit counts as green: one failure is not a broken trunk: []
+PASS  the test that fails on all three runs still counts as a broken-trunk event: 1
+PASS  that test is the one reported, and it is not called flaky: ['tests/test_injected_flakyhard_prompt_case.py::test_injected_flakyhard_prompt_case']
+PASS  reruns were at those commits, up to two per failure: ['score-commit-01-retry1', 'score-commit-02-retry1', 'score-commit-02-retry2']
+## flaky-path: ok
+
+===== 4b. landing: a test that fails once costs the lane a rerun, not the agent a rejection =====
+05:43:47 run landing-flaky-0b9da0: setup=S0 tasks=['progress-disabled'] agents=4 workload=tasks model=claude-sonnet-5-5 fake=True load=6.07
+05:43:48 sandbox: network fleet-bench-landing-flaky-0b9da0 (internal), proxy allows ['api.anthropic.com']
+05:43:53 agent-1 progress-disabled: agent start (attempt 0)
+05:44:27 agent-1 progress-disabled: landed 237945f549
+05:44:27 all agents stopped after 35.2s; scoring
+05:44:42 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S0 run landing-flaky-0b9da0 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 1 [('landing', 'tests/test_injected_flakyland_progress_disabled.py::test_injected_flakyland_progress_disabled')]; landing suites rerun: 1
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 1/1 tasks pass (100%); landed: 1/1
+- Wall-clock: 35.2 s to last landing; reported throttle waits 0.0 s; load 6.07 at start, 4.85 at end
+- CPU-seconds: agents 0.9, landing suites 19.9 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 100, cache write 200, cache read 1.0k, output 50, total 1.4k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.01; difference $-0.0100 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 2, 'Edit': 1, 'Bash': 1}; exploration before the first edit: 4 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 1, 'passed': 1, 'failed': 0}
+- Test slot: 5 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| progress-disabled | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.11 | 0.39 | Read:2 Edit:1 Bash:1 | - |
+
+## assertions: landing-flaky on landing-flaky
+PASS  run completed with no harness errors: []
+PASS  1 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 5
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  a test that fails one landing run and passes the rerun does not cost a rejection: []
+PASS  it is recorded as flaky, by id, at landing: [{'test': 'tests/test_injected_flakyland_progress_disabled.py::test_injected_flakyland_progress_disabled', 'at': 'land-progress-disabled', 'stage': 'landing', 'failed_runs': 1, 'passed_on_rerun': 1}]
+PASS  the rerun is on record with what failed first: [{'task': 'progress-disabled', 'at': 'land-progress-disabled', 'first_exit': 1, 'failed': ['tests/test_injected_flakyland_progress_disabled.py::test_injected_flakyland_progress_disabled'], 'failed_count': 1, 'rerun_exit': 0, 'rerun_passed': True}]
+PASS  the lane ran the full suite twice: ['land-progress-disabled', 'land-progress-disabled-rerun']
+PASS  that rerun was the whole suite, not the failed test
+## landing-flaky: ok
+
+===== 5. --order and --setup-order on a two-setup run =====
+05:45:08 run s2-d10053: setup=S2 tasks=['prompt-case', 'proxy-isatty'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=4.85
+05:45:10 sandbox: network fleet-bench-s2-d10053 (internal), proxy allows ['api.anthropic.com']
+05:45:14 agent-2 proxy-isatty: agent start (attempt 0)
+05:45:14 agent-1 prompt-case: agent start (attempt 0)
+05:45:33 agent-1 prompt-case: landed 1ecfd3892d
+05:45:33 agent-2 proxy-isatty: not landed: conflict ['CHANGELOG.md']
+05:45:33 agent-2 proxy-isatty: agent start (attempt 1)
+05:45:50 agent-2 proxy-isatty: landed d5a7241847
+05:45:50 all agents stopped after 36.3s; scoring
+05:46:06 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S2 run s2-d10053 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 36.3 s to last landing; reported throttle waits 1.0 s; load 4.85 at start, 4.82 at end
+- CPU-seconds: agents 2.2, landing suites 18.5 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 300, cache write 600, cache read 3.0k, output 150, total 4.0k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.03; difference $-0.0300 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 6, 'Edit': 3, 'Bash': 3}; exploration before the first edit: 8 tokens
+- Tokens per hidden-test-passing task: 2.0k; wasted (never landed): 0; rework (fix rounds): 1.4k over 1 rounds
+- Conflicts: 1; red suites at landing: 0; rejections: {'conflict': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| prompt-case | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.16 | 0.35 | Read:2 Edit:1 Bash:1 | - |
+| proxy-isatty | agent-2 | landed | pass | 1 | conflict | 2.7k | 4 | $0.02 | 6 | 9.27 | 0.58 | Read:4 Edit:2 Bash:2 | - |
+
+05:46:45 run s0-a13872: setup=S0 tasks=['prompt-case', 'proxy-isatty'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=4.82
+05:46:46 sandbox: network fleet-bench-s0-a13872 (internal), proxy allows ['api.anthropic.com']
+05:46:50 agent-1 prompt-case: agent start (attempt 0)
+05:47:07 agent-1 prompt-case: landed f559276b2d
+05:47:08 agent-1 proxy-isatty: agent start (attempt 0)
+05:47:26 agent-1 proxy-isatty: landed 85a44e6bfa
+05:47:26 all agents stopped after 36.8s; scoring
+05:47:39 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S0 run s0-a13872 (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 36.8 s to last landing; reported throttle waits 0.5 s; load 4.82 at start, 5.13 at end
+- CPU-seconds: agents 1.4, landing suites 17.7 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'Edit': 2, 'Bash': 2}; exploration before the first edit: 8 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| prompt-case | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 4.14 | 0.35 | Read:2 Edit:1 Bash:1 | - |
+| proxy-isatty | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 5.66 | 0.24 | Read:2 Edit:1 Bash:1 | - |
+
+  ok: order ['prompt-case', 'proxy-isatty'] | setups S2,S0
+  Workload tasks: 2 run(s), {'S0': 1, 'S2': 1}; load at start [4.82, 4.85], similar; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
+  Task order per setup: [('S0', 'reverse'), ('S2', 'reverse')]
+
+===== 6. fake agent on langchain_v1: workdir below the root, hidden tests outside the suite's path, own suite under -n 2 =====
+05:48:23 run langchain-s0-383c18: setup=S0 tasks=['hitl-decision-ids', 'limit-exit-marker'] agents=4 workload=langchain_v1 model=claude-sonnet-5-5 fake=True load=5.13
+05:48:25 sandbox: network fleet-bench-langchain-s0-383c18 (internal), proxy allows ['api.anthropic.com']
+05:48:32 agent-1 hitl-decision-ids: agent start (attempt 0)
+05:49:48 agent-1 hitl-decision-ids: landed 8e742dd9a5
+05:49:49 agent-1 limit-exit-marker: agent start (attempt 0)
+05:52:06 agent-1 limit-exit-marker: landed b71bd36e13
+05:52:06 all agents stopped after 215.2s; scoring
+05:53:13 scoring: base trunk {'passed': 1294, 'skipped': 14}
+# S0 run langchain-s0-383c18 (FAKE AGENT, synthetic tokens)
+
+- Workload: langchain_v1 at 98e4a0bd185c; suite: uv run --no-sync pytest tests/unit_tests --disable-socket --allow-unix-socket --benchmark-disable; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 215.2 s to last landing; reported throttle waits 0.0 s; load 5.13 at start, 6.6 at end
+- CPU-seconds: agents 78.2, landing suites 153.0 (2 runs), agents' own pytest 74.2 (1 runs, 1 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'Bash': 3, 'Edit': 2}; exploration before the first edit: 8 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 7 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 1 via Bash
+- Egress: allowed {}, blocked 0 
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| hitl-decision-ids | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 6.52 | 0.77 | Read:2 Edit:1 Bash:1 | clean |
+| limit-exit-marker | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 63.15 | 76.18 | Read:2 Bash:2 Edit:1 | clean |
+
+## assertions: repo-one on langchain-S0
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 7
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 2 invocations of the known usage: {'input': 200, 'cache_write': 400, 'cache_read': 2000, 'output': 100}
+PASS  cost equals invocations x $0.01: 0.02
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload langchain_v1: langchain_v1
+PASS  the workload's pin and verifier are in run.json
+PASS  all 2 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'passed': 1294, 'skipped': 14}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  an agent's own full suite under -n 2 took the slot: 1
+own suite: exits [0]; failed []
+PASS  it passed, or only quarantined tests failed: []
+## repo-one: ok
+
+===== 7. S3 on a repo workload: fake agents through the real fleetd and the per-repo verifier (langchain_v1, its suite is the short one) =====
+05:56:45 run langchain-s3-5d908e: setup=S3 tasks=['hitl-decision-ids', 'limit-exit-marker'] agents=2 workload=langchain_v1 model=claude-sonnet-5-5 fake=True load=6.60
+05:56:46 sandbox: network fleet-bench-langchain-s3-5d908e (internal), proxy allows ['api.anthropic.com']
+05:57:00 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/langchain-s3-5d908e/fleetd.sock; trunk cbc7f2a69f64
+05:57:10 agent-1 hitl-decision-ids: agent start (attempt 0)
+05:57:10 agent-2 limit-exit-marker: agent start (attempt 0)
+05:59:43 agent-2 limit-exit-marker: landed aed9a13f22
+06:02:17 agent-1 hitl-decision-ids: landed 326c1fd423
+06:02:17 all agents stopped after 308.5s; scoring
+06:03:34 scoring: base trunk {'passed': 1294, 'skipped': 14}
+# S3 run langchain-s3-5d908e (FAKE AGENT, synthetic tokens)
+
+- Workload: langchain_v1 at 98e4a0bd185c; suite: uv run --no-sync pytest tests/unit_tests --disable-socket --allow-unix-socket --benchmark-disable; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 308.5 s to last landing; reported throttle waits 0.0 s; load 6.6 at start, 6.53 at end
+- CPU-seconds: agents 2.9, landing suites 334.7 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'mcp__fleet__lease_acquire': 2, 'Edit': 2, 'Bash': 2, 'mcp__fleet__workspace_sync': 2, 'mcp__fleet__land_submit': 2, 'mcp__fleet__land_wait': 2}; exploration before the first edit: 20 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 1 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 3, 'inside_lease': 3, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected none; 2 verification attempts, 0 flaky passes; on average 72.5 s in the queue, 149.8 s verifying
+- Fleet early warnings: none; cleared 0; out-of-lease rejections at the fence: 0
+- Fleet hook: 3 calls, 3 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 2, 'workspace_sync': 2, 'land_submit': 2, 'land_wait': 2}; board and digest returned 344 bytes in all
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| hitl-decision-ids | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 307.11 | 0.75 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | clean |
+| limit-exit-marker | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 152.66 | 0.69 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | clean |
+
+## assertions: S3-repo on langchain-S3
+PASS  run completed with no harness errors: []
+PASS  2 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 6
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 2 invocations of the known usage: {'input': 200, 'cache_write': 400, 'cache_read': 2000, 'output': 100}
+PASS  cost equals invocations x $0.01: 0.02
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload langchain_v1: langchain_v1
+PASS  the workload's pin and verifier are in run.json
+PASS  all 2 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'passed': 1294, 'skipped': 14}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  every task landed through fleetd's verifier: [{'job': 'J1', 'task': 'limit-exit-marker', 'agent': 'agent-2', 'state': 'landed', 'reason': None, 'queue_wait_s': 0.28, 'verify_s': 145.6, 'total_s': 146.23, 'verify_attempts': 1, 'flaky': []}, {'job': 'J2', 'task': 'hitl-decision-ids', 'agent': 'agent-1', 'state': 'landed', 'reason': None, 'queue_wait_s': 144.8, 'verify_s': 153.93, 'total_s': 298.85, 'verify_attempts': 1, 'flaky': []}]
+PASS  no daemon errors: 0
+PASS  the verifier used the repo's own command: ['--disable-socket', '--allow-unix-socket', '--benchmark-disable', '-n', '2']
+PASS  the verifier's baseline matches the scorer's: nothing fails only under the verifier: []
+PASS  it ran on the repo's Python and pytest, not the Rich image's: [{'python': '3.13.16', 'pytest': '9.1.1'}, {'python': '3.13.16', 'pytest': '9.1.1'}]
+## S3-repo: ok
+
+===== 8. fake agent on dspy, one task: loopback under --network none and the agents' proxy variables =====
+06:07:04 run dspy-s0-645012: setup=S0 tasks=['evaluate-latency'] agents=4 workload=dspy model=claude-sonnet-5-5 fake=True load=6.67
+06:07:06 sandbox: network fleet-bench-dspy-s0-645012 (internal), proxy allows ['api.anthropic.com']
+06:07:11 agent-1 evaluate-latency: agent start (attempt 0)
+06:13:29 agent-1 evaluate-latency: landed 19f62801a0
+06:13:29 all agents stopped after 378.8s; scoring
+06:16:51 scoring: base trunk {'skipped': 403, 'passed': 3229}
+# S0 run dspy-s0-645012 (FAKE AGENT, synthetic tokens)
+
+- Workload: dspy at c4005960089a; suite: uv run --no-sync pytest tests -m 'not extra and not deno' --ignore=tests/signatures/test_adapter_image.py --ignore=tests/examples; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 1/1 tasks pass (100%); landed: 1/1
+- Wall-clock: 378.8 s to last landing; reported throttle waits 0.0 s; load 6.67 at start, 6.51 at end
+- CPU-seconds: agents 258.6, landing suites 261.3 (1 runs), agents' own pytest 256.6 (1 runs, 1 full)
+- Tokens: input 100, cache write 200, cache read 1.0k, output 50, total 1.4k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.01; difference $-0.0100 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 2, 'Bash': 2, 'Edit': 1}; exploration before the first edit: 4 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 5 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+- Egress: allowed {}, blocked 3 ['cdn.jsdelivr.net']
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| evaluate-latency | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 191.21 | 258.04 | Read:2 Bash:2 Edit:1 | clean |
+
+## assertions: repo-one on dspy-S0
+PASS  run completed with no harness errors: []
+PASS  1 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 5
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: [{'agent': 'agent-1', 'target': 'cdn.jsdelivr.net:443', 'host': 'cdn.jsdelivr.net', 'ts': 1794031752.688}, {'agent': 'agent-1', 'target': 'cdn.jsdelivr.net:443', 'host': 'cdn.jsdelivr.net', 'ts': 1794031753.695}, {'agent': 'agent-1', 'target': 'cdn.jsdelivr.net:443', 'host': 'cdn.jsdelivr.net', 'ts': 1794031755.704}]
+PASS  fake tokens equal 1 invocations of the known usage: {'input': 100, 'cache_write': 200, 'cache_read': 1000, 'output': 50}
+PASS  cost equals invocations x $0.01: 0.01
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload dspy: dspy
+PASS  the workload's pin and verifier are in run.json
+PASS  all 1 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'skipped': 403, 'passed': 3229}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  an agent's own full suite under -n 2 took the slot: 1
+own suite: exits [0]; failed []
+PASS  it passed, or only quarantined tests failed: []
+## repo-one: ok
+
+===== 9. fake agent on fastmcp, 3 of its tasks (quick-validated at the time of this run; the full validation is the workload builder's) =====
+06:23:27 run fastmcp-s0-276016: setup=S0 tasks=['omit-output-schema', 'trim-capabilities', 'tool-cache-ttl'] agents=4 workload=fastmcp model=claude-sonnet-5-5 fake=True load=6.71
+06:23:29 sandbox: network fleet-bench-fastmcp-s0-276016 (internal), proxy allows ['api.anthropic.com']
+06:23:36 agent-1 omit-output-schema: agent start (attempt 0)
+06:28:51 agent-1 omit-output-schema: landed 0e6400b714
+06:28:52 agent-1 trim-capabilities: agent start (attempt 0)
+06:38:08 agent-1 trim-capabilities: landed fa5539b5a9
+06:38:08 agent-1 tool-cache-ttl: agent start (attempt 0)
+06:42:38 agent-1 tool-cache-ttl: landed 89be21bc1e
+06:42:38 all agents stopped after 1142.1s; scoring
+06:47:03 scoring: base trunk {'passed': 10652, 'skipped': 7}
+# S0 run fastmcp-s0-276016 (FAKE AGENT, synthetic tokens)
+
+- Workload: fastmcp at 6884153bfe5b; suite: uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream; quarantined tests: 3; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 1
+- Hidden tests: 3/3 tasks pass (100%); landed: 3/3
+- Wall-clock: 1142.1 s to last landing; reported throttle waits 0.0 s; load 6.71 at start, 3.86 at end
+- CPU-seconds: agents 514.3, landing suites 1471.2 (3 runs), agents' own pytest 508.6 (1 runs, 1 full)
+- Tokens: input 300, cache write 600, cache read 3.0k, output 150, total 4.0k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.03; difference $-0.0300 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 6, 'Bash': 4, 'Edit': 3}; exploration before the first edit: 12 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 0; rejections: none
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 9 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 1 via Bash
+- Egress: allowed {}, blocked 7 ['github.com', 'pypi.org']
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| omit-output-schema | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.26 | 0.64 | Read:2 Edit:1 Bash:1 | guessable |
+| trim-capabilities | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 279.83 | 511.62 | Read:2 Bash:2 Edit:1 | clean |
+| tool-cache-ttl | agent-1 | landed | pass | 0 | - | 1.4k | 4 | $0.01 | 3 | 3.89 | 0.26 | Read:2 Edit:1 Bash:1 | clean |
+
+## assertions: fastmcp on fastmcp-S0
+PASS  run completed with no harness errors: []
+PASS  3 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 9
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: [{'agent': 'agent-1', 'target': 'pypi.org:443', 'host': 'pypi.org', 'ts': 1794033050.757}, {'agent': 'agent-1', 'target': 'pypi.org:443', 'host': 'pypi.org', 'ts': 1794033071.2}, {'agent': 'agent-1', 'target': 'pypi.org:443', 'host': 'pypi.org', 'ts': 1794033071.23}, {'agent': 'agent-1', 'target': 'pypi.org:443', 'host': 'pypi.org', 'ts': 1794033071.262}, {'agent': 'agent-1', 'target': 'pypi.org:443', 'host': 'pypi.org', 'ts': 1794033131.016}]
+PASS  fake tokens equal 3 invocations of the known usage: {'input': 300, 'cache_write': 600, 'cache_read': 3000, 'output': 150}
+PASS  cost equals invocations x $0.01: 0.03
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  the run is on workload fastmcp: fastmcp
+PASS  the workload's pin and verifier are in run.json
+PASS  all 3 tasks landed and pass their hidden tests: []
+PASS  no broken-trunk event and no regression: []
+PASS  the base trunk's suite ran tests: {'passed': 10652, 'skipped': 7}
+PASS  every task has tool counts and a first edit
+PASS  tool counts per run add up
+PASS  the fake model is reported as unpriced, not priced as zero silently: ['claude-fake']
+PASS  each landed task's diff is saved
+PASS  the instructions the agents saw are the harness's own file
+PASS  at least 3 tasks
+PASS  quarantine.txt and quarantine_extra are both in run.json: 3
+PASS  the base suite's report is there and the machine-measuring tests did not run in it: ['test_medium_schema_performance', 'test_multi_client_lifespan', 'test_multi_client_force_close']
+PASS  the suite is fastmcp's, thousands of tests: {'passed': 10652, 'skipped': 7}
+PASS  the probe labels reached run.json: {'omit-output-schema': 'guessable', 'trim-capabilities': 'clean', 'tool-cache-ttl': 'clean'}
+PASS  an agent's own full suite under -n 2 took the slot: 1
+own suite: exits [0]; failed []
+PASS  it passed, or only quarantined tests failed: []
+## fastmcp: ok
+no token in: /mnt/bench/fleet-bench/harness-work/proof-multi-20261107T053254Z
+
+===== real sessions skipped (M5M_SKIP_REAL=1) =====
+M5 MULTI FAKE-AGENT PROOF PASSED; transcript at docs/proof/m5-multi-transcript.txt

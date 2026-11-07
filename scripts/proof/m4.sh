@@ -7,6 +7,7 @@
 # Every claim is an assertion; any mismatch exits non-zero.
 # Run: scripts/proof/m4.sh     Transcript: docs/proof/m4-transcript.txt
 set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 if [ -z "${FLEET_PROOF_INNER:-}" ]; then
 	mkdir -p "$ROOT/docs/proof"

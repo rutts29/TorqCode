@@ -89,8 +89,8 @@ def _landings(jobs: list[dict], claimed: dict) -> list[dict]:
 
 def _lease_compliance(events: list[dict], jobs: list[dict], hot: set[str]) -> dict:
     """From the landed diff: of the paths each landed job touched, how many were inside the lease it was
-    submitted under. fleet rejects anything else, so this is 100% by construction for what landed, and the
-    number that says something is out-of-lease rejections and file-tool denials."""
+    submitted under. fleet refuses anything else, so this is 100% by construction for what landed, and the
+    numbers that say something are the early warnings, fence rejections and file-tool denials."""
     versions: dict[str, list] = {}  # lease id -> (event id, patterns), in order
     for e in events:
         if e["type"] in ("lease_granted", "lease_extended"):
@@ -110,6 +110,20 @@ def _lease_compliance(events: list[dict], jobs: list[dict], hot: set[str]) -> di
     return {"changed_files": changed, "inside_lease": inside, "share": round(inside / changed, 3) if changed else None}
 
 
+def edit_warnings(events: list[dict]) -> dict:
+    """The early warning, which works for any agent: fleetd checks the workspace against its lease at commit, on any
+    fleet tool call and at land_submit. `via` says which one found it. A submit is refused before any job exists, so
+    these are not job rejections. `seen_to_warned_s` is from a path's first sighting to this event."""
+    warned = []
+    for e in (x for x in events if x["type"] == "edit_warned"):
+        w = e["payload"]["warned"]
+        at = _when(e["created_at"])
+        warned.append({"agent": e["payload"].get("agent") or e["actor"], "via": w["via"], "paths": w["paths"], "at": e["created_at"],
+                       "seen_to_warned_s": {p: round(max(0.0, at - _when(t)), 2) for p, t in (w.get("first_seen") or {}).items()}})
+    return {"by_via": dict(collections.Counter(w["via"] for w in warned)), "warnings": warned,
+            "cleared": sum(e["type"] == "edit_warn_cleared" for e in events)}
+
+
 def compute(events: list[dict], jobs: list[dict], run_dir: Path, *, claimed: dict, parked: list[dict], releases: list[dict],
             live_at_end: list[dict], daemon_errors: int) -> dict:
     by_type = collections.Counter(e["type"] for e in events)
@@ -121,6 +135,7 @@ def compute(events: list[dict], jobs: list[dict], run_dir: Path, *, claimed: dic
     hot.add("CHANGELOG.md")
     compliance = _lease_compliance(events, jobs, hot)
     usage = tool_usage(run_dir)
+    warnings = edit_warnings(events)
     return {
         "lease_denials_by_reason": dict(denials),
         "lease_waits": _waits(events),
@@ -135,6 +150,7 @@ def compute(events: list[dict], jobs: list[dict], run_dir: Path, *, claimed: dic
         "edit_denials_by_agent": dict(edit_denied),
         "lease_compliance": {**compliance, "out_of_lease_rejections": rejected.get("out_of_lease", 0),
                              "file_tool_edit_denials": sum(edit_denied.values())},
+        "edit_warnings": warnings,
         "tool_usage": usage,
         "digest_and_board": {a: {t: {"calls": u["tools"].get(t, 0), "bytes": u["result_bytes"].get(t, 0)}
                                  for t in ("board_intents", "trunk_digest")} for a, u in usage.items()},

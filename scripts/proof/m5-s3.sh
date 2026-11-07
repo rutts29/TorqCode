@@ -8,6 +8,7 @@
 # Every step asserts; any mismatch exits non-zero. Run outputs stay under .work/bench/proof-s3-*; the real
 # runs' run.json, summaries and fleet logs are saved to docs/proof/m5-s3-real/, checked for tokens first.
 set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
 cd "$(git rev-parse --show-toplevel)"
 export DOCKER_CONTEXT=rootless
 GATE=85
@@ -42,7 +43,7 @@ if [[ ${M5S3_ONLY_REAL:-0} != 1 ]]; then
   run --setup S3 --fake-agent --out "$work/fake-S3"
   assert S3 "$work/fake-S3" || die "S3"
 
-  section "2a. out of lease: the Edit tool is denied, a shell edit is rejected at landing, the lease is extended, it lands"
+  section "2a. out of lease: the Edit tool is denied, a shell edit is refused at land_submit, the lease is extended, it lands"
   run --setup S3 --fake-agent --agents 2 --tasks proxy-isatty,progress-disabled --fake-plan '{"proxy-isatty":"outlease"}' \
     --fake-own-suite "" --out "$work/fake-outlease"
   assert S3-outlease "$work/fake-outlease" || die "out of lease"
@@ -67,7 +68,7 @@ if [[ ${M5S3_ONLY_REAL:-0} != 1 ]]; then
   run --setup S3 --fake-agent --agents 1 --tasks progress-disabled --fake-plan '{"progress-disabled":"nosubmit"}' --fake-own-suite "" --out "$work/fake-nosubmit"
   assert S3-nosubmit "$work/fake-nosubmit" || die "nosubmit"
 
-  section "2f. a fix made as a new commit: the landing is two commits, and is scored as one"
+  section "2f. a fix made as a new commit: the landing is one commit, and the broken commit is not in history"
   run --setup S3 --fake-agent --agents 1 --tasks panel-title-bg --fake-plan '{"panel-title-bg":"recommit"}' --fake-own-suite "" --out "$work/fake-recommit"
   assert S3-recommit "$work/fake-recommit" || die "recommit"
 

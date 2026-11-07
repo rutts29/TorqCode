@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 fails = 0
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def check(desc: str, ok: bool, detail: object = "") -> None:
@@ -27,14 +28,14 @@ def invocations(run: dict) -> int:
     return sum(len(t["invocations"]) for t in run["tasks"])
 
 
-def common(run: dict, n: int) -> None:
+def common(run: dict, n: int, may_block: set[str] = frozenset()) -> None:
     check("run completed with no harness errors", run["complete"] and not run["errors"], run["errors"])
     check(f"{n} tasks recorded", run["tasks_total"] == n)
     check("no secret in any output", run["secret_scan"]["hits"] == 0 and run["secret_scan"].get("docker_inspect_hits") == 0, run["secret_scan"])
     check("test slot held: no two full-suite runs overlapped", run["slot"]["overlaps"] == 0 and run["slot"]["full_suite_runs"] > 0, run["slot"]["full_suite_runs"])
     check("per-invocation tokens add up to the CLI's session totals", run["accounting_mismatches"] == [], run["accounting_mismatches"])
     check("CPU-seconds recorded for agents and scoring", run["cpu"]["agent_containers_s"] > 0 and run["cpu"]["scoring_suites_s"] > 0)
-    check("no egress blocked", run["egress"]["blocked_total"] == 0, run["egress"]["blocked"][:5])
+    check("no egress blocked", not [e for e in run["egress"]["blocked"] if e["host"] not in may_block], run["egress"]["blocked"][:5])
 
 
 def fake_tokens(run: dict) -> None:
@@ -59,6 +60,8 @@ def gate_catches_everything(run: dict) -> None:
     check("the deliberately broken task was caught by the suite and sent back", "red_suite" in reasons and panel["fix_rounds"] >= 1, reasons)
     failed = next(r for r in panel["rejections"] if r["reason"] == "red_suite")["failed"]
     check("the failure named the broken test", any("test_markup" in n for n in failed), failed[:3])
+    reruns = [r for r in run["landing_reruns"] if r["task"] == "panel-title-bg"]
+    check("the rejection counted only after the lane's full-suite rerun also failed", reruns and all(not r["rerun_passed"] for r in reruns) and sum(x == "red_suite" for x in reasons) == len(reruns), reruns[:1])
 
 
 def expect_S0(run: dict) -> None:
@@ -263,9 +266,9 @@ def expect_S3_outlease(run: dict) -> None:
     f = fleet(run)
     t = task(run, "proxy-isatty")
     check("the Edit tool was denied outside the lease, and the hook named the next call", f["lease_compliance"]["file_tool_edit_denials"] >= 1, f["edit_denials_by_agent"])
-    check("the shell edit got as far as landing and was rejected as out of lease", f["lease_compliance"]["out_of_lease_rejections"] == 1, f["landings_rejected_by_reason"])
-    rej = next(r for r in t["rejections"] if r["reason"] == "out_of_lease")
-    check("the rejection named the file", rej["files"] == ["rich/markup.py"], rej["files"])
+    refused = [e["payload"]["warned"] for e in events() if e["type"] == "edit_warned" and e["payload"]["warned"]["via"] == "submit"]
+    check("the shell edit was refused at land_submit, before any job existed", f["lease_compliance"]["out_of_lease_rejections"] == 0 and len(refused) == 1, f["landings_rejected_by_reason"])
+    check("the refusal named the file, with when it was first seen", refused[0]["paths"] == ["rich/markup.py"] and refused[0]["first_seen"]["rich/markup.py"], refused[0])
     check("the lease was extended", any(e["type"] == "lease_extended" and "rich/markup.py" in e["payload"]["lease"]["paths"] for e in events()))
     check("and the same commit landed, in the same session", t["landed"] and t["hidden_pass"] and t["fix_rounds"] == 0, t["status"])
     check("the landed file is on trunk", "fake out-of-lease edit" in trunk_show(f"{run['scoring']['final_sha']}:rich/markup.py"))
@@ -320,11 +323,10 @@ def expect_S3_recommit(run: dict) -> None:
     t = task(run, "panel-title-bg")
     commits = run["scoring"]["trunk_commits"]
     base, final = run["scoring"]["base_sha"], run["scoring"]["final_sha"]
-    check("a fix made as a new commit lands as two trunk commits", t["landed"] and t["hidden_pass"] and trunk_count(f"{base}..{final}") == 2, trunk_count(f"{base}..{final}"))
+    check("a fix made as a new commit lands as one trunk commit", t["landed"] and t["hidden_pass"] and trunk_count(f"{base}..{final}") == 1, trunk_count(f"{base}..{final}"))
     check("the scorer sees one landing, and its files across both commits", len(commits) == 1 and "rich/panel.py" in commits[0]["files"] and "CHANGELOG.md" in commits[0]["files"], commits[0]["files"] if commits else [])
     check("the landing's tip is what was verified, and it is green", run["broken_trunk_events"] == 0 and run["regressions_count"] == 0)
-    # On record, not a virtue: only a job's tip is verified, so the commit below it was never tested. See the report.
-    check("known limit: the unverified commit below the tip is in trunk's history, broken", "fake-broken" in trunk_show(f"{final}~1:rich/markup.py"))
+    check("the broken commit is nowhere in trunk's history: only what was verified landed", "fake-broken" not in trunk_show(f"{final}:rich/markup.py") and trunk_show(f"{final}^:rich/markup.py") == trunk_show(f"{final}:rich/markup.py"))
 
 
 def real_S3(run: dict, n: int) -> None:
@@ -355,11 +357,131 @@ EXPECT = {"S3": expect_S3, "S3-outlease": expect_S3_outlease, "S3-hopeless": exp
           "union": expect_union, "real-smoke": expect_real_smoke, "real-S0": expect_real_S0, "real-S2": expect_real_S2}
 
 
+# Tests in these suites reach for these hosts and pass either way. In an agent's own run of the suite the proxy
+# refuses them, which is the sandbox working. Measured on the untouched pin behind the real proxy: 10655 passed.
+TESTS_REACH_FOR = {"dspy": {"cdn.jsdelivr.net"}, "fastmcp": {"pypi.org", "github.com"}}
+
+
+def own_suite_failures() -> list[str]:
+    """Test ids the fake's own full-suite runs reported as failed, from its stream."""
+    failed = []
+    for log in (RUN_DIR / "agents").glob("*/*.jsonl"):
+        for raw in log.read_text(errors="replace").splitlines():
+            ev = json.loads(raw)
+            for block in ((ev.get("message") or {}).get("content") or []) if ev.get("type") == "user" else []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    for part in block.get("content") or []:
+                        failed += [l.split()[1] for l in part.get("text", "").splitlines() if l.startswith(("FAILED ", "ERROR "))]
+    return sorted(set(failed))
+
+
+def own_suite_ok(run: dict) -> None:
+    """An agent's own run does not deselect the quarantine, since nothing but the agent starts it, so under load those
+    tests can fail there. Anything else failing would mean the agent's environment differs from the suite's."""
+    check("an agent's own full suite under -n 2 took the slot", run["cpu"]["agent_full_suite_runs"] == 1, run["cpu"]["agent_full_suite_runs"])
+    failed = own_suite_failures()
+    print(f"own suite: exits {run['cpu']['agent_pytest_exits']}; failed {failed}")
+    unexplained = [f for f in failed if f not in run["quarantine"]["tests"]]
+    check("it passed, or only quarantined tests failed", (run["cpu"]["agent_pytest_exits"] == [0] or bool(failed)) and not unexplained, unexplained[:5])
+
+
+def workload_common(run: dict, name: str, n: int, kind: str) -> None:
+    common(run, n, TESTS_REACH_FOR.get(name, frozenset()))
+    fake_tokens(run)
+    check(f"the run is on workload {name}", run["workload"]["name"] == name and run["workload"]["kind"] == kind, run["workload"]["name"])
+    check("the workload's pin and verifier are in run.json", bool(run["workload"]["pin"]) and bool(run["workload"]["verifier"]))
+    check(f"all {n} tasks landed and pass their hidden tests", run["tasks_landed"] == n and run["tasks_hidden_pass"] == n, [t["id"] for t in run["tasks"] if not t["hidden_pass"]])
+    check("no broken-trunk event and no regression", run["broken_trunk_events"] == 0 and run["regressions_count"] == 0, run["scoring"]["regressions"][:3])
+    check("the base trunk's suite ran tests", sum(run["scoring"]["base_suite"]["counts"].values()) > 100, run["scoring"]["base_suite"]["counts"])
+    check("every task has tool counts and a first edit", all(t["tool_counts"] and t["first_edit"] for t in run["tasks"]))
+    check("tool counts per run add up", sum(run["tool_counts"].values()) == sum(sum(t["tool_counts"].values()) for t in run["tasks"]))
+    check("the fake model is reported as unpriced, not priced as zero silently", run["cost"]["unpriced_models"] == ["claude-fake"], run["cost"]["unpriced_models"])
+    check("each landed task's diff is saved", all((RUN_DIR / "landed-diffs" / f"{t['id']}.diff").stat().st_size > 0 for t in run["tasks"]))
+    check("the instructions the agents saw are the harness's own file", "local fork" in (RUN_DIR / "CLAUDE.md.used").read_text())
+
+
+def expect_heavy(run: dict) -> None:
+    workload_common(run, "tasks-heavy", 8, "rich")
+    check("the Rich image and the Rich leak target", run["workload"]["image"] == "fleet-bench-agent:dev" and run["workload"]["leak_target"] == "rich")
+    check("the control probe's labels reached run.json", all(run["memorisation"]["labels"][t["id"]] for t in run["tasks"]), run["memorisation"]["labels"])
+
+
+def expect_fastmcp(run: dict) -> None:
+    n = len(run["tasks"])
+    workload_common(run, "fastmcp", n, "repo")
+    check("at least 3 tasks", n >= 3)
+    quarantine = (ROOT / "bench" / "workloads" / "fastmcp" / "quarantine.txt").read_text().split("\n")
+    repo = json.loads((ROOT / "bench" / "workloads" / "fastmcp" / "repo.json").read_text())
+    extra = [e["node"] if isinstance(e, dict) else e for e in repo.get("quarantine_extra", [])]
+    wanted = {q for q in quarantine if q} | set(extra)
+    check("quarantine.txt and quarantine_extra are both in run.json", set(run["quarantine"]["tests"]) == wanted, run["quarantine"]["count"])
+    report_files = sorted((RUN_DIR / "suites").glob("*-score-base/junit.xml"))
+    report_text = report_files[0].read_text(errors="replace") if report_files else ""
+    extra_names = [e.split("::")[-1] for e in extra]
+    check("the base suite's report is there and the machine-measuring tests did not run in it", bool(report_text) and bool(extra_names) and not any(f'name="{n}"' in report_text for n in extra_names), extra_names)
+    outcomes = run["scoring"]["base_suite"]["counts"]
+    check("the suite is fastmcp's, thousands of tests", sum(outcomes.values()) > 5000, outcomes)
+    check("the probe labels reached run.json", all(t["memorisation_probe"] for t in run["tasks"]), {t["id"]: t["memorisation_probe"] for t in run["tasks"]})
+    own_suite_ok(run)
+
+
+def expect_repo_one(run: dict) -> None:
+    n = len(run["tasks"])
+    workload_common(run, run["workload"]["name"], n, "repo")
+    own_suite_ok(run)
+
+
+def expect_flaky_path(run: dict) -> None:
+    common(run, 2)
+    # Real flakes can turn up beside the injected ones on a loaded box (test_brokenpipeerror has): they are not failures here.
+    injected = "tests/test_injected_flaky_proxy_isatty.py::test_injected_flaky_proxy_isatty"
+    flaky = [f["test"] for f in run["flaky"] if f["test"] == injected]
+    print(f"flaky in this run: {[(f['test'], f['at']) for f in run['flaky']]}")
+    good, hard = task(run, "proxy-isatty"), task(run, "prompt-case")
+    check("both tasks landed: the injected tests pass in the landing suite", good["landed"] and hard["landed"])
+    check("the intermittent test failed once at each commit and is recorded as flaky by id", flaky == [injected] * 2, flaky)
+    commits = run["scoring"]["trunk_commits"]
+    check("the first commit counts as green: one failure is not a broken trunk", commits[0]["green"] and commits[0]["failed"] == [], commits[0]["failed"])
+    check("the test that fails on all three runs still counts as a broken-trunk event", run["broken_trunk_events"] == 1 and not commits[1]["green"], run["broken_trunk_events"])
+    check("that test is the one reported, and it is not called flaky", commits[1]["failed"] == ["tests/test_injected_flakyhard_prompt_case.py::test_injected_flakyhard_prompt_case"], commits[1]["failed"])
+    labels = sorted(p.name.split("-", 1)[1] for p in (RUN_DIR / "suites").iterdir() if "retry" in p.name)
+    check("reruns were at those commits, up to two per failure", {"score-commit-01-retry1", "score-commit-02-retry1", "score-commit-02-retry2"} <= set(labels) and "score-commit-01-retry2" not in labels, labels)
+
+
+def expect_landing_flaky(run: dict) -> None:
+    common(run, 1)
+    t = run["tasks"][0]
+    node = f"tests/test_injected_flakyland_{t['id'].replace('-', '_')}.py::test_injected_flakyland_{t['id'].replace('-', '_')}"
+    check("a test that fails one landing run and passes the rerun does not cost a rejection", t["landed"] and t["fix_rounds"] == 0 and t["rejections"] == [], t["rejections"])
+    check("it is recorded as flaky, by id, at landing", [(f["test"], f["stage"]) for f in run["flaky"] if f["test"] == node] == [(node, "landing")], run["flaky"])
+    check("the rerun is on record with what failed first", len(run["landing_reruns"]) == 1 and node in run["landing_reruns"][0]["failed"] and run["landing_reruns"][0]["rerun_passed"], run["landing_reruns"])
+    labels = sorted(p.name.split("-", 1)[1] for p in (RUN_DIR / "suites").iterdir() if p.name.split("-", 1)[1].startswith("land-"))
+    check("the lane ran the full suite twice", labels == [f"land-{t['id']}", f"land-{t['id']}-rerun"], labels)
+    check("that rerun was the whole suite, not the failed test", (RUN_DIR / "suites" / next(p.name for p in (RUN_DIR / "suites").iterdir() if p.name.endswith("-rerun")) / "junit.xml").read_text(errors="replace").count("<testcase") > 100)
+
+
+def expect_S3_repo(run: dict) -> None:
+    n = len(run["tasks"])
+    workload_common(run, run["workload"]["name"], n, "repo")
+    fleet = run["extras"]["fleet"]
+    check("every task landed through fleetd's verifier", sum(l["state"] == "landed" for l in fleet["landings"]) == n, fleet["landings"])
+    check("no daemon errors", fleet["daemon_errors"] == 0, fleet["daemon_errors"])
+    spec = json.loads((RUN_DIR / "verifier-overlay.json").read_text())
+    check("the verifier used the repo's own command", spec["slug"] == run["workload"]["name"] and bool(spec["pytest_args"]), spec["pytest_args"])
+    results = sorted((RUN_DIR / "fleet-repo" / ".fleet" / "verify").glob("job-*.json")) or sorted((RUN_DIR / "fleet-repo" / ".fleet" / "verify").glob("*-1.json"))
+    versions = [json.loads(p.read_text())["versions"] for p in results]
+    baselines = [json.loads(p.read_text()) for p in (RUN_DIR / "fleet-repo" / ".fleet" / "cache" / "baseline").glob("*.json")]
+    not_passing = sorted({k for b in baselines for k, v in b["outcomes"].items() if v not in ("passed", "skipped")})
+    check("the verifier's baseline matches the scorer's: nothing fails only under the verifier", bool(baselines) and not not_passing, not_passing[:5])
+    check("it ran on the repo's Python and pytest, not the Rich image's", bool(versions) and all(v["python"].startswith("3.13") and not v["pytest"].startswith("7.4") for v in versions), versions[:2])
+
+
 def main() -> int:
     global RUN_DIR
     name, run_dir = sys.argv[1], Path(sys.argv[2])
     RUN_DIR = run_dir
     print(f"## assertions: {name} on {run_dir.name}")
+    EXPECT.update({"heavy": expect_heavy, "fastmcp": expect_fastmcp, "repo-one": expect_repo_one, "flaky-path": expect_flaky_path, "landing-flaky": expect_landing_flaky, "S3-repo": expect_S3_repo})
     EXPECT[name](json.loads((run_dir / "run.json").read_text()))
     print(f"## {name}: {'ok' if not fails else f'{fails} FAILED'}")
     return 1 if fails else 0

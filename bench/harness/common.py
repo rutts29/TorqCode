@@ -6,16 +6,14 @@ import json
 import os
 import random
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TASKS_DIR = ROOT / "bench" / "tasks"
 HARNESS_DIR = ROOT / "bench" / "harness"
 CACHE_DIR = ROOT / ".work" / "bench" / "cache"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _log_lock = threading.Lock()
 _log_file = None
@@ -56,6 +54,7 @@ class Config:
     order: str = "fixed"
     order_resolved: list[str] = dataclasses.field(default_factory=list)
     setup_position: str = ""
+    workload: object = None  # a workload.Workload; common.py stays below it in the import order
 
 
 # Host-side git never reads the operator's config, and always has an identity for landing commits.
@@ -86,19 +85,6 @@ def git_out(repo: Path, *args: str) -> str:
     return git(repo, *args).stdout.strip()
 
 
-def load_tasks(ids: list[str] | None = None) -> list[dict]:
-    """Task records in their fixed benchmark order."""
-    tasks = [json.loads(p.read_text()) for p in TASKS_DIR.glob("*/task.json")]
-    tasks.sort(key=lambda t: t["order"])
-    if ids:
-        known = {t["id"] for t in tasks}
-        unknown = set(ids) - known
-        if unknown:
-            sys.exit(f"unknown task ids: {sorted(unknown)}; known: {sorted(known)}")
-        tasks = [t for t in tasks if t["id"] in ids]
-    return tasks
-
-
 def order_tasks(tasks: list[dict], order: str) -> list[dict]:
     """The order agents pull tasks in. A warm prompt cache and a moving trunk make order matter, so it is
     a recorded choice. fixed: the benchmark's order. reverse. random:SEED. Or an explicit id,id,..."""
@@ -112,7 +98,7 @@ def order_tasks(tasks: list[dict], order: str) -> list[dict]:
         return shuffled
     ids = order.split(",")
     if sorted(ids) != sorted(t["id"] for t in tasks):
-        sys.exit(f"--order {order!r} must list exactly the selected tasks: {[t['id'] for t in tasks]}")
+        raise SystemExit(f"--order {order!r} must list exactly the selected tasks: {[t['id'] for t in tasks]}")
     by_id = {t["id"]: t for t in tasks}
     return [by_id[i] for i in ids]
 

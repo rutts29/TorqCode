@@ -4,6 +4,7 @@
 # checkout. Every claim is an assertion on real output; any mismatch exits
 # non-zero. Run from anywhere: scripts/proof/m1.sh
 set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$ROOT/.work/proof-m1

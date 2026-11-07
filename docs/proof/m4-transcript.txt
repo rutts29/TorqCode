@@ -1,7 +1,7 @@
 
 == environment
 git 2.53.0, uv 0.13.7 (x86_64-unknown-linux-gnu), Python 3.14.4, 4 cores, Linux 7.0.0-42-generic
-filesystem of .work: ext4, load: 9.12 8.76 7.97
+filesystem of .work: ext4, load: 7.41 8.60 9.09
 
 == fresh copy of Rich at 9d8f9a37, fleet init
 553 tracked files
@@ -10,10 +10,10 @@ fleet set up in /home/dev/fleet/.work/m4/proof/rich/.fleet
    ok: trunk main is Rich HEAD (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
 
 == create four workspaces with venvs (default root, one with --root)
-   w1 created in 1.52s
-   w2 created in 0.73s
-   w3 created in 0.69s
-   w4 created in 0.65s
+   w1 created in 1.03s
+   w2 created in 0.61s
+   w3 created in 0.60s
+   w4 created in 0.67s
    ok: default root is /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3, outside the checkout; --root honoured for w4
    ok: w1 HEAD is trunk's tip (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
    ok: w1 branch (agent/agent1)
@@ -50,7 +50,7 @@ fleet set up in /home/dev/fleet/.work/m4/proof/rich/.fleet
 
 == uv link mode actually used (ext4, cache and workspaces on one filesystem)
    ok: venv_link reported by fleet (hardlink)
-   ok: pygments/__init__.py: inode 2093732, 5 links = 4 venvs + the cache file (/home/dev/fleet/.work/m4/proof/state/fleet/uv-cache/archive-v0/uqu-GsRq4gvM8Ks3/pygments/__init__.py)
+   ok: pygments/__init__.py: inode 2137006, 5 links = 4 venvs + the cache file (/home/dev/fleet/.work/m4/proof/state/fleet/uv-cache/archive-v0/HssJVFz7WFepBjvI/pygments/__init__.py)
    ok: venv file is read-only (write refused)
    ok: cache holds no writable files outside *.dist-info (0)
    (same uid can chmod and write anyway: a speed bump for ordinary writes, not a boundary)
@@ -60,9 +60,9 @@ fleet set up in /home/dev/fleet/.work/m4/proof/rich/.fleet
    ok: rich is imported from the workspace itself
 ........................................................................ [ 97%]
 ......                                                                   [100%]
-222 passed in 1.47s
+222 passed in 1.41s
    ok: pytest passed
-   ok: bare 'pytest' resolves to the workspace venv: 21 passed in 0.16s
+   ok: bare 'pytest' resolves to the workspace venv: 21 passed in 0.11s
    ok: a failing command fails fleet and says the status
 
 == commit in a workspace: trunk does not move
@@ -70,7 +70,7 @@ fleet set up in /home/dev/fleet/.work/m4/proof/rich/.fleet
 
 == three ways to move trunk from inside w2: each fails or has no effect
    ok: (1) git update-ref refs/heads/main in the workspace: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
-   ok:     ...it moved only the workspace's own main (930e48c105ecf49e89826af2e6a05cacb31f4189)
+   ok:     ...it moved only the workspace's own main (0d8f83e62f5708aa3d07bd2a71efe9fad8dba960)
    ok:     git push . HEAD:main: trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
    ok: (2) git push trunk HEAD:main is refused with a reason
    ok:     trunk unchanged (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
@@ -84,29 +84,29 @@ fleet set up in /home/dev/fleet/.work/m4/proof/rich/.fleet
 
 == advance trunk by hand from a separate admin clone
    ok: pushing into trunk.git is refused even for the admin: trunk takes only update-ref
-   ok: trunk advanced 9d8f9a372cc5916fd4781fec207ced7ddac2f08f -> db3206a8574f56721a77011bfd52b141304c0ed4
+   ok: trunk advanced 9d8f9a372cc5916fd4781fec207ced7ddac2f08f -> 98b7a6bcb166fd5c79d324df99157eb3e6c1f5f5
 
 == fleet sync, run inside each workspace
    ok: w1 (no own commits, synced from a subdirectory): fast-forward
-   ok: w3 own commit sits on trunk's tip (db3206a8574f56721a77011bfd52b141304c0ed4)
+   ok: w3 own commit sits on trunk's tip (98b7a6bcb166fd5c79d324df99157eb3e6c1f5f5)
    ok: w3 (own commit on another file): rebased
    ok: w2 (same README line edited): conflict reported as data: ["README.md"]
    ok: w2's rebase is left in progress for the agent to resolve
    ok: w2 resolved, continued, synced again: up-to-date, base recorded
    ok: w4 (uncommitted changes): sync refuses instead of stashing
-   ok: trunk after all syncs (db3206a8574f56721a77011bfd52b141304c0ed4)
-   ok: w3 after the rebase still runs Rich's tests: 113 passed in 1.16s
+   ok: trunk after all syncs (98b7a6bcb166fd5c79d324df99157eb3e6c1f5f5)
+   ok: w3 after the rebase still runs Rich's tests: 113 passed in 0.64s
 
 == list with disk use (allocated blocks, not apparent size)
 NAME  AGENT   BRANCH        BASE          VENV  DISK     SHARED  PATH
-w1    agent1  agent/agent1  db3206a8574f  true  30.8MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w1
-w2    agent2  agent/agent2  db3206a8574f  true  28.0MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w2
-w3    agent3  agent/agent3  db3206a8574f  true  30.6MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w3
+w1    agent1  agent/agent1  98b7a6bcb166  true  30.8MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w1
+w2    agent2  agent/agent2  98b7a6bcb166  true  28.0MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w2
+w3    agent3  agent/agent3  98b7a6bcb166  true  30.6MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3/w3
 w4    agent4  agent/agent4  9d8f9a372cc5  true  27.9MiB  7.4MiB  /home/dev/fleet/.work/m4/proof/altroot/w4
    ok: four workspaces, each ~ one checkout (+ its venv), bases follow sync
    disk_bytes includes hardlinked venv files; shared_bytes is the part held by hardlinks (the uv cache holds the other link)
-   du -sB1 /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3: 78196736 bytes
-   du -sB1 /home/dev/fleet/.work/m4/proof/altroot: 21499904 bytes
+   du -sB1 /home/dev/fleet/.work/m4/proof/state/fleet/workspaces/rich-29522ab3: 78217216 bytes
+   du -sB1 /home/dev/fleet/.work/m4/proof/altroot: 21504000 bytes
 
 == destroy all; nothing is left
 destroyed w1
@@ -120,7 +120,7 @@ destroyed never-existed
    ok: no workspace directories in the alternate root (0)
    ok: no records in .fleet/workspaces (0)
    ok: trunk.git still passes fsck after workspaces came and went
-   ok: trunk main at the end (db3206a8574f56721a77011bfd52b141304c0ed4)
+   ok: trunk main at the end (98b7a6bcb166fd5c79d324df99157eb3e6c1f5f5)
    ok: upstream clone untouched (0)
 
 M4 PROOF PASSED

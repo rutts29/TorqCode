@@ -15,13 +15,14 @@ import auth
 import report
 import scoring
 import stream
-from common import ROOT, SCHEMA_VERSION, TASKS_DIR, Config, load_tasks, log, order_tasks, set_log_file, write_json
-from sandbox import (AGENT_ENV, AGENT_IMAGE, ALLOWED_HOSTS, CLAUDE_VERSION, PROXY_IMAGE, Agent, Sandbox,
-                     claude_binary_sha256, docker)
+from common import ROOT, Config, log, order_tasks, set_log_file, write_json
+from sandbox import AGENT_ENV, ALLOWED_HOSTS, CLAUDE_VERSION, PROXY_IMAGE, Agent, Sandbox, claude_binary_sha256, docker
 from setups import SETUPS, Setup, commit_identity
 import s3  # noqa: F401  (registers S3 in SETUPS)
 
-# Everything but the tools a coding agent works with here, in every setup. WebFetch and WebSearch are the
+# Agents run as people run them: full access inside the sandbox and the CLI's default tool set, with no
+# --allowedTools list, identical in every setup (docs/proof/tool-use-local-sessions.md). The only tools removed
+# are the ones below. Everything but the tools a coding agent works with here, in every setup. WebFetch and WebSearch are the
 # hidden tests one fetch away. RemoteTrigger starts cloud agents through the one allowed host, which would be
 # a way around the egress allowlist. Workflow fans out to many agents, which would confound token comparisons.
 # Agent starts subagents, which would confound them as well; milestone 3 found no permission mode gates it,
@@ -81,7 +82,8 @@ def usage_snapshot() -> dict:
 class Runner:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
-        self.tasks = order_tasks(load_tasks(cfg.task_ids or None), cfg.order)
+        self.workload = cfg.workload
+        self.tasks = order_tasks(self.workload.load_tasks(cfg.task_ids or None), cfg.order)
         cfg.order_resolved = [t["id"] for t in self.tasks]
         self.run_dir = cfg.out.resolve()
         self.run_id = f"{self.run_dir.name[:24]}-{uuid.uuid4().hex[:6]}".replace("_", "-").lower()
@@ -91,7 +93,8 @@ class Runner:
         self.errors: list[str] = []
         self.aborted: str | None = None
         self.t0 = 0.0
-        self.prompts = {t["id"]: (TASKS_DIR / t["id"] / "prompt.md").read_text() for t in self.tasks}
+        self.tracked: set[str] | None = None
+        self.prompts = {t["id"]: (self.workload.task_dir(t["id"]) / "prompt.md").read_text() for t in self.tasks}
 
     def abort(self, why: str) -> None:
         if not self.aborted:
@@ -106,12 +109,13 @@ class Runner:
         logdir = self.run_dir / "agents" / agent.name
         logdir.mkdir(parents=True, exist_ok=True)
         stem = f"{task['id']}.{tag or attempt}"
-        env = {**AGENT_ENV, "TASK_ID": task["id"], **commit_identity(agent, task), **setup.agent_env(agent, task)}
+        env = {**AGENT_ENV, **self.workload.agent_env(), "TASK_ID": task["id"], **commit_identity(agent, task), **setup.agent_env(agent, task)}
         if cfg.fake:
-            kinds = {**default_fake_kinds(), **cfg.fake_plan}
+            kinds = {**self.workload.fake_kinds(), **cfg.fake_plan}
             env["BENCH_FAKE_PLAN"] = json.dumps({
                 "kinds": kinds, "seed": cfg.seed, "own_suite": cfg.fake_own_suite,
                 "advisory_leases": setup.name == "S4", "fleet": setup.name == "S3", "retry_event_task": "proxy-isatty",
+                "suite_command": self.workload.own_suite_command(), "test_dir": self.workload.fake_test_dir(),
             })
         argv = claude_args(cfg, prompt, session, resume, setup.claude_flags(agent))
         envs = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
@@ -129,7 +133,7 @@ class Runner:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 rc = -9
-        inv = stream.parse_stream(logdir / f"{stem}.jsonl")
+        inv = stream.parse_stream(logdir / f"{stem}.jsonl", self.tracked)
         inv.update(attempt=attempt, resume=resume, exit=rc, wall_s=round(time.monotonic() - t0, 2),
                    cpu_s=round(agent.cpu_s() - cpu0, 2), started_s=round(t0 - self.t0, 2), log=f"agents/{agent.name}/{stem}.jsonl")
         inv["failed"] = rc != 0 or not inv["has_result"] or bool(inv["is_error"])
@@ -222,7 +226,7 @@ class Runner:
         set_log_file(self.run_dir / "harness.log")
         load_start = os.getloadavg()
         log(f"run {self.run_id}: setup={cfg.setup} tasks={[t['id'] for t in self.tasks]} agents={cfg.agents} "
-            f"model={cfg.model} fake={cfg.fake} load={load_start[0]:.2f}")
+            f"workload={self.workload.name} model={cfg.model} fake={cfg.fake} load={load_start[0]:.2f}")
 
         usage_before = {"skipped": "fake agent"}
         if not cfg.fake:
@@ -234,7 +238,7 @@ class Runner:
             usage_before = usage_snapshot()
             log(f"usage before: {usage_before}")
 
-        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s)
+        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload)
         setup = SETUPS[cfg.setup](cfg, sandbox, self.run_dir)
         n_agents = 1 if setup.single_agent else cfg.agents
         started_at = time.time()
@@ -243,6 +247,7 @@ class Runner:
         try:
             sandbox.up()
             setup.prepare()
+            self.tracked = self.workload.tracked_files(setup.trunk, setup.base_sha)
             (self.run_dir / "CLAUDE.md.used").write_text(setup.instructions())
             agents = []
             for i in range(1, n_agents + 1):
@@ -296,7 +301,7 @@ class Runner:
         write_json(self.run_dir / "run.json", result)
         (self.run_dir / "summary.md").write_text(report.summary(result))
         print(report.summary(result))
-        if "sk-ant-" in (self.run_dir / "run.json").read_text():
+        if report.SECRET.search((self.run_dir / "run.json").read_bytes()):
             log("SECRET in run.json")
             return 1
         if result["secret_scan"]["hits"] or result["secret_scan"]["docker_inspect_hits"]:
@@ -308,7 +313,7 @@ class Runner:
         def image_id(name: str) -> str:
             return docker("image", "inspect", "-f", "{{.Id}}", name).stdout.strip()
 
-        env = {"agent_image": image_id(AGENT_IMAGE), "proxy_image": image_id(PROXY_IMAGE), "allowed_hosts": list(ALLOWED_HOSTS),
+        env = {"agent_image": image_id(self.workload.image), "proxy_image": image_id(PROXY_IMAGE), "allowed_hosts": list(ALLOWED_HOSTS),
                "nproc": os.cpu_count(), "git_commit_of_harness": _head()}
         if not cfg.fake:
             env.update(claude_version=CLAUDE_VERSION, claude_sha256=claude_binary_sha256())
@@ -318,7 +323,3 @@ class Runner:
 def _head() -> str:
     p = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
     return p.stdout.strip()
-
-
-def default_fake_kinds() -> dict[str, str]:
-    return {"tty-interactive": "conflict", "print-empty-end": "conflict", "panel-title-bg": "broken"}

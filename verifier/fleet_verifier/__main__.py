@@ -20,6 +20,12 @@ def log(*a):
 def load_spec(path):
     with open(path) as f:
         spec = json.load(f)
+    # A project's own test setup, built from trunk beside its dependencies (verifier/repo/). It lives in the
+    # read-only /deps, so no candidate can touch it, and what fleetd wrote in the spec wins.
+    overlay = os.path.join(os.environ.get("FLEET_DEPS", "/deps"), ".fleet-spec.json")
+    if os.path.exists(overlay):
+        with open(overlay) as f:
+            spec = {**json.load(f), **spec}
     tp = spec.get("test_paths")
     if not (isinstance(tp, list) and tp and all(isinstance(p, str) and p and not os.path.isabs(p) and ".." not in p.split("/") for p in tp)):
         raise ValueError("spec.test_paths must be a non-empty list of relative paths")

@@ -2,12 +2,15 @@
 
 Every trunk commit gets a full-suite run (broken-trunk events). The final trunk gets every selected
 task's hidden tests added and a full-suite run: per task, did its hidden tests pass, and what regressed.
+
+A test that fails is rerun up to two more times at that commit before it counts against anyone, so one
+failure under load is not a broken trunk: a pass on a rerun is recorded as `flaky`, with the test id.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from common import TASKS_DIR, git, hidden_nodes, log
+from common import git, hidden_nodes, log
 from sandbox import Sandbox
 from setups import Setup
 
@@ -15,6 +18,9 @@ from setups import Setup
 # Test configuration an agent could use to change what the scorer's run means. S0, S1, S2 and S4 have no
 # verifier by design, so these are reported, not rejected; S3's gate is what rejects them.
 TEST_CONFIG = ("conftest.py", "pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+RETRIES = 2
+# More failures than this at one commit is not a flake, and the ids would not fit on a command line.
+RETRY_MAX_NODES = 200
 
 
 def _reset(wt: Path, sha: str) -> None:
@@ -26,10 +32,48 @@ def _passing(outcomes: dict) -> set[str]:
     return {n for n, (o, _) in outcomes.items() if o == "passed"}
 
 
+def confirmed_suite(sandbox, tree: Path, label: str, flaky: list[dict], extra_targets: tuple[str, ...] = ()):
+    """One scoring run of the suite. Each failed test gets up to RETRIES more runs at the same commit; a test that
+    passes on one of them is flaky, and the result reports it as passed. Exit codes other than 0 and 1 (a timeout,
+    a collection failure) mean pytest did not finish, and no single test can be blamed or excused."""
+    res = sandbox.run_suite(tree, label, extra_targets=extra_targets)
+    failing = set(res.failed_nodes())
+    if not failing or res.exit not in (0, 1) or len(failing) > RETRY_MAX_NODES:
+        return res
+    for attempt in range(1, RETRIES + 1):
+        rerun = sandbox.run_suite(tree, f"{label}-retry{attempt}", *sorted(failing))
+        if rerun.exit not in (0, 1) or not (failing <= rerun.outcomes.keys()):
+            # An id pytest could not select (junit rewrites some parametrised names): rerun everything.
+            rerun = sandbox.run_suite(tree, f"{label}-retry{attempt}-full", extra_targets=extra_targets)
+        passed = {n for n in failing if rerun.outcomes.get(n, ("missing", ""))[0] == "passed"}
+        for node in sorted(passed):
+            flaky.append({"test": node, "at": label, "stage": "scoring", "failed_runs": attempt, "passed_on_rerun": attempt})
+            res.outcomes[node] = rerun.outcomes[node]
+        failing -= passed
+        if not failing:
+            res.exit = 0
+            break
+    return res
+
+
+def _save_landed_diffs(setup: Setup, run_dir: Path) -> None:
+    """Each task's landed diff, for the pairwise similarity in `report`, which runs without trunk.git."""
+    out = run_dir / "landed-diffs"
+    out.mkdir(exist_ok=True)
+    by_task: dict[str, list[str]] = {}
+    for c in setup.trunk_commits:
+        old = c.get("old") or f"{c['sha']}^"
+        by_task.setdefault(c["task"], []).append(git(setup.trunk, "diff", "--no-color", old, c["sha"]).stdout)
+    for task, diffs in by_task.items():
+        (out / f"{task}.diff").write_text("".join(diffs))
+
+
 def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], records: dict, final_sha: str) -> dict:
     wt = run_dir / "score"
+    wl = sandbox.workload
     git(setup.trunk, "worktree", "add", "-q", "--detach", str(wt), setup.base_sha)
-    base = sandbox.run_suite(wt, "score-base")
+    flaky: list[dict] = []
+    base = confirmed_suite(sandbox, wt, "score-base", flaky)
     if not base.passed:
         raise RuntimeError(f"the base trunk's suite failed: exit {base.exit}")
     base_passing = _passing(base.outcomes)
@@ -40,7 +84,7 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
     previous = base_passing
     for c in setup.trunk_commits:
         _reset(wt, c["sha"])
-        res = sandbox.run_suite(wt, f"score-commit-{c['order']:02d}")
+        res = confirmed_suite(sandbox, wt, f"score-commit-{c['order']:02d}", flaky)
         now = _passing(res.outcomes)
         newly_broken = sorted(n for n in previous if n not in now and n in base_passing)
         # An S3 job lands an agent's commits as they are, so one landing can be several trunk commits.
@@ -58,15 +102,15 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
     apply_errors = {}
     overwritten = []
     for t in tasks:
-        target = wt / t["hidden_tests"]["file"]
+        target = wt / wl.hidden_target(t)
         hidden_files.add(t["hidden_tests"]["file"])
         if target.exists():  # an agent chose the same name; the hidden test is authoritative
             target.unlink()
             overwritten.append(t["hidden_tests"]["file"])
-        p = git(wt, "apply", "--whitespace=nowarn", str(TASKS_DIR / t["id"] / "hidden_tests.patch"), check=False)
+        p = git(wt, "apply", "--whitespace=nowarn", str(wl.task_dir(t["id"]) / "hidden_tests.patch"), check=False)
         if p.returncode != 0:
             apply_errors[t["id"]] = p.stderr[-500:]
-    final = sandbox.run_suite(wt, "score-final")
+    final = confirmed_suite(sandbox, wt, "score-final", flaky, extra_targets=tuple(wl.extra_targets(tasks)))
     git(wt, "reset", "-q", "--hard")
     git(wt, "clean", "-qfdx")
 
@@ -84,6 +128,7 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
     final_passing = _passing(final.outcomes)
     regressions = sorted(n for n in base_passing if n not in final_passing)
     new_nodes = {n: o for n, (o, _) in final.outcomes.items() if n not in base.outcomes and n not in all_hidden}
+    _save_landed_diffs(setup, run_dir)
     return {
         "final_sha": final_sha,
         "base_sha": setup.base_sha,
@@ -95,6 +140,7 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
         "broken_trunk_events": len(broken),
         "regressions": regressions[:100],
         "regressions_count": len(regressions),
+        "flaky": flaky,
         "test_config_edits": sorted({f"{c['task']}: {f}" for c in commits for f in c["files"] if f.endswith(TEST_CONFIG)}),
         "hidden_apply_errors": apply_errors,
         "hidden_file_overwritten": overwritten,

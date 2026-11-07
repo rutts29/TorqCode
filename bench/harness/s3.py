@@ -29,12 +29,11 @@ from pathlib import Path
 import fleet_metrics
 from common import CACHE_DIR, ROOT, git, git_out, log
 from sandbox import Agent, SuiteResult, docker, docker_env
-from setups import SETUPS, Outcome, Setup, base_commit
+from setups import EXCLUDES, INSTRUCTIONS_FILE, SETUPS, Outcome, Setup
 
 BIN_DIR = CACHE_DIR / "bin"
 FLEET_BIN = BIN_DIR / "fleet"
 FLEETD_BIN = BIN_DIR / "fleetd"
-DEPS_CACHE = CACHE_DIR / "verifier-deps"
 SOCKET_ROOT = ROOT / ".work" / "bench" / "sock"
 SOCKET_MAX = 104  # sun_path is 108 bytes on Linux; leave room for the terminator
 
@@ -68,6 +67,12 @@ PARKED_MESSAGE = ("No human is on duty in this benchmark, so a job that needs on
 
 def _when(stamp: str | None) -> float | None:
     return datetime.datetime.fromisoformat(stamp).timestamp() if stamp else None
+
+
+def _share(src: Path, dst: Path) -> None:
+    """Hard links when the two are on one filesystem; a run directory on the data volume gets a copy."""
+    same_device = src.stat().st_dev == dst.parent.stat().st_dev
+    subprocess.run(["cp", "-al" if same_device else "-a", str(src), str(dst)], check=True)
 
 
 def build_binaries() -> None:
@@ -122,9 +127,12 @@ class S3Fleet(Setup):
 
     def prepare(self) -> None:
         build_binaries()
-        tag = os.environ.get("FLEET_VERIFIER_TAG", "dev")
+        workload = self.cfg.workload
+        fleet_config = workload.fleet_config()
+        tag = fleet_config.pop("verifier_tag", os.environ.get("FLEET_VERIFIER_TAG", "dev"))
         docker("image", "inspect", f"fleet-verifier:{tag}")
-        cache, self.base_sha = base_commit()
+        self.deps_cache = CACHE_DIR / workload.verifier_deps_name()
+        cache, self.base_sha = workload.base_commit()
         # A checkout at the no-history base, for `fleet init`. Nothing of upstream comes with the fetch.
         git(self.run_dir, "init", "-q", "-b", "main", self.repo.name)
         git(self.repo, "fetch", "-q", str(cache), self.base_sha)
@@ -139,17 +147,17 @@ class S3Fleet(Setup):
             raise RuntimeError(f"socket path too long for a unix socket ({len(str(socket))} bytes): {socket}")
         cfg = json.loads((self.dir / "config.json").read_text())
         cfg.update(workspace_root=str(self.run_dir / "ws"), test_slot_lock=str(self.sandbox.slot_lock), socket_path=str(socket),
-                   verifier_dir=str(ROOT / "verifier"), verifier_tag=tag)
+                   verifier_dir=fleet_config.pop("verifier_dir", str(ROOT / "verifier")), verifier_tag=tag, **fleet_config)
         (self.dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
         # The dependency build uses the network and has nothing to do with what S3 is compared on, so
         # one built copy is shared between runs. Same lockfile, same bytes: fleetd keys it by hash.
-        if DEPS_CACHE.exists():
+        if self.deps_cache.exists():
             (self.dir / "cache").mkdir(exist_ok=True)
-            subprocess.run(["cp", "-al", str(DEPS_CACHE), str(self.dir / "cache" / "deps")], check=True)
+            _share(self.deps_cache, self.dir / "cache" / "deps")
 
         self._daemon_log = open(self.run_dir / "fleetd.log", "ab")
         self.daemon = subprocess.Popen([str(FLEETD_BIN), "--dir", str(self.dir)], stderr=self._daemon_log,
-                                       stdout=subprocess.DEVNULL, env=docker_env())
+                                       stdout=subprocess.DEVNULL, env={**docker_env(), **workload.fleetd_env(self.run_dir)})
         for _ in range(100):
             if self.daemon.poll() is not None:
                 raise RuntimeError(f"fleetd exited {self.daemon.returncode}: see fleetd.log")
@@ -177,9 +185,9 @@ class S3Fleet(Setup):
         token_file.touch(mode=0o600)
         token_file.write_text(setup["token"] + "\n")
         # Written while no agent has touched this repo yet, as in _new_workspace.
-        (path / "CLAUDE.md").write_text(self.instructions())
+        (path / INSTRUCTIONS_FILE).write_text(self.instructions())
         with open(path / ".git" / "info" / "exclude", "a") as f:
-            f.write("/CLAUDE.md\n/.claude/\n")
+            f.write(EXCLUDES)
         return path
 
     def mounts(self, agent_name: str) -> list[tuple[str, str, str]]:
@@ -314,9 +322,9 @@ class S3Fleet(Setup):
                                            "job": j["id"], "order": len(self.trunk_commits) + 1})
         self._import_verifier_runs()
         self._stop_daemon()
-        if not DEPS_CACHE.exists() and (self.dir / "cache" / "deps").exists():
-            DEPS_CACHE.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["cp", "-al", str(self.dir / "cache" / "deps"), str(DEPS_CACHE)], check=True)
+        if not self.deps_cache.exists() and (self.dir / "cache" / "deps").exists():
+            self.deps_cache.parent.mkdir(parents=True, exist_ok=True)
+            _share(self.dir / "cache" / "deps", self.deps_cache)
         tip = git_out(self.trunk, "rev-parse", "main")
         expected = self.trunk_commits[-1]["sha"] if self.trunk_commits else self.base_sha
         if tip != expected:
@@ -358,6 +366,11 @@ class S3Fleet(Setup):
 
     def secrets(self) -> list[bytes]:
         return [t.encode() for t in self.tokens.values()]
+
+    def landing_flaky(self) -> list[dict]:
+        """fleetd reruns a verification itself. Each job's record says which tests passed only on the rerun."""
+        return [{"test": node, "at": j["id"], "stage": "landing", "failed_runs": 1, "passed_on_rerun": 1}
+                for j in self.jobs for node in j.get("flaky") or []]
 
     def extras(self) -> dict:
         return {"fleet": fleet_metrics.compute(self.events, self.jobs, self.run_dir, claimed=self.claimed, parked=list(self.parked.values()),

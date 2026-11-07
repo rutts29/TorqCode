@@ -7,17 +7,18 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
-import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from common import ROOT, TASKS_DIR, log
+import workload as workloads
+from common import ROOT, log
 
 AGENT_IMAGE = "fleet-bench-agent:dev"
 PROXY_IMAGE = "fleet-bench-proxy:dev"
@@ -46,9 +47,6 @@ AGENT_ENV = {
     "PYTEST_PLUGINS": "bench_slot",
 }
 
-# The reference test environment from bench/tasks/validate.sh.
-SUITE_ENV = {"TERM": "unknown", "PYTHONDONTWRITEBYTECODE": "1", "HOME": "/root"}
-
 def docker_env() -> dict:
     return {**os.environ, "DOCKER_CONTEXT": os.environ.get("DOCKER_CONTEXT", "rootless")}
 
@@ -56,15 +54,6 @@ def docker(*args: str, check: bool = True, timeout: float | None = 120, **kw) ->
     kw.setdefault("capture_output", True)
     kw.setdefault("text", True)
     return subprocess.run(["docker", *args], check=check, timeout=timeout, env=docker_env(), **kw)
-
-def _load_check_junit():
-    """bench/tasks/check_junit.py knows how to read a junit report into node ids. Reuse it."""
-    spec = importlib.util.spec_from_file_location("check_junit", TASKS_DIR / "check_junit.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-check_junit = _load_check_junit()
 
 def claude_binary_sha256() -> str:
     h = hashlib.sha256()
@@ -150,13 +139,17 @@ class Sandbox:
     suites: list[SuiteResult] = field(default_factory=list)
     _suite_seq: int = 0
     _suite_lock: threading.Lock = field(default_factory=threading.Lock)
+    workload: workloads.Workload | None = None
+
+    def __post_init__(self) -> None:
+        self.workload = self.workload or workloads.load()
 
     @property
     def slot_lock(self) -> Path:
         return self.run_dir / "slot" / "lock"
 
     def preflight(self) -> None:
-        for image in (AGENT_IMAGE, PROXY_IMAGE):
+        for image in (self.workload.image, PROXY_IMAGE):
             docker("image", "inspect", image)
         if not self.fake and not CLAUDE_BINARY.exists():
             raise SystemExit(f"pinned Claude Code binary not found: {CLAUDE_BINARY}")
@@ -186,35 +179,35 @@ class Sandbox:
         container = f"{self.network}-{name}"
         claude_src = HARNESS_FAKE if self.fake else CLAUDE_BINARY
         args = [
-            "run", "-d", "--name", container, "--network", self.network, "--read-only",
+            "run", "-d", "--oom-score-adj=500", "--name", container, "--network", self.network, "--read-only",
             "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/root:rw,exec,mode=700",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "2048",
             "-v", f"{workspace}:/workspace",
             "-v", f"{self.slot_lock.parent}:/bench-slot:ro",
             "-v", f"{claude_src}:/usr/local/bin/claude:ro",
         ]
-        for host, inside, mode in mounts:
+        for host, inside, mode in [*self.workload.agent_mounts(), *mounts]:
             args += ["-v", f"{host}:{inside}:{mode}"]
         if self.fake:  # the solutions are only ever visible to the fake agent
-            args += ["-v", f"{TASKS_DIR}:/fake-tasks:ro"]
-        docker(*args, AGENT_IMAGE)
+            args += ["-v", f"{self.workload.dir}:/fake-tasks:ro"]
+        docker(*args, self.workload.image)
         agent = Agent(name=name, container=container, workspace=workspace)
         agent.ip = docker("inspect", "-f", f'{{{{(index .NetworkSettings.Networks "{self.network}").IPAddress}}}}',
                           container).stdout.strip()
-        self.scan_no_rich(agent)
+        self.scan_no_copy(agent)
         agent.cpu_at_start = agent.cpu_s()
         self.agents.append(agent)
         return agent
 
-    def scan_no_rich(self, agent: Agent) -> None:
-        """Refuse to start an agent where a copy of Rich is readable outside its workspace."""
-        excl = "--exclude /workspace --exclude /fake-tasks"
-        p = agent.sh(f"python /opt/bench/scan_rich.py / {excl}", check=False)
+    def scan_no_copy(self, agent: Agent) -> None:
+        """Refuse to start an agent where a copy of the workload's target package is readable outside its workspace."""
+        p = agent.sh(self.workload.scan_command("/workspace", "/fake-tasks"), check=False)
         if p.returncode != 0:
-            raise RuntimeError(f"Rich copy readable in {agent.name}:\n{p.stdout}")
+            raise RuntimeError(f"a copy of {self.workload.leak_target} is readable in {agent.name}:\n{p.stdout}")
 
-    def run_suite(self, tree: Path, label: str, *pytest_args: str) -> SuiteResult:
-        """One test run in a clean, networkless container, inside the single test slot."""
+    def run_suite(self, tree: Path, label: str, *nodes: str, extra_targets: tuple[str, ...] = ()) -> SuiteResult:
+        """One test run in a clean, networkless container, inside the single test slot. By default the workload's
+        whole suite plus extra_targets, or only the given test ids."""
         with self._suite_lock:
             self._suite_seq += 1
             seq = self._suite_seq
@@ -225,13 +218,13 @@ class Sandbox:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             started_at, t0 = time.time(), time.monotonic()
-            result = self._suite_container(tree, out, seq, pytest_args or ("tests",))
+            result = self._suite_container(tree, out, seq, label, nodes, extra_targets)
             wall = time.monotonic() - t0
             ended_at = time.time()
         finally:
             os.close(fd)
         junit = out / "junit.xml"
-        outcomes = check_junit.load(str(junit)) if junit.exists() else {}
+        outcomes = self.workload.parse_junit(junit) if junit.exists() else {}
         cpu_text = (out / "cpu.stat").read_text() if (out / "cpu.stat").exists() else "usage_usec 0"
         logtxt = (out / "pytest.log").read_text(errors="replace") if (out / "pytest.log").exists() else ""
         res = SuiteResult(label=label, exit=result, wall_s=wall,
@@ -242,19 +235,20 @@ class Sandbox:
             self.suites.append(res)
         return res
 
-    def _suite_container(self, tree: Path, out: Path, seq: int, pytest_args: tuple[str, ...]) -> int:
-        junit_args = "-p no:cacheprovider --color=no -q --junitxml=/out/junit.xml"
-        script = (
-            f"timeout --kill-after=5 {self.suite_timeout_s} python -m pytest {junit_args} "
-            + " ".join(pytest_args)
-            + " </dev/null >/out/pytest.log 2>&1; rc=$?; cp /sys/fs/cgroup/cpu.stat /out/cpu.stat; exit $rc"
-        )
-        envs = [x for k, v in SUITE_ENV.items() for x in ("-e", f"{k}={v}")]
-        return docker("run", "--rm", "--name", f"fleet-bench-{self.run_id}-suite-{seq}", "--network", "none",
-                      "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/root:rw", "--cap-drop", "ALL",
-                      "--security-opt", "no-new-privileges", *envs, "-v", f"{tree}:/repo", "-v", f"{out}:/out",
-                      "-w", "/repo", "--entrypoint", "sh", AGENT_IMAGE, "-c", script,
-                      check=False, timeout=self.suite_timeout_s + 60).returncode
+    def _suite_container(self, tree: Path, out: Path, seq: int, label: str, nodes: tuple[str, ...], extra_targets: tuple[str, ...]) -> int:
+        wl = self.workload
+        scratch = self.run_dir / "scratch" / f"suite-{seq}"
+        run_tree = wl.prepare_suite_tree(tree, scratch)
+        script = wl.suite_script(self.suite_timeout_s, nodes, extra_targets)
+        envs = [x for k, v in wl.suite_env(label if self.fake else None).items() for x in ("-e", f"{k}={v}")]
+        try:
+            return docker("run", "--rm", "--oom-score-adj=500", "--name", f"fleet-bench-{self.run_id}-suite-{seq}", "--network", "none",
+                          "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/root:rw", "--cap-drop", "ALL",
+                          "--security-opt", "no-new-privileges", *envs, *wl.suite_mounts(run_tree), "-v", f"{out}:/out",
+                          "-w", wl.suite_cwd(), "--entrypoint", "sh", wl.image, "-c", script,
+                          check=False, timeout=self.suite_timeout_s + 60).returncode
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def egress(self) -> dict:
         """What the proxy saw, per agent, read from its log."""

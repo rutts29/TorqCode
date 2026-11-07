@@ -27,6 +27,12 @@ is fixed in the session, when land_wait reports the failure, by amending its com
   parked    deletes an existing test, which parks the job for a human; redoes the change cleanly when resumed.
   nosubmit  commits and ends its turn without landing, so it has to be resumed.
   diehold   takes a lease and dies holding it, with no result line.
+Scoring's flaky retry, with the suite's run label (a fake-only variable) deciding the outcome:
+  flaky     also adds a test that fails in the first scoring run of its trunk commit and passes on a rerun.
+  flakyhard also adds a test that fails in every scoring run of its trunk commit, so it stays a broken trunk.
+  flakyland also adds a test that fails in its first landing run and passes in the lane's rerun.
+The kinds that edit rich/ paths (conflict, broken, hopeless, recommit, outlease, parked) exist for the Rich
+workloads. Any workload can use good, hang, flaky, flakyhard, flakyland and, in S3, nosubmit and diehold.
 """
 from __future__ import annotations
 
@@ -46,6 +52,15 @@ PER_INVOCATION = {"inputTokens": 100, "outputTokens": 50, "cacheReadInputTokens"
 COST = 0.01
 BROKEN = '\n\ndef escape(markup, _escape=None):  # fake-broken\n    return "BROKEN" + markup\n'
 TRUNK_REF = "refs/remotes/trunk/main"
+FLAKY_TEST = """import os
+
+
+def test_injected_{name}():
+    label = os.environ.get("BENCH_SUITE_LABEL", "")
+    assert not ({condition})
+"""
+FLAKY_WHEN = {"flaky": 'label.startswith("score-commit") and "retry" not in label', "flakyhard": 'label.startswith("score-commit")',
+              "flakyland": 'label.startswith("land-") and "rerun" not in label'}
 
 
 def arg(name: str, default=None):
@@ -76,6 +91,9 @@ def apply_solution(task: str) -> None:
 
 
 def changelog(task: str) -> None:
+    """Rich's prompts ask for an entry; the repo workloads have no CHANGELOG.md and their prompts do not."""
+    if not os.path.exists("CHANGELOG.md"):
+        return
     text = open("CHANGELOG.md").read()
     line = f"- {task}: done\n"
     if "## Unreleased\n" in text:
@@ -84,6 +102,22 @@ def changelog(task: str) -> None:
         at = text.index("\n## ") + 1
         text = text[:at] + f"## Unreleased\n\n{line}\n" + text[at:]
     open("CHANGELOG.md", "w").write(text)
+
+
+def add_flaky_test(task: str, kind: str, test_dir: str) -> None:
+    name = kind + "_" + task.replace("-", "_")
+    with open(f"{test_dir}/test_injected_{name}.py", "w") as f:
+        f.write(FLAKY_TEST.format(name=name, condition=FLAKY_WHEN[kind]))
+
+
+def own_suite(session: str, plan: dict) -> None:
+    command = plan["suite_command"]
+    use_id = tool(session, "Bash", command=command)
+    done = subprocess.run(["sh", "-c", command], text=True, capture_output=True, check=False)
+    # What failed goes in the stream, as a real agent's tool result would carry it.
+    failed = "\n".join(l for l in done.stdout.splitlines() if l.startswith(("FAILED ", "ERROR ")))
+    emit(type="user", session_id=session, message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": use_id, "is_error": done.returncode != 0, "content": [{"type": "text", "text": failed}]}]})
 
 
 def commit(task: str) -> bool:
@@ -173,6 +207,9 @@ def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
     """Submit and wait, and do what the result says for what this kind can fix in its session."""
     while True:
         job, bad = tools.call("land_submit", lease_id=lease)
+        if bad and job.get("denied") == "out_of_lease":  # refused before any job exists
+            tools.call("lease_extend", lease_id=lease, paths=job["paths"])
+            continue
         if bad:
             return job
         done, _ = tools.call("land_wait", job=job["job"])
@@ -294,8 +331,7 @@ def main() -> int:
     if plan.get("fleet"):
         text = fleet_task(task, kind, attempt, session, f"{state_path}.fleet", rng, (lo, hi))
         if task in plan.get("own_suite", []) and attempt == 1:
-            tool(session, "Bash", command="python -m pytest tests")
-            sh("python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", check=False)
+            own_suite(session, plan)
     else:
         stale = open("rich/console.py").read() if kind == "conflict" and attempt == 1 else None
         if stale is not None:
@@ -314,11 +350,12 @@ def main() -> int:
         if plan.get("advisory_leases") and os.path.exists("/shared/leases.txt"):
             with open("/shared/leases.txt", "a") as f:
                 f.write(f"acquire {task} CHANGELOG.md\n")
+        if kind in FLAKY_WHEN:
+            add_flaky_test(task, kind, plan["test_dir"])
         tool(session, "Edit", file_path="/workspace/CHANGELOG.md", old_string="", new_string="")
         tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
         if task in plan.get("own_suite", []) and attempt == 1:
-            tool(session, "Bash", command="python -m pytest tests")
-            sh("python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", check=False)
+            own_suite(session, plan)
         text = "done" if commit(task) else "nothing to commit"
 
     # As the real CLI reports it: modelUsage and total_cost_usd are cumulative across a resume,

@@ -34,6 +34,30 @@ Mounted trees and files must be readable by the uid you pass (o+r). `/work` need
 
 `env` overrides the pinned environment. The default environment has `TERM=dumb`, `TZ=UTC`, `C.UTF-8`, `PYTHONHASHSEED=0` and no `COLUMNS`/`LINES`: Rich's own suite has tests that fail when those are set, so they are deliberately unset rather than pinned. `pytest_plugins` are passed as `-p` (plugin autoload is off). A plugin must be importable from `/deps`; it runs against the image's pytest.
 
+## A project with its own venv and pytest
+
+The default image is one pytest for every project, and that does not fit a project whose tests need their own: pytest 8, asyncio mode, markers, a per-test timeout. For those there is `verifier/repo/`, used by the benchmark's repo workloads, and fleetd needs nothing new, only configuration:
+
+| fleetd config | value |
+|---|---|
+| `verifier_tag` | `repo`: `fleet-verifier:repo`, from `verifier/repo/Dockerfile`, on the gate's base image: the venv's Python, git and uv, and no pytest in site-packages, so the launcher's order finds the project's in `/deps` |
+| `verifier_dir` | `verifier/repo/`, whose `build-deps.sh` copies the venv's site-packages, bytecode included, to `/deps`. No network. The file named by `FLEET_VERIFIER_OVERLAY` says which venv |
+| `test_paths` | from the repo root, for example `libs/langchain_v1/tests/unit_tests` |
+
+`build-deps.sh` also writes two files into `/deps`, from **trunk**: `.fleet-pytest.toml`, the project's `pyproject.toml`, and `.fleet-spec.json`, which the checker merges under fleetd's spec:
+
+| spec key | meaning |
+|---|---|
+| `workdir` | pytest's directory and rootdir. Node ids are reported from the repo root, as `test_paths` and the test diff name them |
+| `pytest_config` | replaces `-c /fleet/pytest.ini` |
+| `pytest_args` | the project's own options: markers, ignores, its `-n 2`, the quarantine as `--deselect`, and its import mode |
+| `pytest_plugins` | every `pytest11` entry point of the venv's locked packages. Autoload stays off, so an entry point in a candidate's tree loads nothing |
+| `pythonpath` | the venv's editable roots, from its `.pth` files and editable finders |
+| `git_trees` | make each tree a one-commit repo, because some tests call `git rev-parse` |
+| `env` | the project's environment, plus `FLEET_CHILD_PYTHON`, the Python of a venv shell in `/deps` whose site-packages is `/deps` itself. A project's tests start children with `sys.executable`, and some clients scrub the child's environment, so the interpreter has to find its packages by itself, as it does in the gate's venv. The launcher sets `sys.executable` and the children's `PYTHONPATH` to it; the checker's own process keeps its path order |
+
+The repo's configuration is read from trunk, never from the candidate. A candidate that edits it is flagged as before, by the tamper rules. With xdist, the controller gets every report and workers have no result pipe, so a collected-but-never-reported test shows up as `missing` through the baseline rule instead of `incomplete`.
+
 ## What runs
 
 | Run | Tree | Tests | Used for |
@@ -82,7 +106,7 @@ Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk`, `new_test
 - **Runs share the container's `/tmp` and uid.** Each run gets fresh trees and a per-run `HOME`/`TMPDIR` that are deleted afterwards, but a test could leave a process or a file in `/tmp` for a later run. Processes are killed by process group at the end of every run.
 - **Tamper analysis is static.** Test behaviour changed through helpers outside `test_paths`, monkeypatching, or generated test names is not seen by the `ast` comparison; the trunk-test rerun (rule 1) still catches regressions.
 - **Dependencies come from trunk's lockfile.** A candidate that needs a new or bumped dependency fails imports until a human lands the lockfile change; `lockfile_changed` explains why.
-- **The image's pytest (7.4.4) is used for every project**, not the project's locked pytest. Projects that need other pytest versions or plugins that pin one need a different image tag.
+- **The default image's pytest (7.4.4) is used for every project on that image**, not the project's locked pytest. A project that needs its own uses `verifier/repo/`.
 - **One timeout for the whole check, no per-test timeout.** A hanging test makes the check `error` rather than failing that one test.
 - **Retrying flaky failures is fleetd's job.** The checker is deterministic (hash seed, TERM, TZ, locale, no randomisation plugins) and reports exactly which tests failed.
 - tmpfs size for `/work` and the container memory limit are fleetd's to choose; a tree larger than `/work` makes the checker fail with `checker_error`.

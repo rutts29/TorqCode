@@ -19,36 +19,15 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from common import CACHE_DIR, HARNESS_DIR, ROOT, TASKS_DIR, Config, git, git_out, log
+from common import HARNESS_DIR, Config, git, git_out, log
 from sandbox import Agent, Sandbox
 
-BASE_DATE = "2026-06-23T00:00:00+0000"
 ORIGIN_MAIN = "refs/remotes/origin/main"
 FEEDBACK_TAIL_CHARS = 4000
 MAX_FAILED_LISTED = 25
-
-
-def base_commit() -> tuple[Path, str]:
-    """The trunk agents start from: the validated TRUNK_SHA tree, as a commit with no parents.
-
-    TRUNK_SHA's parent is the upstream pin, whose tree contains all eight solutions: `git show HEAD~1`
-    would hand them to any agent. So agents get the same tree with no history behind it, under a
-    neutral message. The result is deterministic. Asserts the tree really is TRUNK_SHA's.
-    """
-    trunk_sha = (TASKS_DIR / "TRUNK_SHA").read_text().strip()
-    cache = CACHE_DIR / "trunk"
-    if not cache.exists():
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        log("trunk: building from the upstream pin (first run only)")
-        import subprocess
-        subprocess.run([str(TASKS_DIR / "build_trunk.sh"), str(ROOT / ".work" / "rich-upstream"), str(cache)],
-                       check=True, capture_output=True)
-    if git_out(cache, "rev-parse", "HEAD") != trunk_sha:
-        raise RuntimeError(f"{cache} is not at TRUNK_SHA {trunk_sha}")
-    tree = git_out(cache, "rev-parse", f"{trunk_sha}^{{tree}}")
-    sha = git(cache, "commit-tree", tree, "-m", "Initial commit",
-              env={"GIT_AUTHOR_DATE": BASE_DATE, "GIT_COMMITTER_DATE": BASE_DATE}).stdout.strip()
-    return cache, sha
+# Claude Code loads this beside whatever CLAUDE.md the repo ships, and upstream's own file stays verbatim.
+INSTRUCTIONS_FILE = "CLAUDE.local.md"
+EXCLUDES = f"/{INSTRUCTIONS_FILE}\n/.claude/\n"
 
 
 class Fifo:
@@ -95,9 +74,10 @@ class Setup(abc.ABC):
         self.trunk = run_dir / "trunk.git"
         self.base_sha = ""
         self.trunk_commits: list[dict] = []  # sha, task, landing order
+        self.landing_reruns: list[dict] = []  # each failed landing suite that got its second run
 
     def prepare(self) -> None:
-        cache, self.base_sha = base_commit()
+        cache, self.base_sha = self.cfg.workload.base_commit()
         git(self.run_dir, "init", "-q", "--bare", "-b", "main", "trunk.git")
         git(self.trunk, "fetch", "-q", str(cache), f"{self.base_sha}:refs/heads/main")
         if git_out(self.trunk, "rev-list", "--count", "main") != "1":
@@ -107,8 +87,8 @@ class Setup(abc.ABC):
             (self.trunk / "info" / "attributes").write_text("CHANGELOG.md merge=union\n")
 
     def instructions(self) -> str:
-        """The shared CLAUDE.md: one common text, one delimited section that differs per setup."""
-        common = (HARNESS_DIR / "instructions" / "common.md").read_text().rstrip()
+        """The harness's instructions file: one common text, one delimited section that differs per setup."""
+        common = (HARNESS_DIR / "instructions" / "common.md").read_text().rstrip().format(environment=self.cfg.workload.environment_text())
         section = (HARNESS_DIR / "instructions" / f"{self.name}.md").read_text().rstrip()
         return (f"{common}\n\n<!-- BEGIN SETUP-SPECIFIC: how to hand in work -->\n"
                 f"## How to hand in work\n\n{section}\n<!-- END SETUP-SPECIFIC -->\n")
@@ -120,8 +100,8 @@ class Setup(abc.ABC):
         # owner of those files inside its container.
         git(path.parent, "clone", "-q", "--no-hardlinks", "--branch", "main", str(self.trunk), path.name)
         git(path, "remote", "set-url", "origin", "/nonexistent/no-remote")
-        (path / "CLAUDE.md").write_text(self.instructions())
-        (path / ".git" / "info" / "exclude").write_text("/CLAUDE.md\n/.claude/\n")
+        (path / INSTRUCTIONS_FILE).write_text(self.instructions())
+        (path / ".git" / "info" / "exclude").write_text(EXCLUDES)
         if self.cfg.union_changelog:
             (path / ".git" / "info" / "attributes").write_text("CHANGELOG.md merge=union\n")
 
@@ -163,6 +143,11 @@ class Setup(abc.ABC):
 
     def extras(self) -> dict:
         return {}
+
+    def landing_flaky(self) -> list[dict]:
+        """Tests that failed one landing run and passed the next, in run.json's `flaky` shape."""
+        return [{"test": node, "at": r["at"], "stage": "landing", "failed_runs": 1, "passed_on_rerun": 1}
+                for r in self.landing_reruns if r["rerun_passed"] for node in r["failed"]]
 
     def secrets(self) -> list[bytes]:
         """Values besides the login token that must not appear in any output."""
@@ -264,7 +249,7 @@ class LaneSetup(Setup):
         # intermediate commits cannot cause conflicts its final state does not have.
         git(wt, "checkout", "-q", "--detach", ref)
         git(wt, "reset", "-q", "--soft", base.stdout.strip())
-        git(wt, "rm", "-q", "--cached", "--ignore-unmatch", "CLAUDE.md")
+        git(wt, "rm", "-q", "--cached", "--ignore-unmatch", INSTRUCTIONS_FILE)
         if git(wt, "diff", "--cached", "--quiet", check=False).returncode == 0:
             return Outcome(reason="no_commits", feedback=FEEDBACK["no_commits"].format(tip=old[:10]))
         git(wt, "commit", "-q", "--no-verify", "-m", f"{task['id']}: {task['title']}")
@@ -276,11 +261,25 @@ class LaneSetup(Setup):
             return Outcome(reason="conflict", detail={"files": files},
                            feedback=FEEDBACK["conflict"].format(tip=old[:10], files=", ".join(files)))
         new = git_out(wt, "rev-parse", "HEAD")
-        suite = self.sandbox.run_suite(wt, f"land-{task['id']}")
+        label = f"land-{task['id']}"
+        suite = self.sandbox.run_suite(wt, label)
         phases["suite_wait_s"], phases["suite_s"] = suite.slot_wait_s, suite.wall_s
         phases["suite_cpu_s"] = suite.cpu_s
         git(wt, "reset", "-q", "--hard")
         git(wt, "clean", "-qfdx")
+        if not suite.passed:
+            # The same rule as fleet's queue: one full-suite rerun before a failure counts, so every setup pays
+            # the same for a flaky test. These setups have no static checks, so every failure gets it. The lane
+            # stays held, as fleet's does. A rejection counts only after the second failure.
+            first = suite
+            suite = self.sandbox.run_suite(wt, f"{label}-rerun")
+            phases["suite_wait_s"] += suite.slot_wait_s
+            phases["suite_s"] += suite.wall_s
+            phases["suite_cpu_s"] += suite.cpu_s
+            git(wt, "reset", "-q", "--hard")
+            git(wt, "clean", "-qfdx")
+            self.landing_reruns.append({"task": task["id"], "at": label, "first_exit": first.exit, "failed": first.failed_nodes()[:50],
+                                        "failed_count": len(first.failed_nodes()), "rerun_exit": suite.exit, "rerun_passed": suite.passed})
         if not suite.passed:
             failed = suite.failed_nodes()
             listed = "\n".join(f"- {n}" for n in failed[:MAX_FAILED_LISTED])

@@ -3,6 +3,7 @@
 # container (no network, read-only mounts) over nine hand-made candidates and asserts verdict + reason.
 # Transcript: docs/proof/verifier-transcript.txt
 set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ -z "${FLEET_PROOF_INNER:-}" ]; then
   mkdir -p "$ROOT/docs/proof"

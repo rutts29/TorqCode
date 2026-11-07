@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import auth  # noqa: E402
 import s3  # noqa: E402
+import workload as workloads  # noqa: E402
 from common import Config, git_out  # noqa: E402
 from driver import claude_args  # noqa: E402
 from sandbox import AGENT_ENV, PROXY_ALIAS, PROXY_PORT, Sandbox, docker, docker_env  # noqa: E402
@@ -106,7 +107,7 @@ def main() -> int:
     work.mkdir(parents=True, exist_ok=True)
     cfg = Config(setup="S3", task_ids=[], agents=2, model="claude-sonnet-5-5", effort="medium", max_turns=8, task_timeout_s=600,
                  suite_timeout_s=120, max_fix_rounds=0, out=work, fake=False, seed=1, fake_plan={}, fake_own_suite=[],
-                 union_changelog=False, probe_resume=False, usage_gate=85.0)
+                 union_changelog=False, probe_resume=False, usage_gate=85.0, workload=workloads.load())
     sandbox = Sandbox(run_id=f"check-{work.name}"[:30].lower(), run_dir=work, fake=False, suite_timeout_s=120)
     setup = s3.S3Fleet(cfg, sandbox, work)
     try:
@@ -142,9 +143,9 @@ def main() -> int:
         check("not in the environment an agent's shell inherits", token not in a1.sh("env", env=env1).stdout and "FLEET_TOKEN=" not in a1.sh("env", env=env1).stdout)
         check("not on the host's command line either: the environment holds a path", env1.get("FLEET_TOKEN_FILE") == "/fleet-agent/token" and "FLEET_TOKEN" not in env1, sorted(env1))
         check("not in the workspace's tree", a1.sh(f"git status --porcelain; grep -rl {token} . .git/config 2>/dev/null | head -3; true").stdout.strip() == "", "")
-        check("one set of instructions: CLAUDE.md only, no CLAUDE.local.md", a1.sh("test -f CLAUDE.md && test ! -e CLAUDE.local.md", check=False).returncode == 0)
-        common = (Path(__file__).resolve().parent / "instructions" / "common.md").read_text().rstrip()
-        check("the shared part is byte-identical with the other setups'", a1.sh("cat CLAUDE.md").stdout.startswith(common + "\n\n<!-- BEGIN SETUP-SPECIFIC"))
+        check("one set of instructions: CLAUDE.local.md only, and no CLAUDE.md of the harness's", a1.sh("test -f CLAUDE.local.md && test ! -e CLAUDE.md", check=False).returncode == 0)
+        common = (Path(__file__).resolve().parent / "instructions" / "common.md").read_text().rstrip().format(environment=cfg.workload.environment_text())
+        check("the shared part is byte-identical with the other setups'", a1.sh("cat CLAUDE.local.md").stdout.startswith(common + "\n\n<!-- BEGIN SETUP-SPECIFIC"))
         check("the token file and the hook config are not writable", a1.sh("touch /fleet-agent/token", check=False).returncode != 0 and a1.sh("echo x >> /fleet-agent/settings.json", check=False).returncode != 0)
         check("each agent sees only its own token", setup.tokens["agent-2"] not in a1.sh("cat /fleet-agent/token").stdout)
 

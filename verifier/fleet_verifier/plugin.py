@@ -55,5 +55,6 @@ class Reporter:
 
 def pytest_configure(config):
     fd = os.environ.get("FLEET_RESULT_FD")
-    if fd:
+    # Under pytest-xdist the controller sees every report; a worker has no result pipe.
+    if fd and not hasattr(config, "workerinput"):
         config.pluginmanager.register(Reporter(int(fd)), "fleet-reporter")

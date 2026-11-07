@@ -3,9 +3,9 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Benchmark harness: run a coordination setup on the Rich tasks, or compare finished runs.
+"""Benchmark harness: run a coordination setup on a workload, or compare finished runs.
 
-  uv run bench/harness/run.py --setup S0|S1|S2|S3|S4 --tasks all|id,id --agents 4 --model M --out DIR
+  uv run bench/harness/run.py --workload bench/tasks-heavy --setup S0|S1|S2|S3|S4 --tasks all|id,id --agents 4 --model M --out DIR
   uv run bench/harness/run.py --setup S2 --fake-agent --out DIR      zero tokens
   uv run bench/harness/run.py --setup S0,S2,S3 --setup-order random:7 --out PARENT     several setups, in a recorded order
   uv run bench/harness/run.py report DIR [DIR ...]                   comparison table
@@ -22,10 +22,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import report  # noqa: E402
+import workload as workloads  # noqa: E402
 from common import Config  # noqa: E402
 
 
+def _prefer_oom_kill() -> None:
+    """Under memory pressure the kernel kills this job (and its children), not a Claude session."""
+    try:
+        Path("/proc/self/oom_score_adj").write_text("500")
+    except OSError:
+        pass
+
+
 def main(argv: list[str]) -> int:
+    _prefer_oom_kill()
     if argv[:1] == ["report"]:
         if len(argv) < 2:
             print("usage: run.py report DIR [DIR ...]", file=sys.stderr)
@@ -34,6 +44,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--workload", default=None, help="a workload directory: bench/tasks (the default), bench/tasks-heavy, bench/workloads/<repo>")
     p.add_argument("--setup", required=True, help="S0, S1, S2, S3 or S4; a comma-separated list runs each in turn, under --out/<setup>")
     p.add_argument("--setup-order", default="given", help="with several setups: 'given', or random:SEED")
     p.add_argument("--tasks", default="all", help="'all' or comma-separated task ids")
@@ -41,9 +52,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--agents", type=int, default=4, help="concurrent model sessions (S0 is always 1)")
     p.add_argument("--model", default="claude-sonnet-5-5")
     p.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
-    p.add_argument("--max-turns", type=int, default=80)
-    p.add_argument("--task-timeout", type=int, default=1500, help="seconds for one agent invocation")
-    p.add_argument("--suite-timeout", type=int, default=120, help="seconds for one full-suite run")
+    p.add_argument("--max-turns", type=int, default=None, help="default: the workload's, from bench/harness/workloads.json")
+    p.add_argument("--task-timeout", type=int, default=None, help="seconds for one agent invocation; default: the workload's")
+    p.add_argument("--suite-timeout", type=int, default=None, help="seconds for one full-suite run; default: the workload's, from its gate when it has one")
     p.add_argument("--max-fix-rounds", type=int, default=5, help="resumes per task after a rejection, in every setup")
     p.add_argument("--union-changelog", action="store_true", help="merge CHANGELOG.md with git's union driver")
     p.add_argument("--out", required=True, type=Path)
@@ -65,10 +76,13 @@ def main(argv: list[str]) -> int:
     elif a.setup_order != "given":
         p.error("--setup-order: want 'given' or random:SEED")
 
+    workload = workloads.load(a.workload)
+
     def config(setup: str, position: int) -> Config:
         return Config(
             setup=setup, task_ids=[] if a.tasks == "all" else a.tasks.split(","), agents=a.agents, model=a.model,
-            effort=a.effort, max_turns=a.max_turns, task_timeout_s=a.task_timeout, suite_timeout_s=a.suite_timeout,
+            effort=a.effort, max_turns=a.max_turns or workload.max_turns, task_timeout_s=a.task_timeout or workload.task_timeout_s,
+            suite_timeout_s=a.suite_timeout or workload.suite_timeout_s, workload=workload,
             max_fix_rounds=a.max_fix_rounds, out=a.out / setup if len(setups) > 1 else a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
             fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
             probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=a.order,

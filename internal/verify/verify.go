@@ -412,7 +412,7 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 // they pass everywhere else. That costs the sandbox nothing, since the code under
 // test is already running, as a non-root user with no network and a read-only root.
 func (r *Runner) containerArgs(name string, q Request, mode string, mounts []string) []string {
-	args := []string{"run", "--rm", "--pull", "never", "--name", name,
+	args := []string{"run", "--rm", "--pull", "never", "--oom-score-adj=500", "--name", name,
 		"--label", "fleet.dir=" + r.label, "--label", "fleet.job=" + q.Job, "--label", fmt.Sprintf("fleet.attempt=%d", q.Attempt),
 		"--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/work:rw,exec,size=" + r.cfg.WorkTmpfs,
 		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids), "--user", "10001:10001"}
