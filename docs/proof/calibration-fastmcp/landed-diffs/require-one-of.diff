@@ -1,0 +1,264 @@
+diff --git a/fastmcp_slim/fastmcp/tools/__init__.py b/fastmcp_slim/fastmcp/tools/__init__.py
+index d3f7303..08421a1 100644
+--- a/fastmcp_slim/fastmcp/tools/__init__.py
++++ b/fastmcp_slim/fastmcp/tools/__init__.py
+@@ -1,4 +1,4 @@
+-from .function_tool import FunctionTool, tool
++from .function_tool import FunctionTool, exactly_one_of, require_one_of, tool
+ from .base import InputRequiredToolResult, Tool, ToolResult
+ from .tool_transform import forward, forward_raw
+ 
+@@ -7,7 +7,9 @@ __all__ = [
+     "InputRequiredToolResult",
+     "Tool",
+     "ToolResult",
++    "exactly_one_of",
+     "forward",
+     "forward_raw",
++    "require_one_of",
+     "tool",
+ ]
+diff --git a/fastmcp_slim/fastmcp/tools/function_tool.py b/fastmcp_slim/fastmcp/tools/function_tool.py
+index 872d313..dd059a2 100644
+--- a/fastmcp_slim/fastmcp/tools/function_tool.py
++++ b/fastmcp_slim/fastmcp/tools/function_tool.py
+@@ -251,8 +251,102 @@ def _resolve_param_hints(fn: Callable[..., Any]) -> dict[str, Any]:
+     }
+ 
+ 
++_ONE_OF_ATTR = "__fastmcp_one_of_groups__"
++
++
++def _add_group(kind: str, names: tuple[str, ...]) -> Callable[[F], F]:
++    if len(names) < 2:
++        raise ValueError(f"{kind}_one_of requires at least two parameter names")
++
++    def decorator(fn: F) -> F:
++        groups = list(getattr(fn, _ONE_OF_ATTR, []))
++        groups.append((kind, tuple(names)))
++        setattr(fn, _ONE_OF_ATTR, groups)
++        return fn
++
++    return decorator
++
++
++def require_one_of(*names: str) -> Callable[[F], F]:
++    """Require that at least one of the named parameters is given.
++
++    Apply directly to the function, below `@mcp.tool`. The parameters must have
++    defaults. An argument that is missing or `None` does not count as given.
++    """
++    return _add_group("require", names)
++
++
++def exactly_one_of(*names: str) -> Callable[[F], F]:
++    """Require that exactly one of the named parameters is given.
++
++    Apply directly to the function, below `@mcp.tool`. The parameters must have
++    defaults. An argument that is missing or `None` does not count as given.
++    """
++    return _add_group("exactly", names)
++
++
++def _apply_one_of_groups(
++    fn: Callable[..., Any],
++    schema: dict[str, Any],
++    tool_name: str,
++) -> tuple[dict[str, Any], list[tuple[str, tuple[str, ...]]]]:
++    """Validate the fn's groups and add them to the input schema."""
++    groups: list[tuple[str, tuple[str, ...]]] = list(getattr(fn, _ONE_OF_ATTR, []))
++    if not groups:
++        return schema, groups
++
++    properties = schema.get("properties", {})
++    try:
++        sig_params = inspect.signature(fn).parameters
++    except (TypeError, ValueError):
++        sig_params = {}
++    for _, names in groups:
++        for name in names:
++            if name not in properties:
++                raise ValueError(
++                    f"Tool {tool_name!r}: parameter {name!r} in a one-of group is "
++                    "not a parameter of the function (or is an injected parameter)"
++                )
++            param = sig_params.get(name)
++            if param is not None and param.default is inspect.Parameter.empty:
++                raise ValueError(
++                    f"Tool {tool_name!r}: parameter {name!r} in a one-of group has "
++                    "no default, so it is always required"
++                )
++
++    entries = [
++        {
++            ("anyOf" if kind == "require" else "oneOf"): [
++                {"required": [n]} for n in names
++            ]
++        }
++        for kind, names in groups
++    ]
++    schema = dict(schema)
++    if len(entries) == 1:
++        schema.update(entries[0])
++    else:
++        schema["allOf"] = entries
++    return schema, groups
++
++
++def _check_one_of_groups(
++    groups: list[tuple[str, tuple[str, ...]]], arguments: dict[str, Any]
++) -> None:
++    for kind, names in groups:
++        given = [n for n in names if arguments.get(n) is not None]
++        joined = ", ".join(repr(n) for n in names)
++        if kind == "require" and not given:
++            raise ValidationError(f"At least one of {joined} must be provided")
++        if kind == "exactly" and len(given) != 1:
++            raise ValidationError(f"Exactly one of {joined} must be provided")
++
++
+ class FunctionTool(Tool):
+     fn: SkipJsonSchema[Callable[..., Any]]
++    one_of_groups: Annotated[
++        SkipJsonSchema[list[tuple[str, tuple[str, ...]]]], Field(exclude=True)
++    ] = Field(default_factory=list)
+     run_in_thread: Annotated[
+         bool,
+         Field(
+@@ -399,8 +493,13 @@ class FunctionTool(Tool):
+                     f"Received: {final_output_schema!r}"
+                 )
+ 
++        input_schema, one_of_groups = _apply_one_of_groups(
++            fn, parsed_fn.input_schema, func_name
++        )
++
+         return cls(
+             fn=parsed_fn.fn,
++            one_of_groups=one_of_groups,
+             return_type=parsed_fn.return_type,
+             name=metadata.name or parsed_fn.name,
+             version=str(metadata.version) if metadata.version is not None else None,
+@@ -409,7 +508,7 @@ class FunctionTool(Tool):
+             if metadata.description is not None
+             else parsed_fn.description,
+             icons=metadata.icons,
+-            parameters=parsed_fn.input_schema,
++            parameters=input_schema,
+             output_schema=final_output_schema,
+             annotations=metadata.annotations,
+             tags=metadata.tags or set(),
+@@ -432,6 +531,8 @@ class FunctionTool(Tool):
+         """
+         from fastmcp.server.dependencies import without_injected_parameters
+ 
++        _check_one_of_groups(self.one_of_groups, arguments)
++
+         # A sync generator's body runs during iteration, not creation. Consume
+         # it inside the original invocation, before dispatch/DI can finish.
+         body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+diff --git a/tests/tools/test_one_of.py b/tests/tools/test_one_of.py
+new file mode 100644
+index 0000000..83b99f8
+--- /dev/null
++++ b/tests/tools/test_one_of.py
+@@ -0,0 +1,99 @@
++import pytest
++
++from fastmcp import Client, Context, FastMCP
++from fastmcp.exceptions import ToolError, ValidationError
++from fastmcp.tools import Tool, exactly_one_of, require_one_of
++
++
++def make():
++    @require_one_of("team_id", "club_id")
++    def lookup(team_id: str | None = None, club_id: str | None = None) -> str:
++        return "ok"
++
++    return lookup
++
++
++def test_returns_same_function_and_needs_two_names():
++    def f(a: int = 0, b: int = 0): ...
++
++    assert require_one_of("a", "b")(f) is f
++    with pytest.raises(ValueError):
++        exactly_one_of("a")
++
++
++def test_single_group_schema():
++    tool = Tool.from_function(make())
++    assert tool.parameters["anyOf"] == [
++        {"required": ["team_id"]},
++        {"required": ["club_id"]},
++    ]
++    assert "allOf" not in tool.parameters
++
++
++def test_multiple_groups_schema_order():
++    @exactly_one_of("c", "d")
++    @require_one_of("a", "b")
++    def f(a: int = 0, b: int = 0, c: int = 0, d: int = 0): ...
++
++    tool = Tool.from_function(f)
++    assert tool.parameters["allOf"] == [
++        {"anyOf": [{"required": ["a"]}, {"required": ["b"]}]},
++        {"oneOf": [{"required": ["c"]}, {"required": ["d"]}]},
++    ]
++    assert "anyOf" not in tool.parameters
++
++
++def test_creation_errors():
++    @require_one_of("a", "missing")
++    def f(a: int = 0): ...
++
++    with pytest.raises(ValueError, match="missing"):
++        Tool.from_function(f)
++
++    @require_one_of("a", "ctx")
++    def g(ctx: Context, a: int = 0): ...
++
++    with pytest.raises(ValueError, match="ctx"):
++        Tool.from_function(g)
++
++    @require_one_of("a", "b")
++    def h(a: int, b: int = 0): ...
++
++    with pytest.raises(ValueError, match="'a'"):
++        Tool.from_function(h)
++
++
++async def test_call_checks():
++    mcp = FastMCP()
++    mcp.tool(make())
++    tool = await mcp.get_tool("lookup")
++    with pytest.raises(ValidationError, match="team_id.*club_id"):
++        await mcp.call_tool("lookup", {})
++    with pytest.raises(ValidationError):
++        await tool.run({"team_id": None})
++    await mcp.call_tool("lookup", {"team_id": "x", "club_id": "y"})
++
++
++async def test_exactly_one():
++    @exactly_one_of("a", "b")
++    def f(a: int | None = None, b: int | None = None) -> int:
++        return 1
++
++    mcp = FastMCP()
++    mcp.tool(f)
++    with pytest.raises(ValidationError, match="'a', 'b'"):
++        await mcp.call_tool("f", {"a": 1, "b": 2})
++    await mcp.call_tool("f", {"a": 1, "b": None})
++
++
++async def test_client_and_mounted():
++    child = FastMCP("child")
++    child.tool(make())
++    parent = FastMCP("parent")
++    parent.mount(child, namespace="c")
++    async with Client(parent) as client:
++        tools = await client.list_tools()
++        assert tools[0].input_schema["anyOf"]
++        with pytest.raises(ToolError):
++            await client.call_tool(tools[0].name, {})
++        await client.call_tool(tools[0].name, {"club_id": "x"})

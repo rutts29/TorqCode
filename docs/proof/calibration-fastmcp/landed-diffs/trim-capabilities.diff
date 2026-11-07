@@ -1,0 +1,317 @@
+diff --git a/docs/more/settings.mdx b/docs/more/settings.mdx
+index 19b96be..c9f2b22 100644
+--- a/docs/more/settings.mdx
++++ b/docs/more/settings.mdx
+@@ -71,6 +71,7 @@ to release that capacity. Stateless HTTP does not use the session pool.
+ |---|---|---|---|
+ | `FASTMCP_MASK_ERROR_DETAILS` | `bool` | `false` | Mask error details before sending to clients. When enabled, only messages from explicitly raised `ToolError`, `ResourceError`, or `PromptError` are included in responses. |
+ | `FASTMCP_OMIT_OUTPUT_SCHEMA` | `bool` | `false` | Leave `outputSchema` out of every tool a server serves, for clients that cannot handle it. Servers can override with `FastMCP(omit_output_schema=...)`. |
++| `FASTMCP_TRIM_CAPABILITIES` | `bool` | `false` | Advertise `tools`, `resources` and `prompts` only when the server can supply them, and never advertise `logging`. |
+ | `FASTMCP_STRICT_INPUT_VALIDATION` | `bool` | `false` | Strictly validate tool inputs against the JSON schema. When disabled, compatible inputs are coerced (e.g., the string `"10"` becomes the integer `10`). |
+ | `FASTMCP_MOUNTED_COMPONENTS_RAISE_ON_LOAD_ERROR` | `bool` | `false` | Raise errors when loading mounted components instead of logging warnings. |
+ 
+diff --git a/fastmcp_slim/fastmcp/server/low_level.py b/fastmcp_slim/fastmcp/server/low_level.py
+index 9ae6de8..33c6bbd 100644
+--- a/fastmcp_slim/fastmcp/server/low_level.py
++++ b/fastmcp_slim/fastmcp/server/low_level.py
+@@ -28,12 +28,14 @@ from mcp.server.stdio import stdio_server as stdio_server
+ from mcp.shared.exceptions import MCPError
+ from pydantic import ValidationError
+ 
++import fastmcp
+ from fastmcp.apps.config import UI_EXTENSION_ID
+ from fastmcp.server.telemetry import seam_span
+ from fastmcp.utilities.logging import get_logger
+ 
+ if TYPE_CHECKING:
+     from fastmcp.server.middleware import CallNext as FastMCPCallNext
++    from fastmcp.server.providers.base import Provider
+     from fastmcp.server.server import FastMCP
+ 
+ logger = get_logger(__name__)
+@@ -564,12 +566,71 @@ class LowLevelServer(_Server[LifespanResultT]):
+             extension.identifier: extension.settings()
+             for extension in self.fastmcp._extensions.values()
+         }
+-        return capabilities.model_copy(
+-            update={
+-                "extensions": {
+-                    **existing_extensions,
+-                    UI_EXTENSION_ID: {},
+-                    **registered_extensions,
+-                },
+-            }
+-        )
++        update: dict[str, Any] = {
++            "extensions": {
++                **existing_extensions,
++                UI_EXTENSION_ID: {},
++                **registered_extensions,
++            },
++        }
++        if fastmcp.settings.trim_capabilities:
++            supplied = _server_supplies(self.fastmcp, set())
++            if "tools" not in supplied:
++                update["tools"] = None
++            if "resources" not in supplied:
++                update["resources"] = None
++            if "prompts" not in supplied:
++                update["prompts"] = None
++            update["logging"] = None
++        return capabilities.model_copy(update=update)
++
++
++_ALL_KINDS = frozenset({"tools", "resources", "prompts"})
++
++
++def _server_supplies(server: FastMCP, visiting: set[int]) -> frozenset[str]:
++    """Kinds of component a server can supply right now.
++
++    Used by `trim_capabilities`. Servers that mount each other in a cycle
++    contribute nothing the second time they are reached.
++    """
++    if id(server) in visiting:
++        return frozenset()
++    visiting.add(id(server))
++    try:
++        kinds: set[str] = set()
++        # Transforms such as ResourcesAsTools turn other components into tools.
++        if server.transforms:
++            kinds.add("tools")
++        for provider in server.providers:
++            kinds |= _provider_supplies(provider, visiting)
++        return frozenset(kinds)
++    finally:
++        visiting.discard(id(server))
++
++
++def _provider_supplies(provider: Provider, visiting: set[int]) -> frozenset[str]:
++    from fastmcp.prompts.base import Prompt
++    from fastmcp.resources.base import Resource
++    from fastmcp.resources.template import ResourceTemplate
++    from fastmcp.server.providers.fastmcp_provider import FastMCPProvider
++    from fastmcp.server.providers.local_provider import LocalProvider
++    from fastmcp.server.providers.wrapped_provider import _WrappedProvider
++    from fastmcp.tools.base import Tool
++
++    if isinstance(provider, _WrappedProvider):
++        return _provider_supplies(provider._inner, visiting)
++    if isinstance(provider, FastMCPProvider):
++        return _server_supplies(provider.server, visiting)
++    if type(provider) is LocalProvider:
++        kinds: set[str] = set()
++        for component in provider._components.values():
++            if isinstance(component, Tool):
++                kinds.add("tools")
++            elif isinstance(component, Resource | ResourceTemplate):
++                kinds.add("resources")
++            elif isinstance(component, Prompt):
++                kinds.add("prompts")
++        return frozenset(kinds)
++    # Contents can't be known without asking the provider.
++    return _ALL_KINDS
+diff --git a/fastmcp_slim/fastmcp/settings.py b/fastmcp_slim/fastmcp/settings.py
+index 0870ac0..d78e561 100644
+--- a/fastmcp_slim/fastmcp/settings.py
++++ b/fastmcp_slim/fastmcp/settings.py
+@@ -248,6 +248,21 @@ class Settings(BaseSettings):
+         ),
+     ] = False
+ 
++    trim_capabilities: Annotated[
++        bool,
++        Field(
++            description=inspect.cleandoc(
++                """
++                If True, servers advertise only the capabilities they have:
++                `tools`, `resources` and `prompts` appear only when the server
++                (including mounted servers and providers) can supply them, and
++                `logging` is not advertised. Read each time capabilities are
++                computed. Defaults to False.
++                """
++            ),
++        ),
++    ] = False
++
+     strict_input_validation: Annotated[
+         bool,
+         Field(
+diff --git a/tests/server/test_trim_capabilities.py b/tests/server/test_trim_capabilities.py
+new file mode 100644
+index 0000000..5868219
+--- /dev/null
++++ b/tests/server/test_trim_capabilities.py
+@@ -0,0 +1,173 @@
++import pytest
++
++import fastmcp
++from fastmcp import Client, FastMCP
++from fastmcp.server.providers import Provider
++from fastmcp.server.transforms import Namespace
++from fastmcp.server.transforms.resources_as_tools import ResourcesAsTools
++
++
++def _advertised(mcp: FastMCP) -> set[str]:
++    caps = mcp._mcp_server.get_capabilities()
++    return {
++        name
++        for name in ("tools", "resources", "prompts", "logging")
++        if getattr(caps, name) is not None
++    }
++
++
++def _server_with_tool() -> FastMCP:
++    mcp = FastMCP("demo")
++
++    @mcp.tool
++    def add(a: int, b: int) -> int:
++        return a + b
++
++    return mcp
++
++
++@pytest.fixture
++def trim(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(fastmcp.settings, "trim_capabilities", True)
++
++
++def test_off_by_default():
++    assert _advertised(_server_with_tool()) == {
++        "tools",
++        "resources",
++        "prompts",
++        "logging",
++    }
++
++
++@pytest.mark.usefixtures("trim")
++class TestTrim:
++    def test_empty_server(self):
++        assert _advertised(FastMCP("empty")) == set()
++
++    def test_tool_only(self):
++        assert _advertised(_server_with_tool()) == {"tools"}
++
++    def test_each_kind(self):
++        mcp = FastMCP("demo")
++
++        @mcp.prompt
++        def p() -> str:
++            return "x"
++
++        assert _advertised(mcp) == {"prompts"}
++
++        @mcp.resource("test://r")
++        def r() -> str:
++            return "x"
++
++        assert _advertised(mcp) == {"prompts", "resources"}
++
++    def test_template_counts_as_resources(self):
++        mcp = FastMCP("demo")
++
++        @mcp.resource("test://{x}")
++        def r(x: str) -> str:
++            return x
++
++        assert _advertised(mcp) == {"resources"}
++
++    def test_read_at_compute_time(self):
++        mcp = FastMCP("demo")
++        assert _advertised(mcp) == set()
++        mcp.add_tool(_server_with_tool()._local_provider._components.popitem()[1])
++        assert _advertised(mcp) == {"tools"}
++
++    def test_mounted_server_ignores_namespace_and_tool_names(self):
++        child = FastMCP("child")
++
++        @child.prompt
++        def p() -> str:
++            return "x"
++
++        parent = FastMCP("parent")
++        parent.mount(child, namespace="c")
++        assert _advertised(parent) == {"prompts"}
++
++        parent2 = FastMCP("parent2")
++        parent2.mount(child, tool_names={"a": "b"})
++        assert _advertised(parent2) == {"prompts"}
++
++    def test_mounted_server_updates_live(self):
++        child = FastMCP("child")
++        parent = FastMCP("parent")
++        parent.mount(child)
++        assert _advertised(parent) == set()
++        child.add_tool(_server_with_tool()._local_provider._components.popitem()[1])
++        assert _advertised(parent) == {"tools"}
++
++    def test_nested_mount(self):
++        leaf = _server_with_tool()
++        mid = FastMCP("mid")
++        mid.mount(leaf, namespace="leaf")
++        top = FastMCP("top")
++        top.mount(mid)
++        assert _advertised(top) == {"tools"}
++
++    def test_mount_cycle(self):
++        a, b = FastMCP("a"), FastMCP("b")
++        a.mount(b)
++        b.mount(a)
++        assert _advertised(a) == set()
++
++    def test_mounted_server_with_transform_supplies_tools(self):
++        child = FastMCP("child")
++        child.add_transform(Namespace("x"))
++        parent = FastMCP("parent")
++        parent.mount(child)
++        assert _advertised(parent) == {"tools"}
++
++    def test_server_transform_supplies_tools(self):
++        mcp = FastMCP("demo")
++        mcp.add_transform(ResourcesAsTools(mcp))
++        assert _advertised(mcp) == {"tools"}
++
++    def test_unknown_provider_supplies_everything(self):
++        class Custom(Provider):
++            pass
++
++        mcp = FastMCP("demo")
++        mcp.add_provider(Custom())
++        assert _advertised(mcp) == {"tools", "resources", "prompts"}
++
++    def test_namespaced_unknown_provider_supplies_everything(self):
++        class Custom(Provider):
++            pass
++
++        mcp = FastMCP("demo")
++        mcp.add_provider(Custom(), namespace="ns")
++        assert _advertised(mcp) == {"tools", "resources", "prompts"}
++
++    def test_known_provider_counts_by_kind(self):
++        from fastmcp.server.providers import LocalProvider
++
++        local = LocalProvider()
++
++        @local.prompt
++        def p() -> str:
++            return "x"
++
++        mcp = FastMCP("demo")
++        mcp.add_provider(local, namespace="ns")
++        assert _advertised(mcp) == {"prompts"}
++
++    def test_other_capabilities_unaffected(self):
++        mcp = FastMCP("demo", experimental_capabilities={"x": {}})
++        caps = mcp._mcp_server.get_capabilities()
++        assert caps.experimental == {"x": {}}
++        assert caps.extensions is not None
++
++    async def test_initialize_and_empty_list(self):
++        mcp = _server_with_tool()
++        async with Client(mcp) as client:
++            caps = client.server_capabilities
++            assert caps.tools is not None
++            assert caps.prompts is None
++            assert caps.resources is None
++            assert caps.logging is None
++            assert await client.list_prompts() == []

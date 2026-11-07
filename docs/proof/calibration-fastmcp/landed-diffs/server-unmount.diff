@@ -1,0 +1,297 @@
+diff --git a/fastmcp_slim/fastmcp/server/providers/aggregate.py b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+index 4df9100..f3e8b5d 100644
+--- a/fastmcp_slim/fastmcp/server/providers/aggregate.py
++++ b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+@@ -168,6 +168,22 @@ class AggregateProvider(Provider):
+                 scope.stack.enter_context(stack.pop_all())
+             self.providers.append(provider)
+ 
++    def remove_provider(self, provider: Provider) -> None:
++        """Remove a provider from this aggregate, compared by identity.
++
++        Pass the object that is in `self.providers`, which may be a wrapper of
++        what was given to `add_provider`. A lifespan that is already running is
++        not stopped.
++
++        Raises:
++            ValueError: If the provider is not in `self.providers`.
++        """
++        for i, existing in enumerate(self.providers):
++            if existing is provider:
++                del self.providers[i]
++                return
++        raise ValueError(f"Provider {provider!r} is not in this aggregate")
++
+     def _validate_provider_extensions(self, provider: Provider) -> None:
+         """Require a provider's bundles in every active runtime using this aggregate."""
+         if not self._extension_scopes:
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index bb5c79f..220aaaf 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -366,6 +366,9 @@ class FastMCP(
+ 
+         self._additional_http_routes: list[BaseRoute] = []
+ 
++        # Providers created by `mount()`: (provider, server, namespace)
++        self._mounts: list[tuple[Provider, FastMCP, str]] = []
++
+         # Session-scoped state store (shared across all requests)
+         self._state_storage: AsyncKeyValue | None = session_state_store
+         self.__state_store: PydanticAdapter[StateValue] | None = None
+@@ -2413,6 +2416,78 @@ class FastMCP(
+ 
+         # Use add_provider with namespace (applies namespace in AggregateProvider)
+         self.add_provider(provider, namespace=namespace or "")
++        # add_provider wraps the provider again when a namespace is given;
++        # the object in self.providers is the one remove_provider needs.
++        self._mounts.append((self.providers[-1], server, namespace or ""))
++
++    def unmount(
++        self,
++        server: FastMCP | None = None,
++        *,
++        namespace: str | None = None,
++    ) -> int:
++        """Remove mounts made with `mount()`.
++
++        Providers added with `add_provider()` are never removed. A lifespan
++        that is already running is not stopped.
++
++        Args:
++            server: Remove every mount of this server, whatever its namespace.
++            namespace: Remove every mount made with this namespace. An empty
++                string selects mounts made without a namespace; None does not
++                filter by namespace.
++
++        Returns:
++            The number of mounts removed.
++
++        Raises:
++            ValueError: If neither `server` nor `namespace` is given.
++            NotFoundError: If no mount matches.
++        """
++        if server is None and namespace is None:
++            raise ValueError("unmount() requires a server or a namespace")
++
++        # Forget mounts whose provider was removed some other way
++        self._mounts = [
++            m for m in self._mounts if any(p is m[0] for p in self.providers)
++        ]
++        matches = [
++            m
++            for m in self._mounts
++            if (server is None or m[1] is server)
++            and (namespace is None or m[2] == namespace)
++        ]
++        if not matches:
++            raise NotFoundError("No matching mount found")
++
++        for provider, _, _ in matches:
++            self.remove_provider(provider)
++        removed = {id(m[0]) for m in matches}
++        self._mounts = [m for m in self._mounts if id(m[0]) not in removed]
++        return len(matches)
++
++    async def unmount_async(
++        self,
++        server: FastMCP | None = None,
++        *,
++        namespace: str | None = None,
++    ) -> int:
++        """Like `unmount()`, then notify the current client that lists changed.
++
++        Notifications are sent only inside a request with a session.
++        """
++        from fastmcp.server.dependencies import get_context
++
++        count = self.unmount(server, namespace=namespace)
++        try:
++            ctx = get_context()
++            _ = ctx.session
++        except RuntimeError:
++            return count
++        await ctx.send_notification(mcp_types.ToolListChangedNotification())
++        await ctx.send_notification(mcp_types.ResourceListChangedNotification())
++        await ctx.send_notification(mcp_types.PromptListChangedNotification())
++        return count
+ 
+     @classmethod
+     def from_openapi(
+diff --git a/tests/server/mount/test_unmount.py b/tests/server/mount/test_unmount.py
+new file mode 100644
+index 0000000..5253a9b
+--- /dev/null
++++ b/tests/server/mount/test_unmount.py
+@@ -0,0 +1,171 @@
++"""Tests for FastMCP.unmount, unmount_async and AggregateProvider.remove_provider."""
++
++import mcp_types as mt
++import pytest
++
++from fastmcp import Context, FastMCP
++from fastmcp.client import Client
++from fastmcp.exceptions import NotFoundError
++from fastmcp.server.providers import LocalProvider
++from fastmcp.server.providers.aggregate import AggregateProvider
++
++
++def make_server(name: str) -> FastMCP:
++    server = FastMCP(name)
++
++    @server.tool
++    def ping() -> str:
++        return name
++
++    @server.resource("data://item")
++    def item() -> str:
++        return name
++
++    @server.prompt
++    def greet() -> str:
++        return name
++
++    return server
++
++
++async def tool_names(client: Client) -> set[str]:
++    return {t.name for t in await client.list_tools()}
++
++
++class TestUnmount:
++    async def test_unmount_by_server_live_session(self):
++        parent = FastMCP("parent")
++        weather, news = make_server("weather"), make_server("news")
++        parent.mount(weather, namespace="weather")
++        parent.mount(news, namespace="news")
++        async with Client(parent) as client:
++            assert await tool_names(client) == {"weather_ping", "news_ping"}
++            assert parent.unmount(weather) == 1
++            assert await tool_names(client) == {"news_ping"}
++            assert len(await client.list_resources()) == 1
++            assert len(await client.list_prompts()) == 1
++            with pytest.raises(Exception):
++                await client.call_tool("weather_ping")
++            with pytest.raises(Exception):
++                await client.read_resource("data://weather/item")
++            with pytest.raises(Exception):
++                await client.get_prompt("weather_greet")
++
++    async def test_unmount_by_namespace_and_remount(self):
++        parent = FastMCP("parent")
++        v1, v2 = make_server("v1"), make_server("v2")
++        parent.mount(v1, namespace="w")
++        assert parent.unmount(namespace="w") == 1
++        parent.mount(v2, namespace="w")
++        async with Client(parent) as client:
++            result = await client.call_tool("w_ping")
++            assert result.data == "v2"
++
++    async def test_same_server_mounted_twice(self):
++        parent = FastMCP("parent")
++        child = make_server("c")
++        parent.mount(child, namespace="a")
++        parent.mount(child, namespace="b")
++        assert parent.unmount(child, namespace="a") == 1
++        assert parent.unmount(child) == 1
++        async with Client(parent) as client:
++            assert await tool_names(client) == set()
++
++    async def test_empty_namespace_selects_unnamespaced(self):
++        parent = FastMCP("parent")
++        parent.mount(make_server("a"))
++        parent.mount(make_server("b"), namespace="b")
++        assert parent.unmount(namespace="") == 1
++        async with Client(parent) as client:
++            assert await tool_names(client) == {"b_ping"}
++
++    async def test_tool_names_mount(self):
++        parent = FastMCP("parent")
++        child = make_server("c")
++        parent.mount(child, namespace="x", tool_names={"ping": "renamed"})
++        assert parent.unmount(child) == 1
++        async with Client(parent) as client:
++            assert await tool_names(client) == set()
++
++    async def test_other_components_and_providers_untouched(self):
++        parent = FastMCP("parent")
++        child, other = make_server("c"), make_server("o")
++
++        @parent.tool
++        def own() -> str:
++            return "own"
++
++        parent.mount(child, namespace="c")
++        parent.mount(other, namespace="o")
++        parent.add_provider(child, namespace="p")
++        with pytest.raises(NotFoundError):
++            parent.unmount(namespace="p")
++        assert parent.unmount(child) == 1
++        async with Client(parent) as client:
++            assert await tool_names(client) == {"own", "o_ping", "p_ping"}
++
++    def test_errors_change_nothing(self):
++        parent = FastMCP("parent")
++        child = make_server("c")
++        parent.mount(child, namespace="c")
++        with pytest.raises(ValueError):
++            parent.unmount()
++        with pytest.raises(NotFoundError):
++            parent.unmount(child, namespace="other")
++        with pytest.raises(NotFoundError):
++            parent.unmount(make_server("x"))
++        assert parent.unmount(child) == 1
++        with pytest.raises(NotFoundError):
++            parent.unmount(child)
++
++
++class TestUnmountAsync:
++    async def test_outside_request_sends_nothing(self):
++        parent = FastMCP("parent")
++        child = make_server("c")
++        parent.mount(child)
++        assert await parent.unmount_async(child) == 1
++
++    async def test_errors_outside_request(self):
++        parent = FastMCP("parent")
++        with pytest.raises(ValueError):
++            await parent.unmount_async()
++        with pytest.raises(NotFoundError):
++            await parent.unmount_async(namespace="x")
++
++    async def test_inside_request_notifies(self):
++        parent = FastMCP("parent")
++        child = make_server("c")
++        parent.mount(child, namespace="c")
++        sent: list[object] = []
++
++        @parent.tool
++        async def drop(ctx: Context) -> int:
++            async def record(n):
++                sent.append(n)
++
++            ctx.send_notification = record  # ty: ignore[invalid-assignment]
++            return await parent.unmount_async(child)
++
++        async with Client(parent) as client:
++            result = await client.call_tool("drop")
++            assert result.data == 1
++            assert await tool_names(client) == {"drop"}
++        kinds = [type(n) for n in sent]
++        assert kinds == [
++            mt.ToolListChangedNotification,
++            mt.ResourceListChangedNotification,
++            mt.PromptListChangedNotification,
++        ]
++
++
++class TestRemoveProvider:
++    def test_remove_by_identity(self):
++        a, b = LocalProvider(), LocalProvider()
++        agg = AggregateProvider([a, b])
++        agg.remove_provider(a)
++        assert agg.providers == [b]
++        with pytest.raises(ValueError):
++            agg.remove_provider(a)
++        with pytest.raises(ValueError):
++            agg.remove_provider(LocalProvider())

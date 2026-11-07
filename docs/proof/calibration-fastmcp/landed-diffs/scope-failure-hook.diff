@@ -1,0 +1,303 @@
+diff --git a/fastmcp_slim/fastmcp/exceptions.py b/fastmcp_slim/fastmcp/exceptions.py
+index 3fa255a..083671c 100644
+--- a/fastmcp_slim/fastmcp/exceptions.py
++++ b/fastmcp_slim/fastmcp/exceptions.py
+@@ -113,6 +113,22 @@ class InsufficientScopeError(AuthorizationError):
+             message = f"Insufficient scope. Required: {named}"
+         super().__init__(message)
+ 
++    def www_authenticate(self, realm: str | None = None) -> str:
++        """Format this error as an RFC 6750 `WWW-Authenticate` header value."""
++
++        def quote(value: str) -> str:
++            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
++            return f'"{escaped}"'
++
++        params: list[str] = []
++        if realm is not None:
++            params.append(f"realm={quote(realm)}")
++        params.append('error="insufficient_scope"')
++        if self.required_scopes:
++            params.append(f"scope={quote(' '.join(self.required_scopes))}")
++        params.append(f"error_description={quote(str(self))}")
++        return "Bearer " + ", ".join(params)
++
+ 
+ def to_mcp_error(exc: Exception, *, default_code: int = INTERNAL_ERROR) -> MCPError:
+     """Translate a FastMCP exception into a wire-format ``MCPError``.
+diff --git a/fastmcp_slim/fastmcp/server/middleware/authorization.py b/fastmcp_slim/fastmcp/server/middleware/authorization.py
+index 2fd7e92..34ee577 100644
+--- a/fastmcp_slim/fastmcp/server/middleware/authorization.py
++++ b/fastmcp_slim/fastmcp/server/middleware/authorization.py
+@@ -23,9 +23,10 @@ Example:
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import logging
+-from collections.abc import Mapping, Sequence
+-from typing import Any
++from collections.abc import Awaitable, Callable, Mapping, Sequence
++from typing import Any, TypeAlias
+ 
+ import mcp_types as mt
+ 
+@@ -51,6 +52,16 @@ from fastmcp.utilities.versions import VersionSpec
+ 
+ logger = logging.getLogger(__name__)
+ 
++InsufficientScopeHandler: TypeAlias = Callable[
++    [InsufficientScopeError, AuthContext],
++    InsufficientScopeError | None | Awaitable[InsufficientScopeError | None],
++]
++"""Callable that may replace the `InsufficientScopeError` about to be raised.
++
++Return a new `InsufficientScopeError` to raise it instead, or `None` to keep
++the original. Raising propagates that exception to the caller.
++"""
++
+ 
+ def _requested_version(meta: Mapping[str, Any] | None) -> VersionSpec | None:
+     # SDK v2: request `_meta` is a plain dict (the `Meta` type alias), not the
+@@ -110,8 +121,32 @@ class AuthMiddleware(Middleware):
+         ```
+     """
+ 
+-    def __init__(self, auth: AuthCheck | list[AuthCheck]) -> None:
++    def __init__(
++        self,
++        auth: AuthCheck | list[AuthCheck],
++        *,
++        on_insufficient_scope: InsufficientScopeHandler | None = None,
++    ) -> None:
+         self.auth = auth
++        self.on_insufficient_scope = on_insufficient_scope
++
++    async def _scope_error(
++        self, error: InsufficientScopeError, ctx: AuthContext
++    ) -> InsufficientScopeError:
++        """Let the application customize an insufficient-scope error."""
++        if self.on_insufficient_scope is None:
++            return error
++        result = self.on_insufficient_scope(error, ctx)
++        if inspect.isawaitable(result):
++            result = await result
++        if result is None:
++            return error
++        if not isinstance(result, InsufficientScopeError):
++            raise TypeError(
++                "on_insufficient_scope must return an InsufficientScopeError "
++                f"or None, got {type(result).__name__}"
++            )
++        return result
+ 
+     def _chain_shortfall(
+         self,
+@@ -240,13 +275,14 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
++                error = InsufficientScopeError(
+                     missing,
+                     message=(
+                         f"Authorization failed for tool '{tool_name}': "
+                         f"insufficient scope (required: {', '.join(missing)})"
+                     ),
+                 )
++                raise await self._scope_error(error, ctx)
+             raise AuthorizationError(
+                 f"Authorization failed for tool '{tool_name}': insufficient permissions"
+             )
+@@ -326,13 +362,14 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
++                error = InsufficientScopeError(
+                     missing,
+                     message=(
+                         f"Authorization failed for resource '{uri}': "
+                         f"insufficient scope (required: {', '.join(missing)})"
+                     ),
+                 )
++                raise await self._scope_error(error, ctx)
+             raise AuthorizationError(
+                 f"Authorization failed for resource '{uri}': insufficient permissions"
+             )
+@@ -436,13 +473,14 @@ class AuthMiddleware(Middleware):
+         if not authorized:
+             if missing:
+                 missing = self._chain_shortfall(missing, ctx, fastmcp.fastmcp)
+-                raise InsufficientScopeError(
++                error = InsufficientScopeError(
+                     missing,
+                     message=(
+                         f"Authorization failed for prompt '{prompt_name}': "
+                         f"insufficient scope (required: {', '.join(missing)})"
+                     ),
+                 )
++                raise await self._scope_error(error, ctx)
+             raise AuthorizationError(
+                 f"Authorization failed for prompt '{prompt_name}': insufficient permissions"
+             )
+diff --git a/tests/server/auth/test_authorization.py b/tests/server/auth/test_authorization.py
+index 132af4d..332bbc7 100644
+--- a/tests/server/auth/test_authorization.py
++++ b/tests/server/auth/test_authorization.py
+@@ -1641,3 +1641,155 @@ class TestAuthSeesTransformedComponent:
+                     await client.get_prompt("secret")
+         finally:
+             auth_context_var.reset(tok)
++
++
++class TestOnInsufficientScope:
++    """`on_insufficient_scope` customizes the error AuthMiddleware raises."""
++
++    def _server(self, handler) -> FastMCP:
++        mcp = FastMCP(
++            middleware=[
++                AuthMiddleware(
++                    auth=require_scopes("read"), on_insufficient_scope=handler
++                )
++            ]
++        )
++
++        @mcp.tool
++        def api_tool() -> str:
++            return "ok"
++
++        @mcp.resource("res://a")
++        def res_a() -> str:
++            return "a"
++
++        @mcp.prompt
++        def api_prompt() -> str:
++            return "p"
++
++        return mcp
++
++    async def _denied(self, mcp: FastMCP, kind: str, scopes: list[str] | None = None):
++        tok = set_token(make_token(scopes=scopes or []))
++        try:
++            if kind == "tool":
++                await mcp.call_tool("api_tool", {})
++            elif kind == "resource":
++                await mcp.read_resource("res://a")
++            else:
++                await mcp.render_prompt("api_prompt", {})
++        finally:
++            auth_context_var.reset(tok)
++
++    @pytest.mark.parametrize("kind", ["tool", "resource", "prompt"])
++    async def test_sync_handler_replaces_error(self, kind: str):
++        seen = []
++
++        def handler(error, ctx):
++            seen.append((error, ctx))
++            return InsufficientScopeError(["a", "b"], message=f"{ctx.component.name}!")
++
++        mcp = self._server(handler)
++        with pytest.raises(InsufficientScopeError) as exc_info:
++            await self._denied(mcp, kind)
++
++        assert exc_info.value.required_scopes == ["a", "b"]
++        assert len(seen) == 1
++        error, ctx = seen[0]
++        assert error.required_scopes == ["read"]
++        assert ctx.token is not None
++        assert str(exc_info.value) == f"{ctx.component.name}!"
++
++    async def test_async_handler(self):
++        async def handler(error, ctx):
++            return InsufficientScopeError(["x"], message="async")
++
++        with pytest.raises(InsufficientScopeError, match="async"):
++            await self._denied(self._server(handler), "tool")
++
++    async def test_none_keeps_original(self):
++        mcp = self._server(lambda error, ctx: None)
++        with pytest.raises(InsufficientScopeError) as exc_info:
++            await self._denied(mcp, "tool")
++        assert exc_info.value.required_scopes == ["read"]
++
++    async def test_invalid_return_raises_type_error(self):
++        mcp = self._server(lambda error, ctx: "nope")
++        with pytest.raises(TypeError):
++            await self._denied(mcp, "tool")
++
++    async def test_handler_exception_propagates(self):
++        def handler(error, ctx):
++            raise ValueError("boom")
++
++        with pytest.raises(ValueError, match="boom"):
++            await self._denied(self._server(handler), "tool")
++
++    async def test_not_called_when_allowed_or_no_token(self):
++        calls = []
++        mcp = self._server(lambda error, ctx: calls.append(1))
++        await self._denied(mcp, "tool", scopes=["read"])
++        with pytest.raises(AuthorizationError):
++            tok = set_token(None)
++            try:
++                await mcp.call_tool("api_tool", {})
++            finally:
++                auth_context_var.reset(tok)
++        assert calls == []
++
++    async def test_not_called_for_non_scope_denial(self):
++        calls = []
++        mcp = FastMCP(
++            middleware=[
++                AuthMiddleware(
++                    auth=lambda ctx: False,
++                    on_insufficient_scope=lambda e, c: calls.append(1),
++                )
++            ]
++        )
++
++        @mcp.tool
++        def api_tool() -> str:
++            return "ok"
++
++        tok = set_token(make_token())
++        try:
++            with pytest.raises(AuthorizationError):
++                await mcp.call_tool("api_tool", {})
++        finally:
++            auth_context_var.reset(tok)
++        assert calls == []
++
++    async def test_not_called_when_listing(self):
++        calls = []
++        mcp = self._server(lambda e, c: calls.append(1))
++        tok = set_token(make_token())
++        try:
++            assert await mcp.list_tools() == []
++        finally:
++            auth_context_var.reset(tok)
++        assert calls == []
++
++
++class TestWwwAuthenticate:
++    def test_basic(self):
++        error = InsufficientScopeError(["tasks:read", "tasks:write"], message="msg")
++        assert error.www_authenticate() == (
++            'Bearer error="insufficient_scope", '
++            'scope="tasks:read tasks:write", error_description="msg"'
++        )
++
++    def test_realm_first(self):
++        header = InsufficientScopeError(["a"], message="m").www_authenticate("api")
++        assert header.startswith('Bearer realm="api", error="insufficient_scope"')
++
++    def test_no_scopes_omits_scope(self):
++        header = InsufficientScopeError([], message="m").www_authenticate()
++        assert "scope=" not in header.replace("error_description", "")
++
++    def test_escaping(self):
++        error = InsufficientScopeError(["a"], message='say "hi" \\ now')
++        assert error.www_authenticate('r"x').endswith(
++            'error_description="say \\"hi\\" \\\\ now"'
++        )
++        assert 'realm="r\\"x"' in error.www_authenticate('r"x')

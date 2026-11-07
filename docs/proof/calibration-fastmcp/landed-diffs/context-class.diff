@@ -1,0 +1,448 @@
+diff --git a/fastmcp_slim/fastmcp/server/low_level.py b/fastmcp_slim/fastmcp/server/low_level.py
+index b076074..9ae6de8 100644
+--- a/fastmcp_slim/fastmcp/server/low_level.py
++++ b/fastmcp_slim/fastmcp/server/low_level.py
+@@ -247,7 +247,6 @@ class FastMCPServerMiddleware:
+         second time for one message. A hook cannot repair a malformed
+         ``tools/call`` from here — it sees the failure, and the failure stands.
+         """
+-        from fastmcp.server.context import Context
+         from fastmcp.server.middleware.middleware import MiddlewareContext
+ 
+         is_notification = ctx.request_id is None
+@@ -258,7 +257,7 @@ class FastMCPServerMiddleware:
+                 raise _raise
+             return await call_next(_forward_ctx(ctx, _mw_ctx, original_message))
+ 
+-        async with Context(fastmcp=fastmcp, session=ctx.session) as fastmcp_ctx:
++        async with fastmcp.make_context(ctx.session) as fastmcp_ctx:
+             mw_context = MiddlewareContext(
+                 message=original_message,
+                 source="client",
+@@ -328,7 +327,6 @@ class FastMCPServerMiddleware:
+         call_next: CallNext,
+     ) -> HandlerResult:
+         """Run discovery through the typed FastMCP middleware hook."""
+-        from fastmcp.server.context import Context
+         from fastmcp.server.middleware.middleware import MiddlewareContext
+ 
+         try:
+@@ -364,7 +362,7 @@ class FastMCPServerMiddleware:
+                 f"{type(raw).__name__}; expected DiscoverResult or mapping"
+             )
+ 
+-        async with Context(fastmcp=fastmcp, session=ctx.session) as fastmcp_ctx:
++        async with fastmcp.make_context(ctx.session) as fastmcp_ctx:
+             mw_context = MiddlewareContext(
+                 message=discover_message,
+                 source="client",
+@@ -383,7 +381,6 @@ class FastMCPServerMiddleware:
+         ctx: ServerRequestContext,
+         call_next: CallNext,
+     ) -> HandlerResult:
+-        from fastmcp.server.context import Context
+         from fastmcp.server.middleware.middleware import MiddlewareContext
+ 
+         # Reconstruct the InitializeRequest from the raw params so FastMCP
+@@ -422,7 +419,7 @@ class FastMCPServerMiddleware:
+             call_next_completed = True
+             return captured_result if raw is not None else None
+ 
+-        async with Context(fastmcp=fastmcp, session=ctx.session) as fastmcp_ctx:
++        async with fastmcp.make_context(ctx.session) as fastmcp_ctx:
+             mw_context = MiddlewareContext(
+                 message=init_message,
+                 source="client",
+diff --git a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+index 158158d..f79a786 100644
+--- a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+@@ -451,9 +451,8 @@ class FastMCPProvider(Provider):
+         """
+         # Lookups must use the child's state store, just as its list and
+         # execution methods do, before the parent applies its own rules.
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_tool = await self.server.get_tool(name, version)
+         if raw_tool is None:
+             return None
+@@ -461,9 +460,8 @@ class FastMCPProvider(Provider):
+ 
+     async def get_app_tool(self, app_name: str, tool_name: str) -> Tool | None:
+         """Delegate to nested server's get_app_tool, wrapping for middleware."""
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_tool = await self.server.get_app_tool(app_name, tool_name)
+         if raw_tool is None:
+             return None
+@@ -481,9 +479,8 @@ class FastMCPProvider(Provider):
+         resolves the same tool again rather than whatever its listed name
+         reaches.
+         """
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_tool = await self.server.get_tool_by_hash(tool_hash, tool_name)
+         if raw_tool is None:
+             return None
+@@ -514,9 +511,8 @@ class FastMCPProvider(Provider):
+         exact version matching and range filtering. Uses get_resource to ensure
+         the nested server's transforms are applied.
+         """
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_resource = await self.server.get_resource(uri, version)
+         if raw_resource is None:
+             return None
+@@ -547,9 +543,8 @@ class FastMCPProvider(Provider):
+         exact version matching and range filtering. Uses get_resource_template
+         to ensure the nested server's transforms are applied.
+         """
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_template = await self.server.get_resource_template(uri, version)
+         if raw_template is None:
+             return None
+@@ -578,9 +573,8 @@ class FastMCPProvider(Provider):
+         exact version matching and range filtering. Uses get_prompt to ensure
+         the nested server's transforms are applied.
+         """
+-        from fastmcp.server.context import Context
+ 
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             raw_prompt = await self.server.get_prompt(name, version)
+         if raw_prompt is None:
+             return None
+diff --git a/fastmcp_slim/fastmcp/server/providers/proxy.py b/fastmcp_slim/fastmcp/server/providers/proxy.py
+index 4d58c17..d266128 100644
+--- a/fastmcp_slim/fastmcp/server/providers/proxy.py
++++ b/fastmcp_slim/fastmcp/server/providers/proxy.py
+@@ -1675,7 +1675,7 @@ def _restore_request_context(
+     """
+     import weakref
+ 
+-    from fastmcp.server.context import Context, _current_context
++    from fastmcp.server.context import _current_context
+     from fastmcp.server.dependencies import _current_server
+ 
+     stashed = rc_ref[0]
+@@ -1690,7 +1690,7 @@ def _restore_request_context(
+     fastmcp_request_ctx.set(rc)
+     fastmcp = fastmcp_ref()
+     if fastmcp is not None:
+-        _current_context.set(Context(fastmcp))
++        _current_context.set(fastmcp.make_context())
+         _current_server.set(weakref.ref(fastmcp))
+ 
+ 
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index 220aaaf..a7ec00a 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -119,10 +119,12 @@ from fastmcp.utilities.versions import (
+ if TYPE_CHECKING:
+     from key_value.aio.adapters.pydantic import PydanticAdapter
+     from key_value.aio.protocols import AsyncKeyValue
++    from mcp import ServerSession
+ 
+     from fastmcp.client import Client
+     from fastmcp.client.client import SDKServer
+     from fastmcp.client.transports import ClientTransport, ClientTransportT
++    from fastmcp.server.context import Context
+     from fastmcp.server.extensions import ServerExtension
+     from fastmcp.server.providers.openapi import ComponentFn as OpenAPIComponentFn
+     from fastmcp.server.providers.openapi import RouteMap
+@@ -348,10 +350,23 @@ class FastMCP(
+         session_state_store: AsyncKeyValue | None = None,
+         client_log_level: mcp_types.LoggingLevel | None = None,
+         experimental_capabilities: dict[str, dict[str, Any]] | None = None,
++        context_class: type[Context] | None = None,
+         **kwargs: Any,
+     ):
+         _check_removed_kwargs(kwargs)
+ 
++        from fastmcp.server.context import Context as _BaseContext
++
++        if context_class is None:
++            context_class = _BaseContext
++        elif not (
++            isinstance(context_class, type) and issubclass(context_class, _BaseContext)
++        ):
++            raise TypeError(
++                f"context_class must be Context or a subclass of it, got {context_class!r}"
++            )
++        self.context_class: type[Context] = context_class
++
+         # Initialize Provider (sets up _transforms)
+         super().__init__()
+ 
+@@ -641,6 +656,26 @@ class FastMCP(
+         mark_interior_dispatched()
+         return await self._run_middleware(context, call_next, phase="all")
+ 
++    def make_context(
++        self,
++        session: ServerSession | None = None,
++        *,
++        task_id: str | None = None,
++        origin_request_id: str | None = None,
++    ) -> Context:
++        """Create a new, not yet entered `Context` of `self.context_class`.
++
++        Everything that needs a `Context` for this server goes through here.
++        Subclasses overriding `__init__` must accept the same parameters as
++        `Context.__init__`.
++        """
++        return self.context_class(
++            self,
++            session,
++            task_id=task_id,
++            origin_request_id=origin_request_id,
++        )
++
+     def add_middleware(self, middleware: Middleware) -> None:
+         self.middleware.append(middleware)
+ 
+@@ -833,7 +868,7 @@ class FastMCP(
+         and middleware execution. Returns all versions (no deduplication).
+         Protocol handlers deduplicate for MCP wire format.
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     message=mcp_types.ListToolsRequest(method="tools/list"),
+@@ -976,7 +1011,7 @@ class FastMCP(
+         and middleware execution. Returns all versions (no deduplication).
+         Protocol handlers deduplicate for MCP wire format.
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     # Synthesized with only `method`: params stays None, so
+@@ -1130,7 +1165,7 @@ class FastMCP(
+         auth filtering, and middleware execution. Returns all versions (no deduplication).
+         Protocol handlers deduplicate for MCP wire format.
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     # Synthesized with only `method`: params stays None, so
+@@ -1275,7 +1310,7 @@ class FastMCP(
+         and middleware execution. Returns all versions (no deduplication).
+         Protocol handlers deduplicate for MCP wire format.
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     # Synthesized with only `method`: params stays None, so
+@@ -1442,7 +1477,7 @@ class FastMCP(
+         #      app-callable visibility, addressed as `__<hash>_<local_name>`
+         #      and resolved through `get_tool_by_hash`. It applies the same
+         #      transforms, visibility, and auth as the display-name path.
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext[CallToolRequestParams](
+                     message=mcp_types.CallToolRequestParams(
+@@ -1579,7 +1614,7 @@ class FastMCP(
+     async def _check_resource_access(
+         self, uri: str, version: VersionSpec | None = None
+     ) -> None:
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             context = MiddlewareContext(
+                 message=mcp_types.ReadResourceRequestParams(
+                     uri=uri, _meta=_version_request_meta(version)
+@@ -1615,7 +1650,7 @@ class FastMCP(
+             NotFoundError: If resource not found or disabled
+             ResourceError: If resource read fails
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     message=mcp_types.ReadResourceRequestParams(
+@@ -1781,7 +1816,7 @@ class FastMCP(
+             NotFoundError: If prompt not found or disabled
+             PromptError: If prompt rendering fails
+         """
+-        async with fastmcp.server.context.Context(fastmcp=self) as ctx:
++        async with self.make_context() as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext(
+                     message=mcp_types.GetPromptRequestParams(
+diff --git a/fastmcp_slim/fastmcp/skills/extension.py b/fastmcp_slim/fastmcp/skills/extension.py
+index 70af7b0..59256ca 100644
+--- a/fastmcp_slim/fastmcp/skills/extension.py
++++ b/fastmcp_slim/fastmcp/skills/extension.py
+@@ -11,7 +11,6 @@ from mcp.shared.exceptions import MCPError
+ from mcp_types import INVALID_PARAMS
+ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+ 
+-from fastmcp.server.context import Context
+ from fastmcp.server.extensions import MethodBinding, ServerExtension
+ from fastmcp.server.mixins.mcp_operations import _apply_pagination
+ from fastmcp.server.providers.base import Provider
+@@ -144,7 +143,7 @@ class SkillsExtension(ServerExtension):
+         )
+ 
+     async def _gather(self, operations: Iterable[Awaitable[_T]]) -> list[_T]:
+-        async with Context(fastmcp=self.server):
++        async with self.server.make_context():
+             results = await gather(operations, return_exceptions=True)
+         successful = []
+         for result in results:
+diff --git a/fastmcp_tasks/fastmcp_tasks/context.py b/fastmcp_tasks/fastmcp_tasks/context.py
+index 64d6f47..b5b4e09 100644
+--- a/fastmcp_tasks/fastmcp_tasks/context.py
++++ b/fastmcp_tasks/fastmcp_tasks/context.py
+@@ -597,7 +597,6 @@ async def make_task_context() -> Context | None:
+     / ``ctx.request_state`` identically to the foreground guard contract. Leg 1
+     loads nothing (both ``None``).
+     """
+-    from fastmcp.server.context import Context
+     from fastmcp.server.dependencies import get_server
+ 
+     task_info = get_task_context()
+@@ -616,9 +615,8 @@ async def make_task_context() -> Context | None:
+         register_task_server(task_info.task_id, server)
+     origin_request_id = snapshot.origin_request_id if snapshot else None
+ 
+-    ctx = Context(
+-        fastmcp=server,
+-        session=None,
++    ctx = server.make_context(
++        None,
+         task_id=task_info.task_id,
+         origin_request_id=origin_request_id,
+     )
+diff --git a/tests/server/test_context_class.py b/tests/server/test_context_class.py
+new file mode 100644
+index 0000000..f9b4fca
+--- /dev/null
++++ b/tests/server/test_context_class.py
+@@ -0,0 +1,110 @@
++from typing import Any
++
++import pytest
++
++from fastmcp import Client, FastMCP
++from fastmcp.server.context import Context
++from fastmcp.server.dependencies import get_context
++from fastmcp.server.middleware import Middleware
++
++
++class AppContext(Context):
++    logged: list[str] = []
++
++    async def log(self, message: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
++        AppContext.logged.append(message)
++
++
++class OtherContext(Context):
++    pass
++
++
++def test_default_context_class():
++    mcp = FastMCP()
++    assert mcp.context_class is Context
++    assert type(mcp.make_context()) is Context
++
++
++@pytest.mark.parametrize("bad", [object, "x", 1])
++def test_invalid_context_class(bad: Any):
++    with pytest.raises(TypeError):
++        FastMCP(context_class=bad)
++
++
++def test_make_context():
++    mcp = FastMCP(context_class=AppContext)
++    ctx = mcp.make_context(task_id="t", origin_request_id="r")
++    assert type(ctx) is AppContext
++    assert ctx.fastmcp is mcp
++    assert ctx._task_id == "t"
++    assert ctx._origin_request_id == "r"
++
++
++async def test_handlers_and_middleware_get_subclass():
++    seen: dict[str, Any] = {}
++
++    class MW(Middleware):
++        async def on_call_tool(self, context, call_next):
++            seen["mw"] = type(context.fastmcp_context)
++            assert context.fastmcp_context is not None
++            await context.fastmcp_context.set_state("k", "v")
++            return await call_next(context)
++
++    mcp = FastMCP(context_class=AppContext, middleware=[MW()])
++
++    @mcp.tool
++    async def a(ctx: Context) -> str:
++        seen["a"] = type(ctx)
++        seen["get"] = type(get_context())
++        await ctx.info("hello")
++        return str(await ctx.get_state("k"))
++
++    @mcp.tool
++    def b(ctx: AppContext) -> str:
++        seen["b"] = type(ctx)
++        return "ok"
++
++    @mcp.resource("r://x")
++    def res(ctx: Context) -> str:
++        seen["res"] = type(ctx)
++        return "x"
++
++    @mcp.prompt
++    def pr(ctx: Context) -> str:
++        seen["pr"] = type(ctx)
++        return "x"
++
++    async with Client(mcp) as c:
++        result = await c.call_tool("a", {})
++        assert result.data == "v"
++        await c.call_tool("b", {})
++        await c.read_resource("r://x")
++        await c.get_prompt("pr")
++
++    assert set(seen.values()) == {AppContext}
++    assert set(seen) == {"mw", "a", "get", "b", "res", "pr"}
++    assert "hello" in AppContext.logged
++
++
++async def test_mounted_servers_use_own_class():
++    seen: dict[str, Any] = {}
++
++    class MW(Middleware):
++        async def on_call_tool(self, context, call_next):
++            seen["parent_mw"] = type(context.fastmcp_context)
++            return await call_next(context)
++
++    child = FastMCP("child", context_class=OtherContext)
++
++    @child.tool
++    def t(ctx: Context) -> str:
++        seen["child"] = type(ctx)
++        return "ok"
++
++    parent = FastMCP("parent", context_class=AppContext, middleware=[MW()])
++    parent.mount(child, namespace="c")
++
++    async with Client(parent) as c:
++        await c.call_tool("c_t", {})
++
++    assert seen == {"parent_mw": AppContext, "child": OtherContext}

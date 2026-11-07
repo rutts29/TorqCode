@@ -1,0 +1,276 @@
+diff --git a/fastmcp_slim/fastmcp/server/mixins/transport.py b/fastmcp_slim/fastmcp/server/mixins/transport.py
+index 4f7e5a3..e2737ee 100644
+--- a/fastmcp_slim/fastmcp/server/mixins/transport.py
++++ b/fastmcp_slim/fastmcp/server/mixins/transport.py
+@@ -64,6 +64,28 @@ def _resolve_allowed_hosts_for_run(
+     return configured_allowed_hosts
+ 
+ 
++class _HTTPRun:
++    """Bookkeeping for one active HTTP run of a server."""
++
++    def __init__(self, server: uvicorn.Server) -> None:
++        self.server = server
++        self.accepting = False
++        self.stop_requested = False
++
++    @property
++    def is_accepting(self) -> bool:
++        return self.accepting and not self.server.should_exit
++
++
++async def _watch_started(owner: FastMCP, run: _HTTPRun) -> None:
++    """Flag the run as accepting once uvicorn has bound its sockets."""
++    while run.server.started is not True:
++        await anyio.sleep(0.01)
++    with owner._runs_cond:
++        run.accepting = True
++        owner._runs_cond.notify_all()
++
++
+ class TransportMixin:
+     """Mixin providing transport-related methods for FastMCP.
+ 
+@@ -127,6 +149,48 @@ class TransportMixin:
+             )
+         )
+ 
++    def stop(self: FastMCP) -> bool:
++        """Ask every active HTTP run of this server to shut down.
++
++        Safe to call from any thread or event loop. Returns immediately without
++        waiting for shutdown; use `wait_until_stopped` to wait. In-flight
++        requests may finish within the server's graceful shutdown timeout.
++        Stdio runs are not affected.
++
++        Returns:
++            True if at least one run was newly asked to stop, False otherwise.
++        """
++        with self._runs_cond:
++            pending = [r for r in self._http_runs if not r.stop_requested]
++            for run in pending:
++                run.stop_requested = True
++                run.server.should_exit = True
++        return bool(pending)
++
++    @property
++    def is_running(self: FastMCP) -> bool:
++        """Whether at least one HTTP run of this server is accepting connections."""
++        with self._runs_cond:
++            return any(r.is_accepting for r in self._http_runs)
++
++    def wait_until_running(self: FastMCP, timeout: float | None = None) -> bool:
++        """Block until `is_running` is true; False if `timeout` seconds pass first.
++
++        Call from a thread other than the one running the server.
++        """
++        with self._runs_cond:
++            return self._runs_cond.wait_for(
++                lambda: any(r.is_accepting for r in self._http_runs), timeout
++            )
++
++    def wait_until_stopped(self: FastMCP, timeout: float | None = None) -> bool:
++        """Block until this server has no active HTTP run; False on timeout.
++
++        Call from a thread other than the one running the server.
++        """
++        with self._runs_cond:
++            return self._runs_cond.wait_for(lambda: not self._http_runs, timeout)
++
+     def custom_route(
+         self: FastMCP,
+         path: str,
+@@ -348,21 +412,33 @@ class TransportMixin:
+         if "log_config" not in config_kwargs and "log_level" not in config_kwargs:
+             config_kwargs["log_level"] = default_log_level_to_use
+ 
+-        with temporary_log_level(log_level):
+-            async with self._lifespan_manager():
+-                config = uvicorn.Config(app, host=host, port=port, **config_kwargs)
+-                server = uvicorn.Server(config)
+-                path = getattr(app.state, "path", "").lstrip("/")
+-                mode = " (stateless)" if stateless_http else ""
+-                display_host = _format_host_for_url(host)
+-                logger.info(
+-                    f"Starting MCP server {self.name!r} with transport {transport!r}{mode} on http://{display_host}:{port}/{path}"
+-                )
+-
+-                if sockets is not None:
+-                    await server.serve(sockets=sockets)
+-                else:
+-                    await server.serve()
++        config = uvicorn.Config(app, host=host, port=port, **config_kwargs)
++        server = uvicorn.Server(config)
++        run = _HTTPRun(server)
++        with self._runs_cond:
++            self._http_runs.append(run)
++        try:
++            with temporary_log_level(log_level):
++                async with self._lifespan_manager():
++                    path = getattr(app.state, "path", "").lstrip("/")
++                    mode = " (stateless)" if stateless_http else ""
++                    display_host = _format_host_for_url(host)
++                    logger.info(
++                        f"Starting MCP server {self.name!r} with transport {transport!r}{mode} on http://{display_host}:{port}/{path}"
++                    )
++
++                    async with anyio.create_task_group() as tg:
++                        tg.start_soon(_watch_started, self, run)
++                        if sockets is not None:
++                            await server.serve(sockets=sockets)
++                        else:
++                            await server.serve()
++                        tg.cancel_scope.cancel()
++        finally:
++            with self._runs_cond:
++                run.accepting = False
++                self._http_runs.remove(run)
++                self._runs_cond.notify_all()
+ 
+     def http_app(
+         self: FastMCP,
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index 182d2ad..e30cf6d 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import asyncio
+ import logging
+ import secrets
++import threading
+ from collections.abc import (
+     AsyncGenerator,
+     Callable,
+@@ -126,6 +127,7 @@ if TYPE_CHECKING:
+     from fastmcp.client.transports import ClientTransport, ClientTransportT
+     from fastmcp.server.context import Context
+     from fastmcp.server.extensions import ServerExtension
++    from fastmcp.server.mixins.transport import _HTTPRun
+     from fastmcp.server.providers.openapi import ComponentFn as OpenAPIComponentFn
+     from fastmcp.server.providers.openapi import RouteMap
+     from fastmcp.server.providers.openapi import RouteMapFn as OpenAPIRouteMapFn
+@@ -467,6 +469,10 @@ class FastMCP(
+         self._lifespan_ref_count: int = 0
+         self._lifespan_lock: asyncio.Lock = asyncio.Lock()
+         self._started: asyncio.Event = asyncio.Event()
++        # Active HTTP runs, guarded by a condition so stop() and the wait_until_*
++        # methods work from any thread.
++        self._runs_cond: threading.Condition = threading.Condition()
++        self._http_runs: list[_HTTPRun] = []
+ 
+         # Generate random ID if no name provided
+         self._mcp_server: LowLevelServer[LifespanResultT] = LowLevelServer[
+diff --git a/tests/server/test_server_stop.py b/tests/server/test_server_stop.py
+new file mode 100644
+index 0000000..1570005
+--- /dev/null
++++ b/tests/server/test_server_stop.py
+@@ -0,0 +1,108 @@
++import threading
++
++import pytest
++
++from fastmcp import FastMCP
++
++
++def _free_port() -> int:
++    import socket
++
++    with socket.socket() as s:
++        s.bind(("127.0.0.1", 0))
++        return s.getsockname()[1]
++
++
++def _start(server: FastMCP, transport: str = "http") -> tuple[threading.Thread, int]:
++    port = _free_port()
++    errors: list[BaseException] = []
++
++    def target() -> None:
++        try:
++            server.run(
++                transport=transport,  # ty:ignore[invalid-argument-type]
++                host="127.0.0.1",
++                port=port,
++                show_banner=False,
++            )
++        except BaseException as e:  # noqa: BLE001
++            errors.append(e)
++
++    thread = threading.Thread(target=target, daemon=True)
++    thread.start()
++    assert server.wait_until_running(timeout=10)
++    thread.errors = errors  # type: ignore[attr-defined]
++    return thread, port
++
++
++def test_idle_state():
++    server = FastMCP("idle")
++    assert server.is_running is False
++    assert server.stop() is False
++    assert server.wait_until_stopped(timeout=0) is True
++    assert server.wait_until_running(timeout=0.05) is False
++
++
++@pytest.mark.parametrize("transport", ["http", "streamable-http", "sse"])
++def test_stop_and_restart(transport: str):
++    events: list[str] = []
++
++    from contextlib import asynccontextmanager
++
++    @asynccontextmanager
++    async def lifespan(_server):
++        yield
++        events.append("teardown")
++
++    server = FastMCP("stop", lifespan=lifespan)
++    thread, port = _start(server, transport)
++    assert server.is_running
++    assert server.stop() is True
++    assert server.stop() is False
++    assert server.wait_until_stopped(timeout=10)
++    thread.join(10)
++    assert not thread.is_alive()
++    assert thread.errors == []  # type: ignore[attr-defined]
++    assert events == ["teardown"]
++    assert not server.is_running
++
++    # stop() with nothing running has no lasting effect; server can run again
++    assert server.stop() is False
++    thread, port = _start(server, transport)
++    assert server.stop() is True
++    thread.join(10)
++    assert not thread.is_alive()
++
++
++def test_stop_from_tool_handler():
++    server = FastMCP("tool-stop")
++
++    @server.tool
++    def shutdown() -> str:
++        server.stop()
++        return "bye"
++
++    thread, port = _start(server)
++
++    import asyncio
++
++    from fastmcp import Client
++
++    async def call() -> str:
++        async with Client(f"http://127.0.0.1:{port}/mcp") as c:
++            result = await c.call_tool("shutdown", {})
++            return result.data
++
++    assert asyncio.run(call()) == "bye"
++    assert server.wait_until_stopped(timeout=10)
++    thread.join(10)
++    assert not thread.is_alive()
++
++
++def test_instances_are_independent():
++    a, b = FastMCP("a"), FastMCP("b")
++    thread, _ = _start(a)
++    assert a.is_running and not b.is_running
++    assert b.stop() is False
++    a.stop()
++    thread.join(10)
