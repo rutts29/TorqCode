@@ -1,7 +1,208 @@
 # fleet
 
-A coordination core for fleets of coding agents on one git repo. It provides intent leases enforced at landing, a single verified landing lane, an append-only event log, and shared context over MCP. It is benchmarked against GitHub-style workflows.
+`fleet` lets several coding agents work on one git repository at once without stepping on each other. A daemon, `fleetd`, gives each agent a lease on the files it means to change, lands every change through one verified lane into a trunk it owns, and records every decision in an append-only event log. The agents talk to it over MCP. **The thesis:** with leases enforced at landing, one verified landing lane and a shared feed of intents and landed changes, a few agents finish related work on one repo faster than one agent, with no loss of correctness, and with fewer tokens per landed change than a fair GitHub-style workflow; and they beat a minimal "FIFO lock plus advisory leases" setup.
 
-Status: design complete (v0.2); v0 is being built. The design is in [`DESIGN-BRIEF.md`](DESIGN-BRIEF.md), and the handover for agents is in [`CLAUDE.md`](CLAUDE.md).
+Core in Go, verifier checker and benchmark harness in Python. Apache-2.0. The design is in [`DESIGN-BRIEF.md`](DESIGN-BRIEF.md).
 
-Core in Go; verifier checker and benchmark harness in Python. Apache-2.0.
+## Why
+
+Git, branches and pull requests were built for people working at human speed. Put several agents on one repo and three things break. **Isolation:** agents on one branch overwrite each other, and a worktree per agent copies files but shares ports, caches and dependencies. **Wasted work:** agents spend most of their tokens reading, and parallel agents add duplicated exploration, overwritten changes and rework after conflicts. **Verification:** agents write weak tests and sometimes game them, so "the tests pass" is not enough on its own. The brief's §1 cites the evidence for each.
+
+## How it works
+
+```
+  agent (Claude Code)       agent (Claude Code)
+   own workspace             own workspace
+        |  MCP tools + optional edit hook  |
+        v                                  v
+  +-------------------- fleetd -----------------------+
+  |  leases      CAS, fencing epochs, TTL, waits      |
+  |  queue       submitted > verifying > landed       |
+  |  event log   SQLite (WAL), append-only, one writer|
+  +---------------------------------------------------+
+        | rebased candidate            | update-ref old->new
+        v                              v
+  verifier container              .fleet/trunk.git  <-- git fetch fleet
+  (no network, read-only)         (bare, owned by fleetd)    (your checkout)
+```
+
+- **Leases.** An agent asks for the paths it will change. Overlaps are refused with the holder's name, or the agent waits in line. Leases carry a fencing epoch and a TTL. Shared append-only files such as `CHANGELOG.md` are not leased; they are merged at landing. Proofs: [m1](docs/proof/m1-transcript.txt) (grants, waits, deadlock refusal, crash recovery, expiry), [m2 step 7](docs/proof/m2-transcript.txt) (a stale epoch is refused).
+- **Enforcement at landing.** The guarantee does not depend on the agent behaving. A change that touches a file outside its lease is refused at submit ([m2 step 4](docs/proof/m2-transcript.txt)).
+- **One verified landing lane.** Each change is rebased onto trunk, verified in a container, and landed with a compare-and-swap on the trunk ref, one at a time. The verifier runs the existing tests (PASS_TO_PASS) and the new ones before and after (FAIL_TO_PASS), rejects tests that check nothing, and flags deleted assertions. Test code has no network and a read-only filesystem outside its work directory ([verifier proof](docs/proof/verifier-transcript.txt), cases 1–10; [m2](docs/proof/m2-transcript.txt) steps 5, 6, 8, 9).
+- **The event log.** Every decision is an event in one SQLite table, written through one ordered path. State is rebuilt from the log on start. A `kill -9` of an idle daemon, of one mid-verification, and of one between the landing event and the ref update all recover ([m1 step 7](docs/proof/m1-transcript.txt), [m2 steps 8a and 8b](docs/proof/m2-transcript.txt)).
+- **MCP tools and the optional hook.** Eight tools: `lease_acquire`, `lease_extend`, `lease_release`, `board_intents`, `trunk_digest`, `land_submit`, `land_wait`, `workspace_sync`. A Claude Code PreToolUse hook can deny an unleased edit with the reason, and it fails closed when fleetd is down ([m3](docs/proof/m3-transcript.txt) steps 2 and 6). The hook is an adapter for early feedback; landing is where the rule holds.
+- **Workspaces.** Each agent gets its own checkout and a Python venv whose package files are hardlinked from a shared cache. A workspace cannot move trunk ([m4](docs/proof/m4-transcript.txt)). The workspace provider is an interface; an overlay provider is measured in [m4-overlay](docs/proof/m4-overlay-bench.md).
+
+## Walkthrough
+
+This is the demo, command for command. [`scripts/demo/record.sh`](scripts/demo/record.sh) runs these commands and records them ([`docs/demo/`](docs/demo/)). The output below is pasted from that recording; `[...]` marks lines cut, and nothing else is changed. It used the real `fleetd`, the real verifier container and two real Claude Code agents (Sonnet, medium effort) on 2026-11-07. It took 2 minutes 8 seconds and $0.32 at list price.
+
+Prerequisites: Go, Docker, git, jq, Python 3, Claude Code (logged in), a clone of Rich in `.work/rich-upstream` (`git clone https://github.com/Textualize/rich .work/rich-upstream`), and the verifier images (`docker build -t fleet-verifier:dev verifier` and `docker build --target deps -t fleet-verifier-deps:dev verifier`). Run everything from this repository's root.
+
+**Build, and set fleet up on a copy of Rich.** `build_trunk.sh` checks out Rich at the benchmark's pinned commit with the eight benchmark task changes reverted, so the tasks below have work to do.
+
+```console
+$ make build
+go build -o bin/ ./cmd/...
+$ export PATH=$PWD/bin:$PATH
+$ DEMO=.work/demo
+$ bench/tasks/build_trunk.sh .work/rich-upstream $DEMO/rich
+reproducible: built twice, same SHA
+064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+$ fleet init --repo $DEMO/rich
+fleet set up in /home/dev/fleet/.work/demo/rich/.fleet
+  trunk /home/dev/fleet/.work/demo/rich/.fleet/trunk.git (main 064180b2b53a)
+  fetch it with: git fetch fleet
+  start the daemon: fleetd --dir /home/dev/fleet/.work/demo/rich/.fleet
+$ export FLEET_DIR=$PWD/$DEMO/rich/.fleet
+$ fleetd --dir $FLEET_DIR 2>$DEMO/fleetd.log &
+$ until fleet status >/dev/null 2>&1; do sleep 0.2; done; fleet status
+fleetd on /home/dev/fleet/.work/demo/rich/.fleet
+  events 2, epoch 0, live leases 0, waiting 0
+[...]
+```
+
+**Two agents, each in its own workspace.** `fleet agent setup` registers the agent, writes its MCP config, hook settings and a short `CLAUDE.local.md` into the workspace, and prints the token once and the `claude` command to run. The `tee` and `sed` keep the token out of the recording; without them setup prints `export FLEET_TOKEN=...`.
+
+```console
+$ fleet workspace create alice --with-venv
+workspace alice for alice
+  path   /home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice
+  branch agent/alice at trunk 064180b2b53a
+  venv   .venv (package files: hardlink)
+[...]
+$ fleet agent setup alice | tee $DEMO/alice.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
+agent alice set up in workspace alice
+  config /home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice/.git/fleet
+  export FLEET_TOKEN=<masked>   (shown once; kept nowhere)
+
+cd /home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice && PATH=/home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice/.venv/bin:"$PATH" [...]
+$ fleet workspace create bob --with-venv
+[...]
+$ fleet agent setup bob | tee $DEMO/bob.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
+[...]
+```
+
+**Two tasks that both need `rich/console.py`.** Both are from [`bench/tasks/`](bench/tasks/): `tty-interactive` (an environment variable overrides interactive-mode detection) and `print-empty-end` (`Console.print()` with no objects honours `end`). Each prompt is the task alone; the agent learns the fleet protocol from `CLAUDE.local.md`.
+
+**Both agents at once.** `run_agent` runs the exact command `fleet agent command` prints (headless `claude -p`, `dontAsk`, fleet's MCP config and hook settings), plus the model and effort, `--setting-sources project,local` to keep this machine's personal Claude Code settings out, and `--no-session-persistence`. `feed.py` prints one line per tool call and keeps the whole stream in a file. Interactive sessions work the same way: a normal Claude Code TUI session went through a whole task in [`docs/proof/interactive-session/`](docs/proof/interactive-session/).
+
+```console
+$ run_agent() {  # run_agent NAME TASK: the command fleet prints for NAME, plus this run's model and settings
+  ( export FLEET_TOKEN=$(grep -oP "FLEET_TOKEN=\K[A-Z2-7]+" $DEMO/$1.setup)
+    export PROMPT=$(cat bench/tasks/$2/prompt.md)
+    timeout -k 10 1800 bash -c "$(fleet agent command $1) --model claude-sonnet-5-5 --effort medium --setting-sources project,local --no-session-persistence"
+  ) | scripts/demo/feed.py $1 $DEMO/$1.jsonl
+}
+$ run_agent alice tty-interactive & A=$!
+$ run_agent bob print-empty-end & B=$!
+```
+
+While they work, `fleet board` shows who holds what and who is waiting, and `fleet land status` shows each job. The demo's `watch_fleet` (in [`walkthrough.sh`](scripts/demo/walkthrough.sh)) prints both whenever they change. Bob takes the lease first. Alice asks for an overlapping one and waits in line. Bob's lease stays held, `frozen`, through verification, so nothing can change his files under the verifier:
+
+```console
+[00:04] bob   <- lease_acquire (0s): Lease L1 held. Edit inside it, commit, then land_submit.
+[...]
+[00:11] alice fleet lease_acquire rich/console.py rich/diagnose.py docs/source/console.rst tests/test...
+[...]
+LEASE  AGENT  EPOCH  STATUS   UNTIL     GOAL                                 PATHS
+L1     bob    1      frozen   10:11:48  print() with no objects honours end  rich/console.py tests/test_console.py
+-      alice  -      waiting  -         -                                    rich/console.py rich/diagnose.py docs/source/console.rst tests/test_console.py
+J1  verifying  agent bob  lease L1  5fd0b79188bd
+  rebased 8407af602906 on 064180b2b53a, attempt 1
+[00:30] bob   fleet land_wait job=J1
+[00:59] bob   <- land_wait (29s): Landed on trunk as 8407af602906; the lease is released. This change is done. Your workspace does not have that commit yet: call...
+[01:00] alice <- lease_acquire (49s): Lease L2 held. Trunk has moved past your workspace: call workspace_sync before you edit, then edit inside the lease, commit...
+[01:01] alice fleet workspace_sync
+[...]
+J2  verifying  agent alice  lease L2  d63e44c8bc07
+  rebased 7a506476a4c6 on 8407af602906, attempt 1
+[01:54] alice <- land_wait (26s): Landed on trunk as 7a506476a4c6; the lease is released. This change is done. Your workspace does not have that commit yet: call...
+[...]
+[01:58] alice finished: success, 15 turns, 117s, $0.1738 at list price
+```
+
+Alice waited 49 seconds inside one `lease_acquire` call and was granted the lease the moment bob landed. Neither agent polled. The same pair waited the same way in [m3 step 4](docs/proof/m3-transcript.txt).
+
+**What happened, from the event log.** The board, the queue and the digest are all projections of one log:
+
+```console
+$ fleet land status
+J1  landed  agent bob  lease L1  5fd0b79188bd
+  rebased 8407af602906 on 064180b2b53a, attempt 1
+J2  landed  agent alice  lease L2  d63e44c8bc07
+  rebased 7a506476a4c6 on 8407af602906, attempt 1
+$ fleet digest
+16        J1                       8407af602906  bob  goal (agent-written): "print() with no objects honours end"
+  modify  CHANGELOG.md
+  modify  rich/console.py          Console
+  modify  tests/test_console.py    test_print_no_objects_honours_end test_tty_compatible
+27        J2                       7a506476a4c6  alice  goal (agent-written): "TTY_INTERACTIVE env var"
+[...]
+```
+
+The recording also lists the raw events: `lease_granted` (bob), `wait_started` (alice), then bob's `job_submitted`, `job_rebased`, `job_verify_started`, `job_verify_result pass`, `job_landed`, `lease_released`, then alice's `wait_ended granted` and `lease_granted`, and the same job sequence for her.
+
+**The landed commits on trunk.** One commit per landing, each carrying the job, the lease and the exact candidate the verifier passed:
+
+```console
+$ git -C $DEMO/rich fetch -q fleet
+$ git -C $DEMO/rich log -2 --stat --format="%n%h %s%n%n%(trailers)" fleet/main
+
+7a506476 Add TTY_INTERACTIVE env var to override interactive-mode detection
+
+Fleet-Job: J2
+Fleet-Lease: L2
+Fleet-Candidate: d63e44c8bc07fc19c4a6c8f258c590c33986b3fd
+Fleet-Goal: TTY_INTERACTIVE env var
+[...]
+8407af60 Console.print() with no objects honours end
+
+Fleet-Job: J1
+Fleet-Lease: L1
+Fleet-Candidate: 5fd0b79188bdb9ed8969f9550f7a4e7579a0d14e
+Fleet-Goal: print() with no objects honours end
+[...]
+```
+
+Both agents added a line to `CHANGELOG.md`; it is a hot file, merged at landing, and both lines are on trunk with no conflict markers. The script then runs each task's hidden tests, which the agents never saw, against trunk: both pass.
+
+**Stop, and leave a plain repository.** `fleet uninstall` refuses while fleetd runs, while workspaces exist, or while trunk holds work your checkout lacks ([m3 step 7](docs/proof/m3-transcript.txt) shows all three). Here it refuses on the last, and the human takes the work with a fast-forward:
+
+```console
+$ kill %fleetd; wait %fleetd || true
+$ fleet workspace destroy alice; fleet workspace destroy bob
+destroyed alice
+destroyed bob
+$ fleet uninstall --repo $DEMO/rich || true
+fleet: trunk's main (7a506476a4c6) has commits on no branch or tag of this checkout; `git fetch fleet && git merge fleet/main` first, or pass --force to lose them
+$ git -C $DEMO/rich merge --ff-only fleet/main
+Updating 064180b2..7a506476
+Fast-forward
+[...]
+$ fleet uninstall --repo $DEMO/rich
+removed /home/dev/fleet/.work/demo/rich/.fleet, the fleet remote and the exclude line; /home/dev/fleet/.work/demo/rich is a normal repository
+$ git -C $DEMO/rich status --short --branch; git -C $DEMO/rich remote; git -C $DEMO/rich log --oneline -3
+## trunk
+origin
+7a506476 (HEAD -> trunk) Add TTY_INTERACTIVE env var to override interactive-mode detection
+8407af60 Console.print() with no objects honours end
+064180b2 Benchmark trunk: Rich 9d8f9a37 with 8 task changes reverted
+```
+
+## What fleet does not do
+
+- **Pushing to GitHub stays a human decision, by design.** Trunk is a bare repo that fleetd owns. Your checkout fetches from it, and you push when you choose.
+- **No harness.** fleet replaces the workflow layer between agents and git, nothing else. It does not plan, assign tasks or pick models. The MCP server is plain JSON-RPC over stdio ([m3 step 1a](docs/proof/m3-transcript.txt)); Claude Code is what the proofs run, and it gets a ready-made config and hook.
+- **Local first.** One machine, a unix socket, SQLite and Docker. No fleet service to sign up for and no fleet account. Remote workspace providers fit behind the same interface when they are needed.
+
+## Benchmark
+
+The claim above is tested against GitHub-style workflows on novel feature tasks in three AI-ecosystem repositories, with a decision rule fixed before any run: [`docs/benchmark/plan.md`](docs/benchmark/plan.md) and the pre-registered [`docs/benchmark/protocol.md`](docs/benchmark/protocol.md). The pilot is next, and its numbers will be published whichever way they land.
+
+## Reading
+
+- [`DESIGN-BRIEF.md`](DESIGN-BRIEF.md): thesis, decisions and the research behind each, architecture, threat model, milestones.
+- Walkthroughs of the core code: [event log, leases, engine](docs/walkthroughs/m1-eventlog-lease-engine.md); [queue and lander](docs/walkthroughs/m2-queue-lander.md); [MCP, hook, workspaces](docs/walkthroughs/m3-m4-mcp-hook-workspace.md).
+- Proofs, one per milestone, each from a script under [`scripts/proof/`](scripts/proof/) that fails loudly: [`docs/proof/`](docs/proof/).
+- The demo recording and how to replay it: [`docs/demo/`](docs/demo/).

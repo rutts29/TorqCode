@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Zero-token stand-in for `claude -p`, for rehearsing the demo's plumbing only (scripts/demo/record.sh,
+# DEMO_REHEARSAL_BIN). Takes the lease through the fleet CLI, applies the task's reference
+# solution and a CHANGELOG line, lands it, and emits a few stream-json lines for feed.py.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+prompt=$2
+emit_use() { jq -nc --arg n "$1" --arg id "$2" --argjson i "$3" '{type:"assistant",message:{content:[{type:"tool_use",id:$id,name:("mcp__fleet__"+$n),input:$i}]}}'; }
+emit_res() { jq -nc --arg id "$1" --arg t "$2" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:$t}]}}'; }
+jq -nc --arg c "$PWD" '{type:"system",subtype:"init",cwd:$c,model:"stub",permissionMode:"dontAsk",mcp_servers:[{name:"fleet",status:"connected"}]}'
+if grep -q TTY_INTERACTIVE <<<"$prompt"; then task=tty-interactive; paths=(rich/console.py rich/diagnose.py docs/source/console.rst); sleep 4; line='- Added `TTY_INTERACTIVE` (stub)'
+else task=print-empty-end; paths=(rich/console.py); line='- Fixed empty print ignoring end (stub)'; fi
+args=(); for p in "${paths[@]}"; do args+=(--path "$p"); done
+emit_use lease_acquire u1 "$(printf '%s\n' "${paths[@]}" | jq -R . | jq -sc '{paths:.}')"
+L=$(fleet lease acquire --goal "$task (stub)" "${args[@]}" --wait 600s --json | jq -r .lease.id)
+emit_res u1 '{"next":"Lease '"$L"' held."}'
+fleet sync >/dev/null 2>&1 || true
+git apply "$ROOT/bench/tasks/$task/solution.patch"
+printf "## Unreleased\n\n%s\n\n" "$line" | sed -i "7r /dev/stdin" CHANGELOG.md
+git add -A && git commit -qm "$task (stub)"
+emit_use land_submit u2 "{\"lease_id\":\"$L\"}"
+J=$(fleet land submit --lease "$L" --json | jq -r .job.id)
+emit_res u2 '{"next":"Queued as job '"$J"'."}'
+emit_use land_wait u3 "{\"job\":\"$J\"}"
+fleet land wait "$J" >/dev/null
+emit_res u3 '{"next":"Landed."}'
+jq -nc '{type:"result",subtype:"success",num_turns:3,duration_ms:1000,total_cost_usd:0}'
