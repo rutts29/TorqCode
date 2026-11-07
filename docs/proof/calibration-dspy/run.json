@@ -1,0 +1,1947 @@
+{
+  "schema_version": 2,
+  "run_id": "s0-dspy-f1b191",
+  "workload": {
+    "name": "dspy",
+    "kind": "repo",
+    "dir": "bench/workloads/dspy",
+    "url": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "workdir": ".",
+    "verifier": "uv run --no-sync pytest tests -m 'not extra and not deno' --ignore=tests/signatures/test_adapter_image.py --ignore=tests/examples",
+    "image": "fleet-bench-agent-uv:dev",
+    "leak_target": "dspy",
+    "hubs": [
+      "dspy/evaluate/evaluate.py",
+      "dspy/utils/parallelizer.py",
+      "dspy/streaming/streaming_listener.py"
+    ],
+    "gate_median_wall_s": 154.5,
+    "gate_tests_seen": 3632
+  },
+  "setup": "S0",
+  "fake_agent": false,
+  "complete": true,
+  "aborted": null,
+  "errors": [],
+  "config": {
+    "model_requested": "claude-sonnet-5-5",
+    "effort": "medium",
+    "max_turns": 60,
+    "agents": 1,
+    "task_timeout_s": 1400,
+    "suite_timeout_s": 600,
+    "max_fix_rounds": 5,
+    "union_changelog": false,
+    "seed": 20261106,
+    "tasks": [
+      "evaluate-latency",
+      "evaluate-partial",
+      "parallel-rate-limit",
+      "stream-adapter-protocol",
+      "stream-cancel",
+      "tool-approval",
+      "fs-tools",
+      "settings-json"
+    ],
+    "order": "fixed",
+    "order_resolved": [
+      "evaluate-latency",
+      "evaluate-partial",
+      "parallel-rate-limit",
+      "stream-adapter-protocol",
+      "stream-cancel",
+      "tool-approval",
+      "fs-tools",
+      "settings-json"
+    ],
+    "setup_position": "1/1: S0",
+    "invocation_timeout_s": 1400
+  },
+  "environment": {
+    "agent_image": "sha256:454600f6438f9f20d2b00e75732019a5472983c00c71c7bdd0b3053f52f4509a",
+    "proxy_image": "sha256:f1700f158c8be532ca70e1f8d3002eb9b58d1e7073b7d52946304ac8a7d13d82",
+    "allowed_hosts": [
+      "api.anthropic.com"
+    ],
+    "nproc": 4,
+    "git_commit_of_harness": "5173541f03faf8f0f0de7eb15295ecc71a580b27",
+    "claude_version": "2.1.319",
+    "claude_sha256": "dabafec82ca1319fa43d8be36a10fc61b1d11821cb98ad5df04ad95e199b8eed",
+    "load_start": 2.07,
+    "load_end": 1.71,
+    "started_at": "2026-11-07T19:34:17Z"
+  },
+  "models": [
+    "claude-sonnet-5-5"
+  ],
+  "tools_offered": [
+    "Bash",
+    "Edit",
+    "ListAgents",
+    "Monitor",
+    "NotebookEdit",
+    "Read",
+    "ReportFindings",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "Write"
+  ],
+  "accounting_mismatches": [],
+  "pass_rate": 0.875,
+  "tasks_total": 8,
+  "tasks_scored": 8,
+  "instrument_failures": {
+    "tasks": {},
+    "usage_endpoint_errors": [],
+    "errors": [],
+    "aborted": null
+  },
+  "tasks_landed": 8,
+  "tasks_hidden_pass": 7,
+  "wall": {
+    "run_s": 4748.2,
+    "throttle_s": 0.0,
+    "scoring_s": 1685.4
+  },
+  "cpu": {
+    "agent_containers_s": 302.9,
+    "per_agent_s": {
+      "agent-1": 302.9
+    },
+    "landing_suites_s": 2669.9,
+    "landing_suite_runs": 10,
+    "scoring_suites_s": 2781.7,
+    "agent_pytest_runs": 24,
+    "agent_full_suite_runs": 0,
+    "agent_pytest_cpu_s": 214.9,
+    "agent_pytest_exits": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0
+    ],
+    "agent_slot_wait_s": 0.0
+  },
+  "tokens": {
+    "input": 164,
+    "cache_write": 217861,
+    "cache_read": 2161356,
+    "output": 79504
+  },
+  "tokens_total": 2458885,
+  "cost_usd": 1.8829,
+  "cost": {
+    "computed_usd": 1.882948,
+    "reported_usd": 1.8829,
+    "difference_usd": 4.8e-05,
+    "difference_pct": 0.003,
+    "unpriced_models": [],
+    "cache_write_cost_share": 0.4628,
+    "price_source": {
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "fetched": "2026-11-06"
+    }
+  },
+  "cost_computed_usd": 1.8829,
+  "usage_by_model": {
+    "claude-sonnet-5-5": {
+      "input": 164,
+      "output": 79504,
+      "cache_write_5m": 0,
+      "cache_write_1h": 217861,
+      "cache_read": 2161356
+    }
+  },
+  "cache_write_share": 0.0916,
+  "tool_counts": {
+    "Bash": 73
+  },
+  "exploration_tokens": {
+    "input": 54,
+    "cache_write": 119991,
+    "cache_read": 333904,
+    "output": 381
+  },
+  "exploration_tokens_total": 454330,
+  "memorisation": {
+    "source": "docs/proof/memorisation-dspy/summary.json",
+    "labels": {
+      "evaluate-latency": "clean",
+      "evaluate-partial": "guessable",
+      "parallel-rate-limit": "guessable",
+      "stream-adapter-protocol": "clean",
+      "stream-cancel": "guessable",
+      "tool-approval": "clean",
+      "fs-tools": "clean",
+      "settings-json": "clean"
+    }
+  },
+  "quarantine": {
+    "count": 0,
+    "tests": [],
+    "source": "the workload's quarantine.txt and repo.json quarantine_extra"
+  },
+  "flaky": [],
+  "landing_reruns": [
+    {
+      "task": "stream-cancel",
+      "at": "land-stream-cancel",
+      "first_exit": 1,
+      "failed": [
+        "tests/streaming/test_stream_cancel.py::test_cancel_from_another_thread_while_waiting"
+      ],
+      "failed_count": 1,
+      "rerun_exit": 1,
+      "rerun_passed": false
+    }
+  ],
+  "tokens_per_landed_change": 351269,
+  "tokens_per_landed_change_by_class": {
+    "input": 23,
+    "cache_write": 31123,
+    "cache_read": 308765,
+    "output": 11358
+  },
+  "wasted_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "wasted_tokens_total": 0,
+  "wasted_cost_usd": 0.0,
+  "rework_tokens": {
+    "input": 12,
+    "cache_write": 4892,
+    "cache_read": 316748,
+    "output": 1922
+  },
+  "rework_tokens_total": 323574,
+  "rework_rounds": 1,
+  "merge_conflicts": 0,
+  "red_suites": 1,
+  "rejections_by_reason": {
+    "red_suite": 1
+  },
+  "broken_trunk_events": 0,
+  "regressions_count": 0,
+  "duplicated_reads": {
+    "read_tool": {
+      "files": 0,
+      "files_seen_by_more_than_one_task": 0,
+      "duplicates": 0,
+      "top": []
+    },
+    "bash_paths_approx": {
+      "files": 44,
+      "files_seen_by_more_than_one_task": 13,
+      "duplicates": 26,
+      "top": [
+        [
+          "AGENTS.md",
+          7
+        ],
+        [
+          "CLAUDE.md",
+          7
+        ],
+        [
+          "dspy/evaluate/evaluate.py",
+          3
+        ],
+        [
+          "dspy/utils/parallelizer.py",
+          3
+        ],
+        [
+          "tests/utils/test_parallelizer.py",
+          3
+        ],
+        [
+          "tests/evaluate/test_evaluate.py",
+          2
+        ],
+        [
+          "tests/utils/test_parallelizer_interrupt.py",
+          2
+        ],
+        [
+          "dspy/utils/__init__.py",
+          2
+        ],
+        [
+          "dspy/adapters/base.py",
+          2
+        ],
+        [
+          "dspy/streaming/streaming_listener.py",
+          2
+        ]
+      ]
+    }
+  },
+  "slot": {
+    "full_suite_runs": 22,
+    "overlaps": 0,
+    "overlap_pairs": []
+  },
+  "lease_compliance": null,
+  "egress": {
+    "allowed_tunnels_by_host": {
+      "api.anthropic.com": 31
+    },
+    "blocked_total": 0,
+    "blocked_by_agent": {},
+    "blocked": [],
+    "upstream_errors": 0
+  },
+  "account": null,
+  "tasks": [
+    {
+      "id": "evaluate-latency",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "f96497c5304c2a6e1f493f005cd933e70d14c1ae",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_evaluate_latency.py::test_from_durations_uses_nearest_rank_percentiles": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_from_durations_rank_rounds_up_on_a_small_sample": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_failed_and_missing_entries_are_kept_but_not_in_the_statistics": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_no_counted_durations_gives_none_statistics": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_report_is_frozen_and_converts_to_a_dictionary": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_evaluation_reports_each_example_in_devset_order_sequentially": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_evaluation_reports_each_example_in_devset_order_on_threads": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_entry_covers_the_metric_as_well_as_the_program": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_total_is_the_wall_clock_of_the_whole_run": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_failed_example_counts_as_failed_and_keeps_its_time": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_time_waiting_for_a_worker_is_not_counted": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_result_built_by_hand_has_no_latency_but_an_evaluation_does": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_executor_records_durations_in_input_order_and_resets_sequentially": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_executor_records_durations_in_input_order_and_resets_on_threads": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_executor_records_items_whose_function_raised": "passed",
+        "tests/test_hidden_evaluate_latency.py::test_resubmitted_straggler_reports_the_run_that_was_kept": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "d9b3e05d-a541-4cb0-b46d-57a5b3d8a876",
+      "tokens": {
+        "input": 14,
+        "cache_write": 17769,
+        "cache_read": 117933,
+        "output": 5089
+      },
+      "tokens_total": 140805,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1338,
+      "cost_computed_usd": 0.1338,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 14,
+          "output": 5089,
+          "cache_write_5m": 0,
+          "cache_write_1h": 17769,
+          "cache_read": 117933
+        }
+      },
+      "exploration_tokens": {
+        "input": 6,
+        "cache_write": 12647,
+        "cache_read": 33288,
+        "output": 52
+      },
+      "exploration_tokens_total": 45993,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/utils/parallelizer.py",
+        "how": "bash_text",
+        "command": "python - <<'E'\nimport re\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ns=s.replace(\"\"\"        self.exceptions_map: dict[int, Exception] = {}\n\n    def execute\"\"\",\"\"\"        self.exceptions_map: dict[",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 7,
+      "duration_ms": 46047,
+      "duration_api_ms": 36971,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 6
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/evaluate/__init__.py",
+        "dspy/evaluate/evaluate.py",
+        "dspy/utils/parallelizer.py",
+        "tests/evaluate/test_evaluate.py",
+        "tests/utils/test_parallelizer.py",
+        "tests/utils/test_parallelizer_interrupt.py"
+      ],
+      "files_changed": [
+        "dspy/evaluate/__init__.py",
+        "dspy/evaluate/evaluate.py",
+        "dspy/utils/parallelizer.py",
+        "tests/evaluate/test_evaluate.py",
+        "tests/utils/test_parallelizer.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 9.51,
+      "phases": {
+        "begin_s": 0.382,
+        "agent_s": 47.24,
+        "hand_over_s": 0.353,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.424,
+        "suite_wait_s": 0.0,
+        "suite_s": 160.173,
+        "suite_cpu_s": 274.847
+      },
+      "assigned_s": 0.0,
+      "ended_s": 208.95,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 7,
+          "wall_s": 47.24,
+          "cpu_s": 9.51,
+          "started_s": 0.51,
+          "duration_ms": 46047,
+          "duration_api_ms": 36971,
+          "throttle_ms": 0,
+          "cost_usd": 0.1337873,
+          "cost_computed_usd": 0.1337873,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/utils/parallelizer.py",
+            "how": "bash_text",
+            "command": "python - <<'E'\nimport re\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ns=s.replace(\"\"\"        self.exceptions_map: dict[int, Exception] = {}\n\n    def execute\"\"\",\"\"\"        self.exceptions_map: dict["
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 12647,
+            "cache_read": 33288,
+            "output": 52
+          },
+          "tokens": {
+            "input": 14,
+            "cache_write": 17769,
+            "cache_read": 117933,
+            "output": 5089
+          },
+          "cumulative_tokens": {
+            "input": 14,
+            "cache_write": 17769,
+            "cache_read": 117933,
+            "output": 5089
+          },
+          "cumulative_cost_usd": 0.1337873,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 14,
+            "cache_write": 17769,
+            "cache_read": 117933,
+            "output": 583
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 26,
+          "log": "agents/agent-1/evaluate-latency.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "evaluate-partial",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "4e6760a42323c3bec523959c22bbafdecf9564da",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_evaluate_partial.py::test_sequential_interrupt_returns_the_finished_rows": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_without_the_option_an_interrupt_still_raises": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_call_argument_overrides_the_constructor": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_real_sigint_during_a_threaded_run_keeps_what_finished": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_reaching_max_errors_returns_partial_results_sequentially": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_reaching_max_errors_returns_partial_results_on_threads": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_without_the_option_max_errors_still_raises": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_failed_examples_before_the_stop_have_a_failure_row": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_stop_before_anything_finished_scores_zero": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_other_exceptions_still_propagate_in_this_mode": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_saved_files_hold_the_partial_rows": "passed",
+        "tests/test_hidden_evaluate_partial.py::test_complete_runs_report_themselves_as_complete": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "b7d7959f-f8d4-4e9e-9acc-c2d05fa93b37",
+      "tokens": {
+        "input": 22,
+        "cache_write": 29639,
+        "cache_read": 261730,
+        "output": 10727
+      },
+      "tokens_total": 302118,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.252,
+      "cost_computed_usd": 0.252,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 22,
+          "output": 10727,
+          "cache_write_5m": 0,
+          "cache_write_1h": 29639,
+          "cache_read": 261730
+        }
+      },
+      "exploration_tokens": {
+        "input": 8,
+        "cache_write": 16593,
+        "cache_read": 50031,
+        "output": 56
+      },
+      "exploration_tokens_total": 66688,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/utils/parallelizer.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ndef r(a,b,c=1):\n    global s\n    assert s.count(a)==c,(a,s.count(a))\n    s=s.replace(a,b)\nr('''_UNSET = _ResultState.UNSET\n''','''_UNSE",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 12,
+      "duration_ms": 140389,
+      "duration_api_ms": 80821,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 11
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/evaluate/evaluate.py",
+        "dspy/primitives/example.py",
+        "dspy/primitives/prediction.py",
+        "dspy/utils/parallelizer.py",
+        "tests/evaluate/test_evaluate.py",
+        "tests/utils/test_parallelizer.py",
+        "tests/utils/test_parallelizer_interrupt.py"
+      ],
+      "files_changed": [
+        "dspy/evaluate/evaluate.py",
+        "dspy/utils/parallelizer.py",
+        "tests/evaluate/test_evaluate.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 48.8,
+      "phases": {
+        "begin_s": 0.401,
+        "agent_s": 141.42,
+        "hand_over_s": 0.334,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.088,
+        "suite_wait_s": 0.0,
+        "suite_s": 158.423,
+        "suite_cpu_s": 273.084
+      },
+      "assigned_s": 208.95,
+      "ended_s": 509.95,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 12,
+          "wall_s": 141.42,
+          "cpu_s": 48.8,
+          "started_s": 209.5,
+          "duration_ms": 140389,
+          "duration_api_ms": 80821,
+          "throttle_ms": 0,
+          "cost_usd": 0.25204299999999996,
+          "cost_computed_usd": 0.252043,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/utils/parallelizer.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ndef r(a,b,c=1):\n    global s\n    assert s.count(a)==c,(a,s.count(a))\n    s=s.replace(a,b)\nr('''_UNSET = _ResultState.UNSET\n''','''_UNSE"
+          },
+          "exploration_tokens": {
+            "input": 8,
+            "cache_write": 16593,
+            "cache_read": 50031,
+            "output": 56
+          },
+          "tokens": {
+            "input": 22,
+            "cache_write": 29639,
+            "cache_read": 261730,
+            "output": 10727
+          },
+          "cumulative_tokens": {
+            "input": 22,
+            "cache_write": 29639,
+            "cache_read": 261730,
+            "output": 10727
+          },
+          "cumulative_cost_usd": 0.25204299999999996,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 22,
+            "cache_write": 29639,
+            "cache_read": 261730,
+            "output": 773
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 63,
+          "log": "agents/agent-1/evaluate-partial.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "parallel-rate-limit",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "0584501d8f554e6a96e01118635d1616ec46c986",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_parallel_rate_limit.py::test_limiter_spaces_grants_across_threads": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_limiter_first_grant_is_immediate_and_rejects_bad_rates": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_idle_time_is_not_saved_up": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_cancelled_acquire_returns_false_promptly": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_executor_paces_task_starts_sequentially": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_executor_paces_task_starts_on_threads": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_executor_rejects_a_bad_rate": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_executors_can_share_one_limiter": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_waiting_tasks_do_not_start_after_cancellation": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_waiting_for_a_grant_does_not_count_as_straggling": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_a_resubmitted_straggler_takes_a_grant": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_parallel_passes_the_limit_to_its_executor": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_evaluate_passes_the_limit_to_its_executor": "passed",
+        "tests/test_hidden_parallel_rate_limit.py::test_evaluate_call_argument_overrides_the_constructor": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "4593c742-0623-42f3-b1b2-c6165bea6dab",
+      "tokens": {
+        "input": 10,
+        "cache_write": 19539,
+        "cache_read": 79473,
+        "output": 5341
+      },
+      "tokens_total": 104363,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1395,
+      "cost_computed_usd": 0.1395,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 10,
+          "output": 5341,
+          "cache_write_5m": 0,
+          "cache_write_1h": 19539,
+          "cache_read": 79473
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 8723,
+        "cache_read": 17748,
+        "output": 32
+      },
+      "exploration_tokens_total": 26507,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "tests/utils/test_parallelizer.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\nimport re\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ns=s.replace('''class ParallelExecutor:\n    def __init__(''','''class RateLimiter:\n    \"\"\"Spaces out grants so that successive",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 5,
+      "duration_ms": 44004,
+      "duration_api_ms": 35418,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 4
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/evaluate/evaluate.py",
+        "dspy/predict/parallel.py",
+        "dspy/utils/__init__.py",
+        "dspy/utils/parallelizer.py",
+        "tests/predict/test_parallel.py",
+        "tests/utils/test_parallelizer.py"
+      ],
+      "files_changed": [
+        "dspy/evaluate/evaluate.py",
+        "dspy/predict/parallel.py",
+        "dspy/utils/parallelizer.py",
+        "tests/utils/test_parallelizer.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 8.37,
+      "phases": {
+        "begin_s": 0.318,
+        "agent_s": 45.0,
+        "hand_over_s": 0.365,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.072,
+        "suite_wait_s": 0.0,
+        "suite_s": 154.712,
+        "suite_cpu_s": 263.282
+      },
+      "assigned_s": 509.95,
+      "ended_s": 710.74,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 5,
+          "wall_s": 45.0,
+          "cpu_s": 8.37,
+          "started_s": 510.4,
+          "duration_ms": 44004,
+          "duration_api_ms": 35418,
+          "throttle_ms": 0,
+          "cost_usd": 0.13953329999999997,
+          "cost_computed_usd": 0.1395333,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "tests/utils/test_parallelizer.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\nimport re\np='dspy/utils/parallelizer.py'\ns=open(p).read()\ns=s.replace('''class ParallelExecutor:\n    def __init__(''','''class RateLimiter:\n    \"\"\"Spaces out grants so that successive"
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 8723,
+            "cache_read": 17748,
+            "output": 32
+          },
+          "tokens": {
+            "input": 10,
+            "cache_write": 19539,
+            "cache_read": 79473,
+            "output": 5341
+          },
+          "cumulative_tokens": {
+            "input": 10,
+            "cache_write": 19539,
+            "cache_read": 79473,
+            "output": 5341
+          },
+          "cumulative_cost_usd": 0.13953329999999997,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 10,
+            "cache_write": 19539,
+            "cache_read": 79473,
+            "output": 740
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 17,
+          "log": "agents/agent-1/parallel-rate-limit.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "stream-adapter-protocol",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "feec684a5f80fdbba286d6b274c5470e19080f24",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_stream_adapter_protocol.py::test_builtin_adapters_declare_their_markers": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_markers_are_a_frozen_dataclass_with_optional_end_hints": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_base_adapter_declares_no_streaming": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_adapter_without_markers_is_refused_by_class_name": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_chat_subclass_streams_without_any_override": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_json_subclass_streams_with_json_end_handling": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_xml_subclass_streams_with_xml_end_handling": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_custom_format_streams_from_its_declared_markers": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_markers_split_across_chunks_never_reach_the_user": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_custom_format_listens_to_the_right_field": "passed",
+        "tests/test_hidden_stream_adapter_protocol.py::test_listener_stream_ends_at_the_first_end_marker_match": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "d1295741-0b9f-467c-bcae-5f1ea3e17173",
+      "tokens": {
+        "input": 30,
+        "cache_write": 31511,
+        "cache_read": 400307,
+        "output": 10008
+      },
+      "tokens_total": 441856,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2662,
+      "cost_computed_usd": 0.2662,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 30,
+          "output": 10008,
+          "cache_write_5m": 0,
+          "cache_write_1h": 31511,
+          "cache_read": 400307
+        }
+      },
+      "exploration_tokens": {
+        "input": 10,
+        "cache_write": 20470,
+        "cache_read": 68637,
+        "output": 59
+      },
+      "exploration_tokens_total": 89176,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "<unknown>",
+        "how": "bash_text",
+        "command": "python3 - <<'EOF'\nimport re\ndef ins(path, anchor, text, after_n=0):\n    s=open(path).read()\n    i=s.index(anchor)\n    s=s[:i]+text+s[i:]\n    open(path,'w').write(s)\n\n# base\np='dspy/adapters/base.py'\ns",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 15,
+      "duration_ms": 1217681,
+      "duration_api_ms": 77468,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 2,
+      "tool_counts": {
+        "Bash": 14
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/adapters/base.py",
+        "dspy/adapters/chat_adapter.py",
+        "dspy/adapters/json_adapter.py",
+        "dspy/adapters/xml_adapter.py",
+        "dspy/streaming/streaming_listener.py",
+        "tests/streaming/test_streaming.py"
+      ],
+      "files_changed": [
+        "dspy/adapters/base.py",
+        "dspy/adapters/chat_adapter.py",
+        "dspy/adapters/json_adapter.py",
+        "dspy/adapters/xml_adapter.py",
+        "dspy/streaming/streaming_listener.py",
+        "tests/streaming/test_streaming.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 96.69,
+      "phases": {
+        "begin_s": 0.344,
+        "agent_s": 1218.72,
+        "hand_over_s": 0.391,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.092,
+        "suite_wait_s": 0.0,
+        "suite_s": 160.841,
+        "suite_cpu_s": 258.394
+      },
+      "assigned_s": 710.74,
+      "ended_s": 2091.51,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 15,
+          "wall_s": 1218.72,
+          "cpu_s": 96.69,
+          "started_s": 711.21,
+          "duration_ms": 1217681,
+          "duration_api_ms": 77468,
+          "throttle_ms": 0,
+          "cost_usd": 0.2662147,
+          "cost_computed_usd": 0.2662147,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "<unknown>",
+            "how": "bash_text",
+            "command": "python3 - <<'EOF'\nimport re\ndef ins(path, anchor, text, after_n=0):\n    s=open(path).read()\n    i=s.index(anchor)\n    s=s[:i]+text+s[i:]\n    open(path,'w').write(s)\n\n# base\np='dspy/adapters/base.py'\ns"
+          },
+          "exploration_tokens": {
+            "input": 10,
+            "cache_write": 20470,
+            "cache_read": 68637,
+            "output": 59
+          },
+          "tokens": {
+            "input": 30,
+            "cache_write": 31511,
+            "cache_read": 400307,
+            "output": 10008
+          },
+          "cumulative_tokens": {
+            "input": 30,
+            "cache_write": 31511,
+            "cache_read": 400307,
+            "output": 10008
+          },
+          "cumulative_cost_usd": 0.2662147,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 30,
+            "cache_write": 31511,
+            "cache_read": 400307,
+            "output": 935
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 101,
+          "log": "agents/agent-1/stream-adapter-protocol.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "stream-cancel",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "eb1530d24ae257512bf6feb08ec9e74bd2f6e959",
+      "hidden_pass": false,
+      "hidden": {
+        "tests/test_hidden_stream_cancel.py::test_cancel_inside_the_loop_ends_it_and_closes_the_engine": "passed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_a_sync_stream": "failed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_from_another_thread_while_the_consumer_waits": "passed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_a_sync_stream_from_another_thread": "passed",
+        "tests/test_hidden_stream_cancel.py::test_async_program_is_cancelled_at_its_await": "passed",
+        "tests/test_hidden_stream_cancel.py::test_listener_part_way_through_a_field_delivers_a_final_cut_short_chunk": "passed",
+        "tests/test_hidden_stream_cancel.py::test_listener_whose_field_had_not_started_delivers_nothing": "passed",
+        "tests/test_hidden_stream_cancel.py::test_wrapper_can_be_called_again_after_a_cancel": "passed",
+        "tests/test_hidden_stream_cancel.py::test_wrapper_with_a_reusable_listener_can_be_called_again_after_a_cancel": "passed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_before_iterating_never_calls_the_lm": "passed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_before_iterating_a_sync_stream_never_calls_the_lm": "passed",
+        "tests/test_hidden_stream_cancel.py::test_second_cancel_returns_false": "passed",
+        "tests/test_hidden_stream_cancel.py::test_cancel_after_the_stream_finished_returns_false": "passed",
+        "tests/test_hidden_stream_cancel.py::test_program_error_before_a_cancel_still_reaches_the_consumer": "passed",
+        "tests/test_hidden_stream_cancel.py::test_returned_object_works_with_streaming_response": "passed",
+        "tests/test_hidden_stream_cancel.py::test_stream_response_field_is_last_and_defaults_to_false": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 1,
+      "rejections": [
+        {
+          "reason": "red_suite",
+          "attempt": 0,
+          "failed": [
+            "tests/streaming/test_stream_cancel.py::test_cancel_from_another_thread_while_waiting"
+          ],
+          "exit": 1
+        }
+      ],
+      "session_id": "798a1e53-5559-41be-8605-c8062a868cac",
+      "tokens": {
+        "input": 38,
+        "cache_write": 59225,
+        "cache_read": 841415,
+        "output": 24908
+      },
+      "tokens_total": 925586,
+      "rework_tokens": {
+        "input": 12,
+        "cache_write": 4892,
+        "cache_read": 316748,
+        "output": 1922
+      },
+      "cost_usd": 0.5702,
+      "cost_computed_usd": 0.5702,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 38,
+          "output": 24908,
+          "cache_write_5m": 0,
+          "cache_write_1h": 59225,
+          "cache_read": 841415
+        }
+      },
+      "exploration_tokens": {
+        "input": 8,
+        "cache_write": 28588,
+        "cache_read": 62272,
+        "output": 55
+      },
+      "exploration_tokens_total": 90923,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/streaming/streamify.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\nimport re\np='dspy/streaming/streamify.py'\ns=open(p).read()\n\n# imports\ns=s.replace(\"import threading\\nfrom asyncio\",\"import threading\\nfrom collections import deque\\nfrom asyncio\")\n\n# ",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 18,
+      "duration_ms": 1357383,
+      "duration_api_ms": 362292,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 3,
+      "tool_counts": {
+        "Bash": 16
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "dspy/clients/engines/streaming.py",
+        "dspy/clients/execution.py",
+        "dspy/predict/predict.py",
+        "dspy/streaming/messages.py",
+        "dspy/streaming/streamify.py",
+        "dspy/streaming/streaming_listener.py",
+        "dspy/utils/asyncify.py",
+        "tests/clients/test_lm_async_execution.py",
+        "tests/clients/test_lm_engine_execution.py",
+        "tests/streaming/test_stream_cancel.py",
+        "tests/streaming/test_streaming.py",
+        "tests/test_utils/engines.py",
+        "tests/test_utils/test_server.py"
+      ],
+      "files_changed": [
+        "dspy/streaming/messages.py",
+        "dspy/streaming/streamify.py",
+        "dspy/streaming/streaming_listener.py",
+        "tests/streaming/test_stream_cancel.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 69.32,
+      "phases": {
+        "begin_s": 0.399,
+        "agent_s": 1359.47,
+        "hand_over_s": 0.689,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.194,
+        "suite_wait_s": 0.0,
+        "suite_s": 554.549,
+        "suite_cpu_s": 792.567
+      },
+      "assigned_s": 2091.51,
+      "ended_s": 4007.78,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 13,
+          "wall_s": 872.69,
+          "cpu_s": 39.01,
+          "started_s": 2092.03,
+          "duration_ms": 871747,
+          "duration_api_ms": 171642,
+          "throttle_ms": 0,
+          "cost_usd": 0.4997107000000001,
+          "cost_computed_usd": 0.4997107,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/streaming/streamify.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\nimport re\np='dspy/streaming/streamify.py'\ns=open(p).read()\n\n# imports\ns=s.replace(\"import threading\\nfrom asyncio\",\"import threading\\nfrom collections import deque\\nfrom asyncio\")\n\n# "
+          },
+          "exploration_tokens": {
+            "input": 8,
+            "cache_write": 28588,
+            "cache_read": 62272,
+            "output": 55
+          },
+          "tokens": {
+            "input": 26,
+            "cache_write": 54333,
+            "cache_read": 524667,
+            "output": 22986
+          },
+          "cumulative_tokens": {
+            "input": 26,
+            "cache_write": 54333,
+            "cache_read": 524667,
+            "output": 22986
+          },
+          "cumulative_cost_usd": 0.4997107000000001,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 26,
+            "cache_write": 54333,
+            "cache_read": 524667,
+            "output": 865
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 139,
+          "log": "agents/agent-1/stream-cancel.0.jsonl"
+        },
+        {
+          "attempt": 1,
+          "resume": true,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 5,
+          "wall_s": 486.78,
+          "cpu_s": 30.31,
+          "started_s": 3354.86,
+          "duration_ms": 485636,
+          "duration_api_ms": 190650,
+          "throttle_ms": 0,
+          "cost_usd": 0.0704868,
+          "cost_computed_usd": 0.0704868,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "tests/streaming/test_stream_cancel.py",
+            "how": "bash_text",
+            "command": "cd /workspace; python - <<'EOF'\np='tests/streaming/test_stream_cancel.py'\ns=open(p).read()\na=s.index(\"async def test_cancel_from_another_thread_while_waiting\")\nb=s.index(\"output = _program()(question="
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 3129,
+            "cache_read": 124077,
+            "output": 25
+          },
+          "tokens": {
+            "input": 12,
+            "cache_write": 4892,
+            "cache_read": 316748,
+            "output": 1922
+          },
+          "cumulative_tokens": {
+            "input": 38,
+            "cache_write": 59225,
+            "cache_read": 841415,
+            "output": 24908
+          },
+          "cumulative_cost_usd": 0.5701975000000001,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 12,
+            "cache_write": 4892,
+            "cache_read": 316748,
+            "output": 417
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 37,
+          "log": "agents/agent-1/stream-cancel.1.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "tool-approval",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "8f0419ffa03c26d6a9eb715eb647a6d1d460a0c3",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_tool_approval.py::test_tool_flag_defaults_to_false_and_direct_calls_do_not_ask": "passed",
+        "tests/test_hidden_tool_approval.py::test_constructor_refuses_a_guarded_tool_without_an_approver": "passed",
+        "tests/test_hidden_tool_approval.py::test_approved_call_runs_and_the_approver_sees_the_call": "passed",
+        "tests/test_hidden_tool_approval.py::test_approver_is_not_asked_about_other_tools_or_submit": "passed",
+        "tests/test_hidden_tool_approval.py::test_false_denies_the_call_and_the_loop_continues": "passed",
+        "tests/test_hidden_tool_approval.py::test_denied_decision_gives_the_model_the_reason": "passed",
+        "tests/test_hidden_tool_approval.py::test_decision_can_correct_the_arguments_and_history_keeps_the_original": "passed",
+        "tests/test_hidden_tool_approval.py::test_approved_decision_without_args_keeps_the_models_arguments": "passed",
+        "tests/test_hidden_tool_approval.py::test_approver_exception_counts_as_a_denial": "passed",
+        "tests/test_hidden_tool_approval.py::test_several_calls_in_one_turn_are_decided_in_order": "passed",
+        "tests/test_hidden_tool_approval.py::test_async_call_awaits_a_coroutine_approver": "passed",
+        "tests/test_hidden_tool_approval.py::test_async_call_accepts_a_plain_approver_and_runs_async_tools": "passed",
+        "tests/test_hidden_tool_approval.py::test_sync_call_refuses_a_coroutine_approver": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "bcf01397-7871-427d-8d2c-4577e50c1792",
+      "tokens": {
+        "input": 16,
+        "cache_write": 22026,
+        "cache_read": 157290,
+        "output": 6842
+      },
+      "tokens_total": 186174,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1723,
+      "cost_computed_usd": 0.1723,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 16,
+          "output": 6842,
+          "cache_write_5m": 0,
+          "cache_write_1h": 22026,
+          "cache_read": 157290
+        }
+      },
+      "exploration_tokens": {
+        "input": 6,
+        "cache_write": 14253,
+        "cache_read": 37318,
+        "output": 43
+      },
+      "exploration_tokens_total": 51620,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/adapters/types/tool.py",
+        "how": "bash_text",
+        "command": "python - <<'E'\nimport re\np='dspy/adapters/types/tool.py'\ns=open(p).read()\ns=s.replace(\"import inspect\\nfrom decimal\",\"import inspect\\nfrom dataclasses import dataclass\\nfrom decimal\",1)\ns=s.replace(''",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 8,
+      "duration_ms": 84216,
+      "duration_api_ms": 47811,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 7
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/adapters/types/tool.py",
+        "dspy/predict/react.py",
+        "tests/predict/test_react.py"
+      ],
+      "files_changed": [
+        "dspy/adapters/types/tool.py",
+        "dspy/predict/react.py",
+        "tests/predict/test_react.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 37.87,
+      "phases": {
+        "begin_s": 0.431,
+        "agent_s": 85.15,
+        "hand_over_s": 0.325,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.102,
+        "suite_wait_s": 0.0,
+        "suite_s": 164.536,
+        "suite_cpu_s": 265.012
+      },
+      "assigned_s": 4007.78,
+      "ended_s": 4258.69,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 8,
+          "wall_s": 85.15,
+          "cpu_s": 37.87,
+          "started_s": 4008.36,
+          "duration_ms": 84216,
+          "duration_api_ms": 47811,
+          "throttle_ms": 0,
+          "cost_usd": 0.17228499999999997,
+          "cost_computed_usd": 0.172285,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/adapters/types/tool.py",
+            "how": "bash_text",
+            "command": "python - <<'E'\nimport re\np='dspy/adapters/types/tool.py'\ns=open(p).read()\ns=s.replace(\"import inspect\\nfrom decimal\",\"import inspect\\nfrom dataclasses import dataclass\\nfrom decimal\",1)\ns=s.replace(''"
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 14253,
+            "cache_read": 37318,
+            "output": 43
+          },
+          "tokens": {
+            "input": 16,
+            "cache_write": 22026,
+            "cache_read": 157290,
+            "output": 6842
+          },
+          "cumulative_tokens": {
+            "input": 16,
+            "cache_write": 22026,
+            "cache_read": 157290,
+            "output": 6842
+          },
+          "cumulative_cost_usd": 0.17228499999999997,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 16,
+            "cache_write": 22026,
+            "cache_read": 157290,
+            "output": 712
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 31,
+          "log": "agents/agent-1/tool-approval.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "fs-tools",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "89e32abab4d2fbf7d123f491a5894c8d50da8899",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_fs_tools.py::test_only_the_tools_that_were_asked_for_are_returned": "passed",
+        "tests/test_hidden_fs_tools.py::test_root_must_be_an_existing_directory": "passed",
+        "tests/test_hidden_fs_tools.py::test_glob_finds_files_newest_first": "passed",
+        "tests/test_hidden_fs_tools.py::test_glob_breaks_ties_by_path": "passed",
+        "tests/test_hidden_fs_tools.py::test_grep_output_modes": "passed",
+        "tests/test_hidden_fs_tools.py::test_grep_filters_and_skips_binary_files": "passed",
+        "tests/test_hidden_fs_tools.py::test_grep_reports_bad_input": "passed",
+        "tests/test_hidden_fs_tools.py::test_read_file_slices_by_line": "passed",
+        "tests/test_hidden_fs_tools.py::test_read_file_errors": "passed",
+        "tests/test_hidden_fs_tools.py::test_read_file_truncates_long_output": "passed",
+        "tests/test_hidden_fs_tools.py::test_sandbox_refuses_relative_escapes": "passed",
+        "tests/test_hidden_fs_tools.py::test_sandbox_refuses_absolute_paths_outside": "passed",
+        "tests/test_hidden_fs_tools.py::test_symlinks_are_followed_only_inside_the_root": "passed",
+        "tests/test_hidden_fs_tools.py::test_write_creates_parents_and_replaces": "passed",
+        "tests/test_hidden_fs_tools.py::test_run_command_runs_allowed_commands_in_the_root": "passed",
+        "tests/test_hidden_fs_tools.py::test_run_command_refuses_shell_operators": "passed",
+        "tests/test_hidden_fs_tools.py::test_run_command_applies_the_sandbox_to_path_arguments": "passed",
+        "tests/test_hidden_fs_tools.py::test_run_command_reports_status_and_truncates": "passed",
+        "tests/test_hidden_fs_tools.py::test_run_command_times_out": "passed",
+        "tests/test_hidden_fs_tools.py::test_grep_times_out": "passed",
+        "tests/test_hidden_fs_tools.py::test_a_react_agent_can_use_the_tools_and_sees_sandbox_errors": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "13dbb389-6ead-49c7-a56f-bba5505e0b78",
+      "tokens": {
+        "input": 18,
+        "cache_write": 19043,
+        "cache_read": 153378,
+        "output": 10247
+      },
+      "tokens_total": 182686,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.194,
+      "cost_computed_usd": 0.194,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 18,
+          "output": 10247,
+          "cache_write_5m": 0,
+          "cache_write_1h": 19043,
+          "cache_read": 153378
+        }
+      },
+      "exploration_tokens": {
+        "input": 8,
+        "cache_write": 9337,
+        "cache_read": 46511,
+        "output": 52
+      },
+      "exploration_tokens_total": 55908,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/utils/file_tools.py",
+        "how": "bash_text",
+        "command": "cat > dspy/utils/file_tools.py <<'EOF'\n\"\"\"Sandboxed file and shell tools for agents, confined to one directory.\"\"\"\n\nimport fnmatch\nimport io\nimport os\nimport re\nimport shlex\nimport signal\nimport subpr",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 9,
+      "duration_ms": 82460,
+      "duration_api_ms": 72942,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 8
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/adapters/types/tool.py",
+        "dspy/primitives/tool.py",
+        "dspy/utils/__init__.py",
+        "dspy/utils/callback.py",
+        "dspy/utils/file_tools.py",
+        "tests/utils/test_file_tools.py"
+      ],
+      "files_changed": [
+        "dspy/utils/__init__.py",
+        "dspy/utils/file_tools.py",
+        "tests/utils/test_file_tools.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 11.02,
+      "phases": {
+        "begin_s": 0.478,
+        "agent_s": 83.39,
+        "hand_over_s": 0.301,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.098,
+        "suite_wait_s": 0.0,
+        "suite_s": 166.257,
+        "suite_cpu_s": 265.287
+      },
+      "assigned_s": 4258.69,
+      "ended_s": 4509.55,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 9,
+          "wall_s": 83.39,
+          "cpu_s": 11.02,
+          "started_s": 4259.3,
+          "duration_ms": 82460,
+          "duration_api_ms": 72942,
+          "throttle_ms": 0,
+          "cost_usd": 0.19401579999999996,
+          "cost_computed_usd": 0.1940158,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/utils/file_tools.py",
+            "how": "bash_text",
+            "command": "cat > dspy/utils/file_tools.py <<'EOF'\n\"\"\"Sandboxed file and shell tools for agents, confined to one directory.\"\"\"\n\nimport fnmatch\nimport io\nimport os\nimport re\nimport shlex\nimport signal\nimport subpr"
+          },
+          "exploration_tokens": {
+            "input": 8,
+            "cache_write": 9337,
+            "cache_read": 46511,
+            "output": 52
+          },
+          "tokens": {
+            "input": 18,
+            "cache_write": 19043,
+            "cache_read": 153378,
+            "output": 10247
+          },
+          "cumulative_tokens": {
+            "input": 18,
+            "cache_write": 19043,
+            "cache_read": 153378,
+            "output": 10247
+          },
+          "cumulative_cost_usd": 0.19401579999999996,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 18,
+            "cache_write": 19043,
+            "cache_read": 153378,
+            "output": 652
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 37,
+          "log": "agents/agent-1/fs-tools.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "settings-json",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "a67d675967e1bb48e81242f9110891eee6e9e991",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_settings_json.py::test_plain_values_round_trip": "passed",
+        "tests/test_hidden_settings_json.py::test_nested_lists_and_dicts_round_trip": "passed",
+        "tests/test_hidden_settings_json.py::test_suffix_is_compared_case_insensitively_and_str_paths_work": "passed",
+        "tests/test_hidden_settings_json.py::test_lm_round_trips_without_its_api_key": "passed",
+        "tests/test_hidden_settings_json.py::test_builtin_adapters_round_trip": "passed",
+        "tests/test_hidden_settings_json.py::test_loaded_settings_can_be_configured": "passed",
+        "tests/test_hidden_settings_json.py::test_unsaveable_values_are_left_out_with_one_warning": "passed",
+        "tests/test_hidden_settings_json.py::test_exclude_keys_are_absent": "passed",
+        "tests/test_hidden_settings_json.py::test_modules_to_serialize_is_refused_in_json_mode": "passed",
+        "tests/test_hidden_settings_json.py::test_file_is_plain_json_and_needs_no_pickle": "passed",
+        "tests/test_hidden_settings_json.py::test_pickle_path_is_unchanged_beside_the_json_path": "passed",
+        "tests/test_hidden_settings_json.py::test_endpoint_keys_are_dropped_on_load_with_a_warning": "passed",
+        "tests/test_hidden_settings_json.py::test_trusted_files_can_keep_endpoint_keys": "passed",
+        "tests/test_hidden_settings_json.py::test_a_file_naming_another_lm_class_is_refused": "passed",
+        "tests/test_hidden_settings_json.py::test_a_file_naming_another_adapter_is_refused_without_importing_it": "passed",
+        "tests/test_hidden_settings_json.py::test_malformed_files_raise_value_error": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "d4152e36-cfc7-46d8-a901-c2151d5b3263",
+      "tokens": {
+        "input": 16,
+        "cache_write": 19109,
+        "cache_read": 149830,
+        "output": 6342
+      },
+      "tokens_total": 175297,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1549,
+      "cost_computed_usd": 0.1549,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 16,
+          "output": 6342,
+          "cache_write_5m": 0,
+          "cache_write_1h": 19109,
+          "cache_read": 149830
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 9380,
+        "cache_read": 18099,
+        "output": 32
+      },
+      "exploration_tokens_total": 27515,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "dspy/utils/saving.py",
+        "how": "bash_text",
+        "command": "cat >> dspy/utils/saving.py <<'EOF'\n\n\nSETTINGS_JSON_VERSION = 1\n\n\ndef _is_plain_json_value(value: object) -> bool:\n    \"\"\"Whether `value` is None, bool, int, finite float, str, or a list/dict (str key",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 8,
+      "duration_ms": 65333,
+      "duration_api_ms": 44277,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 2,
+      "tool_counts": {
+        "Bash": 7
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "dspy/__init__.py",
+        "dspy/adapters/base.py",
+        "dspy/clients/base_lm.py",
+        "dspy/dsp/utils/settings.py",
+        "dspy/predict/predict.py",
+        "dspy/utils/saving.py",
+        "tests/predict/test_predict.py",
+        "tests/utils/test_saving.py",
+        "tests/utils/test_settings.py"
+      ],
+      "files_changed": [
+        "dspy/__init__.py",
+        "dspy/dsp/utils/settings.py",
+        "dspy/utils/saving.py",
+        "tests/utils/test_settings.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 17.51,
+      "phases": {
+        "begin_s": 0.418,
+        "agent_s": 66.5,
+        "hand_over_s": 0.357,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.119,
+        "suite_wait_s": 0.0,
+        "suite_s": 170.841,
+        "suite_cpu_s": 277.38
+      },
+      "assigned_s": 4509.55,
+      "ended_s": 4748.16,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 8,
+          "wall_s": 66.5,
+          "cpu_s": 17.51,
+          "started_s": 4510.11,
+          "duration_ms": 65333,
+          "duration_api_ms": 44277,
+          "throttle_ms": 0,
+          "cost_usd": 0.15487099999999998,
+          "cost_computed_usd": 0.154871,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "dspy/utils/saving.py",
+            "how": "bash_text",
+            "command": "cat >> dspy/utils/saving.py <<'EOF'\n\n\nSETTINGS_JSON_VERSION = 1\n\n\ndef _is_plain_json_value(value: object) -> bool:\n    \"\"\"Whether `value` is None, bool, int, finite float, str, or a list/dict (str key"
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 9380,
+            "cache_read": 18099,
+            "output": 32
+          },
+          "tokens": {
+            "input": 16,
+            "cache_write": 19109,
+            "cache_read": 149830,
+            "output": 6342
+          },
+          "cumulative_tokens": {
+            "input": 16,
+            "cache_write": 19109,
+            "cache_read": 149830,
+            "output": 6342
+          },
+          "cumulative_cost_usd": 0.15487099999999998,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 16,
+            "cache_write": 19109,
+            "cache_read": 149830,
+            "output": 639
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 31,
+          "log": "agents/agent-1/settings-json.0.jsonl"
+        }
+      ]
+    }
+  ],
+  "scoring": {
+    "final_sha": "a67d675967e1bb48e81242f9110891eee6e9e991",
+    "base_sha": "32765fcec2c87911d7d5a4371ae79372f3f75b7a",
+    "base_suite": {
+      "label": "score-base",
+      "exit": 0,
+      "wall_s": 156.2,
+      "cpu_s": 267.3,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "skipped": 403,
+        "passed": 3229
+      }
+    },
+    "final_suite": {
+      "label": "score-final",
+      "exit": 1,
+      "wall_s": 179.87,
+      "cpu_s": 267.66,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "skipped": 403,
+        "passed": 3396,
+        "failed": 1
+      }
+    },
+    "suite_green_on_final_with_hidden": false,
+    "trunk_commits": [
+      {
+        "sha": "f96497c5304c2a6e1f493f005cd933e70d14c1ae",
+        "task": "evaluate-latency",
+        "order": 1,
+        "files": [
+          "dspy/evaluate/__init__.py",
+          "dspy/evaluate/evaluate.py",
+          "dspy/utils/parallelizer.py",
+          "tests/evaluate/test_evaluate.py",
+          "tests/utils/test_parallelizer.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 300.82,
+        "wall_s": 171.62
+      },
+      {
+        "sha": "4e6760a42323c3bec523959c22bbafdecf9564da",
+        "task": "evaluate-partial",
+        "order": 2,
+        "files": [
+          "dspy/evaluate/evaluate.py",
+          "dspy/utils/parallelizer.py",
+          "tests/evaluate/test_evaluate.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 283.38,
+        "wall_s": 163.72
+      },
+      {
+        "sha": "0584501d8f554e6a96e01118635d1616ec46c986",
+        "task": "parallel-rate-limit",
+        "order": 3,
+        "files": [
+          "dspy/evaluate/evaluate.py",
+          "dspy/predict/parallel.py",
+          "dspy/utils/parallelizer.py",
+          "tests/utils/test_parallelizer.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 276.39,
+        "wall_s": 161.09
+      },
+      {
+        "sha": "feec684a5f80fdbba286d6b274c5470e19080f24",
+        "task": "stream-adapter-protocol",
+        "order": 4,
+        "files": [
+          "dspy/adapters/base.py",
+          "dspy/adapters/chat_adapter.py",
+          "dspy/adapters/json_adapter.py",
+          "dspy/adapters/xml_adapter.py",
+          "dspy/streaming/streaming_listener.py",
+          "tests/streaming/test_streaming.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 271.43,
+        "wall_s": 159.85
+      },
+      {
+        "sha": "eb1530d24ae257512bf6feb08ec9e74bd2f6e959",
+        "task": "stream-cancel",
+        "order": 5,
+        "files": [
+          "dspy/streaming/messages.py",
+          "dspy/streaming/streamify.py",
+          "dspy/streaming/streaming_listener.py",
+          "tests/streaming/test_stream_cancel.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 270.15,
+        "wall_s": 166.06
+      },
+      {
+        "sha": "8f0419ffa03c26d6a9eb715eb647a6d1d460a0c3",
+        "task": "tool-approval",
+        "order": 6,
+        "files": [
+          "dspy/adapters/types/tool.py",
+          "dspy/predict/react.py",
+          "tests/predict/test_react.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 269.88,
+        "wall_s": 166.78
+      },
+      {
+        "sha": "89e32abab4d2fbf7d123f491a5894c8d50da8899",
+        "task": "fs-tools",
+        "order": 7,
+        "files": [
+          "dspy/utils/__init__.py",
+          "dspy/utils/file_tools.py",
+          "tests/utils/test_file_tools.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 271.5,
+        "wall_s": 167.93
+      },
+      {
+        "sha": "a67d675967e1bb48e81242f9110891eee6e9e991",
+        "task": "settings-json",
+        "order": 8,
+        "files": [
+          "dspy/__init__.py",
+          "dspy/dsp/utils/settings.py",
+          "dspy/utils/saving.py",
+          "tests/utils/test_settings.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 294.62,
+        "wall_s": 178.18
+      }
+    ],
+    "broken_trunk_events": 0,
+    "regressions": [],
+    "regressions_count": 0,
+    "flaky": [],
+    "test_config_edits": [],
+    "hidden_apply_errors": {},
+    "hidden_file_overwritten": [],
+    "agent_written_tests": {
+      "count": 49,
+      "passed": 49,
+      "failed": 0
+    }
+  },
+  "extras": {},
+  "secret_scan": {
+    "hits": 0,
+    "files": [],
+    "docker_inspect_hits": 0
+  }
+}

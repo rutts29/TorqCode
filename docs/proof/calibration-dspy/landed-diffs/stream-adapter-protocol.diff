@@ -1,0 +1,382 @@
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 92d35e5..5ead72b 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -1,5 +1,6 @@
+ import json
+ import logging
++import re
+ from collections.abc import Iterator
+ from dataclasses import dataclass, replace
+ from typing import Any, get_origin
+@@ -29,6 +30,25 @@ _DEFAULT_NATIVE_RESPONSE_TYPES = [Citations, Reasoning]
+ _TOOL_CALL_RESULTS_SIGNATURE = Signature({"tool_call_results": (ToolCallResults, InputField())})
+ 
+ 
++@dataclass(frozen=True)
++class StreamMarkers:
++    """How a wire format delimits one output field, for `dspy.streaming.StreamListener`.
++
++    Attributes:
++        start_identifier: The exact text that opens this field's value.
++        end_identifier: Matches the text that ends the value.
++        start_indicator: A substring of `start_identifier`; when seen, the listener starts watching for it.
++        end_pattern_prefixes: Text that may be the beginning of an end marker; it is buffered, not yielded.
++        end_pattern_contains: Once buffered text contains this, it may be an end marker, so keep buffering.
++    """
++
++    start_identifier: str
++    end_identifier: re.Pattern[str]
++    start_indicator: str
++    end_pattern_prefixes: tuple[str, ...] = ()
++    end_pattern_contains: str | None = None
++
++
+ @dataclass(frozen=True)
+ class Prompt:
+     """What an adapter renders: system instructions plus the conversation turns.
+@@ -443,6 +463,10 @@ class Adapter:
+         """
+         raise NotImplementedError
+ 
++    def stream_markers(self, field_name: str) -> StreamMarkers | None:
++        """Return the markers that delimit `field_name` on the wire, or None if streaming is unsupported."""
++        return None
++
+     def format_user_message_content(
+         self,
+         signature: type[Signature],
+diff --git a/dspy/adapters/chat_adapter.py b/dspy/adapters/chat_adapter.py
+index 58e2db3..0a30d42 100644
+--- a/dspy/adapters/chat_adapter.py
++++ b/dspy/adapters/chat_adapter.py
+@@ -4,7 +4,7 @@ from typing import Any, NamedTuple
+ 
+ from pydantic.fields import FieldInfo
+ 
+-from dspy.adapters.base import Adapter, prompt_to_openai_messages
++from dspy.adapters.base import Adapter, StreamMarkers, prompt_to_openai_messages
+ from dspy.adapters.types.tool import ToolCalls
+ from dspy.adapters.utils import (
+     apply_output_field_defaults,
+@@ -40,6 +40,15 @@ class ChatAdapter(Adapter):
+         - Provides automatic fallback to JSONAdapter if the chat format fails.
+     """
+ 
++    def stream_markers(self, field_name: str) -> StreamMarkers | None:
++        return StreamMarkers(
++            start_identifier=f"[[ ## {field_name} ## ]]",
++            end_identifier=re.compile(r"\[\[ ## (\w+) ## \]\]"),
++            start_indicator="[",
++            end_pattern_prefixes=("[", "[[", "[[ ", "[[ #", "[[ ##"),
++            end_pattern_contains="[[ ##",
++        )
++
+     def __init__(
+         self,
+         callbacks: list[BaseCallback] | None = None,
+diff --git a/dspy/adapters/json_adapter.py b/dspy/adapters/json_adapter.py
+index 57eb2f4..d17820e 100644
+--- a/dspy/adapters/json_adapter.py
++++ b/dspy/adapters/json_adapter.py
+@@ -1,5 +1,6 @@
+ import json
+ import logging
++import re
+ from typing import Any, get_origin
+ 
+ import json_repair
+@@ -7,6 +8,7 @@ import pydantic
+ import regex
+ from pydantic.fields import FieldInfo
+ 
++from dspy.adapters.base import StreamMarkers
+ from dspy.adapters.chat_adapter import ChatAdapter, FieldInfoWithName
+ from dspy.adapters.types.reasoning import Reasoning
+ from dspy.adapters.types.tool import ToolCalls
+@@ -40,6 +42,15 @@ def _has_open_ended_mapping(signature: SignatureMeta) -> bool:
+ 
+ 
+ class JSONAdapter(ChatAdapter):
++    def stream_markers(self, field_name: str) -> StreamMarkers | None:
++        return StreamMarkers(
++            start_identifier=f'"{field_name}":',
++            end_identifier=re.compile(r"\w*\"(,|\s*})"),
++            start_indicator='"',
++            end_pattern_prefixes=('"', '",', '" ', '"}'),
++            end_pattern_contains="}",
++        )
++
+     def __init__(
+         self,
+         callbacks: list[BaseCallback] | None = None,
+diff --git a/dspy/adapters/xml_adapter.py b/dspy/adapters/xml_adapter.py
+index c911443..933246b 100644
+--- a/dspy/adapters/xml_adapter.py
++++ b/dspy/adapters/xml_adapter.py
+@@ -11,6 +11,7 @@ import regex
+ from pydantic import TypeAdapter
+ from typing_extensions import is_typeddict
+ 
++from dspy.adapters.base import StreamMarkers
+ from dspy.adapters.chat_adapter import ChatAdapter, FieldInfoWithName
+ from dspy.adapters.utils import (
+     apply_output_field_defaults,
+@@ -35,6 +36,15 @@ class XMLAdapter(ChatAdapter):
+     and prose without escaping them.
+     """
+ 
++    def stream_markers(self, field_name: str) -> StreamMarkers | None:
++        return StreamMarkers(
++            start_identifier=f"<{field_name}>",
++            end_identifier=re.compile(rf"</{re.escape(field_name)}>"),
++            start_indicator="<",
++            end_pattern_prefixes=("<", "</"),
++            end_pattern_contains="</",
++        )
++
+     def format_field_with_value(self, fields_with_values: dict[FieldInfoWithName, Any]) -> str:
+         output = []
+         for field, value in fields_with_values.items():
+diff --git a/dspy/streaming/streaming_listener.py b/dspy/streaming/streaming_listener.py
+index b4d97e6..605b5b8 100644
+--- a/dspy/streaming/streaming_listener.py
++++ b/dspy/streaming/streaming_listener.py
+@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
+ from pydantic import TypeAdapter
+ from pydantic_core import from_json
+ 
++from dspy.adapters.base import StreamMarkers
+ from dspy.adapters.chat_adapter import ChatAdapter
+ from dspy.adapters.json_adapter import JSONAdapter
+ from dspy.adapters.types import Type
+@@ -22,9 +23,6 @@ if TYPE_CHECKING:
+     from dspy.clients.engines.streaming import EngineChunk
+     from dspy.primitives.module import Module
+ 
+-ADAPTER_SUPPORT_STREAMING = [ChatAdapter, XMLAdapter, JSONAdapter]
+-
+-
+ class StreamListener:
+     """Class that listens to the stream to capture the streeaming of a specific output field of a predictor."""
+ 
+@@ -54,30 +52,6 @@ class StreamListener:
+         self.allow_reuse = allow_reuse
+         self._reset()
+ 
+-        self.adapter_identifiers = {
+-            "ChatAdapter": {
+-                "start_identifier": f"[[ ## {self.signature_field_name} ## ]]",
+-                "end_identifier": re.compile(r"\[\[ ## (\w+) ## \]\]"),
+-                "start_indicator": "[",
+-                "end_pattern_prefixes": ["[", "[[", "[[ ", "[[ #", "[[ ##"],
+-                "end_pattern_contains": "[[ ##",
+-            },
+-            "JSONAdapter": {
+-                "start_identifier": f'"{self.signature_field_name}":',
+-                "end_identifier": re.compile(r"\w*\"(,|\s*})"),
+-                "start_indicator": '"',
+-                "end_pattern_prefixes": ['"', '",', '" ', '"}'],
+-                "end_pattern_contains": "}",
+-            },
+-            "XMLAdapter": {
+-                "start_identifier": f"<{self.signature_field_name}>",
+-                "end_identifier": re.compile(rf"</{self.signature_field_name}>"),
+-                "start_indicator": "<",
+-                "end_pattern_prefixes": ["<", "</"],
+-                "end_pattern_contains": "</",  # Any closing tag start
+-            },
+-        }
+-
+     def _reset(self):
+         """Clear response state independently of whether the target field was present."""
+         self.field_start_queue = []
+@@ -98,7 +72,16 @@ class StreamListener:
+                 return True
+         return False
+ 
+-    def _could_form_end_identifier(self, concat_message: str, adapter_name: str) -> bool:
++    def _markers(self, adapter) -> StreamMarkers:
++        markers = adapter.stream_markers(self._wire_field_name)
++        if markers is None:
++            raise ValueError(
++                f"Unsupported adapter for streaming: {adapter.__class__.__name__}, the adapter must implement "
++                "`stream_markers` to support streaming."
++            )
++        return markers
++
++    def _could_form_end_identifier(self, concat_message: str, adapter_name: str | StreamMarkers) -> bool:
+         """Check if the buffered message could potentially form the end identifier.
+ 
+         This prevents unnecessary buffering when the tokens clearly cannot form the end pattern.
+@@ -107,14 +90,20 @@ class StreamListener:
+ 
+         Args:
+             concat_message: The concatenated buffered message
+-            adapter_name: The name of the adapter being used
++            adapter_name: The name of a built-in adapter, or the markers of the adapter being used
+ 
+         Returns:
+             True if the message could potentially form part of the end identifier
+         """
+-        adapter_config = self.adapter_identifiers[adapter_name]
+-        end_pattern_prefixes = adapter_config.get("end_pattern_prefixes", [])
+-        end_pattern_contains = adapter_config.get("end_pattern_contains")
++        if isinstance(adapter_name, StreamMarkers):
++            markers = adapter_name
++        else:
++            # Built-in adapters are looked up by class name.
++            markers = {"ChatAdapter": ChatAdapter, "JSONAdapter": JSONAdapter, "XMLAdapter": XMLAdapter}[
++                adapter_name
++            ]().stream_markers(self._wire_field_name)
++        end_pattern_prefixes = markers.end_pattern_prefixes
++        end_pattern_contains = markers.end_pattern_contains
+ 
+         # First check: does it end with a potential start of the pattern?
+         if any(concat_message.endswith(prefix) for prefix in end_pattern_prefixes):
+@@ -136,23 +125,14 @@ class StreamListener:
+             if field.json_schema_extra.get("__dspy_reasoning_field", name) == self.signature_field_name:
+                 self._use_native_reasoning = False
+                 self._wire_field_name = name
+-                self.adapter_identifiers["ChatAdapter"]["start_identifier"] = f"[[ ## {name} ## ]]"
+-                self.adapter_identifiers["JSONAdapter"]["start_identifier"] = f'"{name}":'
+-                self.adapter_identifiers["XMLAdapter"]["start_identifier"] = f"<{name}>"
+-                self.adapter_identifiers["XMLAdapter"]["end_identifier"] = re.compile(rf"</{name}>")
+                 break
+ 
+     def receive(self, chunk: EngineChunk):
+         adapter = _get_adapter()
+-        adapter_name = adapter.__class__.__name__
+-        if adapter_name not in self.adapter_identifiers:
+-            raise ValueError(
+-                f"Unsupported adapter for streaming: {adapter_name}, please use one of the following adapters: "
+-                f"{', '.join([a.__name__ for a in ADAPTER_SUPPORT_STREAMING])}"
+-            )
+-        start_identifier = self.adapter_identifiers[adapter_name]["start_identifier"]
+-        end_identifier = self.adapter_identifiers[adapter_name]["end_identifier"]
+-        start_indicator = self.adapter_identifiers[adapter_name]["start_indicator"]
++        markers = self._markers(adapter)
++        start_identifier = markers.start_identifier
++        end_identifier = markers.end_identifier
++        start_indicator = markers.start_indicator
+ 
+         if self.stream_end:
+             if self.allow_reuse:
+@@ -252,7 +232,7 @@ class StreamListener:
+             token = None
+             concat_message = "".join(self.field_end_queue.queue).strip()
+ 
+-            if not self._could_form_end_identifier(concat_message, adapter_name):
++            if not self._could_form_end_identifier(concat_message, markers):
+                 # Buffer cannot form end identifier, safe to flush out the tokens in the buffer.
+                 token = self.flush()
+             elif self.field_end_queue.qsize() > 10:
+@@ -421,21 +401,17 @@ class StreamListener:
+         adapter = _get_adapter()
+         if isinstance(adapter, JSONAdapter):
+             return last_tokens
+-        elif isinstance(adapter, XMLAdapter):
+-            boundary_index = last_tokens.find(f"</{self._wire_field_name}>")
+-            if boundary_index == -1:
+-                boundary_index = len(last_tokens)
+-            return last_tokens[:boundary_index]
+-        elif isinstance(adapter, ChatAdapter):
+-            boundary_index = last_tokens.find("[[")
+-            if boundary_index == -1:
+-                boundary_index = len(last_tokens)
+-            return last_tokens[:boundary_index]
+-        else:
+-            raise ValueError(
+-                f"Unsupported adapter for streaming: {adapter}, please use one of the following adapters: "
+-                f"{', '.join([a.__name__ for a in ADAPTER_SUPPORT_STREAMING])}"
+-            )
++        markers = self._markers(adapter)
++        match = markers.end_identifier.search(last_tokens)
++        if match:
++            return last_tokens[: match.start()]
++        if isinstance(adapter, XMLAdapter):
++            return last_tokens
++        # No complete end marker: hold back a trailing partial one rather than yield it.
++        for i in range(len(last_tokens)):
++            if any(prefix.startswith(last_tokens[i:]) for prefix in markers.end_pattern_prefixes if prefix):
++                return last_tokens[:i]
++        return last_tokens
+ 
+     def finalize(self) -> StreamResponse | None:
+         """Finalize the stream and flush any remaining buffered tokens.
+diff --git a/tests/streaming/test_streaming.py b/tests/streaming/test_streaming.py
+index d7499fa..af29e91 100644
+--- a/tests/streaming/test_streaming.py
++++ b/tests/streaming/test_streaming.py
+@@ -2713,3 +2713,71 @@ async def test_streamify_preserves_nonstreaming_responses_calls(asynchronous, mo
+     assert len(calls) == 1
+     assert lm.history[0]["usage"]["total_tokens"] == 13
+     assert lm.history[1]["usage"] == {}
++
++
++class _BraceAdapter(dspy.ChatAdapter):
++    """Writes fields as {{name}}value{{/name}}."""
++
++    def parse(self, signature, completion):
++        return {"answer": completion.split("}}")[1].split("{{")[0]}
++
++    def stream_markers(self, field_name):
++        import re
++
++        from dspy.adapters.base import StreamMarkers
++
++        return StreamMarkers(
++            start_identifier="{{" + field_name + "}}",
++            end_identifier=re.compile(r"\{\{/?\w+\}\}"),
++            start_indicator="{",
++            end_pattern_prefixes=("{", "{{", "{{/"),
++            end_pattern_contains="{{",
++        )
++
++
++async def _stream_with_adapter(adapter, parts):
++    program = dspy.streamify(
++        dspy.Predict("question->answer"),
++        stream_listeners=[dspy.streaming.StreamListener(signature_field_name="answer")],
++    )
++
++    async def stream(*args, **kwargs):
++        for part in parts:
++            yield ModelResponseStream(model="gpt-4o-mini", choices=[StreamingChoices(delta=Delta(content=part))])
++
++    with patch_streaming(side_effect=stream):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=adapter):
++            return [v async for v in program(question="q") if isinstance(v, dspy.streaming.StreamResponse)]
++
++
++@pytest.mark.anyio
++@pytest.mark.parametrize(
++    "parts",
++    [
++        ["{{answer}}Hello world", "{{/answer}}"],
++        ["{{ans", "wer}}Hello ", "world{", "{/", "answer", "}}\n{{next}}x"],
++    ],
++)
++async def test_custom_adapter_streams_markers_and_cuts_at_end(parts):
++    chunks = await _stream_with_adapter(_BraceAdapter(), parts)
++    assert "".join(c.chunk for c in chunks) == "Hello world"
++    assert chunks[-1].is_last_chunk
++
++
++@pytest.mark.anyio
++async def test_chat_adapter_subclass_streams():
++    class Sub(dspy.ChatAdapter):
++        pass
++
++    chunks = await _stream_with_adapter(Sub(), ["[[ ## answer ## ]]\nHi there", "\n\n[[ ## completed ## ]]"])
++    assert "".join(c.chunk for c in chunks) == "Hi there"
++
++
++@pytest.mark.anyio
++async def test_adapter_without_markers_is_rejected():
++    class NoStream(dspy.ChatAdapter):
++        def stream_markers(self, field_name):
++            return None
++
++    with pytest.raises(ValueError, match="^Unsupported adapter for streaming: NoStream"):
++        await _stream_with_adapter(NoStream(), ["[[ ## answer ## ]]\nHi"])
