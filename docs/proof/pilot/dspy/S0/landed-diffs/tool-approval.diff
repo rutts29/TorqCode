@@ -1,0 +1,353 @@
+diff --git a/dspy/adapters/types/__init__.py b/dspy/adapters/types/__init__.py
+index 9ea5024..5c0e91d 100644
+--- a/dspy/adapters/types/__init__.py
++++ b/dspy/adapters/types/__init__.py
+@@ -6,6 +6,6 @@ from dspy.adapters.types.file import File
+ from dspy.adapters.types.history import History
+ from dspy.adapters.types.image import Image
+ from dspy.adapters.types.reasoning import Reasoning
+-from dspy.adapters.types.tool import Tool, ToolCallResults, ToolCalls
++from dspy.adapters.types.tool import Tool, ToolApprovalDecision, ToolApprovalRequest, ToolCallResults, ToolCalls
+ 
+ __all__ = ["History", "Image", "Audio", "File", "Type", "Tool", "ToolCalls", "ToolCallResults", "Code", "Reasoning", "BoundingBox"]
+diff --git a/dspy/adapters/types/tool.py b/dspy/adapters/types/tool.py
+index 0173ec4..457837b 100644
+--- a/dspy/adapters/types/tool.py
++++ b/dspy/adapters/types/tool.py
+@@ -1,5 +1,6 @@
+ import asyncio
+ import inspect
++from dataclasses import dataclass
+ from decimal import Decimal
+ from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, get_origin, get_type_hints
+ 
+@@ -25,6 +26,24 @@ class _MCPToolClient(Protocol):
+     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any: ...
+ 
+ 
++@dataclass(frozen=True)
++class ToolApprovalRequest:
++    """A request for a person (or policy) to approve one tool call made by an agent."""
++
++    tool_name: str
++    args: dict[str, Any]
++    tool_call_id: str | None = None
++
++
++@dataclass(frozen=True)
++class ToolApprovalDecision:
++    """The answer to a `ToolApprovalRequest`. `args`, if given, replace the model's arguments."""
++
++    approved: bool
++    args: dict[str, Any] | None = None
++    reason: str | None = None
++
++
+ class Tool(Type):
+     """Tool class.
+ 
+@@ -39,6 +58,7 @@ class Tool(Type):
+     arg_types: dict[str, Any] | None = None
+     arg_desc: dict[str, str] | None = None
+     has_kwargs: bool = False
++    requires_approval: bool = False
+ 
+     def __init__(
+         self,
+@@ -48,6 +68,7 @@ class Tool(Type):
+         args: dict[str, Any] | None = None,
+         arg_types: dict[str, Any] | None = None,
+         arg_desc: dict[str, str] | None = None,
++        requires_approval: bool = False,
+     ):
+         """Initialize the Tool class.
+ 
+@@ -65,6 +86,8 @@ class Tool(Type):
+                 from arg name to the type of the argument. Defaults to None.
+             arg_desc (Optional[dict[str, str]], optional): Descriptions for each arg, represented as a
+                 dictionary from arg name to description string. Defaults to None.
++            requires_approval (bool, optional): Whether `dspy.ReAct` must get approval from its `approve_tool`
++                function before running this tool. Calling the tool directly never asks. Defaults to False.
+ 
+         Examples:
+ 
+@@ -77,7 +100,8 @@ class Tool(Type):
+         # Expected output: {'x': {'type': 'integer'}, 'y': {'type': 'string', 'default': 'hello'}}
+         ```
+         """
+-        super().__init__(func=func, name=name, desc=desc, args=args, arg_types=arg_types, arg_desc=arg_desc)
++        super().__init__(func=func, name=name, desc=desc, args=args, arg_types=arg_types, arg_desc=arg_desc,
++                         requires_approval=requires_approval)
+         self._parse_function(func, arg_desc)
+ 
+     def _parse_function(self, func: Callable, arg_desc: dict[str, str] | None = None):
+diff --git a/dspy/predict/react.py b/dspy/predict/react.py
+index c06f4fb..3af7322 100644
+--- a/dspy/predict/react.py
++++ b/dspy/predict/react.py
+@@ -1,12 +1,19 @@
+ from __future__ import annotations
+ 
++import inspect
+ import logging
+ from typing import TYPE_CHECKING, Any, Callable, get_args
+ 
+ import pydantic
+ 
+ import dspy
+-from dspy.adapters.types.tool import Tool, ToolCallResults, ToolCalls
++from dspy.adapters.types.tool import (
++    Tool,
++    ToolApprovalDecision,
++    ToolApprovalRequest,
++    ToolCallResults,
++    ToolCalls,
++)
+ from dspy.primitives.module import Module
+ from dspy.primitives.prediction import Prediction
+ from dspy.signatures.signature import ensure_signature
+@@ -47,10 +54,18 @@ class ReAct(Module):
+         tools: Functions, callable objects, or ``dspy.Tool`` instances available to the agent.
+         max_iters: Maximum number of tool-calling turns before a final submit attempt. Every call
+             shows the model its current turn and how many remain.
++        approve_tool: Called with a ``ToolApprovalRequest`` before each call of a tool with
++            ``requires_approval=True``. Returns a ``bool`` or a ``ToolApprovalDecision`` (which may
++            replace the arguments). Required if any tool needs approval. May be a coroutine function
++            in async calls only.
+     """
+ 
+-    def __init__(self, signature: type[Signature], tools: list[Callable | Tool], max_iters: int = 20):
++    def __init__(self, signature: type[Signature], tools: list[Callable | Tool],
++        max_iters: int = 20,
++        approve_tool: Callable[[ToolApprovalRequest], bool | ToolApprovalDecision] | None = None,
++    ):
+         super().__init__()
++        self.approve_tool = approve_tool
+         self.signature = ensure_signature(signature)
+         self.max_iters = max_iters
+ 
+@@ -71,6 +86,10 @@ class ReAct(Module):
+             )
+ 
+         user_tools = [tool if isinstance(tool, Tool) else Tool(tool) for tool in tools]
++        unapproved = [tool.name for tool in user_tools if tool.requires_approval]
++        if unapproved and approve_tool is None:
++            names = ", ".join(f"`{name}`" for name in unapproved)
++            raise ValueError(f"Tool(s) {names} have requires_approval=True, so `approve_tool` must be provided.")
+         self.tools = {tool.name: tool for tool in user_tools}
+         if "submit" in self.tools:
+             raise ValueError("`submit` is reserved by ReAct as the final-output tool.")
+@@ -230,6 +249,55 @@ class ReAct(Module):
+         after = "this is your last turn" if remaining == 0 else f"{remaining} more after this one"
+         return {_TURN_BUDGET_FIELD: f"Turn {turn} of {max_iters} ({after})."}
+ 
++    def _needs_approval(self, tool_name: str) -> bool:
++        # `approve_tool` is read with getattr because agents pickled before it existed skip `__init__`.
++        return tool_name != "submit" and getattr(self.tools[tool_name], "requires_approval", False)
++
++    @staticmethod
++    def _approval_request(tool_call) -> ToolApprovalRequest:
++        return ToolApprovalRequest(
++            tool_name=tool_call.name, args=dict(tool_call.args or {}), tool_call_id=tool_call.id
++        )
++
++    def _call_approver(self, tool_call) -> bool | ToolApprovalDecision | Exception:
++        approve_tool = self.approve_tool
++        if inspect.iscoroutinefunction(approve_tool):
++            raise TypeError("`approve_tool` is a coroutine function; use `acall` or provide a sync function.")
++        try:
++            result = approve_tool(self._approval_request(tool_call))
++        except Exception as err:
++            return err
++        if inspect.isawaitable(result):
++            if inspect.iscoroutine(result):
++                result.close()
++            raise TypeError("`approve_tool` returned an awaitable; use `acall` or provide a sync function.")
++        return result
++
++    async def _acall_approver(self, tool_call) -> bool | ToolApprovalDecision | Exception:
++        try:
++            result = self.approve_tool(self._approval_request(tool_call))
++            if inspect.isawaitable(result):
++                result = await result
++        except Exception as err:
++            return err
++        return result
++
++    @staticmethod
++    def _resolve_approval(tool_call, result) -> tuple[dict[str, Any], str | None]:
++        """Turn the approver's answer into (args to run with, denial message or None)."""
++        args = tool_call.args or {}
++        if isinstance(result, Exception):
++            return args, f"Tool call denied: {result}" if str(result) else "Tool call denied."
++        if isinstance(result, ToolApprovalDecision):
++            approved, reason = result.approved, result.reason
++            if approved and result.args is not None:
++                args = result.args
++        else:
++            approved, reason = bool(result), None
++        if approved:
++            return args, None
++        return args, f"Tool call denied: {reason}" if reason else "Tool call denied."
++
+     def _execute_tool_calls(self, tool_calls: ToolCalls) -> tuple[ToolCallResults, dict[str, Any] | None]:
+         values = []
+         is_errors = []
+@@ -241,8 +309,16 @@ class ReAct(Module):
+                 is_errors.append(True)
+                 continue
+ 
++            args = tool_call.args or {}
++            if self._needs_approval(tool_call.name):
++                args, denial = self._resolve_approval(tool_call, self._call_approver(tool_call))
++                if denial is not None:
++                    values.append(denial)
++                    is_errors.append(True)
++                    continue
++
+             try:
+-                value = self.tools[tool_call.name](**(tool_call.args or {}))
++                value = self.tools[tool_call.name](**args)
+                 values.append(value)
+                 is_errors.append(False)
+                 if tool_call.name == "submit" and isinstance(value, dict):
+@@ -264,8 +340,16 @@ class ReAct(Module):
+                 is_errors.append(True)
+                 continue
+ 
++            args = tool_call.args or {}
++            if self._needs_approval(tool_call.name):
++                args, denial = self._resolve_approval(tool_call, await self._acall_approver(tool_call))
++                if denial is not None:
++                    values.append(denial)
++                    is_errors.append(True)
++                    continue
++
+             try:
+-                value = await self.tools[tool_call.name].acall(**(tool_call.args or {}))
++                value = await self.tools[tool_call.name].acall(**args)
+                 values.append(value)
+                 is_errors.append(False)
+                 if tool_call.name == "submit" and isinstance(value, dict):
+diff --git a/tests/predict/test_react.py b/tests/predict/test_react.py
+index 76d95ed..aff3f27 100644
+--- a/tests/predict/test_react.py
++++ b/tests/predict/test_react.py
+@@ -692,3 +692,117 @@ def test_tool_observation_preserves_custom_type():
+     ]
+     assert len(images) == 2
+     assert result.answer == "done"
++
++
++def _approval_script(calls):
++    return [
++        {"next_thought": "Act.", "tool_calls": dspy.ToolCalls.from_dict_list(calls)},
++        {
++            "next_thought": "Done.",
++            "tool_calls": dspy.ToolCalls.from_dict_list([{"name": "submit", "args": {"answer": "ok"}}]),
++        },
++    ]
++
++
++def _run_approval(agent, calls, use_async=False):
++    with dspy.context(lm=dspy.utils.DummyLM(_approval_script(calls)), adapter=dspy.ChatAdapter()):
++        if use_async:
++            return asyncio.run(agent.acall(question="q"))
++        return agent(question="q")
++
++
++def _tool_results(pred):
++    return pred.history.messages[0]["tool_calls"].tool_call_results.tool_call_results
++
++
++def test_tool_requires_approval_flag_not_sent_and_direct_call_does_not_ask():
++    tool = dspy.Tool(lambda x: x, name="t", args={"x": {"type": "integer"}}, arg_types={"x": int}, requires_approval=True)
++    assert tool.requires_approval is True
++    assert "requires_approval" not in str(tool.as_function_tool())
++    assert tool(x=1) == 1
++    assert asyncio.run(tool.acall(x=1)) == 1
++
++
++def test_react_requires_approve_tool_and_names_tool():
++    def delete_file(path: str) -> str:
++        return path
++
++    with pytest.raises(ValueError, match="delete_file"):
++        dspy.ReAct("question -> answer", tools=[dspy.Tool(delete_file, requires_approval=True)])
++
++
++@pytest.mark.parametrize("use_async", [False, True])
++def test_react_approval_flow(use_async):
++    ran = []
++    requests = []
++
++    def safe(x: int) -> int:
++        ran.append(("safe", x))
++        return x
++
++    def risky(x: int) -> int:
++        ran.append(("risky", x))
++        return x
++
++    def approve(request):
++        requests.append(request)
++        if request.args["x"] == 1:
++            return dspy.adapters.types.tool.ToolApprovalDecision(approved=True, args={"x": 100})
++        if request.args["x"] == 2:
++            return False
++        if request.args["x"] == 3:
++            return dspy.adapters.types.tool.ToolApprovalDecision(approved=False, reason="nope")
++        raise RuntimeError("boom")
++
++    agent = dspy.ReAct(
++        "question -> answer", tools=[safe, dspy.Tool(risky, requires_approval=True)], approve_tool=approve
++    )
++    calls = [{"name": "safe", "args": {"x": 0}}] + [{"name": "risky", "args": {"x": i}} for i in (1, 2, 3, 4)]
++    pred = _run_approval(agent, calls, use_async)
++
++    assert ran == [("safe", 0), ("risky", 100)]
++    assert [r.args["x"] for r in requests] == [1, 2, 3, 4]
++    assert [r.tool_name for r in requests] == ["risky"] * 4
++    assert all(r.tool_call_id for r in requests)
++    results = _tool_results(pred)
++    assert [r.is_error for r in results] == [False, False, True, True, True]
++    assert [r.value for r in results[2:]] == [
++        "Tool call denied.",
++        "Tool call denied: nope",
++        "Tool call denied: boom",
++    ]
++    original = pred.history.messages[0]["tool_calls"].tool_calls[1]
++    assert original.args == {"x": 1}
++    assert pred.termination_reason == "submit"
++
++
++def test_react_async_approver_awaited_in_acall():
++    ran = []
++
++    def risky(x: int) -> int:
++        ran.append(x)
++        return x
++
++    async def approve(request):
++        await asyncio.sleep(0)
++        return True
++
++    agent = dspy.ReAct("question -> answer", tools=[dspy.Tool(risky, requires_approval=True)], approve_tool=approve)
++    _run_approval(agent, [{"name": "risky", "args": {"x": 1}}], use_async=True)
++    assert ran == [1]
++
++
++def test_react_async_approver_in_sync_call_raises_type_error():
++    ran = []
++
++    def risky(x: int) -> int:
++        ran.append(x)
++        return x
++
++    async def approve(request):
++        return True
++
++    agent = dspy.ReAct("question -> answer", tools=[dspy.Tool(risky, requires_approval=True)], approve_tool=approve)
++    with pytest.raises(TypeError):
++        _run_approval(agent, [{"name": "risky", "args": {"x": 1}}])
++    assert ran == []

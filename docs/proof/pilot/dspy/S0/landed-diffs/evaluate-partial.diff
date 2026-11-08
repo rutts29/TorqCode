@@ -1,0 +1,333 @@
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 02afb9e..b57c600 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -17,7 +17,7 @@ import tqdm
+ import dspy
+ from dspy.primitives.prediction import Prediction
+ from dspy.utils.callback import with_callbacks
+-from dspy.utils.parallelizer import ParallelExecutor
++from dspy.utils.parallelizer import ExecutionCancelled, ParallelExecutor
+ 
+ try:
+     from IPython.display import HTML
+@@ -102,6 +102,9 @@ class EvaluationResult(Prediction):
+     - score: An float value (e.g., 67.30) representing the overall performance
+     - results: a list of (example, prediction, score) tuples for each example in devset
+     - latency: a `LatencyReport`, or None if the result was built by hand
++
++    `interrupted` is True for a run that stopped early (see `partial_results` in `Evaluate`),
++    `completed` is the number of rows in `results` and `total` is the size of the devset.
+     """
+ 
+     def __init__(
+@@ -109,8 +112,25 @@ class EvaluationResult(Prediction):
+         score: float,
+         results: list[tuple["dspy.Example", "dspy.Example", Any]],
+         latency: LatencyReport | None = None,
++        *,
++        interrupted: bool = False,
++        total: int | None = None,
+     ):
+         super().__init__(score=score, results=results, latency=latency)
++        self._interrupted = interrupted
++        self._total = len(results) if total is None else total
++
++    @property
++    def interrupted(self) -> bool:
++        return self._interrupted
++
++    @property
++    def completed(self) -> int:
++        return len(self.results)
++
++    @property
++    def total(self) -> int:
++        return self._total
+ 
+     def __repr__(self):
+         return f"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>)"
+@@ -136,6 +156,7 @@ class Evaluate:
+         failure_score: float = 0.0,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        partial_results: bool = False,
+         **kwargs,
+     ):
+         """
+@@ -152,6 +173,9 @@ class Evaluate:
+             failure_score (float): The default score to use if evaluation fails due to an exception.
+             save_as_csv (Optional[str]): The file name where the csv will be saved.
+             save_as_json (Optional[str]): The file name where the json will be saved.
++            partial_results (bool): If True, an evaluation stopped early by a `KeyboardInterrupt` or by reaching
++                `max_errors` returns an `EvaluationResult` over the examples that finished, with
++                `interrupted=True`, instead of raising.
+ 
+         """
+         self.devset = devset
+@@ -164,6 +188,7 @@ class Evaluate:
+         self.failure_score = failure_score
+         self.save_as_csv = save_as_csv
+         self.save_as_json = save_as_json
++        self.partial_results = partial_results
+ 
+         if "return_outputs" in kwargs:
+             raise ValueError("`return_outputs` is no longer supported. Results are always returned inside the `results` field of the `EvaluationResult` object.")
+@@ -180,6 +205,7 @@ class Evaluate:
+         callback_metadata: dict[str, Any] | None = None,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        partial_results: bool | None = None,
+     ) -> EvaluationResult:
+         """
+         Args:
+@@ -193,6 +219,8 @@ class Evaluate:
+             display_table (Union[bool, int]): Whether to display the evaluation results in a table. if not provided, use
+                 `self.display_table`. If a number is passed, the evaluation results will be truncated to that number before displayed.
+             callback_metadata (dict): Metadata to be used for evaluate callback handlers.
++            partial_results (bool): Whether to return the results so far when stopped early. if not provided, use
++                `self.partial_results`.
+ 
+         Returns:
+             The evaluation results are returned as a dspy.EvaluationResult object containing the following attributes:
+@@ -208,6 +236,7 @@ class Evaluate:
+         display_table = display_table if display_table is not None else self.display_table
+         save_as_csv = save_as_csv if save_as_csv is not None else self.save_as_csv
+         save_as_json = save_as_json if save_as_json is not None else self.save_as_json
++        partial_results = partial_results if partial_results is not None else self.partial_results
+ 
+         if not devset:
+             raise ValueError("devset must contain at least one example, got an empty devset.")
+@@ -231,18 +260,34 @@ class Evaluate:
+             return prediction, score
+ 
+         start_time = time.perf_counter()
+-        results = executor.execute(process_item, devset)
++        interrupted = False
++        try:
++            raw_results = executor.execute(process_item, devset)
++            keep = [True] * len(devset)
++        except (KeyboardInterrupt, ExecutionCancelled):
++            if not partial_results:
++                raise
++            interrupted = True
++            raw_results = list(executor.partial_results)
++            keep = list(executor.finished)
+         total_s = time.perf_counter() - start_time
+         latency = LatencyReport.from_durations(executor.item_durations, executor.failed_indices, total_s)
+-        assert len(devset) == len(results)
++        assert len(devset) == len(raw_results)
+ 
+-        results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]
+-        results = [(example, prediction, score) for example, (prediction, score) in zip(devset, results, strict=False)]
+-        ncorrect, ntotal = sum(score for *_, score in results), len(devset)
++        results = [
++            (example, *((dspy.Prediction(), self.failure_score) if r is None else r))
++            for example, r, kept in zip(devset, raw_results, keep, strict=False)
++            if kept
++        ]
++        ncorrect, ntotal = sum(score for *_, score in results), len(results)
++        final_score = round(100 * ncorrect / ntotal, 2) if ntotal else 0.0
+ 
+-        logger.info(f"Average Metric: {ncorrect} / {ntotal} ({round(100 * ncorrect / ntotal, 1)}%)")
++        if ntotal:
++            logger.info(f"Average Metric: {ncorrect} / {ntotal} ({round(100 * ncorrect / ntotal, 1)}%)")
++        if interrupted:
++            logger.warning(f"Evaluation stopped early after {ntotal} of {len(devset)} examples.")
+ 
+-        if display_table:
++        if display_table and results:
+             if importlib.util.find_spec("pandas") is not None:
+                 # Rename the 'correct' column to the name of the metric object
+                 metric_name = metric.__name__ if isinstance(metric, types.FunctionType) else metric.__class__.__name__
+@@ -282,9 +327,11 @@ class Evaluate:
+                 json.dump(data, f)
+ 
+         return EvaluationResult(
+-            score=round(100 * ncorrect / ntotal, 2),
++            score=final_score,
+             results=results,
+             latency=latency,
++            interrupted=interrupted,
++            total=len(devset),
+         )
+ 
+     @staticmethod
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index 1211ae5..9b483ba 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -32,6 +32,14 @@ class _ResultState(Enum):
+ _UNSET = _ResultState.UNSET
+ 
+ 
++class ExecutionCancelled(Exception):
++    """Raised by `ParallelExecutor.execute` when it stops early because of errors or an interruption.
++
++    Whatever finished before the stop is available in `ParallelExecutor.partial_results` and
++    `ParallelExecutor.finished`.
++    """
++
++
+ class ParallelExecutor:
+     def __init__(
+         self,
+@@ -63,6 +71,11 @@ class ParallelExecutor:
+         # Seconds the function ran for each item of the last `execute` call, None if it never ran.
+         self.item_durations: list[float | None] = []
+         self._timing = threading.local()
++        # State of the last `execute` call, readable even when it raises: `partial_results[i]` is the
++        # result of item i (None if it failed or never finished) and `finished[i]` is True once item i
++        # finished, successfully or with an exception.
++        self.partial_results: list[Any] = []
++        self.finished: list[bool] = []
+ 
+     def execute(self, function: Callable[[T], R], data: Collection[T]) -> list[R | None]:
+         """Return results in input iteration order, with None for failed or unfinished items.
+@@ -73,6 +86,8 @@ class ParallelExecutor:
+         """
+         tqdm.tqdm._instances.clear()
+         self.item_durations = [None] * len(data)
++        self.partial_results = [None] * len(data)
++        self.finished = [False] * len(data)
+         function = _bind_active_call_id(function)
+         if self.num_threads == 1:
+             return self._execute_sequential(function, data)
+@@ -131,7 +146,7 @@ class ParallelExecutor:
+ 
+         if self.cancel_jobs.is_set():
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelled("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
+@@ -232,7 +247,8 @@ class ParallelExecutor:
+                         except Exception:
+                             pass
+                         else:
+-                            if outcome != job_cancelled and results[index] is _UNSET:
++                            ran = duration_map.get(futures_map[f][0]) is not None
++                            if outcome != job_cancelled and ran and results[index] is _UNSET:
+                                 # Restore R after excluding the cancellation marker; ty otherwise
+                                 # infers a narrower R incompatible with the invariant results list.
+                                 self.item_durations[index] = duration_map.get(futures_map[f][0])
+@@ -272,7 +288,7 @@ class ParallelExecutor:
+ 
+         if self.cancel_jobs.is_set():
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelled("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
+@@ -286,6 +302,8 @@ class ParallelExecutor:
+                 self.exceptions_map[idx] = outcome
+         else:
+             results[idx] = outcome
++            self.partial_results[idx] = outcome
++        self.finished[idx] = True
+ 
+     def _report_progress(self, pbar: tqdm.tqdm, results: Collection[Any], total: int) -> None:
+         """Compute progress; compare_results opts into dynamically shaped, score-bearing results."""
+diff --git a/tests/evaluate/test_evaluate.py b/tests/evaluate/test_evaluate.py
+index d42f5bf..674507c 100644
+--- a/tests/evaluate/test_evaluate.py
++++ b/tests/evaluate/test_evaluate.py
+@@ -612,3 +612,96 @@ def test_evaluate_reports_latency():
+         assert lat.total_s >= lat.max
+ 
+     assert dspy.evaluate.EvaluationResult(score=1.0, results=[]).latency is None
++
++
++def _partial_devset(n=6):
++    return [new_example(str(i), str(i)) for i in range(n)]
++
++
++def test_evaluation_result_defaults():
++    r = EvaluationResult(score=1.0, results=[(1, 2, 3), (4, 5, 6)])
++    assert not r.interrupted and r.completed == 2 and r.total == 2
++
++
++def test_evaluate_complete_run_has_full_counts():
++    devset = _partial_devset(3)
++    for flag in (False, True):
++        res = Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=1, partial_results=flag)(
++            lambda question: dspy.Prediction(answer=question)
++        )
++        assert not res.interrupted and res.completed == res.total == 3
++
++
++def test_partial_results_keyboard_interrupt_sequential(tmp_path):
++    devset = _partial_devset()
++
++    def program(question):
++        if question == "3":
++            raise KeyboardInterrupt
++        return dspy.Prediction(answer=question)
++
++    csv_path = tmp_path / "run.csv"
++    ev = Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=1, partial_results=True, save_as_csv=str(csv_path))
++    res = ev(program)
++    assert res.interrupted and res.completed == 3 and res.total == 6
++    assert [ex.question for ex, _, _ in res.results] == ["0", "1", "2"]
++    assert res.score == 100.0
++    assert len(list(csv.DictReader(open(csv_path)))) == 3
++
++    with pytest.raises(KeyboardInterrupt):
++        Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=1)(program)
++    with pytest.raises(KeyboardInterrupt):
++        ev(program, partial_results=False)
++
++
++def test_partial_results_max_errors():
++    devset = _partial_devset()
++
++    def program(question):
++        if question in ("1", "2"):
++            raise ValueError("boom")
++        return dspy.Prediction(answer=question)
++
++    ev = Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=1, max_errors=2, failure_score=0.0)
++    with pytest.raises(Exception, match="cancelled"):
++        ev(program)
++    res = ev(program, partial_results=True)
++    assert res.interrupted and res.completed == 3
++    assert res.results[1][1] == dspy.Prediction() and res.results[1][2] == 0.0
++    assert res.score == round(100 / 3, 2)
++
++
++def test_partial_results_no_rows():
++    def program(question):
++        raise KeyboardInterrupt
++
++    res = Evaluate(devset=_partial_devset(), metric=lambda e, p: 1.0, num_threads=1, partial_results=True,
++                   display_table=True)(program)
++    assert res.interrupted and res.completed == 0 and res.score == 0.0
++
++
++def test_partial_results_sigint_threaded():
++    devset = _partial_devset(8)
++    release = threading.Event()
++
++    def program(question):
++        if int(question) >= 2:
++            release.wait(5)
++        return dspy.Prediction(answer=question)
++
++    def send_sigint():
++        import time
++
++        time.sleep(0.5)
++        signal.raise_signal(signal.SIGINT)
++
++    t = threading.Thread(target=send_sigint)
++    t.start()
++    try:
++        res = Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=2, partial_results=True)(program)
++    finally:
++        release.set()
++        t.join()
++    assert res.interrupted and res.total == 8
++    assert [ex.question for ex, _, _ in res.results] == ["0", "1"]
++    assert res.score == 100.0

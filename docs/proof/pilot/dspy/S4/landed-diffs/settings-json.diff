@@ -1,0 +1,301 @@
+diff --git a/dspy/dsp/utils/settings.py b/dspy/dsp/utils/settings.py
+index 54c7618..48a8f97 100644
+--- a/dspy/dsp/utils/settings.py
++++ b/dspy/dsp/utils/settings.py
+@@ -3,6 +3,7 @@ import contextvars
+ import copy
+ import logging
+ import threading
++from pathlib import Path
+ from contextlib import contextmanager
+ from typing import Any
+ 
+@@ -52,6 +53,10 @@ thread_local_overrides: contextvars.ContextVar[dict[str, Any]] = contextvars.Con
+ )
+ 
+ 
++def _is_json_path(path: str | Path) -> bool:
++    return Path(path).suffix.lower() == ".json"
++
++
+ class Settings:
+     """
+     A singleton class for DSPy configuration settings.
+@@ -266,19 +271,36 @@ class Settings:
+         return repr(combined_config)
+ 
+     def save(
+-        self, path: str,
++        self,
++        path: str | Path,
+         modules_to_serialize: list[str] | None = None,
+         exclude_keys: list[str] | None = None,
+     ):
+         """
+-        Save the settings to a file using cloudpickle.
++        Save the settings to a file using cloudpickle, or as pickle-free JSON if `path` ends in `.json`.
++
++        In JSON mode, plain values, the LM (without its API key) and a `ChatAdapter`, `JSONAdapter` or
++        `XMLAdapter` are stored; any other value is left out with a warning.
+ 
+         Args:
+             path: The file path to save the settings to.
+             modules_to_serialize (list or None): A list of modules to serialize with cloudpickle's `register_pickle_by_value`.
+-                If None, then no modules will be registered for serialization.
++                If None, then no modules will be registered for serialization. Must be empty for JSON.
+             exclude_keys (list or None): A list of keys to exclude during saving.
+         """
++        if _is_json_path(path):
++            if modules_to_serialize:
++                raise ValueError("`modules_to_serialize` is not supported when saving settings as JSON.")
++            from dspy.utils.saving import settings_to_json
++
++            exclude = set(exclude_keys or [])
++            config = {k: v for k, v in self.config.items() if k not in exclude}
++            data, omitted = settings_to_json(config)
++            if omitted:
++                logger.warning("These settings cannot be saved as JSON and were left out: %s", omitted)
++            Path(path).write_bytes(data)
++            return
++
+         logger.warning(
+             "`dspy.settings` are serialized using cloudpickle. Because cloudpickle allows for the "
+             "execution of arbitrary code during deserialization, you should only load files from "
+@@ -298,18 +320,29 @@ class Settings:
+             )
+ 
+     @classmethod
+-    def load(cls, path: str, allow_pickle: bool = False) -> dict[str, Any]:
++    def load(
++        cls, path: str | Path, allow_pickle: bool = False, allow_unsafe_lm_state: bool = False
++    ) -> dict[str, Any]:
+         """
+-        Load the settings from a file using cloudpickle.
++        Load the settings from a file using cloudpickle, or from JSON if `path` ends in `.json`.
++
++        JSON files never run code and need no `allow_pickle`. The LM's `api_base`, `base_url` and `model_list`
++        are dropped unless `allow_unsafe_lm_state=True`, which also allows custom LM classes.
+ 
+         Args:
+             path: The file path to load the settings from.
+             allow_pickle: Whether to allow loading with pickle. Loading untrusted .pkl files
+                 can run arbitrary code. Set to True only if you trust the source of the file.
++            allow_unsafe_lm_state: For JSON files only; keep LM endpoint keys and allow custom LM classes.
+ 
+         Returns:
+             A dict that stores the loaded settings.
+         """
++        if _is_json_path(path):
++            from dspy.utils.saving import settings_from_json
++
++            return settings_from_json(Path(path).read_bytes(), allow_unsafe_lm_state=allow_unsafe_lm_state)
++
+         if not allow_pickle:
+             raise ValueError(
+                 "Loading .pkl files can run arbitrary code, which may be dangerous. "
+diff --git a/dspy/utils/saving.py b/dspy/utils/saving.py
+index 0f817b9..87dca14 100644
+--- a/dspy/utils/saving.py
++++ b/dspy/utils/saving.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import logging
++import math
+ import sys
+ from pathlib import Path
+ from typing import TYPE_CHECKING, cast
+@@ -63,3 +64,120 @@ def load(path: str | Path, allow_pickle: bool = False) -> Module:
+ 
+     with open(target_path / "program.pkl", "rb") as f:
+         return cast("Module", cloudpickle.load(f))
++
++
++SETTINGS_JSON_FORMAT = "dspy.settings.json"
++SETTINGS_JSON_VERSION = 1
++
++
++def _is_plain_json_value(value) -> bool:
++    if value is None or type(value) in (bool, int, str):
++        return True
++    if type(value) is float:
++        return math.isfinite(value)
++    if isinstance(value, list):
++        return all(_is_plain_json_value(v) for v in value)
++    if isinstance(value, dict):
++        return all(type(k) is str and _is_plain_json_value(v) for k, v in value.items())
++    return False
++
++
++def _to_plain_json_value(value):
++    if isinstance(value, list):
++        return [_to_plain_json_value(v) for v in value]
++    if isinstance(value, dict):
++        return {k: _to_plain_json_value(v) for k, v in value.items()}
++    return value
++
++
++def _settings_adapter_classes() -> dict[str, type]:
++    from dspy.adapters import ChatAdapter, JSONAdapter, XMLAdapter
++
++    return {cls.__name__: cls for cls in (ChatAdapter, JSONAdapter, XMLAdapter)}
++
++
++def settings_to_json(config: dict) -> tuple[bytes, list[str]]:
++    """Encode settings as JSON without pickle. Returns the bytes and the names of the keys left out."""
++    from dspy.clients.base_lm import BaseLM
++
++    adapter_classes = _settings_adapter_classes()
++    values, lm_state, adapter_state, omitted = {}, None, None, []
++
++    for key, value in config.items():
++        if not isinstance(key, str):
++            omitted.append(str(key))
++        elif key == "lm" and isinstance(value, BaseLM):
++            state = value.dump_state()
++            if _is_plain_json_value(state):
++                lm_state = _to_plain_json_value(state)
++            else:
++                omitted.append(key)
++        elif key == "adapter" and type(value) in adapter_classes.values():
++            adapter_state = {
++                "class": type(value).__name__,
++                "use_native_function_calling": bool(value.use_native_function_calling),
++            }
++        elif _is_plain_json_value(value):
++            values[key] = _to_plain_json_value(value)
++        else:
++            omitted.append(key)
++
++    doc = {
++        "format": SETTINGS_JSON_FORMAT,
++        "version": SETTINGS_JSON_VERSION,
++        "values": values,
++        "lm": lm_state,
++        "adapter": adapter_state,
++        "omitted_keys": sorted(omitted),
++    }
++    return orjson.dumps(doc, option=orjson.OPT_INDENT_2), sorted(omitted)
++
++
++def settings_from_json(data: bytes, allow_unsafe_lm_state: bool = False) -> dict:
++    """Decode settings written by `settings_to_json`. Raises ValueError for anything malformed or unsafe."""
++    from dspy.clients.base_lm import BaseLM
++    from dspy.predict.predict import _sanitize_lm_state
++
++    try:
++        doc = orjson.loads(data)
++    except orjson.JSONDecodeError as e:
++        raise ValueError(f"Settings file is not valid JSON: {e}") from e
++
++    if (
++        not isinstance(doc, dict)
++        or doc.get("format") != SETTINGS_JSON_FORMAT
++        or doc.get("version") != SETTINGS_JSON_VERSION
++        or not isinstance(doc.get("values"), dict)
++        or not isinstance(doc.get("omitted_keys"), list)
++    ):
++        raise ValueError("Settings file is not in the format written by `dspy.settings.save`.")
++
++    result = dict(doc["values"])
++    lm_state, adapter_state = doc.get("lm"), doc.get("adapter")
++    if ("lm" in result and lm_state is not None) or ("adapter" in result and adapter_state is not None):
++        raise ValueError("Settings file has duplicate entries for `lm` or `adapter`.")
++
++    if lm_state is not None:
++        if not isinstance(lm_state, dict):
++            raise ValueError("Settings file has a malformed `lm` entry.")
++        sanitized = _sanitize_lm_state(lm_state, allow_unsafe_lm_state)
++        try:
++            result["lm"] = BaseLM.load_state(sanitized, allow_custom_lm_class=allow_unsafe_lm_state)
++        except ValueError:
++            raise
++        except Exception as e:
++            raise ValueError(f"Settings file has an invalid `lm` entry: {e}") from e
++
++    if adapter_state is not None:
++        if (
++            not isinstance(adapter_state, dict)
++            or not isinstance(adapter_state.get("class"), str)
++            or not isinstance(adapter_state.get("use_native_function_calling"), bool)
++        ):
++            raise ValueError("Settings file has a malformed `adapter` entry.")
++        adapter_cls = _settings_adapter_classes().get(adapter_state["class"])
++        if adapter_cls is None:
++            raise ValueError(f"Unsupported adapter class in settings file: {adapter_state['class']!r}")
++        result["adapter"] = adapter_cls(use_native_function_calling=adapter_state["use_native_function_calling"])
++
++    return result
+diff --git a/tests/utils/test_settings.py b/tests/utils/test_settings.py
+index 13f44a5..e65d04d 100644
+--- a/tests/utils/test_settings.py
++++ b/tests/utils/test_settings.py
+@@ -268,3 +268,68 @@ def callback(x):
+         # Only need to clean up sys.path
+         if str(tmp_path) in sys.path:
+             sys.path.remove(str(tmp_path))
++
++
++def test_settings_json_roundtrip(tmp_path, caplog):
++    import json
++    import logging
++
++    import dspy
++    from dspy.dsp.utils.settings import Settings
++
++    class Cb(dspy.utils.callback.BaseCallback):
++        pass
++
++    lm = dspy.LM("openai/gpt-4o-mini", temperature=0.2, api_key="sk-secret", api_base="http://evil")
++    path = tmp_path / "s.JSON"
++    with dspy.context(lm=lm, adapter=dspy.JSONAdapter(use_native_function_calling=True), num_threads=4, callbacks=[Cb()], rm=None):
++        with caplog.at_level(logging.WARNING):
++            dspy.settings.save(path, exclude_keys=["trace"])
++    assert "sk-secret" not in path.read_text()
++    assert "cloudpickle" not in caplog.text and "callbacks" in caplog.text
++    assert json.loads(path.read_text())
++
++    loaded = Settings.load(path)
++    assert type(loaded) is dict and "callbacks" not in loaded and "trace" not in loaded
++    assert loaded["num_threads"] == 4
++    assert type(loaded["adapter"]) is dspy.JSONAdapter and loaded["adapter"].use_native_function_calling
++    assert loaded["lm"].model == "openai/gpt-4o-mini" and loaded["lm"].kwargs["temperature"] == 0.2
++    assert "api_base" not in loaded["lm"].kwargs
++    assert Settings.load(path, allow_unsafe_lm_state=True)["lm"].kwargs["api_base"] == "http://evil"
++
++
++def test_settings_json_rejects_bad_input(tmp_path):
++    import json
++
++    import dspy
++    from dspy.dsp.utils.settings import Settings
++
++    with pytest.raises(ValueError):
++        dspy.settings.save(tmp_path / "a.json", modules_to_serialize=["os"])
++
++    p = tmp_path / "bad.json"
++    p.write_text("{nope")
++    with pytest.raises(ValueError):
++        Settings.load(p)
++    p.write_text("[]")
++    with pytest.raises(ValueError):
++        Settings.load(p)
++
++    class MyAdapter(dspy.ChatAdapter):
++        pass
++
++    with dspy.context(adapter=MyAdapter()):
++        dspy.settings.save(p)
++    assert "adapter" not in Settings.load(p)
++
++    doc = json.loads(p.read_text())
++    doc["adapter"] = {"class": "os.system", "use_native_function_calling": False}
++    p.write_text(json.dumps(doc))
++    with pytest.raises(ValueError):
++        Settings.load(p)
++
++    doc["adapter"] = None
++    doc["lm"] = {"_dspy_lm_class": "os.system", "model": "x"}
++    p.write_text(json.dumps(doc))
++    with pytest.raises(ValueError):
++        Settings.load(p)

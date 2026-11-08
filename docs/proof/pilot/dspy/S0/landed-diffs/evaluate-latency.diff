@@ -1,0 +1,268 @@
+diff --git a/dspy/evaluate/__init__.py b/dspy/evaluate/__init__.py
+index b616196..b572a0c 100644
+--- a/dspy/evaluate/__init__.py
++++ b/dspy/evaluate/__init__.py
+@@ -1,5 +1,5 @@
+ from dspy.evaluate.auto_evaluation import CompleteAndGrounded, SemanticF1
+-from dspy.evaluate.evaluate import Evaluate, EvaluationResult
++from dspy.evaluate.evaluate import Evaluate, EvaluationResult, LatencyReport
+ from dspy.evaluate.metrics import EM, answer_exact_match, answer_passage_match, normalize_text
+ 
+ __all__ = [
+@@ -11,4 +11,5 @@ __all__ = [
+     "SemanticF1",
+     "CompleteAndGrounded",
+     "EvaluationResult",
++    "LatencyReport",
+ ]
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 86452de..02afb9e 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -2,7 +2,11 @@ import csv
+ import importlib
+ import json
+ import logging
++import math
++import time
+ import types
++from collections.abc import Iterable, Sequence
++from dataclasses import asdict, dataclass
+ from typing import TYPE_CHECKING, Any, Callable
+ 
+ if TYPE_CHECKING:
+@@ -45,6 +49,51 @@ except ImportError:
+ logger = logging.getLogger(__name__)
+ 
+ 
++@dataclass(frozen=True)
++class LatencyReport:
++    """Per-example latency (seconds) of an evaluation, with summary statistics over successful examples."""
++
++    per_example: list[float | None]
++    count: int
++    failed: int
++    mean: float | None
++    p50: float | None
++    p90: float | None
++    p99: float | None
++    max: float | None
++    total_s: float
++
++    @classmethod
++    def from_durations(
++        cls,
++        durations: Sequence[float | None],
++        failed_indices: Iterable[int] = (),
++        total_s: float = 0.0,
++    ) -> "LatencyReport":
++        per_example = list(durations)
++        failed = set(failed_indices)
++        valid = sorted(d for i, d in enumerate(per_example) if d is not None and i not in failed)
++        n = len(valid)
++
++        def pct(p: int) -> float | None:
++            return valid[max(math.ceil(p / 100 * n), 1) - 1] if n else None
++
++        return cls(
++            per_example=per_example,
++            count=n,
++            failed=len(failed),
++            mean=sum(valid) / n if n else None,
++            p50=pct(50),
++            p90=pct(90),
++            p99=pct(99),
++            max=valid[-1] if n else None,
++            total_s=total_s,
++        )
++
++    def to_dict(self) -> dict[str, Any]:
++        return asdict(self)
++
++
+ class EvaluationResult(Prediction):
+     """
+     A class that represents the result of an evaluation.
+@@ -52,10 +101,16 @@ class EvaluationResult(Prediction):
+ 
+     - score: An float value (e.g., 67.30) representing the overall performance
+     - results: a list of (example, prediction, score) tuples for each example in devset
++    - latency: a `LatencyReport`, or None if the result was built by hand
+     """
+ 
+-    def __init__(self, score: float, results: list[tuple["dspy.Example", "dspy.Example", Any]]):
+-        super().__init__(score=score, results=results)
++    def __init__(
++        self,
++        score: float,
++        results: list[tuple["dspy.Example", "dspy.Example", Any]],
++        latency: LatencyReport | None = None,
++    ):
++        super().__init__(score=score, results=results, latency=latency)
+ 
+     def __repr__(self):
+         return f"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>)"
+@@ -175,7 +230,10 @@ class Evaluate:
+             score = metric(example, prediction)
+             return prediction, score
+ 
++        start_time = time.perf_counter()
+         results = executor.execute(process_item, devset)
++        total_s = time.perf_counter() - start_time
++        latency = LatencyReport.from_durations(executor.item_durations, executor.failed_indices, total_s)
+         assert len(devset) == len(results)
+ 
+         results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]
+@@ -226,6 +284,7 @@ class Evaluate:
+         return EvaluationResult(
+             score=round(100 * ncorrect / ntotal, 2),
+             results=results,
++            latency=latency,
+         )
+ 
+     @staticmethod
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index 1115ea9..1211ae5 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -60,6 +60,9 @@ class ParallelExecutor:
+         self.cancel_jobs = threading.Event()
+         self.failed_indices: list[int] = []
+         self.exceptions_map: dict[int, Exception] = {}
++        # Seconds the function ran for each item of the last `execute` call, None if it never ran.
++        self.item_durations: list[float | None] = []
++        self._timing = threading.local()
+ 
+     def execute(self, function: Callable[[T], R], data: Collection[T]) -> list[R | None]:
+         """Return results in input iteration order, with None for failed or unfinished items.
+@@ -69,6 +72,7 @@ class ParallelExecutor:
+         must support indexing its final element as a numeric score.
+         """
+         tqdm.tqdm._instances.clear()
++        self.item_durations = [None] * len(data)
+         function = _bind_active_call_id(function)
+         if self.num_threads == 1:
+             return self._execute_sequential(function, data)
+@@ -76,8 +80,10 @@ class ParallelExecutor:
+ 
+     def _wrap_function(self, user_function: Callable[[T], R]) -> Callable[[T], R | Exception | None]:
+         def safe_func(item: T) -> R | Exception | None:
++            self._timing.duration = None
+             if self.cancel_jobs.is_set():
+                 return None
++            start = time.perf_counter()
+             try:
+                 return user_function(item)
+             except Exception as e:
+@@ -90,6 +96,8 @@ class ParallelExecutor:
+                 else:
+                     logger.error(f"Error for {item}: {e}. Set `provide_traceback=True` for traceback.")
+                 return e
++            finally:
++                self._timing.duration = time.perf_counter() - start
+ 
+         return safe_func
+ 
+@@ -111,6 +119,7 @@ class ParallelExecutor:
+                     break
+ 
+                 outcome = safe_function(item)
++                self.item_durations[idx] = self._timing.duration
+                 self._process_outcome(results, idx, outcome)
+                 self._report_progress(pbar, results, len(data))
+         except KeyboardInterrupt:
+@@ -135,6 +144,7 @@ class ParallelExecutor:
+         start_time_map: dict[int, float] = {}
+         start_time_lock = threading.Lock()
+         resubmitted: set[Future[_WorkerResult[R]]] = set()
++        duration_map: dict[int, float | None] = {}
+ 
+         # This is the worker function each thread will run.
+         def worker(
+@@ -155,7 +165,9 @@ class ParallelExecutor:
+             token = thread_local_overrides.set(new_overrides)
+ 
+             try:
+-                return index, safe_function(item)
++                outcome = safe_function(item)
++                duration_map[submission_id] = self._timing.duration
++                return index, outcome
+             finally:
+                 thread_local_overrides.reset(token)
+ 
+@@ -223,6 +235,7 @@ class ParallelExecutor:
+                             if outcome != job_cancelled and results[index] is _UNSET:
+                                 # Restore R after excluding the cancellation marker; ty otherwise
+                                 # infers a narrower R incompatible with the invariant results list.
++                                self.item_durations[index] = duration_map.get(futures_map[f][0])
+                                 self._process_outcome(results, index, cast(R | Exception | None, outcome))
+ 
+                             self._report_progress(pbar, results, len(data))
+diff --git a/tests/evaluate/test_evaluate.py b/tests/evaluate/test_evaluate.py
+index 79756f3..d42f5bf 100644
+--- a/tests/evaluate/test_evaluate.py
++++ b/tests/evaluate/test_evaluate.py
+@@ -577,3 +577,38 @@ def test_evaluate_raises_on_empty_devset():
+     )
+     with pytest.raises(ValueError, match="devset"):
+         ev(program)
++
++
++def test_latency_report_from_durations():
++    from dspy.evaluate import LatencyReport
++
++    r = LatencyReport.from_durations([1.0, 2.0, None, 4.0, 3.0], failed_indices=[3, 3], total_s=9.0)
++    assert r.per_example == [1.0, 2.0, None, 4.0, 3.0]
++    assert (r.count, r.failed, r.total_s) == (3, 1, 9.0)
++    assert r.mean == 2.0 and r.p50 == 2.0 and r.p90 == 3.0 and r.max == 3.0
++    empty = LatencyReport.from_durations([None])
++    assert empty.count == 0 and empty.mean is None and empty.p99 is None and empty.max is None
++    assert set(r.to_dict()) == {"per_example", "count", "failed", "mean", "p50", "p90", "p99", "max", "total_s"}
++
++
++def test_evaluate_reports_latency():
++    import time
++
++    devset = [new_example(str(i), str(i)) for i in range(4)]
++
++    def program(question):
++        time.sleep(0.05 * (int(question) + 1))
++        if question == "2":
++            raise ValueError("boom")
++        return dspy.Prediction(answer=question)
++
++    for threads in (1, 3):
++        res = dspy.Evaluate(devset=devset, metric=lambda e, p: 1.0, num_threads=threads, display_progress=False)(
++            program
++        )
++        lat = res.latency
++        assert len(lat.per_example) == 4 and lat.failed == 1 and lat.count == 3
++        assert lat.per_example[2] >= 0.15 and lat.per_example[0] < lat.per_example[3]
++        assert lat.total_s >= lat.max
++
++    assert dspy.evaluate.EvaluationResult(score=1.0, results=[]).latency is None
+diff --git a/tests/evaluate/test_parallelizer.py b/tests/evaluate/test_parallelizer.py
+new file mode 100644
+index 0000000..0f35609
+--- /dev/null
++++ b/tests/evaluate/test_parallelizer.py
+@@ -0,0 +1,19 @@
++
++
++def test_item_durations():
++    import time
++
++    from dspy.utils.parallelizer import ParallelExecutor
++
++    def f(x):
++        time.sleep(0.05)
++        if x == 1:
++            raise ValueError("x")
++        return x
++
++    for n in (1, 3):
++        ex = ParallelExecutor(num_threads=n, disable_progress_bar=True)
++        ex.execute(f, [0, 1, 2])
++        assert len(ex.item_durations) == 3 and all(d >= 0.05 for d in ex.item_durations)
++        ex.execute(f, [0])
++        assert len(ex.item_durations) == 1

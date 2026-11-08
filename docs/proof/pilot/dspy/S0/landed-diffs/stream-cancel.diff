@@ -1,0 +1,514 @@
+diff --git a/dspy/streaming/messages.py b/dspy/streaming/messages.py
+index 97d4429..3ccd1c0 100644
+--- a/dspy/streaming/messages.py
++++ b/dspy/streaming/messages.py
+@@ -27,6 +27,7 @@ class StreamResponse:
+     signature_field_name: str
+     chunk: str
+     is_last_chunk: bool
++    cancelled: bool = False
+ 
+ 
+ @dataclass
+diff --git a/dspy/streaming/streamify.py b/dspy/streaming/streamify.py
+index 1fd3576..dd20fdb 100644
+--- a/dspy/streaming/streamify.py
++++ b/dspy/streaming/streamify.py
+@@ -3,6 +3,7 @@ import contextvars
+ import logging
+ import threading
+ from asyncio import iscoroutinefunction
++from collections import deque
+ from queue import Queue
+ from typing import TYPE_CHECKING, Any, AsyncGenerator, Awaitable, Callable, Generator
+ 
+@@ -197,22 +198,20 @@ def streamify(
+ 
+         await stream.send(prediction)
+ 
+-    async def async_streamer(*args, **kwargs):
+-        try:
+-            async for value in _stream_program(args, kwargs):
+-                yield value
+-        except BaseException as exc:
+-            # The task group reports failures as an exception group. One
+-            # failure is the program's own exception; callers wrote
+-            # `except dspy.LMError`, and it must catch it.
+-            leaf = _single_failure(exc)
+-            if leaf is None:
+-                raise
+-            raise leaf from None
++    def async_streamer(*args, **kwargs):
++        return _AsyncStream(lambda handle: _stream_program(handle, args, kwargs), stream_listeners)
++
++    async def _stream_program(handle, args, kwargs):
++        # A call starts from fresh listeners, also those that do not allow reuse.
++        for listener in stream_listeners:
++            listener._reset()
++        handle._started = True
+ 
+-    async def _stream_program(args, kwargs):
+         send_stream, receive_stream = anyio.create_memory_object_stream(16)
+         async with anyio.create_task_group() as tg, send_stream, receive_stream:
++            handle._attach(tg.cancel_scope)
++            if handle._cancelled:
++                return
+             tg.start_soon(generator, args, kwargs, send_stream)
+ 
+             async for value in receive_stream:
+@@ -270,42 +269,200 @@ def streamify(
+         return sync_streamer
+ 
+ 
+-def apply_sync_streaming(async_generator: AsyncGenerator) -> Generator:
+-    """Convert the async streaming generator to a sync generator."""
+-    queue = Queue()  # Queue to hold items from the async generator
+-    stop_sentinel = object()  # Sentinel to signal the generator is complete
+-    exception_sentinel = object()
++_END = object()
+ 
+-    # To propagate prediction request ID context to the child thread
+-    context = contextvars.copy_context()
+ 
+-    def producer():
+-        """Runs in a background thread to fetch items asynchronously."""
++class _AsyncStream:
++    """The object a streamified program returns: an async iterator that can also be cancelled.
+ 
+-        async def runner():
++    `cancel()` is safe to call from any thread or task and never blocks.
++    """
++
++    def __init__(self, run: Callable[["_AsyncStream"], AsyncGenerator], listeners: list[StreamListener]):
++        self._lock = threading.Lock()
++        self._cancelled = False
++        self._done = False
++        self._started = False
++        self._scope = None
++        self._loop = None
++        self._listeners = listeners
++        self._finals: deque | None = None
++        self._emitting_final = False
++        self._inner = run(self)
++
++    @property
++    def cancelled(self) -> bool:
++        return self._cancelled
++
++    def cancel(self) -> bool:
++        """Stop the stream. Returns False if it was already cancelled or finished."""
++        with self._lock:
++            if self._cancelled or self._done:
++                return False
++            self._cancelled = True
++        self._wake()
++        return True
++
++    def _wake(self):
++        with self._lock:
++            scope, loop = self._scope, self._loop
++        if scope is not None:
+             try:
+-                async for item in async_generator:
+-                    queue.put(item)
+-            except BaseException as exc:
+-                queue.put((exception_sentinel, exc))
+-            finally:
+-                # Signal completion
+-                queue.put(stop_sentinel)
+-
+-        context.run(asyncio.run, runner())
+-
+-    # Start the producer in a background thread
+-    thread = threading.Thread(target=producer, daemon=True)
+-    thread.start()
+-
+-    # Consume items from the queue
+-    while True:
+-        item = queue.get()  # Block until an item is available
+-        if item is stop_sentinel:
+-            break
+-        if isinstance(item, tuple) and len(item) == 2 and item[0] is exception_sentinel:
+-            raise item[1]
+-        yield item
++                loop.call_soon_threadsafe(scope.cancel)
++            except RuntimeError:
++                pass  # The loop is gone, so there is nothing left to wake.
++
++    def _attach(self, scope):
++        with self._lock:
++            self._scope = scope
++            self._loop = asyncio.get_running_loop()
++            stop = self._cancelled or self._done
++        if stop:
++            scope.cancel()
++
++    def _stop(self):
++        """Close without delivering anything further (used by `close()` / `aclose()`)."""
++        with self._lock:
++            self._done = True
++        self._wake()
++
++    def _finish_unless_cancelled(self) -> bool:
++        with self._lock:
++            if self._cancelled:
++                return False
++            self._done = True
++            return True
++
++    def __aiter__(self):
++        return self
++
++    async def __anext__(self):
++        self._emitting_final = False
++        if self._finals is None:
++            if self._done:
++                raise StopAsyncIteration
++            if not self._cancelled:
++                try:
++                    item = await self._inner.__anext__()
++                except StopAsyncIteration:
++                    item = _END
++                except BaseException as exc:
++                    self._stop()
++                    # The task group reports failures as an exception group. One failure is the program's own
++                    # exception; callers wrote `except dspy.LMError`, and it must catch it.
++                    leaf = _single_failure(exc)
++                    if leaf is None:
++                        raise
++                    raise leaf from None
++                if item is _END:
++                    if self._finish_unless_cancelled():
++                        raise StopAsyncIteration
++                elif self._done:
++                    raise StopAsyncIteration
++                elif not self._cancelled:
++                    return item
++            await self._end_cancelled()
++        if self._finals:
++            self._emitting_final = True
++            return self._finals.popleft()
++        raise StopAsyncIteration
++
++    async def _end_cancelled(self):
++        self._finals = deque()
++        try:
++            if self._started:
++                # Resume the program's generator inside its cancelled scope, so the program is cancelled at its
++                # current await and the engine stream is closed. Anything it still yields is dropped.
++                if self._scope is not None:
++                    self._scope.cancel()
++                async for _ in self._inner:
++                    pass
++        except BaseException as exc:
++            leaf = _single_failure(exc)
++            if leaf is None:
++                raise
++            raise leaf from None
++        finally:
++            self._done = True
++        if self._started:
++            self._finals.extend(r for listener in self._listeners if (r := listener.cancel()) is not None)
++
++    async def aclose(self):
++        self._stop()
++        await self._inner.aclose()
++
++
++class _SyncStream:
++    """Sync counterpart of `_AsyncStream`: a generator-like iterator with `cancel()`."""
++
++    def __init__(self, source: AsyncGenerator):
++        self._source = source
++        self._generator = self._run()
++
++    @property
++    def cancelled(self) -> bool:
++        return self._source.cancelled
++
++    def cancel(self) -> bool:
++        return self._source.cancel()
++
++    def __iter__(self):
++        return self
++
++    def __next__(self):
++        return next(self._generator)
++
++    def close(self):
++        self._generator.close()
++        if stop := getattr(self._source, "_stop", None):
++            stop()
++
++    def _run(self) -> Generator:
++        queue = Queue()  # Queue to hold items from the async generator
++        stop_sentinel = object()  # Sentinel to signal the generator is complete
++        exception_sentinel = object()
++        source = self._source
++
++        # To propagate prediction request ID context to the child thread
++        context = contextvars.copy_context()
++
++        def producer():
++            """Runs in a background thread to fetch items asynchronously."""
++
++            async def runner():
++                try:
++                    async for item in source:
++                        queue.put((item, getattr(source, "_emitting_final", False)))
++                except BaseException as exc:
++                    queue.put((exception_sentinel, exc))
++                finally:
++                    # Signal completion
++                    queue.put(stop_sentinel)
++
++            context.run(asyncio.run, runner())
++
++        # Start the producer in a background thread
++        thread = threading.Thread(target=producer, daemon=True)
++        thread.start()
++
++        # Consume items from the queue
++        while True:
++            entry = queue.get()  # Block until an item is available
++            if entry is stop_sentinel:
++                break
++            item, flag = entry
++            if item is exception_sentinel:
++                raise flag
++            is_final = flag
++            # Values queued before a cancel are not delivered, only the final chunks of cut-short fields.
++            if getattr(source, "cancelled", False) and not is_final:
++                continue
++            yield item
++
++
++def apply_sync_streaming(async_generator: AsyncGenerator) -> _SyncStream:
++    """Convert the async streaming generator to a sync generator."""
++    return _SyncStream(async_generator)
+ 
+ 
+ async def streaming_response(streamer: AsyncGenerator) -> AsyncGenerator:
+diff --git a/dspy/streaming/streaming_listener.py b/dspy/streaming/streaming_listener.py
+index 2b756d7..2281d76 100644
+--- a/dspy/streaming/streaming_listener.py
++++ b/dspy/streaming/streaming_listener.py
+@@ -431,6 +431,33 @@ class StreamListener:
+                 )
+         return None
+ 
++    def cancel(self) -> StreamResponse | None:
++        """End the field because the stream was cancelled.
++
++        Returns:
++            A final `StreamResponse` (`is_last_chunk=True`, `cancelled=True`) carrying the buffered text when the
++            listener is part-way through its field, otherwise None. A listener delivers at most one such chunk.
++        """
++        if self.stream_end or not self.stream_start:
++            return None
++
++        token = ""
++        if self.xml_parser is not None:
++            try:
++                response = self._xml_adapter_handle_stream_chunk("", final=True)
++                token = response.chunk if response else ""
++            except Exception:
++                token = ""
++        elif self.field_end_queue.qsize() > 0:
++            token = self.flush()
++            if token:
++                token = self.held_whitespace + token
++        self.stream_end = True
++        self.xml_response_complete = True
++        return StreamResponse(
++            self.predict_name, self.signature_field_name, token, is_last_chunk=True, cancelled=True
++        )
++
+     @property
+     def _output_type(self) -> type | None:
+         try:
+diff --git a/tests/streaming/test_stream_cancel.py b/tests/streaming/test_stream_cancel.py
+new file mode 100644
+index 0000000..0956524
+--- /dev/null
++++ b/tests/streaming/test_stream_cancel.py
+@@ -0,0 +1,179 @@
++import asyncio
++import threading
++from unittest.mock import AsyncMock
++
++import pytest
++
++import dspy
++from dspy.streaming import StreamListener, StreamResponse, streaming_response
++from tests.test_utils.engines import patch_streaming
++
++
++def _chunk(text):
++    return {"model": "m", "choices": [{"delta": {"content": text}}]}
++
++
++async def _tokens(closed, block=None):
++    try:
++        for text in ["[[ ## answer ## ]]\n", "Hel", "lo", " wor"]:
++            yield _chunk(text)
++        if block is not None:
++            await block.wait()
++        yield _chunk("ld\n\n[[ ## completed ## ]]")
++    finally:
++        closed.set()
++
++
++def _program(**kwargs):
++    return dspy.streamify(dspy.Predict("question->answer"), stream_listeners=[StreamListener("answer")], **kwargs)
++
++
++def _answers(values):
++    return [v for v in values if isinstance(v, StreamResponse)]
++
++
++@pytest.mark.anyio
++async def test_cancel_async_program_mid_field():
++    closed = asyncio.Event()
++    block = asyncio.Event()
++    program = dspy.streamify(
++        dspy.Predict("question->answer"), stream_listeners=[StreamListener("answer")], is_async_program=True
++    )
++    with patch_streaming(side_effect=lambda *a, **k: _tokens(closed, block)):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
++            stream = program(question="q")
++            seen = []
++            async for value in stream:
++                seen.append(value)
++                if value.chunk == " wor":
++                    assert stream.cancel() is True
++                    assert stream.cancel() is False
++                    assert stream.cancelled
++
++    assert [v.chunk for v in seen if not v.cancelled] == ["Hel", "lo", " wor"]
++    final = seen[-1]
++    assert final.cancelled and final.is_last_chunk
++    assert sum(v.cancelled for v in seen) == 1
++    assert not any(isinstance(v, dspy.Prediction) for v in seen)
++    assert closed.is_set()
++
++
++@pytest.mark.anyio
++async def test_cancel_from_another_task_while_waiting():
++    closed = asyncio.Event()
++    block = asyncio.Event()
++    program = dspy.streamify(
++        dspy.Predict("question->answer"), stream_listeners=[StreamListener("answer")], is_async_program=True
++    )
++    with patch_streaming(side_effect=lambda *a, **k: _tokens(closed, block)):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
++            stream = program(question="q")
++            seen = []
++
++            async def consume():
++                async for value in stream:
++                    seen.append(value)
++
++            task = asyncio.ensure_future(consume())
++            while len(seen) < 3:
++                await asyncio.sleep(0.01)
++            stream.cancel()
++            await asyncio.wait_for(task, 5)
++    assert seen[-1].cancelled and seen[-1].is_last_chunk
++    assert closed.is_set()
++
++
++@pytest.mark.anyio
++async def test_cancel_before_iteration_never_calls_lm():
++    program = _program()
++    with patch_streaming(new_callable=AsyncMock) as recorded:
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
++            stream = program(question="q")
++            assert stream.cancel() is True
++            assert [v async for v in stream] == []
++    recorded.assert_not_called()
++
++
++@pytest.mark.anyio
++async def test_cancel_after_finish_returns_false_and_reuse_is_fresh():
++    program = _program()
++
++    async def ok():
++        for text in ["[[ ## answer ## ]]\n", "Hi", "\n\n[[ ## completed ## ]]"]:
++            yield _chunk(text)
++
++    with patch_streaming(side_effect=lambda *a, **k: ok()):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
++            for _ in range(2):  # the listener does not allow reuse, yet each call starts fresh
++                stream = program(question="q")
++                values = [v async for v in stream]
++                assert "Hi" in "".join(v.chunk for v in values if isinstance(v, StreamResponse))
++                assert stream.cancel() is False
++                assert not stream.cancelled
++
++
++@pytest.mark.anyio
++async def test_listener_not_started_or_ended_delivers_nothing():
++    listener = StreamListener("answer")
++    assert listener.cancel() is None
++    listener.stream_start = True
++    listener.stream_end = True
++    assert listener.cancel() is None
++
++
++def test_sync_program_cancel():
++    import json
++    from unittest import mock
++
++    from dspy._vendor.lm15.sse import SSEEvent
++    from dspy.lm15 import OpenAIChatLM, StreamEndEvent, StreamStartEvent
++
++    closed = threading.Event()
++    produced = []
++
++    def stream(request):
++        parser = OpenAIChatLM(api_key="test")
++        try:
++            yield StreamStartEvent(model=request.model)
++            for text in ["[[ ## answer ## ]]\n", "Hel", "lo"] + ["more"] * 200:
++                for event in parser.parse_stream_events(request, SSEEvent(event=None, data=json.dumps(_chunk(text)))):
++                    produced.append(text)
++                    yield event
++            yield StreamEndEvent(finish_reason="stop")
++        finally:
++            closed.set()
++
++    program = _program(async_streaming=False)
++    with mock.patch("dspy.clients.engines.LM15Engine.stream", side_effect=stream):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False), adapter=dspy.ChatAdapter()):
++            stream_ = program(question="q")
++            seen = []
++            for value in stream_:
++                seen.append(value)
++                if value.chunk == "lo":
++                    assert stream_.cancel() is True
++    assert [v.chunk for v in seen if not v.cancelled][:2] == ["Hel", "lo"]
++    assert not any(v.chunk == "more" for v in seen)
++    assert seen[-1].cancelled and seen[-1].is_last_chunk
++    assert closed.wait(5)
++    assert stream_.cancel() is False
++
++
++def test_sync_cancel_before_iteration():
++    program = _program(async_streaming=False)
++    with patch_streaming(new_callable=AsyncMock) as recorded:
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
++            stream = program(question="q")
++            assert stream.cancel() is True
++            assert list(stream) == []
++    recorded.assert_not_called()
++
++
++@pytest.mark.anyio
++async def test_streaming_response_with_cancelled_stream():
++    program = _program()
++    with patch_streaming(new_callable=AsyncMock):
++        with dspy.context(lm=dspy.LM("openai/gpt-4o-mini", cache=False)):
++            stream = program(question="q")
++            stream.cancel()
++            assert [x async for x in streaming_response(stream)] == ["data: [DONE]\n\n"]
