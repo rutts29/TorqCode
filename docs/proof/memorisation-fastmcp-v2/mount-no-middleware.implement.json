@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): composing one MCP server into another so that requests reaching the inner server skip the inner server's own middleware chain while its transforms, visibility rules and per-component authorization still apply, per mount.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:32:29Z",
+ "answer": {
+  "duration_api_ms": 20885,
+  "stop_reason": "end_turn",
+  "session_id": "dde81090-bf3b-4749-a51d-55ccf477af2d",
+  "total_cost_usd": 0.03465889999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 486,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3260,
+   "output_tokens_details": {
+    "thinking_tokens": 716
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 486,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3260,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 486,
+    "webSearchRequests": 0,
+    "costUSD": 0.03465889999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 716,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 486,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so the internal hook names (`_list_tools`, `_get_tool`, `_call_tool`, `run_component_auth`, and so on) are my best recollection of the v3/v4 provider layout. Adjust them to the real ones.\n\n### `fastmcp/server/providers/fastmcp_provider.py` (changed)\n\n```python\nfrom __future__ import annotations\n\nfrom collections.abc import Sequence\nfrom typing import TYPE_CHECKING, Any\n\nfrom fastmcp.server.auth import AuthCheck, run_auth_checks\nfrom fastmcp.server.providers.base import Provider\nfrom fastmcp.server.transforms import Transform\nfrom fastmcp.server.visibility import VisibilityFilter\n\nif TYPE_CHECKING:\n    from fastmcp.server.server import FastMCP\n\n\nclass FastMCPProvider(Provider):\n    \"\"\"Exposes another FastMCP server as a provider.\n\n    run_middleware=False  -> the inner server's own middleware chain is skipped\n        for every request routed through this mount. The *outer* server's\n        middleware still runs once, as usual.\n\n    Regardless of run_middleware, these still apply, and are scoped to this\n    mount only (a second mount of the same inner server is unaffected):\n      * the inner server's own provider transforms (namespacing, renames, ...)\n      * the inner server's visibility rules (enable/disable, tags)\n      * per-component authorization (`auth=` on tools/resources/prompts)\n      * mount-level `transforms`, `visibility` and `auth` supplied here\n    \"\"\"\n\n    def __init__(\n        self,\n        server: FastMCP,\n        *,\n        run_middleware: bool = False,\n        transforms: Sequence[Transform] = (),\n        visibility: VisibilityFilter | None = None,\n        auth: AuthCheck | Sequence[AuthCheck] | None = None,\n    ) -> None:\n        super().__init__()\n        self.server = server\n        self.run_middleware = run_middleware\n        self.mount_visibility = visibility or VisibilityFilter()\n        self.mount_auth: list[AuthCheck] = (\n            [] if auth is None else [auth] if callable(auth) else list(auth)\n        )\n        for t in transforms:\n            self.add_transform(t)  # per-mount: stored on this provider instance\n\n    # ---- listing -------------------------------------------------------\n    async def _list_tools(self):\n        tools = await self.server._list_tools(run_middleware=self.run_middleware)\n        return [t for t in tools if self._allowed(t)]\n\n    async def _list_resources(self):\n        items = await self.server._list_resources(run_middleware=self.run_middleware)\n        return [r for r in items if self._allowed(r)]\n\n    async def _list_prompts(self):\n        items = await self.server._list_prompts(run_middleware=self.run_middleware)\n        return [p for p in items if self._allowed(p)]\n\n    # ---- lookup / execution -------------------------------------------\n    async def _get_tool(self, name: str, version=None):\n        tool = await self.server._get_tool(\n            name, version, run_middleware=self.run_middleware\n        )\n        if tool is None or not self._allowed(tool):\n            return None\n        return _MountBoundTool(tool, self)\n\n    async def _call_tool(self, name: str, arguments: dict[str, Any]):\n        tool = await self._get_tool(name)\n        if tool is None:\n            raise KeyError(name)\n        await self._authorize(tool)\n        return await self.server._call_tool(\n            name, arguments, run_middleware=self.run_middleware\n        )\n\n    # ---- per-mount policy ---------------------------------------------\n    def _allowed(self, component) -> bool:\n        return self.mount_visibility.is_visible(component)\n\n    async def _authorize(self, component) -> None:\n        # 1. component's own auth (declared on the inner server)\n        await run_auth_checks(getattr(component, \"auth\", None))\n        # 2. mount-level auth\n        await run_auth_checks(self.mount_auth)\n\n\nclass _MountBoundTool:\n    \"\"\"Delegating wrapper so authorization is re-evaluated per mount at run time.\"\"\"\n\n    def __init__(self, tool, provider: FastMCPProvider) -> None:\n        self._tool = tool\n        self._provider = provider\n\n    def __getattr__(self, item):\n        return getattr(self._tool, item)\n\n    async def run(self, arguments: dict[str, Any]):\n        await self._provider._authorize(self._tool)\n        return await self._tool.run(arguments)\n```\n\n### `fastmcp/server/server.py` (changed)\n\n```python\nclass FastMCP(...):\n    def mount(\n        self,\n        server: \"FastMCP | Provider\",\n        namespace: str | None = None,\n        *,\n        run_middleware: bool = False,\n        transforms: Sequence[Transform] = (),\n        visibility: VisibilityFilter | None = None,\n        auth: AuthCheck | Sequence[AuthCheck] | None = None,\n    ) -> None:\n        \"\"\"Mount `server` under optional `namespace`.\n\n        run_middleware: if False (default) the mounted server's own middleware\n            is bypassed; only this (outer) server's middleware runs. Set True\n            to keep the legacy behaviour.\n        transforms / visibility / auth: applied to this mount only.\n        \"\"\"\n        provider = (\n            FastMCPProvider(\n                server,\n                run_middleware=run_middleware,\n                transforms=transforms,\n                visibility=visibility,\n                auth=auth,\n            )\n            if isinstance(server, FastMCP)\n            else server\n        )\n        if namespace:\n            provider.add_transform(Namespace(namespace))  # per-mount, not shared\n        self.add_provider(provider)\n\n    # --- inner-server entry points used by FastMCPProvider -------------\n    async def _list_tools(self, *, run_middleware: bool = True):\n        async def handler():\n            return await self._list_tools_unwrapped()  # transforms+visibility applied here\n        if not run_middleware:\n            return await handler()\n        return await self._middleware_chain.on_list_tools(handler)\n\n    async def _call_tool(\n        self, name: str, arguments: dict[str, Any], *, run_middleware: bool = True\n    ):\n        async def handler():\n            tool = await self._get_tool(name, run_middleware=False)  # transforms+visibility\n            if tool is None:\n                raise NotFoundError(name)\n            await run_auth_checks(tool.auth)  # auth is NOT middleware: always runs\n            return await tool.run(arguments)\n\n        if not run_middleware:\n            return await handler()\n        return await self._middleware_chain.on_call_tool(name, arguments, handler)\n```\n\n`_list_resources`, `_list_prompts`, `_read_resource` and `_get_prompt` follow the same pattern as `_call_tool`.\n\n### Usage\n\n```python\ninner = FastMCP(\"inner\", middleware=[AuditMiddleware()])  # skipped when mounted\n\n@inner.tool(auth=require_scopes(\"admin\"))\ndef purge() -> str: ...\n\nouter = FastMCP(\"outer\", middleware=[LoggingMiddleware()])\nouter.mount(inner, \"a\", visibility=VisibilityFilter(exclude_tags={\"internal\"}))\nouter.mount(inner, \"b\", run_middleware=True, auth=require_scopes(\"b:use\"))\n```\n\nHere `a_purge` skips `AuditMiddleware` but still requires `admin` and applies the namespace and tag filter. `b_purge` runs `AuditMiddleware`, and also needs `b:use`.",
+  "ttft_ms": 7132,
+  "type": "result",
+  "duration_ms": 21169,
+  "uuid": "bccf0dc4-ea05-4894-85d6-44e94096cff3",
+  "ttft_stream_ms": 1517,
+  "time_to_request_ms": 287,
+  "first_content_frame_ms": 1517,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

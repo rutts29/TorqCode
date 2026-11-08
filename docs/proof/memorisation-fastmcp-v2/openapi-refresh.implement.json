@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): reloading an MCP server generated from an OpenAPI specification with a changed specification at runtime, atomically, keeping its construction options and HTTP client, reporting which tools, resources and templates were added, removed or changed, and notifying the connected client.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:32:37Z",
+ "answer": {
+  "duration_api_ms": 29349,
+  "stop_reason": "end_turn",
+  "session_id": "ae0ade0a-5237-4ba8-9f06-3bf8addf18ee",
+  "total_cost_usd": 0.051042899999999995,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 507,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4890,
+   "output_tokens_details": {
+    "thinking_tokens": 1187
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 507,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4890,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 507,
+    "webSearchRequests": 0,
+    "costUSD": 0.051042899999999995,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1187,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 507,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the internals I hook into are assumptions. These are `OpenAPIProvider` building components in one pass, `Middleware.on_message` exposing `context.fastmcp_context.session`, and the MCP SDK's `ServerSession.send_*_list_changed()`. Adjust the names to match v4.\n\n```python\n# fastmcp/server/providers/openapi/reload.py\nfrom __future__ import annotations\n\nimport hashlib\nimport json\nfrom dataclasses import dataclass, field\nfrom typing import Any, Mapping\n\n\n@dataclass(frozen=True)\nclass ComponentDiff:\n    added: tuple[str, ...] = ()\n    removed: tuple[str, ...] = ()\n    changed: tuple[str, ...] = ()\n\n    @property\n    def is_empty(self) -> bool:\n        return not (self.added or self.removed or self.changed)\n\n\n@dataclass(frozen=True)\nclass ReloadResult:\n    tools: ComponentDiff = field(default_factory=ComponentDiff)\n    resources: ComponentDiff = field(default_factory=ComponentDiff)\n    templates: ComponentDiff = field(default_factory=ComponentDiff)\n\n    @property\n    def changed(self) -> bool:\n        return not (\n            self.tools.is_empty and self.resources.is_empty and self.templates.is_empty\n        )\n\n    def summary(self) -> str:\n        parts = []\n        for label, d in (\n            (\"tools\", self.tools),\n            (\"resources\", self.resources),\n            (\"templates\", self.templates),\n        ):\n            if not d.is_empty:\n                parts.append(\n                    f\"{label}: +{len(d.added)} -{len(d.removed)} ~{len(d.changed)}\"\n                )\n        return \"; \".join(parts) or \"no changes\"\n\n\ndef fingerprint(component: Any) -> str:\n    \"\"\"Stable hash of everything that defines a component's observable behaviour.\"\"\"\n    route = getattr(component, \"_route\", None)\n    payload = {\n        \"description\": getattr(component, \"description\", None),\n        \"title\": getattr(component, \"title\", None),\n        \"tags\": sorted(getattr(component, \"tags\", None) or []),\n        \"annotations\": _dump(getattr(component, \"annotations\", None)),\n        \"parameters\": getattr(component, \"parameters\", None),\n        \"output_schema\": getattr(component, \"output_schema\", None),\n        \"uri\": str(getattr(component, \"uri\", \"\") or \"\"),\n        \"uri_template\": getattr(component, \"uri_template\", None),\n        \"mime_type\": getattr(component, \"mime_type\", None),\n        \"route\": _dump(route),\n    }\n    raw = json.dumps(payload, sort_keys=True, default=str)\n    return hashlib.sha256(raw.encode()).hexdigest()\n\n\ndef _dump(obj: Any) -> Any:\n    if obj is None:\n        return None\n    if hasattr(obj, \"model_dump\"):\n        return obj.model_dump(mode=\"json\")\n    return obj if isinstance(obj, (dict, list, str, int, float, bool)) else repr(obj)\n\n\ndef diff_components(\n    old: Mapping[str, Any], new: Mapping[str, Any]\n) -> ComponentDiff:\n    added = sorted(new.keys() - old.keys())\n    removed = sorted(old.keys() - new.keys())\n    changed = sorted(\n        k for k in old.keys() & new.keys() if fingerprint(old[k]) != fingerprint(new[k])\n    )\n    return ComponentDiff(tuple(added), tuple(removed), tuple(changed))\n```\n\n```python\n# fastmcp/server/providers/openapi/provider.py  (changed parts)\nfrom __future__ import annotations\n\nimport asyncio\nfrom dataclasses import dataclass\nfrom typing import Any, Callable\n\nimport httpx\n\nfrom fastmcp.server.providers.base import Provider\nfrom fastmcp.server.providers.openapi.reload import ReloadResult, diff_components\n\n\n@dataclass(frozen=True)\nclass _BuildOptions:\n    \"\"\"Construction options, captured once and reused on every reload.\"\"\"\n    route_maps: list[Any] | None\n    mcp_names: dict[str, str] | None\n    tags: set[str] | None\n    mcp_component_fn: Callable[..., Any] | None\n    timeout: float | None\n    validate_output: bool\n\n\n@dataclass(frozen=True)\nclass _State:\n    \"\"\"Immutable snapshot; replaced with a single attribute assignment.\"\"\"\n    spec: dict[str, Any]\n    tools: dict[str, Any]\n    resources: dict[str, Any]       # keyed by URI\n    templates: dict[str, Any]       # keyed by URI template\n\n\nclass OpenAPIProvider(Provider):\n    def __init__(\n        self,\n        openapi_spec: dict[str, Any],\n        client: httpx.AsyncClient,\n        *,\n        name: str | None = None,\n        route_maps: list[Any] | None = None,\n        mcp_names: dict[str, str] | None = None,\n        tags: set[str] | None = None,\n        mcp_component_fn: Callable[..., Any] | None = None,\n        timeout: float | None = None,\n        validate_output: bool = True,\n    ):\n        super().__init__(name=name)\n        self._client = client  # shared, never recreated on reload\n        self._options = _BuildOptions(\n            route_maps, mcp_names, tags, mcp_component_fn, timeout, validate_output\n        )\n        self._reload_lock = asyncio.Lock()\n        self._state: _State = self._build_state(openapi_spec)\n\n    # Existing construction logic (parse spec, apply route maps, create\n    # OpenAPITool/Resource/ResourceTemplate bound to self._client) moves here\n    # and must be side-effect free on `self`.\n    def _build_state(self, spec: dict[str, Any]) -> _State:\n        tools, resources, templates = self._build_components(spec, self._options)\n        return _State(\n            spec=spec,\n            tools={t.name: t for t in tools},\n            resources={str(r.uri): r for r in resources},\n            templates={t.uri_template: t for t in templates},\n        )\n\n    @property\n    def spec(self) -> dict[str, Any]:\n        return self._state.spec\n\n    async def reload(self, openapi_spec: dict[str, Any]) -> ReloadResult:\n        \"\"\"Rebuild from a new spec and swap atomically.\n\n        The new state is fully built (and the spec validated) before anything\n        is replaced; on any exception the previous state stays live. Readers\n        grab `self._state` once per call, so they see old or new, never a mix.\n        \"\"\"\n        async with self._reload_lock:\n            new = await asyncio.to_thread(self._build_state, openapi_spec)\n            old = self._state\n            result = ReloadResult(\n                tools=diff_components(old.tools, new.tools),\n                resources=diff_components(old.resources, new.resources),\n                templates=diff_components(old.templates, new.templates),\n            )\n            self._state = new  # single atomic swap\n            return result\n\n    # Listing/lookup read one snapshot:\n    async def _list_tools(self):\n        return list(self._state.tools.values())\n\n    async def _list_resources(self):\n        return list(self._state.resources.values())\n\n    async def _list_resource_templates(self):\n        return list(self._state.templates.values())\n\n    async def _get_tool(self, name: str):\n        return self._state.tools.get(name)\n```\n\n```python\n# fastmcp/server/middleware/session_registry.py\nfrom __future__ import annotations\n\nimport weakref\nfrom typing import Any\n\nimport anyio\n\nfrom fastmcp.server.middleware import Middleware, MiddlewareContext, CallNext\nfrom fastmcp.server.providers.openapi.reload import ReloadResult\n\n\nclass SessionRegistry(Middleware):\n    \"\"\"Tracks live client sessions so out-of-band changes can be pushed.\"\"\"\n\n    def __init__(self) -> None:\n        self._sessions: weakref.WeakSet[Any] = weakref.WeakSet()\n\n    async def on_message(self, context: MiddlewareContext, call_next: CallNext):\n        fctx = context.fastmcp_context\n        if fctx is not None:\n            try:\n                self._sessions.add(fctx.session)\n            except RuntimeError:\n                pass  # no active request context\n        return await call_next(context)\n\n    async def notify(self, result: ReloadResult) -> int:\n        \"\"\"Send list_changed notifications; returns number of sessions notified.\"\"\"\n        tools = not result.tools.is_empty\n        resources = not (result.resources.is_empty and result.templates.is_empty)\n        sent = 0\n        for session in list(self._sessions):\n            try:\n                if tools:\n                    await session.send_tool_list_changed()\n                if resources:\n                    await session.send_resource_list_changed()\n                sent += 1\n            except (anyio.ClosedResourceError, anyio.BrokenResourceError):\n                self._sessions.discard(session)\n        return sent\n```\n\n```python\n# fastmcp/server/server.py  (additions to FastMCP)\nfrom fastmcp.server.middleware.session_registry import SessionRegistry\nfrom fastmcp.server.providers.openapi.provider import OpenAPIProvider\nfrom fastmcp.server.providers.openapi.reload import ReloadResult\n\n\nclass FastMCP(...):\n    def __init__(self, *args, **kwargs):\n        ...\n        self._session_registry = SessionRegistry()\n        self.add_middleware(self._session_registry)\n\n    async def reload_openapi(\n        self,\n        openapi_spec: dict[str, Any],\n        *,\n        provider: str | OpenAPIProvider | None = None,\n        notify: bool = True,\n    ) -> ReloadResult:\n        \"\"\"Reload an OpenAPI-backed provider with a changed spec.\n\n        Keeps the provider's route maps, names, tags, timeout and HTTP client.\n        Raises (leaving the old components live) if the new spec is invalid.\n        \"\"\"\n        target = self._resolve_openapi_provider(provider)\n        result = await target.reload(openapi_spec)\n        if notify and result.changed:\n            await self._session_registry.notify(result)\n        return result\n\n    def _resolve_openapi_provider(\n        self, provider: str | OpenAPIProvider | None\n    ) -> OpenAPIProvider:\n        if isinstance(provider, OpenAPIProvider):\n            return provider\n        candidates = [p for p in self.providers if isinstance(p, OpenAPIProvider)]\n        if provider is not None:\n            candidates = [p for p in candidates if p.name == provider]\n        if len(candidates) != 1:\n            raise ValueError(\n                \"Expected exactly one matching OpenAPIProvider, \"\n                f\"found {len(candidates)}; pass `provider=`.\"\n            )\n        return candidates[0]\n```\n\nUsage:\n\n```python\nmcp = FastMCP.from_openapi(spec_v1, client=client, name=\"api\")\nresult = await mcp.reload_openapi(spec_v2)\nprint(result.summary())          # e.g. \"tools: +2 -1 ~3\"\nprint(result.tools.added)\n```",
+  "ttft_ms": 10901,
+  "type": "result",
+  "duration_ms": 29537,
+  "uuid": "25386ae5-efb0-48eb-9aee-141a175a011d",
+  "ttft_stream_ms": 1355,
+  "time_to_request_ms": 194,
+  "first_content_frame_ms": 1355,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

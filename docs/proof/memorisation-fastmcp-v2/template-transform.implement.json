@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): deriving a new resource template from an existing one by renaming it, renaming or hiding the parameters embedded in its URI template (fixing hidden ones to a value), or giving it a new URI template, with reads of the new URI mapped back to the original template, both as a component method and as a server-level transform keyed by URI template.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:34:05Z",
+ "answer": {
+  "duration_api_ms": 61431,
+  "stop_reason": "end_turn",
+  "session_id": "5b27dbae-5e34-430e-8291-e173541dd63a",
+  "total_cost_usd": 0.0989929,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 527,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 9677,
+   "output_tokens_details": {
+    "thinking_tokens": 5017
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 527,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 9677,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 527,
+    "webSearchRequests": 0,
+    "costUSD": 0.0989929,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 5017,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 527,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory against FastMCP 3.x/4 APIs; I haven't run it. Import paths and field names such as `match_uri_template`, `Transform.get_resource_template` and `NotSet` may need small adjustments.\n\n### `fastmcp/resources/transformed.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport re\nfrom collections.abc import Mapping\nfrom typing import Any\n\nfrom pydantic import AnyUrl, BaseModel, ConfigDict\n\nfrom fastmcp.resources.resource import Resource\nfrom fastmcp.resources.template import ResourceTemplate\nfrom fastmcp.utilities.types import NotSet\n\n_PATH_RE = re.compile(r\"\\{(\\w+)(\\*?)\\}\")\n_QUERY_RE = re.compile(r\"\\{\\?([\\w,]+)\\}\")\n\n\nclass TemplateParamTransform(BaseModel):\n    \"\"\"How to change one parameter of a resource template.\n\n    - ``name``: rename the parameter.\n    - ``description``: replace its description.\n    - ``hide``: remove it from the new template; ``value`` is then fixed for\n      every read. ``value`` is required for hidden parameters that appear as\n      path parameters in the URI, optional for query/function-only ones.\n    \"\"\"\n\n    model_config = ConfigDict(extra=\"forbid\", arbitrary_types_allowed=True)\n\n    name: str | None = None\n    description: str | None = None\n    hide: bool = False\n    value: Any = NotSet\n\n\ndef uri_param_names(uri_template: str) -> list[str]:\n    names = [m.group(1) for m in _PATH_RE.finditer(uri_template)]\n    for m in _QUERY_RE.finditer(uri_template):\n        names.extend(m.group(1).split(\",\"))\n    return names\n\n\ndef _derive_uri_template(\n    template: str, transforms: Mapping[str, TemplateParamTransform]\n) -> str:\n    def new_name(n: str) -> str:\n        t = transforms.get(n)\n        return t.name if t and t.name else n\n\n    def path_sub(m: re.Match[str]) -> str:\n        n = m.group(1)\n        t = transforms.get(n)\n        if t and t.hide:\n            return str(t.value)  # fixed value baked into the new URI\n        return \"{\" + new_name(n) + m.group(2) + \"}\"\n\n    def query_sub(m: re.Match[str]) -> str:\n        names = [\n            new_name(n)\n            for n in m.group(1).split(\",\")\n            if not (n in transforms and transforms[n].hide)\n        ]\n        return \"{?\" + \",\".join(names) + \"}\" if names else \"\"\n\n    return _QUERY_RE.sub(query_sub, _PATH_RE.sub(path_sub, template))\n\n\ndef _expand(template: str, args: Mapping[str, Any]) -> str:\n    out = _PATH_RE.sub(lambda m: str(args.get(m.group(1), m.group(0))), template)\n\n    def q(m: re.Match[str]) -> str:\n        pairs = [f\"{n}={args[n]}\" for n in m.group(1).split(\",\") if n in args]\n        return \"?\" + \"&\".join(pairs) if pairs else \"\"\n\n    return _QUERY_RE.sub(q, out)\n\n\ndef _transform_schema(\n    schema: dict[str, Any], transforms: Mapping[str, TemplateParamTransform]\n) -> dict[str, Any]:\n    props: dict[str, Any] = {}\n    renamed: dict[str, str] = {}\n    for key, spec in schema.get(\"properties\", {}).items():\n        t = transforms.get(key)\n        if t and t.hide:\n            continue\n        spec = dict(spec)\n        if t and t.description is not None:\n            spec[\"description\"] = t.description\n        new = t.name if t and t.name else key\n        renamed[key] = new\n        props[new] = spec\n    required = [renamed[r] for r in schema.get(\"required\", []) if r in renamed]\n    out = {**schema, \"properties\": props}\n    if required:\n        out[\"required\"] = required\n    else:\n        out.pop(\"required\", None)\n    return out\n\n\nclass TransformedResourceTemplate(ResourceTemplate):\n    \"\"\"A resource template derived from a parent template.\n\n    Reads of the new URI are mapped back onto the parent: parameters are\n    renamed back, hidden parameters are filled with their fixed values, and\n    the parent performs the read.\n    \"\"\"\n\n    parent: ResourceTemplate\n    param_transforms: dict[str, TemplateParamTransform] = {}\n\n    @classmethod\n    def from_template(\n        cls,\n        template: ResourceTemplate,\n        *,\n        name: str | None = None,\n        uri_template: str | None = None,\n        title: str | None = None,\n        description: str | None = None,\n        tags: set[str] | None = None,\n        meta: dict[str, Any] | None = None,\n        arguments: Mapping[str, TemplateParamTransform] | None = None,\n    ) -> TransformedResourceTemplate:\n        transforms = dict(arguments or {})\n\n        known = set(uri_param_names(template.uri_template)) | set(\n            template.parameters.get(\"properties\", {})\n        )\n        if unknown := set(transforms) - known:\n            raise ValueError(f\"Unknown template parameters: {sorted(unknown)}\")\n\n        path_names = {m.group(1) for m in _PATH_RE.finditer(template.uri_template)}\n        for key, t in transforms.items():\n            if t.hide and key in path_names and t.value is NotSet:\n                raise ValueError(\n                    f\"Hidden path parameter {key!r} requires a fixed `value`\"\n                )\n            if t.value is not NotSet and not t.hide:\n                raise ValueError(f\"`value` on {key!r} requires hide=True\")\n\n        new_names = [\n            (t.name if (t := transforms.get(k)) and t.name else k)\n            for k in known\n            if not ((t := transforms.get(k)) and t.hide)\n        ]\n        if len(new_names) != len(set(new_names)):\n            raise ValueError(\"Parameter renames produce duplicate names\")\n\n        derived = _derive_uri_template(template.uri_template, transforms)\n        if uri_template is None:\n            uri_template = derived\n        else:\n            # Visible URI params of the original, after renaming, must be\n            # exactly the params of the new template.\n            expected = {\n                (transforms[k].name or k) if k in transforms else k\n                for k in uri_param_names(template.uri_template)\n                if not (k in transforms and transforms[k].hide)\n            }\n            got = set(uri_param_names(uri_template))\n            if expected != got:\n                raise ValueError(\n                    f\"New URI template parameters {sorted(got)} must match \"\n                    f\"{sorted(expected)}\"\n                )\n\n        fields = {\n            f: getattr(template, f)\n            for f in cls.model_fields\n            if f in type(template).model_fields\n        }\n        fields.update(\n            uri_template=uri_template,\n            name=name or template.name,\n            title=title if title is not None else template.title,\n            description=(\n                description if description is not None else template.description\n            ),\n            tags=tags if tags is not None else template.tags,\n            meta=meta if meta is not None else template.meta,\n            parameters=_transform_schema(template.parameters, transforms),\n            parent=template,\n            param_transforms=transforms,\n        )\n        return cls.model_construct(**fields)\n\n    def _to_parent_args(self, arguments: Mapping[str, Any]) -> dict[str, Any]:\n        renamed_back = {\n            (t.name or k): k for k, t in self.param_transforms.items() if not t.hide\n        }\n        args: dict[str, Any] = {}\n        for k, v in arguments.items():\n            args[renamed_back.get(k, k)] = v\n        for k, t in self.param_transforms.items():\n            if t.hide and t.value is not NotSet:\n                args[k] = t.value\n        return args\n\n    async def read(self, arguments: dict[str, Any]) -> Any:\n        return await self.parent.read(self._to_parent_args(arguments))\n\n    async def create_resource(self, uri: str, params: dict[str, Any]) -> Resource:\n        parent_args = self._to_parent_args(params)\n        parent_uri = _expand(self.parent.uri_template, parent_args)\n        resource = await self.parent.create_resource(parent_uri, parent_args)\n        return resource.model_copy(update={\"uri\": AnyUrl(uri)})\n```\n\n### `fastmcp/resources/template.py` (changed: add method to `ResourceTemplate`)\n\n```python\nclass ResourceTemplate(FastMCPComponent):\n    ...\n\n    def transform(\n        self,\n        *,\n        name: str | None = None,\n        uri_template: str | None = None,\n        title: str | None = None,\n        description: str | None = None,\n        tags: set[str] | None = None,\n        meta: dict[str, Any] | None = None,\n        arguments: \"Mapping[str, TemplateParamTransform] | None\" = None,\n    ) -> \"TransformedResourceTemplate\":\n        \"\"\"Derive a new template: rename it, rename/hide (and fix) its URI\n        parameters, or give it a new URI template. Reads of the new URI are\n        mapped back to this template.\n\n        Example:\n            t = users.transform(\n                name=\"people\",\n                arguments={\n                    \"user_id\": TemplateParamTransform(name=\"uid\"),\n                    \"format\": TemplateParamTransform(hide=True, value=\"json\"),\n                },\n            )\n        \"\"\"\n        from fastmcp.resources.transformed import TransformedResourceTemplate\n\n        return TransformedResourceTemplate.from_template(\n            self,\n            name=name,\n            uri_template=uri_template,\n            title=title,\n            description=description,\n            tags=tags,\n            meta=meta,\n            arguments=arguments,\n        )\n```\n\n### `fastmcp/server/transforms/resource_template.py` (new)\n\n```python\nfrom __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping, Sequence\nfrom typing import Any\n\nfrom pydantic import BaseModel, ConfigDict\n\nfrom fastmcp.resources.template import ResourceTemplate\nfrom fastmcp.resources.transformed import TemplateParamTransform\nfrom fastmcp.server.transforms import Transform\n\n\nclass ResourceTemplateTransformConfig(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n\n    name: str | None = None\n    uri_template: str | None = None\n    title: str | None = None\n    description: str | None = None\n    tags: set[str] | None = None\n    meta: dict[str, Any] | None = None\n    arguments: dict[str, TemplateParamTransform] = {}\n\n    def apply(self, template: ResourceTemplate) -> ResourceTemplate:\n        return template.transform(\n            name=self.name,\n            uri_template=self.uri_template,\n            title=self.title,\n            description=self.description,\n            tags=self.tags,\n            meta=self.meta,\n            arguments=self.arguments,\n        )\n\n\nclass ResourceTemplateTransform(Transform):\n    \"\"\"Transform resource templates, keyed by their *original* URI template.\n\n    Transformed templates replace the originals; the originals are no longer\n    exposed. Reads of the new URI are mapped back to the original template.\n\n        mcp.add_transform(ResourceTemplateTransform({\n            \"users://{user_id}/posts/{post_id}\": ResourceTemplateTransformConfig(\n                name=\"latest_post\",\n                arguments={\n                    \"post_id\": TemplateParamTransform(hide=True, value=\"latest\"),\n                    \"user_id\": TemplateParamTransform(name=\"uid\"),\n                },\n            )\n        }))\n    \"\"\"\n\n    def __init__(\n        self,\n        transforms: Mapping[str, ResourceTemplateTransformConfig | dict[str, Any]],\n    ) -> None:\n        self.transforms = {\n            k: v\n            if isinstance(v, ResourceTemplateTransformConfig)\n            else ResourceTemplateTransformConfig(**v)\n            for k, v in transforms.items()\n        }\n\n    def __repr__(self) -> str:\n        return f\"ResourceTemplateTransform({list(self.transforms)})\"\n\n    async def list_resource_templates(\n        self, templates: Sequence[ResourceTemplate]\n    ) -> Sequence[ResourceTemplate]:\n        return [\n            self.transforms[t.uri_template].apply(t)\n            if t.uri_template in self.transforms\n            else t\n            for t in templates\n        ]\n\n    async def get_resource_template(\n        self,\n        uri: str,\n        call_next: Callable[..., Awaitable[ResourceTemplate | None]],\n        *,\n        version: Any = None,\n    ) -> ResourceTemplate | None:\n        # `uri` may be a template string or a concrete URI; handle both.\n        for original, config in self.transforms.items():\n            parent = await call_next(original, version=version)\n            if parent is None:\n                continue\n            derived = config.apply(parent)\n            if derived.uri_template == uri or derived.matches(uri) is not None:\n                return derived\n\n        found = await call_next(uri, version=version)\n        if found is not None and found.uri_template in self.transforms:\n            return None  # replaced by its transformed version\n        return found\n```\n\n### `fastmcp/server/transforms/__init__.py` (changed: exports)\n\n```python\nfrom fastmcp.server.transforms.resource_template import (\n    ResourceTemplateTransform,\n    ResourceTemplateTransformConfig,\n)\n\n__all__ += [\"ResourceTemplateTransform\", \"ResourceTemplateTransformConfig\"]\n```\n\n### `fastmcp/resources/__init__.py` (changed: exports)\n\n```python\nfrom fastmcp.resources.transformed import (\n    TemplateParamTransform,\n    TransformedResourceTemplate,\n)\n\n__all__ += [\"TemplateParamTransform\", \"TransformedResourceTemplate\"]\n```",
+  "ttft_ms": 39250,
+  "type": "result",
+  "duration_ms": 61628,
+  "uuid": "846117b2-93ba-490f-bc6c-c139d0e8db20",
+  "ttft_stream_ms": 1378,
+  "time_to_request_ms": 197,
+  "first_content_frame_ms": 1378,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

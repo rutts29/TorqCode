@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): an opt-in, time-limited cache of a component provider's tool, resource, template and prompt listings, where concurrent loads are shared, failed or overtaken loads are not kept, and invalidating a provider also invalidates every provider that contains it.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:33:03Z",
+ "answer": {
+  "duration_api_ms": 28947,
+  "stop_reason": "end_turn",
+  "session_id": "c6351ebc-00ee-4718-8e69-bed559b177a7",
+  "total_cost_usd": 0.04628489999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 505,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4415,
+   "output_tokens_details": {
+    "thinking_tokens": 1930
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 505,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4415,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 505,
+    "webSearchRequests": 0,
+    "costUSD": 0.04628489999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1930,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 505,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the hook points (`Provider`, `AggregateProvider.add_provider`) are approximations. Adjust the names to match the v4 tree.\n\n### `fastmcp/server/providers/listing_cache.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport asyncio\nimport contextvars\nimport time\nfrom collections.abc import Awaitable, Callable\nfrom dataclasses import dataclass\nfrom typing import Any\n\n# (id(provider), method) pairs currently being loaded in this context.\n# Lets a subclass call super().list_tools() without waiting on itself.\n_LOADING: contextvars.ContextVar[frozenset[tuple[int, str]]] = contextvars.ContextVar(\n    \"fastmcp_listing_loading\", default=frozenset()\n)\n\n\n@dataclass(slots=True)\nclass _Entry:\n    value: Any\n    expires_at: float\n\n\nclass ListingCache:\n    \"\"\"Time-limited cache keyed by listing kind (tools, resources, ...).\n\n    - Concurrent misses share one load.\n    - Failed loads are never stored.\n    - A load that started before an invalidation is not stored.\n    \"\"\"\n\n    def __init__(self, ttl: float, *, clock: Callable[[], float] = time.monotonic):\n        if ttl <= 0:\n            raise ValueError(\"ttl must be > 0 seconds\")\n        self.ttl = ttl\n        self._clock = clock\n        self._entries: dict[str, _Entry] = {}\n        self._inflight: dict[str, asyncio.Task[Any]] = {}\n        self._generation = 0\n\n    async def get(self, key: str, loader: Callable[[], Awaitable[list[Any]]]) -> list[Any]:\n        entry = self._entries.get(key)\n        if entry is not None:\n            if entry.expires_at > self._clock():\n                return list(entry.value)\n            del self._entries[key]\n\n        task = self._inflight.get(key)\n        if task is None:\n            task = asyncio.ensure_future(self._load(key, loader, self._generation))\n            self._inflight[key] = task\n            task.add_done_callback(_consume_exception)\n        # shield: one caller being cancelled must not cancel the shared load\n        return list(await asyncio.shield(task))\n\n    async def _load(self, key: str, loader, generation: int) -> list[Any]:\n        me = asyncio.current_task()\n        try:\n            value = await loader()\n            if generation == self._generation:  # not overtaken by invalidate()\n                self._entries[key] = _Entry(value, self._clock() + self.ttl)\n            return value\n        finally:\n            if self._inflight.get(key) is me:\n                del self._inflight[key]\n\n    def invalidate(self) -> None:\n        self._generation += 1\n        self._entries.clear()\n        self._inflight.clear()  # running loads finish but are not stored or shared\n\n\ndef _consume_exception(task: asyncio.Task[Any]) -> None:\n    if not task.cancelled():\n        task.exception()  # avoid \"exception never retrieved\" if all waiters left\n```\n\n### `fastmcp/server/providers/base.py` (changed)\n\n```python\nfrom __future__ import annotations\n\nimport functools\nimport weakref\nfrom typing import Any\n\nfrom fastmcp.server.providers.listing_cache import ListingCache, _LOADING\n\n_LISTING_METHODS = (\"list_tools\", \"list_resources\", \"list_resource_templates\", \"list_prompts\")\n\n\ndef _cached(name: str, fn):\n    @functools.wraps(fn)\n    async def wrapper(self, *args, **kwargs):\n        cache = self._listing_cache\n        marker = (id(self), name)\n        if cache is None or args or kwargs or marker in _LOADING.get():\n            return await fn(self, *args, **kwargs)\n\n        async def loader():\n            token = _LOADING.set(_LOADING.get() | {marker})\n            try:\n                return await fn(self)\n            finally:\n                _LOADING.reset(token)\n\n        return await cache.get(name, loader)\n\n    wrapper.__fastmcp_cached__ = True  # type: ignore[attr-defined]\n    return wrapper\n\n\nclass Provider:\n    _listing_cache: ListingCache | None = None\n    _parents: weakref.WeakSet[Provider] | None = None\n\n    def __init__(self, *, cache_ttl: float | None = None) -> None:\n        \"\"\"cache_ttl: seconds to cache listings. None or 0 disables (default).\"\"\"\n        self.set_cache_ttl(cache_ttl)\n\n    def __init_subclass__(cls, **kwargs: Any) -> None:\n        super().__init_subclass__(**kwargs)\n        for name in _LISTING_METHODS:\n            fn = cls.__dict__.get(name)\n            if fn is not None and not getattr(fn, \"__fastmcp_cached__\", False):\n                setattr(cls, name, _cached(name, fn))\n\n    # --- cache control -------------------------------------------------\n    def set_cache_ttl(self, ttl: float | None) -> None:\n        \"\"\"Enable (ttl > 0) or disable (None/0) listing caching.\"\"\"\n        self._listing_cache = ListingCache(ttl) if ttl and ttl > 0 else None\n        self.invalidate_cache()\n\n    def invalidate_cache(self) -> None:\n        \"\"\"Drop this provider's cached listings and those of every provider containing it.\"\"\"\n        self._invalidate(set())\n\n    def _invalidate(self, seen: set[int]) -> None:\n        if id(self) in seen:  # guards against cycles\n            return\n        seen.add(id(self))\n        if self._listing_cache is not None:\n            self._listing_cache.invalidate()\n        for parent in list(self._parents or ()):\n            parent._invalidate(seen)\n\n    # --- containment ---------------------------------------------------\n    def _add_parent(self, parent: Provider) -> None:\n        if self._parents is None:\n            self._parents = weakref.WeakSet()\n        self._parents.add(parent)\n\n    def _remove_parent(self, parent: Provider) -> None:\n        if self._parents is not None:\n            self._parents.discard(parent)\n\n    # existing list_tools / list_resources / list_resource_templates /\n    # list_prompts / get_* methods unchanged\n```\n\n### `fastmcp/server/providers/aggregate.py` (changed)\n\n```python\nclass AggregateProvider(Provider):\n    def __init__(self, providers=(), *, cache_ttl: float | None = None) -> None:\n        super().__init__(cache_ttl=cache_ttl)\n        self.providers: list[Provider] = []\n        for p in providers:\n            self.add_provider(p)\n\n    def add_provider(self, provider: Provider) -> None:\n        self.providers.append(provider)\n        provider._add_parent(self)\n        self.invalidate_cache()  # membership changed\n\n    def remove_provider(self, provider: Provider) -> None:\n        self.providers.remove(provider)\n        provider._remove_parent(self)\n        self.invalidate_cache()\n```\n\nAny other container (a mounted `FastMCPProvider`, a namespace or transform wrapper) should call `child._add_parent(self)` when it takes a child. Calls to `add_tool`, `remove_tool` and the like on a local provider should end with `self.invalidate_cache()`.\n\nUsage:\n\n```python\nprovider = RemoteProvider(url, cache_ttl=30)\nprovider.invalidate_cache()  # also clears every aggregate containing it\n```",
+  "ttft_ms": 16180,
+  "type": "result",
+  "duration_ms": 29111,
+  "uuid": "63546be9-41f7-4827-940a-f9cdcb0136d2",
+  "ttft_stream_ms": 1333,
+  "time_to_request_ms": 117,
+  "first_content_frame_ms": 1334,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

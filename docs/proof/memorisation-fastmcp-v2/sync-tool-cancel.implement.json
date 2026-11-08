@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): making a tool call that hits its timeout or is cancelled end immediately even when the tool's synchronous body is still running in a worker thread, and giving the body a thread-safe signal, with the reason, that it can poll or wait on to stop early.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:32:58Z",
+ "answer": {
+  "duration_api_ms": 23860,
+  "stop_reason": "end_turn",
+  "session_id": "1d63e08e-e514-494b-a5d3-49fd14472d4a",
+  "total_cost_usd": 0.03904089999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 504,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3691,
+   "output_tokens_details": {
+    "thinking_tokens": 1324
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 504,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3691,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 504,
+    "webSearchRequests": 0,
+    "costUSD": 0.03904089999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1324,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 504,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm writing this from memory without seeing the repo, so the module paths and the integration points in `FunctionTool.run` and `Context` are my best recollection. Adjust them to the actual layout.\n\n### `fastmcp/server/cancellation.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport contextvars\nimport functools\nimport threading\nfrom enum import Enum\nfrom typing import Any, Callable, TypeVar\n\nimport anyio\nimport anyio.to_thread\n\nT = TypeVar(\"T\")\n\n\nclass CancelReason(str, Enum):\n    TIMEOUT = \"timeout\"\n    CLIENT_CANCELLED = \"client_cancelled\"\n    SHUTDOWN = \"shutdown\"\n\n\nclass ToolCancelled(Exception):\n    \"\"\"Raised by CancellationSignal.raise_if_cancelled() inside a tool body.\"\"\"\n\n    def __init__(self, reason: CancelReason):\n        super().__init__(f\"Tool call cancelled: {reason.value}\")\n        self.reason = reason\n\n\nclass ToolTimeoutError(TimeoutError):\n    def __init__(self, timeout: float):\n        super().__init__(f\"Tool call timed out after {timeout}s\")\n        self.timeout = timeout\n\n\nclass CancellationSignal:\n    \"\"\"Thread-safe cancellation flag with a reason. First `set` wins.\"\"\"\n\n    def __init__(self) -> None:\n        self._event = threading.Event()\n        self._lock = threading.Lock()\n        self._reason: CancelReason | None = None\n\n    def set(self, reason: CancelReason) -> bool:\n        with self._lock:\n            if self._reason is not None:\n                return False\n            self._reason = reason\n        self._event.set()\n        return True\n\n    def is_set(self) -> bool:\n        return self._event.is_set()\n\n    @property\n    def reason(self) -> CancelReason | None:\n        return self._reason\n\n    def wait(self, timeout: float | None = None) -> bool:\n        \"\"\"Block the calling thread until cancelled (or timeout). Returns is_set.\"\"\"\n        return self._event.wait(timeout)\n\n    def raise_if_cancelled(self) -> None:\n        if self._reason is not None:\n            raise ToolCancelled(self._reason)\n\n\n_current_signal: contextvars.ContextVar[CancellationSignal | None] = (\n    contextvars.ContextVar(\"fastmcp_cancellation_signal\", default=None)\n)\n\n\ndef get_cancellation_signal() -> CancellationSignal:\n    \"\"\"Signal for the current tool call. Outside a call, returns a never-set one.\"\"\"\n    return _current_signal.get() or CancellationSignal()\n\n\nasync def run_sync_cancellable(\n    fn: Callable[..., T],\n    *args: Any,\n    timeout: float | None = None,\n    signal: CancellationSignal | None = None,\n    **kwargs: Any,\n) -> T:\n    \"\"\"Run a sync callable in a worker thread; return control immediately on\n    timeout/cancellation (the thread is abandoned, not killed) after setting\n    the signal so the body can stop cooperatively.\"\"\"\n    signal = signal or CancellationSignal()\n\n    token = _current_signal.set(signal)\n    try:\n        ctx = contextvars.copy_context()  # worker sees the signal\n    finally:\n        _current_signal.reset(token)\n\n    call = functools.partial(ctx.run, functools.partial(fn, *args, **kwargs))\n    deadline = anyio.current_time() + timeout if timeout is not None else float(\"inf\")\n\n    with anyio.CancelScope(deadline=deadline) as scope:\n        try:\n            return await anyio.to_thread.run_sync(call, abandon_on_cancel=True)\n        except BaseException as exc:\n            if isinstance(exc, anyio.get_cancelled_exc_class()):\n                timed_out = timeout is not None and anyio.current_time() >= deadline\n                signal.set(\n                    CancelReason.TIMEOUT if timed_out else CancelReason.CLIENT_CANCELLED\n                )\n            raise\n        finally:\n            if scope.cancel_called:\n                signal.set(CancelReason.CLIENT_CANCELLED)  # no-op if already set\n\n    # Reached only if the scope swallowed a deadline cancellation.\n    raise ToolTimeoutError(timeout or 0.0)  # pragma: no cover\n```\n\nBecause the `with` block swallows the deadline cancellation, a timeout falls through to the final `raise`. A client cancellation propagates normally.\n\n### `fastmcp/tools/function_tool.py` (changed)\n\n```python\nimport inspect\nfrom fastmcp.server.cancellation import CancellationSignal, run_sync_cancellable\n\nclass FunctionTool(Tool):\n    # existing fields...\n    timeout: float | None = None  # seconds; None = no limit\n\n    async def run(self, arguments: dict[str, Any]) -> ToolResult:\n        # ...validate/prepare arguments as before...\n        if inspect.iscoroutinefunction(self.fn):\n            if self.timeout is not None:\n                with anyio.fail_after(self.timeout):  # raises TimeoutError\n                    result = await self.fn(**arguments)\n            else:\n                result = await self.fn(**arguments)\n        else:\n            result = await run_sync_cancellable(\n                self.fn, timeout=self.timeout, signal=CancellationSignal(), **arguments\n            )\n        # ...convert result to ToolResult as before...\n```\n\nMap `ToolTimeoutError` to an MCP error result in the server's tool-call error handling, with a message that includes the timeout.\n\n### `fastmcp/server/context.py` (changed)\n\n```python\nfrom fastmcp.server.cancellation import CancellationSignal, get_cancellation_signal\n\nclass Context:\n    @property\n    def cancellation(self) -> CancellationSignal:\n        \"\"\"Thread-safe signal for this tool call; poll `is_set()` or `wait()` from sync tools.\"\"\"\n        return get_cancellation_signal()\n```\n\n### `fastmcp/__init__.py` (changed)\n\n```python\nfrom fastmcp.server.cancellation import (\n    CancelReason, CancellationSignal, ToolCancelled, get_cancellation_signal,\n)\n```\n\n### Decorator and usage\n\n```python\n@mcp.tool(timeout=5)\ndef crunch(n: int) -> int:\n    sig = get_cancellation_signal()\n    total = 0\n    for i in range(n):\n        if sig.is_set():            # sig.reason -> CancelReason.TIMEOUT\n            break                   # or: sig.raise_if_cancelled()\n        total += slow_step(i)\n    return total\n\n@mcp.tool(timeout=30)\ndef poll_remote() -> str:\n    sig = get_cancellation_signal()\n    while not sig.wait(1.0):        # sleeps 1s, wakes instantly on cancel\n        if remote_ready():\n            return \"done\"\n    return f\"stopped: {sig.reason}\"\n```\n\n`mcp.tool(...)` needs to accept `timeout` and pass it through `FunctionTool.from_function(..., timeout=timeout)`.",
+  "ttft_ms": 11374,
+  "type": "result",
+  "duration_ms": 24029,
+  "uuid": "135f8bd1-06b0-4336-a729-11334535e4b4",
+  "ttft_stream_ms": 1311,
+  "time_to_request_ms": 170,
+  "first_content_frame_ms": 1311,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

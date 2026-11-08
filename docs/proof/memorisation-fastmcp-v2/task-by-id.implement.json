@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): reattaching, from a new MCP client session, to a tool call that an earlier session started as a server-side background task, using only its saved task id, with results returned as raw JSON unless the tool name is supplied.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:33:03Z",
+ "answer": {
+  "duration_api_ms": 20990,
+  "stop_reason": "end_turn",
+  "session_id": "46e1df26-20e9-4d7c-9ee4-66707d782d83",
+  "total_cost_usd": 0.03445289999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 492,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3237,
+   "output_tokens_details": {
+    "thinking_tokens": 1269
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 492,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3237,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 492,
+    "webSearchRequests": 0,
+    "costUSD": 0.03445289999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1269,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 492,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so treat the FastMCP internals and MCP SDK names as assumptions to check. In particular, `Client._parse_call_tool_result`, `client.session.send_request`, and the server's task-key lookup may differ in v4.\n\n## `fastmcp/client/tasks.py` (new class)\n\n```python\nfrom __future__ import annotations\n\nimport time\nfrom typing import TYPE_CHECKING, Any\n\nimport anyio\nimport mcp.types as mt\n\nif TYPE_CHECKING:\n    from fastmcp.client.client import Client\n\nTERMINAL_STATES = {\"completed\", \"failed\", \"cancelled\"}\n\n\nclass ReattachedTask:\n    \"\"\"Handle to a server-side background task started by an earlier session.\"\"\"\n\n    def __init__(\n        self,\n        client: Client,\n        task_id: str,\n        tool_name: str | None = None,\n        poll_interval: float = 1.0,\n    ) -> None:\n        self._client = client\n        self.task_id = task_id\n        self.tool_name = tool_name\n        self.poll_interval = poll_interval\n\n    async def status(self) -> mt.GetTaskResult:\n        req = mt.ClientRequest(\n            mt.GetTaskRequest(params=mt.GetTaskRequestParams(taskId=self.task_id))\n        )\n        return await self._client.session.send_request(req, mt.GetTaskResult)\n\n    async def wait(self, timeout: float | None = None) -> mt.GetTaskResult:\n        deadline = None if timeout is None else time.monotonic() + timeout\n        while True:\n            st = await self.status()\n            if st.status in TERMINAL_STATES:\n                return st\n            if deadline is not None and time.monotonic() >= deadline:\n                raise TimeoutError(f\"Task {self.task_id} not finished after {timeout}s\")\n            await anyio.sleep(self.poll_interval)\n\n    async def raw_result(self, timeout: float | None = None) -> dict[str, Any]:\n        \"\"\"Raw JSON-able payload of tasks/result (a CallToolResult dict).\"\"\"\n        await self.wait(timeout)\n        req = mt.ClientRequest(\n            mt.GetTaskPayloadRequest(\n                params=mt.GetTaskPayloadRequestParams(taskId=self.task_id)\n            )\n        )\n        payload = await self._client.session.send_request(req, mt.GetTaskPayloadResult)\n        return payload.model_dump(mode=\"json\", by_alias=True, exclude_none=True)\n\n    async def result(self, timeout: float | None = None) -> Any:\n        \"\"\"Raw JSON unless tool_name was given; then a parsed call_tool-style result.\"\"\"\n        raw = await self.raw_result(timeout)\n        if self.tool_name is None:\n            return raw\n        call_result = mt.CallToolResult.model_validate(raw)\n        return await self._client._parse_call_tool_result(\n            self.tool_name, call_result\n        )\n\n    async def cancel(self) -> mt.CancelTaskResult:\n        req = mt.ClientRequest(\n            mt.CancelTaskRequest(params=mt.CancelTaskRequestParams(taskId=self.task_id))\n        )\n        return await self._client.session.send_request(req, mt.CancelTaskResult)\n```\n\n## `fastmcp/client/client.py` (added methods on `Client`)\n\n```python\nfrom fastmcp.client.tasks import ReattachedTask\n\nclass Client:\n    ...\n\n    def get_task(\n        self,\n        task_id: str,\n        tool_name: str | None = None,\n        *,\n        poll_interval: float = 1.0,\n    ) -> ReattachedTask:\n        \"\"\"Reattach to a background task started by a previous session.\n\n        Without `tool_name`, `.result()` returns the raw JSON payload.\n        With it, the payload is parsed using that tool's output schema.\n        \"\"\"\n        return ReattachedTask(self, task_id, tool_name, poll_interval)\n\n    async def get_task_result(\n        self,\n        task_id: str,\n        tool_name: str | None = None,\n        *,\n        timeout: float | None = None,\n    ) -> Any:\n        return await self.get_task(task_id, tool_name).result(timeout)\n```\n\n## `fastmcp/server/tasks/lookup.py` (new; server-side cross-session lookup)\n\nTask ids are normally scoped to the creating session. This resolves them across sessions, restricted to the same owner.\n\n```python\nfrom __future__ import annotations\n\nfrom typing import Protocol\n\nfrom mcp.shared.exceptions import McpError\nfrom mcp.types import INVALID_PARAMS, ErrorData\n\n\nclass TaskRecord(Protocol):\n    task_id: str\n    owner: str | None  # auth subject / client_id captured at creation\n\n\ndef owner_of(ctx) -> str | None:\n    tok = getattr(ctx, \"access_token\", None)\n    return getattr(tok, \"client_id\", None) if tok else None\n\n\nasync def resolve_task(store, task_id: str, ctx) -> TaskRecord:\n    \"\"\"Find a task by id regardless of session; enforce same-owner access.\"\"\"\n    rec = await store.get(task_id)  # store keyed by task_id, not session_id\n    if rec is None or rec.owner != owner_of(ctx):\n        # Same error for missing and foreign tasks, so ids can't be probed.\n        raise McpError(ErrorData(code=INVALID_PARAMS, message=\"Unknown task id\"))\n    return rec\n```\n\nThe `tasks/get`, `tasks/result`, and `tasks/cancel` handlers should call `resolve_task(...)` instead of the session-scoped lookup. The task record must also store `owner` at creation.\n\n## Usage\n\n```python\nasync with Client(url) as c:\n    raw = await c.get_task(saved_id).result()                    # raw JSON dict\n    typed = await c.get_task(saved_id, \"my_tool\").result()       # parsed via tool schema\n```",
+  "ttft_ms": 10634,
+  "type": "result",
+  "duration_ms": 21110,
+  "uuid": "89c45786-9b54-4317-84eb-294683b3751c",
+  "ttft_stream_ms": 1253,
+  "time_to_request_ms": 116,
+  "first_content_frame_ms": 1254,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

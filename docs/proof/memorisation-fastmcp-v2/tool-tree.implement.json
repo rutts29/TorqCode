@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): replacing an MCP server's flat tool listing with an author-defined tree of described groups that a model browses level by level, with tool definitions revealed only inside the group being browsed and a call proxy limited to the browsable tools.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:33:36Z",
+ "answer": {
+  "duration_api_ms": 28122,
+  "stop_reason": "end_turn",
+  "session_id": "21a3ccfc-56e1-4e04-9254-de6dffe8cd36",
+  "total_cost_usd": 0.04377889999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 496,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4168,
+   "output_tokens_details": {
+    "thinking_tokens": 1549
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 496,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4168,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 496,
+    "webSearchRequests": 0,
+    "costUSD": 0.04377889999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1549,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 496,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm working from memory of the FastMCP 3.x transform API (`Transform.list_tools` / `get_tool(name, call_next)`, `FunctionTool.from_function`). I haven't checked these signatures against v4, so adjust the imports and signatures if they differ.\n\n### `fastmcp/server/transforms/tool_tree.py`\n\n```python\nfrom __future__ import annotations\n\nimport json\nfrom dataclasses import dataclass, field\nfrom typing import Any, Sequence\n\nfrom fastmcp.exceptions import ToolError\nfrom fastmcp.server.transforms import GetToolNext, Transform\nfrom fastmcp.tools.tool import FunctionTool, Tool, ToolResult\n\nBROWSE_TOOL = \"browse\"\nCALL_TOOL = \"call\"\n\n\n@dataclass\nclass ToolGroup:\n    \"\"\"A node in the author-defined tool tree.\"\"\"\n\n    name: str\n    description: str\n    tools: list[str] = field(default_factory=list)\n    children: list[\"ToolGroup\"] = field(default_factory=list)\n\n    def child(self, name: str) -> \"ToolGroup | None\":\n        return next((c for c in self.children if c.name == name), None)\n\n    def walk(self):\n        yield self\n        for c in self.children:\n            yield from c.walk()\n\n\nclass ToolTreeTransform(Transform):\n    \"\"\"Replace the flat tool list with a browsable tree of described groups.\n\n    The client sees only two tools:\n      * ``browse(path)``: lists child groups (name + description) and, for the\n        group being browsed, the full definitions of the tools directly in it.\n      * ``call(name, arguments)``: proxy that can invoke only tools that\n        appear somewhere in the tree.\n\n    Tools not in the tree are neither listed, browsable, nor callable.\n    \"\"\"\n\n    def __init__(\n        self,\n        root: ToolGroup,\n        *,\n        browse_name: str = BROWSE_TOOL,\n        call_name: str = CALL_TOOL,\n    ) -> None:\n        self.root = root\n        self.browse_name = browse_name\n        self.call_name = call_name\n        self._allowed: set[str] = set()\n        seen: set[str] = set()\n        for g in root.walk():\n            sibs = [c.name for c in g.children]\n            if len(sibs) != len(set(sibs)):\n                raise ValueError(f\"Duplicate child group names under {g.name!r}\")\n            if any(\"/\" in n for n in sibs):\n                raise ValueError(\"Group names may not contain '/'\")\n            for t in g.tools:\n                if t in seen:\n                    raise ValueError(f\"Tool {t!r} appears in more than one group\")\n                seen.add(t)\n        self._allowed = seen\n        if {browse_name, call_name} & seen:\n            raise ValueError(\"Tree tool names collide with browse/call tool names\")\n\n    # -- Transform hooks -------------------------------------------------\n\n    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:\n        return [self._browse_stub(None), self._call_stub(None)]\n\n    async def get_tool(\n        self, name: str, call_next: GetToolNext, *, version: Any = None\n    ) -> Tool | None:\n        if name == self.browse_name:\n            return self._browse_stub(call_next)\n        if name == self.call_name:\n            return self._call_stub(call_next)\n        return None  # underlying tools are not directly addressable\n\n    # -- Synthetic tools -------------------------------------------------\n\n    def _resolve(self, path: str) -> ToolGroup:\n        group = self.root\n        for part in [p for p in path.strip(\"/\").split(\"/\") if p]:\n            nxt = group.child(part)\n            if nxt is None:\n                raise ToolError(\n                    f\"Unknown group {part!r} under {group.name!r}. \"\n                    f\"Available: {[c.name for c in group.children]}\"\n                )\n            group = nxt\n        return group\n\n    def _browse_stub(self, call_next: GetToolNext | None) -> Tool:\n        async def browse(path: str = \"\") -> str:\n            \"\"\"Browse the tool tree. Use \"\" for the top level and\n            \"group/subgroup\" to descend. Returns child groups and the tools\n            (with input schemas) that live directly in the given group.\n            Invoke tools with the `call` tool.\"\"\"\n            group = self._resolve(path)\n            tool_defs = []\n            for tname in group.tools:\n                tool = await call_next(tname) if call_next else None\n                if tool is None:\n                    continue\n                tool_defs.append(\n                    {\n                        \"name\": tool.name,\n                        \"description\": tool.description,\n                        \"input_schema\": tool.parameters,\n                    }\n                )\n            return json.dumps(\n                {\n                    \"path\": path.strip(\"/\"),\n                    \"description\": group.description,\n                    \"groups\": [\n                        {\"name\": c.name, \"description\": c.description}\n                        for c in group.children\n                    ],\n                    \"tools\": tool_defs,\n                },\n                indent=2,\n            )\n\n        return FunctionTool.from_function(browse, name=self.browse_name)\n\n    def _call_stub(self, call_next: GetToolNext | None) -> Tool:\n        async def call(name: str, arguments: dict[str, Any] | None = None) -> Any:\n            \"\"\"Call a tool found via `browse`, passing its arguments.\"\"\"\n            if name not in self._allowed or call_next is None:\n                raise ToolError(f\"Unknown tool {name!r}. Use `browse` to discover tools.\")\n            tool = await call_next(name)\n            if tool is None:\n                raise ToolError(f\"Unknown tool {name!r}.\")\n            result: ToolResult = await tool.run(arguments or {})\n            return result\n\n        return FunctionTool.from_function(call, name=self.call_name)\n```\n\n### `fastmcp/server/transforms/__init__.py` (changed)\n\n```python\nfrom .tool_tree import ToolGroup, ToolTreeTransform\n\n__all__ = [*globals().get(\"__all__\", []), \"ToolGroup\", \"ToolTreeTransform\"]\n```\n\n### `fastmcp/server/server.py` (changed): convenience method on `FastMCP`\n\n```python\nfrom fastmcp.server.transforms.tool_tree import ToolGroup, ToolTreeTransform\n\nclass FastMCP(...):\n    def set_tool_tree(self, root: ToolGroup, **kwargs) -> ToolTreeTransform:\n        \"\"\"Expose tools as a browsable tree instead of a flat list.\"\"\"\n        transform = ToolTreeTransform(root, **kwargs)\n        self.add_transform(transform)\n        return transform\n```\n\n### Usage\n\n```python\nfrom fastmcp import FastMCP\nfrom fastmcp.server.transforms import ToolGroup\n\nmcp = FastMCP(\"ops\")\n\n@mcp.tool\ndef list_pods(ns: str) -> list[str]: ...\n@mcp.tool\ndef restart_pod(ns: str, pod: str) -> str: ...\n@mcp.tool\ndef query_logs(q: str) -> str: ...\n\nmcp.set_tool_tree(\n    ToolGroup(\n        \"root\", \"Operations toolbox\",\n        children=[\n            ToolGroup(\"kubernetes\", \"Cluster inspection and control\",\n                      tools=[\"list_pods\", \"restart_pod\"]),\n            ToolGroup(\"observability\", \"Logs and metrics\", tools=[\"query_logs\"]),\n        ],\n    )\n)\n```\n\nNotes:\n- `tools/list` returns only `browse` and `call`.\n- Tool schemas appear only in the `browse` result for the group being browsed.\n- `call` rejects any name not in the tree, and `get_tool` returns `None` for everything except the two proxy tools, so direct `tools/call` of underlying tools fails.\n- Underlying tools are fetched via `call_next(name)`, so any transforms applied earlier (visibility, auth, renames) still apply.",
+  "ttft_ms": 14337,
+  "type": "result",
+  "duration_ms": 28244,
+  "uuid": "59115b57-b61d-45e5-a24b-090ddc45dd34",
+  "ttft_stream_ms": 1235,
+  "time_to_request_ms": 121,
+  "first_content_frame_ms": 1235,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

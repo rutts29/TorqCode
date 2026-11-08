@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4): letting a server generated from an OpenAPI specification choose the outgoing HTTP client for each upstream request at call time, through a callable that can read the current MCP request's context, instead of one client fixed at construction.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-08T22:32:29Z",
+ "answer": {
+  "duration_api_ms": 20359,
+  "stop_reason": "end_turn",
+  "session_id": "da7a52be-67bb-481e-9485-e6d13caa5a61",
+  "total_cost_usd": 0.03388089999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 494,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3179,
+   "output_tokens_details": {
+    "thinking_tokens": 1105
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 494,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3179,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 494,
+    "webSearchRequests": 0,
+    "costUSD": 0.03388089999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1105,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 494,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "This is reconstructed from memory, so module layout and internal names (`OpenAPITool._client`, `build_request` usage) may differ from the real v4 source. Adapt the call sites accordingly.\n\n### `fastmcp/server/openapi/client_provider.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport inspect\nfrom collections.abc import Awaitable, Callable\nfrom typing import TYPE_CHECKING, TypeAlias\n\nimport httpx\n\nif TYPE_CHECKING:\n    from fastmcp.server.context import Context\n\n# Called once per upstream request. Receives the active MCP Context (or None\n# if there is no active request) and returns the client to use. May be async.\n# The caller owns the returned client's lifecycle; FastMCP never closes it.\nClientProvider: TypeAlias = Callable[\n    [\"Context | None\"], \"httpx.AsyncClient | Awaitable[httpx.AsyncClient]\"\n]\n\nClientSource: TypeAlias = \"httpx.AsyncClient | ClientProvider\"\n\n\ndef _current_context() -> Context | None:\n    from fastmcp.server.dependencies import get_context\n\n    try:\n        return get_context()\n    except RuntimeError:\n        return None\n\n\nasync def resolve_client(source: ClientSource) -> httpx.AsyncClient:\n    \"\"\"Return the client for the current upstream request.\"\"\"\n    if isinstance(source, httpx.AsyncClient):\n        return source\n\n    result = source(_current_context())\n    if inspect.isawaitable(result):\n        result = await result\n    if not isinstance(result, httpx.AsyncClient):\n        raise TypeError(\n            \"client provider must return an httpx.AsyncClient, \"\n            f\"got {type(result).__name__}\"\n        )\n    return result\n```\n\n### `fastmcp/server/openapi/server.py` (changed)\n\n```python\nimport httpx\n\nfrom fastmcp.server.openapi.client_provider import ClientProvider, ClientSource\n\n\nclass FastMCPOpenAPI(FastMCP):\n    def __init__(\n        self,\n        openapi_spec: dict[str, Any],\n        client: httpx.AsyncClient | None = None,\n        *,\n        client_provider: ClientProvider | None = None,\n        name: str | None = None,\n        route_maps: list[RouteMap] | None = None,\n        **settings: Any,\n    ):\n        if client is not None and client_provider is not None:\n            raise ValueError(\"Pass either `client` or `client_provider`, not both\")\n        if client is None and client_provider is None:\n            raise ValueError(\"One of `client` or `client_provider` is required\")\n\n        # Single source of truth handed to every generated component.\n        self._client_source: ClientSource = (\n            client_provider if client_provider is not None else client  # type: ignore[assignment]\n        )\n        ...\n        # Wherever components were previously built with `client=self._client`:\n        #   OpenAPITool(client_source=self._client_source, ...)\n        #   OpenAPIResource(client_source=self._client_source, ...)\n        #   OpenAPIResourceTemplate(client_source=self._client_source, ...)\n```\n\n### `fastmcp/server/openapi/components.py` (changed)\n\n```python\nfrom fastmcp.server.openapi.client_provider import ClientSource, resolve_client\n\n\nclass OpenAPITool(Tool):\n    def __init__(self, client_source: ClientSource, route: HTTPRoute, **kwargs):\n        super().__init__(**kwargs)\n        self._client_source = client_source  # replaces self._client\n        self._route = route\n\n    async def run(self, arguments: dict[str, Any]) -> ToolResult:\n        client = await resolve_client(self._client_source)  # per-call resolution\n\n        path, query, headers, body = self._build_request_parts(arguments)\n        request = client.build_request(\n            self._route.method,\n            path,  # relative to the resolved client's base_url\n            params=query,\n            headers=headers,\n            json=body,\n        )\n        response = await client.send(request)\n        response.raise_for_status()\n        return self._to_result(response)\n\n\nclass OpenAPIResource(Resource):\n    def __init__(self, client_source: ClientSource, route: HTTPRoute, **kwargs):\n        super().__init__(**kwargs)\n        self._client_source = client_source\n        self._route = route\n\n    async def read(self) -> str | bytes:\n        client = await resolve_client(self._client_source)\n        response = await client.send(client.build_request(\"GET\", self._route.path))\n        response.raise_for_status()\n        return response.text\n\n\nclass OpenAPIResourceTemplate(ResourceTemplate):\n    def __init__(self, client_source: ClientSource, route: HTTPRoute, **kwargs):\n        super().__init__(**kwargs)\n        self._client_source = client_source  # forwarded to the OpenAPIResource it creates\n        self._route = route\n```\n\n### `fastmcp/server/server.py` (changed `from_openapi`)\n\n```python\n@classmethod\ndef from_openapi(\n    cls,\n    openapi_spec: dict[str, Any],\n    client: httpx.AsyncClient | None = None,\n    *,\n    client_provider: ClientProvider | None = None,\n    route_maps: list[RouteMap] | None = None,\n    **settings: Any,\n) -> FastMCPOpenAPI:\n    from fastmcp.server.openapi import FastMCPOpenAPI\n\n    return FastMCPOpenAPI(\n        openapi_spec=openapi_spec,\n        client=client,\n        client_provider=client_provider,\n        route_maps=route_maps,\n        **settings,\n    )\n```\n\n### Usage\n\n```python\nfrom fastmcp import FastMCP\nfrom fastmcp.server.dependencies import get_http_headers\nimport httpx\n\ndef provider(ctx):\n    token = get_http_headers().get(\"authorization\", \"\")\n    return httpx.AsyncClient(\n        base_url=\"https://api.example.com\",\n        headers={\"Authorization\": token},\n    )\n\nmcp = FastMCP.from_openapi(spec, client_provider=provider)\n```\n\nNotes:\n- A provider that builds a new client per call is responsible for closing it. Caching clients per tenant is the usual pattern.\n- The existing `client=` path is unchanged.",
+  "ttft_ms": 9821,
+  "type": "result",
+  "duration_ms": 20560,
+  "uuid": "46bba2df-d993-4cb3-a8a0-3679edd7b358",
+  "ttft_stream_ms": 1403,
+  "time_to_request_ms": 204,
+  "first_content_frame_ms": 1404,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}
