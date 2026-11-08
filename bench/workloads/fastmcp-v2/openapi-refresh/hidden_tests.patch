@@ -2,7 +2,7 @@ diff --git a/tests/test_hidden_openapi_refresh.py b/tests/test_hidden_openapi_re
 new file mode 100644
 --- /dev/null
 +++ b/tests/test_hidden_openapi_refresh.py
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,278 @@
 +"""Hidden tests for reloading an OpenAPI provider, written from the task's prompt."""
 +
 +import copy
@@ -15,12 +15,7 @@ new file mode 100644
 +from fastmcp import Client, Context, FastMCP
 +from fastmcp.client.messages import MessageHandler
 +from fastmcp.exceptions import ToolError
-+from fastmcp.server.providers.openapi import (
-+    MCPType,
-+    OpenAPIProvider,
-+    RouteMap,
-+    SpecChanges,
-+)
++from fastmcp.server.providers.openapi import MCPType, OpenAPIProvider, RouteMap
 +
 +pytestmark = pytest.mark.timeout(30)
 +
@@ -110,6 +105,7 @@ new file mode 100644
 +
 +
 +async def test_refresh_switches_components_and_reports_changes():
++    from fastmcp.server.providers.openapi import SpecChanges
 +    upstream = Upstream()
 +    provider, server = provider_and_server(upstream)
 +    assert await catalog(server) == (
@@ -143,6 +139,7 @@ new file mode 100644
 +
 +
 +async def test_same_spec_changes_nothing_and_names_stay_stable():
++    from fastmcp.server.providers.openapi import SpecChanges
 +    spec = copy.deepcopy(SPEC_V1)
 +    spec["paths"]["/other"] = {"post": op("create_user")}
 +    upstream = Upstream()

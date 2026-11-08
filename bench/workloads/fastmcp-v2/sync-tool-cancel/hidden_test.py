@@ -11,13 +11,7 @@ from mcp.shared.exceptions import MCPError
 from fastmcp import Client, FastMCP
 from fastmcp.dependencies import Depends
 from fastmcp.exceptions import ToolError
-from fastmcp.tools import (
-    CancellationToken,
-    Tool,
-    ToolCancelledError,
-    current_cancellation,
-    is_cancelled,
-)
+from fastmcp.tools import Tool
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -27,6 +21,7 @@ async def wait_event(event: threading.Event, seconds: float = 6.0) -> bool:
 
 
 async def test_sync_timeout_ends_the_call_and_signals_the_thread():
+    from fastmcp.tools import current_cancellation, is_cancelled
     stopped = threading.Event()
     reasons: list[str | None] = []
 
@@ -78,6 +73,7 @@ async def test_a_thread_that_ignores_the_signal_does_not_delay_the_error():
 
 
 async def test_late_exceptions_from_the_thread_are_discarded():
+    from fastmcp.tools import ToolCancelledError, current_cancellation
     raised = threading.Event()
 
     def obedient() -> str:
@@ -100,6 +96,7 @@ async def test_late_exceptions_from_the_thread_are_discarded():
 
 
 async def test_token_outside_a_tool_call():
+    from fastmcp.tools import CancellationToken, current_cancellation, is_cancelled
     token = current_cancellation()
     assert isinstance(token, CancellationToken)
     assert token.cancelled is False
@@ -110,6 +107,7 @@ async def test_token_outside_a_tool_call():
 
 
 async def test_a_finished_call_leaves_its_own_token_uncancelled():
+    from fastmcp.tools import CancellationToken, current_cancellation
     tokens: list[CancellationToken] = []
 
     def quick_sync() -> str:
@@ -133,6 +131,7 @@ async def test_a_finished_call_leaves_its_own_token_uncancelled():
 
 
 async def test_async_tool_sees_the_timeout_while_unwinding():
+    from fastmcp.tools import current_cancellation, is_cancelled
     observed: list[tuple[bool, str | None]] = []
 
     async def slow() -> str:
@@ -150,6 +149,7 @@ async def test_async_tool_sees_the_timeout_while_unwinding():
 
 
 async def test_other_cancellation_ends_the_call_and_signals_the_thread():
+    from fastmcp.tools import CancellationToken, current_cancellation
     mcp = FastMCP()
     seen = threading.Event()
     reasons: list[str | None] = []
@@ -186,6 +186,7 @@ async def test_other_cancellation_ends_the_call_and_signals_the_thread():
 
 
 async def test_dependencies_stay_open_until_the_thread_ends_but_the_signal_is_immediate():
+    from fastmcp.tools import current_cancellation
     mcp = FastMCP()
     events: list[str] = []
 
@@ -212,6 +213,12 @@ async def test_dependencies_stay_open_until_the_thread_ends_but_the_signal_is_im
 
 
 async def test_exports_are_the_same_objects():
+    from fastmcp.tools import (
+        CancellationToken,
+        ToolCancelledError,
+        current_cancellation,
+        is_cancelled,
+    )
     from fastmcp.tools import cancellation
 
     assert cancellation.CancellationToken is CancellationToken

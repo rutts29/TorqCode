@@ -6,7 +6,6 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import require_scopes
 from fastmcp.server.transforms.catalog import CatalogTransform
-from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
 
 
 def make_server() -> FastMCP:
@@ -41,7 +40,8 @@ def make_server() -> FastMCP:
     return mcp
 
 
-def tree(**kwargs) -> ToolTree:
+def tree(**kwargs) -> "ToolTree":
+    from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
     return ToolTree(
         [
             ToolGroup(
@@ -180,6 +180,7 @@ async def test_authorization_and_visibility_shape_the_tree():
 
 
 async def test_custom_names_and_invalid_trees():
+    from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
     mcp = make_server()
     mcp.add_transform(tree(browse_tool_name="explore", call_tool_name="run"))
     async with Client(mcp) as client:

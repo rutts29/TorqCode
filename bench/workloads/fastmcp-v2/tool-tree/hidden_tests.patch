@@ -2,7 +2,7 @@ diff --git a/tests/test_hidden_tool_tree.py b/tests/test_hidden_tool_tree.py
 new file mode 100644
 --- /dev/null
 +++ b/tests/test_hidden_tool_tree.py
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,212 @@
 +"""Hidden tests for the tool tree transform, written from the task's prompt."""
 +
 +import pytest
@@ -11,7 +11,6 @@ new file mode 100644
 +from fastmcp.exceptions import ToolError
 +from fastmcp.server.auth import require_scopes
 +from fastmcp.server.transforms.catalog import CatalogTransform
-+from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
 +
 +
 +def make_server() -> FastMCP:
@@ -46,7 +45,8 @@ new file mode 100644
 +    return mcp
 +
 +
-+def tree(**kwargs) -> ToolTree:
++def tree(**kwargs) -> "ToolTree":
++    from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
 +    return ToolTree(
 +        [
 +            ToolGroup(
@@ -185,6 +185,7 @@ new file mode 100644
 +
 +
 +async def test_custom_names_and_invalid_trees():
++    from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
 +    mcp = make_server()
 +    mcp.add_transform(tree(browse_tool_name="explore", call_tool_name="run"))
 +    async with Client(mcp) as client:

@@ -8,12 +8,6 @@ from mcp import MCPError
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import NotFoundError, ResourceError
 from fastmcp.resources import ResourceTemplate
-from fastmcp.resources.template_transform import (
-    ResourceTemplateTransformConfig,
-    TemplateArgTransform,
-    TransformedResourceTemplate,
-)
-from fastmcp.server.transforms.template_transform import ResourceTemplateTransform
 
 
 def weather_template() -> ResourceTemplate:
@@ -42,6 +36,10 @@ async def read_text(server: FastMCP, uri: str) -> str:
 
 
 async def test_rename_rewrites_uri_and_schema_and_reads_through_the_parent():
+    from fastmcp.resources.template_transform import (
+        TemplateArgTransform,
+        TransformedResourceTemplate,
+    )
     parent = weather_template()
     transformed = TransformedResourceTemplate.from_template(
         parent,
@@ -69,6 +67,10 @@ async def test_rename_rewrites_uri_and_schema_and_reads_through_the_parent():
 
 
 async def test_hidden_query_parameter_gets_its_default():
+    from fastmcp.resources.template_transform import (
+        TemplateArgTransform,
+        TransformedResourceTemplate,
+    )
     transformed = TransformedResourceTemplate.from_template(
         search_template(),
         arguments={
@@ -103,6 +105,10 @@ async def test_hidden_query_parameter_gets_its_default():
 
 
 async def test_visible_query_default_and_explicit_uri_template():
+    from fastmcp.resources.template_transform import (
+        TemplateArgTransform,
+        TransformedResourceTemplate,
+    )
     with_default = TransformedResourceTemplate.from_template(
         search_template(),
         arguments={"limit": TemplateArgTransform(default=25)},
@@ -131,6 +137,10 @@ async def test_visible_query_default_and_explicit_uri_template():
 
 
 async def test_invalid_configurations_raise_value_error():
+    from fastmcp.resources.template_transform import (
+        TemplateArgTransform,
+        TransformedResourceTemplate,
+    )
     ok = TransformedResourceTemplate.from_template(
         search_template(),
         arguments={"lang": TemplateArgTransform(hide=True, default="fr")},
@@ -158,6 +168,10 @@ async def test_invalid_configurations_raise_value_error():
 
 
 async def test_overrides_and_kept_fields():
+    from fastmcp.resources.template_transform import (
+        TemplateArgTransform,
+        TransformedResourceTemplate,
+    )
     parent = ResourceTemplate.from_function(
         search_fn,
         uri_template="search://{query}{?limit,lang}",
@@ -212,6 +226,11 @@ async def test_overrides_and_kept_fields():
 
 
 async def test_server_transform_replaces_the_template():
+    from fastmcp.resources.template_transform import (
+        ResourceTemplateTransformConfig,
+        TemplateArgTransform,
+    )
+    from fastmcp.server.transforms.template_transform import ResourceTemplateTransform
     mcp = FastMCP()
     mcp.add_template(weather_template())
     mcp.add_template(search_template())
@@ -260,6 +279,11 @@ async def test_server_transform_replaces_the_template():
 
 
 async def test_server_transform_through_a_mount_and_duplicate_targets():
+    from fastmcp.resources.template_transform import (
+        ResourceTemplateTransformConfig,
+        TemplateArgTransform,
+    )
+    from fastmcp.server.transforms.template_transform import ResourceTemplateTransform
     child = FastMCP("child")
     calls: list[str] = []
 

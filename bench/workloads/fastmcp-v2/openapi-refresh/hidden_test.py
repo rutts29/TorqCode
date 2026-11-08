@@ -10,12 +10,7 @@ import pytest
 from fastmcp import Client, Context, FastMCP
 from fastmcp.client.messages import MessageHandler
 from fastmcp.exceptions import ToolError
-from fastmcp.server.providers.openapi import (
-    MCPType,
-    OpenAPIProvider,
-    RouteMap,
-    SpecChanges,
-)
+from fastmcp.server.providers.openapi import MCPType, OpenAPIProvider, RouteMap
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -105,6 +100,7 @@ async def catalog(server: FastMCP) -> tuple[set[str], set[str], set[str]]:
 
 
 async def test_refresh_switches_components_and_reports_changes():
+    from fastmcp.server.providers.openapi import SpecChanges
     upstream = Upstream()
     provider, server = provider_and_server(upstream)
     assert await catalog(server) == (
@@ -138,6 +134,7 @@ async def test_refresh_switches_components_and_reports_changes():
 
 
 async def test_same_spec_changes_nothing_and_names_stay_stable():
+    from fastmcp.server.providers.openapi import SpecChanges
     spec = copy.deepcopy(SPEC_V1)
     spec["paths"]["/other"] = {"post": op("create_user")}
     upstream = Upstream()

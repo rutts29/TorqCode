@@ -7,7 +7,7 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError
-from fastmcp_tasks import TasksExtension, ToolTask, call_tool_task, get_tool_task
+from fastmcp_tasks import TasksExtension, ToolTask, call_tool_task
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -46,6 +46,7 @@ async def submit(mcp: FastMCP, name: str, args: dict) -> str:
 
 
 async def test_recovered_handle_with_tool_name_hydrates_the_result():
+    from fastmcp_tasks import get_tool_task
     mcp, runs = make_server()
     async with Client(mcp, mode="auto"):  # keeps the server running between clients
         task_id = await submit(mcp, "multiply", {"a": 6, "b": 7})
@@ -67,6 +68,7 @@ async def test_recovered_handle_with_tool_name_hydrates_the_result():
 
 
 async def test_recovered_handle_without_tool_name_returns_plain_json():
+    from fastmcp_tasks import get_tool_task
     mcp, runs = make_server()
     async with Client(mcp, mode="auto"):
         task_id = await submit(mcp, "multiply", {"a": 2, "b": 5})
@@ -82,6 +84,7 @@ async def test_recovered_handle_without_tool_name_returns_plain_json():
 
 
 async def test_unknown_task_id_raises_tool_error():
+    from fastmcp_tasks import get_tool_task
     mcp, _ = make_server()
     async with Client(mcp, mode="auto") as client:
         task_id = (await call_tool_task(client, "multiply", {"a": 1, "b": 1})).task_id
@@ -91,6 +94,7 @@ async def test_unknown_task_id_raises_tool_error():
 
 
 async def test_failed_task_through_a_recovered_handle():
+    from fastmcp_tasks import get_tool_task
     mcp, _ = make_server()
     async with Client(mcp, mode="auto"):
         task_id = await submit(mcp, "boom", {})
@@ -106,6 +110,7 @@ async def test_failed_task_through_a_recovered_handle():
 
 
 async def test_cancel_through_a_recovered_handle():
+    from fastmcp_tasks import get_tool_task
     mcp, runs = make_server()
     async with Client(mcp, mode="auto"):
         task_id = await submit(mcp, "nap", {})

@@ -2,7 +2,7 @@ diff --git a/tests/test_hidden_task_by_id.py b/tests/test_hidden_task_by_id.py
 new file mode 100644
 --- /dev/null
 +++ b/tests/test_hidden_task_by_id.py
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,124 @@
 +"""Hidden tests for recovering a tool task by id, written from the task's prompt."""
 +
 +import asyncio
@@ -12,7 +12,7 @@ new file mode 100644
 +from fastmcp import FastMCP
 +from fastmcp.client import Client
 +from fastmcp.exceptions import ToolError
-+from fastmcp_tasks import TasksExtension, ToolTask, call_tool_task, get_tool_task
++from fastmcp_tasks import TasksExtension, ToolTask, call_tool_task
 +
 +pytestmark = pytest.mark.timeout(30)
 +
@@ -51,6 +51,7 @@ new file mode 100644
 +
 +
 +async def test_recovered_handle_with_tool_name_hydrates_the_result():
++    from fastmcp_tasks import get_tool_task
 +    mcp, runs = make_server()
 +    async with Client(mcp, mode="auto"):  # keeps the server running between clients
 +        task_id = await submit(mcp, "multiply", {"a": 6, "b": 7})
@@ -72,6 +73,7 @@ new file mode 100644
 +
 +
 +async def test_recovered_handle_without_tool_name_returns_plain_json():
++    from fastmcp_tasks import get_tool_task
 +    mcp, runs = make_server()
 +    async with Client(mcp, mode="auto"):
 +        task_id = await submit(mcp, "multiply", {"a": 2, "b": 5})
@@ -87,6 +89,7 @@ new file mode 100644
 +
 +
 +async def test_unknown_task_id_raises_tool_error():
++    from fastmcp_tasks import get_tool_task
 +    mcp, _ = make_server()
 +    async with Client(mcp, mode="auto") as client:
 +        task_id = (await call_tool_task(client, "multiply", {"a": 1, "b": 1})).task_id
@@ -96,6 +99,7 @@ new file mode 100644
 +
 +
 +async def test_failed_task_through_a_recovered_handle():
++    from fastmcp_tasks import get_tool_task
 +    mcp, _ = make_server()
 +    async with Client(mcp, mode="auto"):
 +        task_id = await submit(mcp, "boom", {})
@@ -111,6 +115,7 @@ new file mode 100644
 +
 +
 +async def test_cancel_through_a_recovered_handle():
++    from fastmcp_tasks import get_tool_task
 +    mcp, runs = make_server()
 +    async with Client(mcp, mode="auto"):
 +        task_id = await submit(mcp, "nap", {})

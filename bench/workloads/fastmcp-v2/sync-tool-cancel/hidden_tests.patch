@@ -2,7 +2,7 @@ diff --git a/tests/test_hidden_sync_tool_cancel.py b/tests/test_hidden_sync_tool
 new file mode 100644
 --- /dev/null
 +++ b/tests/test_hidden_sync_tool_cancel.py
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,234 @@
 +"""Hidden tests for cooperative cancellation of tool calls, written from the task's prompt."""
 +
 +import threading
@@ -16,13 +16,7 @@ new file mode 100644
 +from fastmcp import Client, FastMCP
 +from fastmcp.dependencies import Depends
 +from fastmcp.exceptions import ToolError
-+from fastmcp.tools import (
-+    CancellationToken,
-+    Tool,
-+    ToolCancelledError,
-+    current_cancellation,
-+    is_cancelled,
-+)
++from fastmcp.tools import Tool
 +
 +pytestmark = pytest.mark.timeout(30)
 +
@@ -32,6 +26,7 @@ new file mode 100644
 +
 +
 +async def test_sync_timeout_ends_the_call_and_signals_the_thread():
++    from fastmcp.tools import current_cancellation, is_cancelled
 +    stopped = threading.Event()
 +    reasons: list[str | None] = []
 +
@@ -83,6 +78,7 @@ new file mode 100644
 +
 +
 +async def test_late_exceptions_from_the_thread_are_discarded():
++    from fastmcp.tools import ToolCancelledError, current_cancellation
 +    raised = threading.Event()
 +
 +    def obedient() -> str:
@@ -105,6 +101,7 @@ new file mode 100644
 +
 +
 +async def test_token_outside_a_tool_call():
++    from fastmcp.tools import CancellationToken, current_cancellation, is_cancelled
 +    token = current_cancellation()
 +    assert isinstance(token, CancellationToken)
 +    assert token.cancelled is False
@@ -115,6 +112,7 @@ new file mode 100644
 +
 +
 +async def test_a_finished_call_leaves_its_own_token_uncancelled():
++    from fastmcp.tools import CancellationToken, current_cancellation
 +    tokens: list[CancellationToken] = []
 +
 +    def quick_sync() -> str:
@@ -138,6 +136,7 @@ new file mode 100644
 +
 +
 +async def test_async_tool_sees_the_timeout_while_unwinding():
++    from fastmcp.tools import current_cancellation, is_cancelled
 +    observed: list[tuple[bool, str | None]] = []
 +
 +    async def slow() -> str:
@@ -155,6 +154,7 @@ new file mode 100644
 +
 +
 +async def test_other_cancellation_ends_the_call_and_signals_the_thread():
++    from fastmcp.tools import CancellationToken, current_cancellation
 +    mcp = FastMCP()
 +    seen = threading.Event()
 +    reasons: list[str | None] = []
@@ -191,6 +191,7 @@ new file mode 100644
 +
 +
 +async def test_dependencies_stay_open_until_the_thread_ends_but_the_signal_is_immediate():
++    from fastmcp.tools import current_cancellation
 +    mcp = FastMCP()
 +    events: list[str] = []
 +
@@ -217,6 +218,12 @@ new file mode 100644
 +
 +
 +async def test_exports_are_the_same_objects():
++    from fastmcp.tools import (
++        CancellationToken,
++        ToolCancelledError,
++        current_cancellation,
++        is_cancelled,
++    )
 +    from fastmcp.tools import cancellation
 +
 +    assert cancellation.CancellationToken is CancellationToken
