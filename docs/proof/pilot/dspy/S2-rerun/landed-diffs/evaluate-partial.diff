@@ -1,0 +1,417 @@
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 5acb79f..66ba4f5 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -17,7 +17,7 @@ import tqdm
+ import dspy
+ from dspy.primitives.prediction import Prediction
+ from dspy.utils.callback import with_callbacks
+-from dspy.utils.parallelizer import ParallelExecutor, RateLimiter
++from dspy.utils.parallelizer import ExecutionCancelledError, ParallelExecutor, RateLimiter
+ 
+ try:
+     from IPython.display import HTML
+@@ -102,6 +102,9 @@ class EvaluationResult(Prediction):
+     - score: An float value (e.g., 67.30) representing the overall performance
+     - results: a list of (example, prediction, score) tuples for each example in devset
+     - latency: a `LatencyReport`, or None if the result was built by hand
++
++    If the evaluation stopped early with `partial_results=True`, `results` only holds the examples that
++    finished, `interrupted` is True, and `completed` / `total` tell how far it got.
+     """
+ 
+     def __init__(
+@@ -109,8 +112,28 @@ class EvaluationResult(Prediction):
+         score: float,
+         results: list[tuple["dspy.Example", "dspy.Example", Any]],
+         latency: LatencyReport | None = None,
++        *,
++        interrupted: bool = False,
++        total: int | None = None,
+     ):
+         super().__init__(score=score, results=results, latency=latency)
++        self._interrupted = bool(interrupted)
++        self._total = len(results) if total is None else total
++
++    @property
++    def interrupted(self) -> bool:
++        """True only for an evaluation that stopped early."""
++        return self._interrupted
++
++    @property
++    def completed(self) -> int:
++        """The number of rows in `results`."""
++        return len(self.results)
++
++    @property
++    def total(self) -> int:
++        """The size of the devset."""
++        return self._total
+ 
+     def __repr__(self):
+         return f"EvaluationResult(score={self.score}, results=<list of {len(self.results)} results>)"
+@@ -137,6 +160,7 @@ class Evaluate:
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
+         rate_limit: float | RateLimiter | None = None,
++        partial_results: bool = False,
+         **kwargs,
+     ):
+         """
+@@ -155,6 +179,8 @@ class Evaluate:
+             save_as_json (Optional[str]): The file name where the json will be saved.
+             rate_limit (Optional[float | RateLimiter]): Maximum task starts per second, or a shared `RateLimiter`.
+                 None means no limit.
++            partial_results (bool): If True, an evaluation stopped early by a `KeyboardInterrupt` or by reaching
++                `max_errors` returns an `EvaluationResult` over the examples that finished instead of raising.
+ 
+         """
+         self.devset = devset
+@@ -168,6 +194,7 @@ class Evaluate:
+         self.save_as_csv = save_as_csv
+         self.save_as_json = save_as_json
+         self.rate_limit = rate_limit
++        self.partial_results = partial_results
+ 
+         if "return_outputs" in kwargs:
+             raise ValueError("`return_outputs` is no longer supported. Results are always returned inside the `results` field of the `EvaluationResult` object.")
+@@ -185,6 +212,7 @@ class Evaluate:
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
+         rate_limit: float | RateLimiter | None = None,
++        partial_results: bool | None = None,
+     ) -> EvaluationResult:
+         """
+         Args:
+@@ -200,6 +228,8 @@ class Evaluate:
+             callback_metadata (dict): Metadata to be used for evaluate callback handlers.
+             rate_limit (Optional[float | RateLimiter]): Maximum task starts per second, or a shared `RateLimiter`.
+                 if not provided, use `self.rate_limit`.
++            partial_results (bool): Whether to return the results so far when stopped early. if not provided, use
++                `self.partial_results`.
+ 
+         Returns:
+             The evaluation results are returned as a dspy.EvaluationResult object containing the following attributes:
+@@ -218,6 +248,7 @@ class Evaluate:
+         display_table = display_table if display_table is not None else self.display_table
+         save_as_csv = save_as_csv if save_as_csv is not None else self.save_as_csv
+         save_as_json = save_as_json if save_as_json is not None else self.save_as_json
++        partial_results = partial_results if partial_results is not None else self.partial_results
+ 
+         if not devset:
+             raise ValueError("devset must contain at least one example, got an empty devset.")
+@@ -242,21 +273,37 @@ class Evaluate:
+             return prediction, score
+ 
+         eval_start = time.perf_counter()
+-        results = executor.execute(process_item, devset)
++        interrupted = False
++        try:
++            raw_results = executor.execute(process_item, devset)
++            assert len(devset) == len(raw_results)
++            indices = list(range(len(devset)))
++        except (KeyboardInterrupt, ExecutionCancelledError):
++            if not partial_results:
++                raise
++            interrupted = True
++            raw_results = executor.results
++            indices = sorted(i for i in executor.finished_indices if i < len(raw_results))
++        position = {i: pos for pos, i in enumerate(indices)}
+         latency = LatencyReport.from_durations(
+-            executor.item_durations,
+-            failed_indices=executor.failed_indices,
++            [executor.item_durations[i] for i in indices],
++            failed_indices={position[i] for i in executor.failed_indices if i in position},
+             total_s=time.perf_counter() - eval_start,
+         )
+-        assert len(devset) == len(results)
+ 
+-        results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]
+-        results = [(example, prediction, score) for example, (prediction, score) in zip(devset, results, strict=False)]
+-        ncorrect, ntotal = sum(score for *_, score in results), len(devset)
++        rows = [
++            (dspy.Prediction(), self.failure_score)
++            if not isinstance(raw_results[i], tuple)
++            else raw_results[i]
++            for i in indices
++        ]
++        results = [(devset[i], prediction, score) for i, (prediction, score) in zip(indices, rows, strict=True)]
++        ncorrect, ntotal = sum(score for *_, score in results), len(results)
+ 
+-        logger.info(f"Average Metric: {ncorrect} / {ntotal} ({round(100 * ncorrect / ntotal, 1)}%)")
++        if ntotal:
++            logger.info(f"Average Metric: {ncorrect} / {ntotal} ({round(100 * ncorrect / ntotal, 1)}%)")
+ 
+-        if display_table:
++        if display_table and results:
+             if importlib.util.find_spec("pandas") is not None:
+                 # Rename the 'correct' column to the name of the metric object
+                 metric_name = metric.__name__ if isinstance(metric, types.FunctionType) else metric.__class__.__name__
+@@ -296,9 +343,11 @@ class Evaluate:
+                 json.dump(data, f)
+ 
+         return EvaluationResult(
+-            score=round(100 * ncorrect / ntotal, 2),
++            score=round(100 * ncorrect / ntotal, 2) if ntotal else 0.0,
+             results=results,
+             latency=latency,
++            interrupted=interrupted,
++            total=len(devset),
+         )
+ 
+     @staticmethod
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index ef6d803..c5694f6 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -65,6 +65,14 @@ class RateLimiter:
+                 return False
+ 
+ 
++class ExecutionCancelledError(Exception):
++    """Raised when execution stops early because of errors (``max_errors``) or an interruption."""
++
++
++class _Cancelled:
++    """Marker returned for items skipped because execution was cancelled."""
++
++
+ class ParallelExecutor:
+     def __init__(
+         self,
+@@ -98,6 +106,11 @@ class ParallelExecutor:
+         self.failed_indices: list[int] = []
+         self.exceptions_map: dict[int, Exception] = {}
+         self.item_durations: list[float | None] = []
++        # Filled in by `execute`, and kept when it raises, so callers can read partial results.
++        # `results` is in input order with None for unfinished items; `finished_indices` holds
++        # the indices of items that finished (successfully or with an exception).
++        self.results: list[Any] = []
++        self.finished_indices: set[int] = set()
+ 
+     def execute(self, function: Callable[[T], R], data: Collection[T]) -> list[R | None]:
+         """Return results in input iteration order, with None for failed or unfinished items.
+@@ -108,6 +121,8 @@ class ParallelExecutor:
+         """
+         tqdm.tqdm._instances.clear()
+         self.item_durations = [None] * len(data)
++        self.results = []
++        self.finished_indices = set()
+         function = _bind_active_call_id(function)
+         if self.num_threads == 1:
+             return self._execute_sequential(function, data)
+@@ -116,7 +131,7 @@ class ParallelExecutor:
+     def _wrap_function(self, user_function: Callable[[T], R]) -> Callable[[T], _Outcome[R]]:
+         def safe_func(item: T) -> _Outcome[R]:
+             if self.cancel_jobs.is_set():
+-                return None, None
++                return _Cancelled(), None
+             start = time.perf_counter()
+             try:
+                 return user_function(item), time.perf_counter() - start
+@@ -137,6 +152,7 @@ class ParallelExecutor:
+         """Execute items sequentially on the main thread."""
+         safe_function = self._wrap_function(function)
+         results: list[R | _ResultState | None] = [_UNSET] * len(data)
++        self.results = results
+ 
+         pbar = tqdm.tqdm(
+             total=len(data),
+@@ -165,13 +181,14 @@ class ParallelExecutor:
+ 
+         if self.cancel_jobs.is_set():
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelledError("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
+     def _execute_parallel(self, function: Callable[[T], R], data: Collection[T]) -> list[R | None]:
+         safe_function = self._wrap_function(function)
+         results: list[R | _ResultState | None] = [_UNSET] * len(data)
++        self.results = results
+         job_cancelled = "cancelled"
+ 
+         # We resubmit at most once per item.
+@@ -232,12 +249,12 @@ class ParallelExecutor:
+                 yield
+ 
+         executor = ThreadPoolExecutor(max_workers=self.num_threads)
++        futures_set: set[Future[_WorkerResult[R]]] = set()
+         try:
+             with interrupt_manager():
+                 parent_overrides = thread_local_overrides.get().copy()
+ 
+                 futures_map: dict[Future[_WorkerResult[R]], tuple[int, int, T]] = {}
+-                futures_set: set[Future[_WorkerResult[R]]] = set()
+                 submission_counter = 0
+ 
+                 for idx, item in enumerate(data):
+@@ -262,19 +279,7 @@ class ParallelExecutor:
+                     done, not_done = wait(futures_set, timeout=1, return_when=FIRST_COMPLETED)
+                     for f in done:
+                         futures_set.remove(f)
+-                        try:
+-                            index, outcome, duration = f.result()
+-                        except Exception:
+-                            pass
+-                        else:
+-                            if outcome != job_cancelled and results[index] is _UNSET:
+-                                if self.item_durations[index] is None:
+-                                    self.item_durations[index] = duration
+-                                # Restore R after excluding the cancellation marker; ty otherwise
+-                                # infers a narrower R incompatible with the invariant results list.
+-                                self._process_outcome(results, index, cast(R | Exception | None, outcome))
+-
+-                            self._report_progress(pbar, results, len(data))
++                        self._collect(f, results, pbar, len(data))
+ 
+                     if all_done():
+                         break
+@@ -302,16 +307,44 @@ class ParallelExecutor:
+ 
+                 pbar.close()
+ 
++        except KeyboardInterrupt:
++            self.cancel_jobs.set()
++            raise
+         finally:
++            if self.cancel_jobs.is_set():
++                # Keep examples that already finished before the stop; later finishers are ignored.
++                for f in [f for f in futures_set if f.done()]:
++                    futures_set.discard(f)
++                    with contextlib.suppress(BaseException):
++                        self._collect(f, results, None, len(data))
+             # Avoid waiting on leftover tasks that no longer matter
+             executor.shutdown(wait=False)
+ 
+         if self.cancel_jobs.is_set():
+             logger.warning("Execution cancelled due to errors or interruption.")
+-            raise Exception("Execution cancelled due to errors or interruption.")
++            raise ExecutionCancelledError("Execution cancelled due to errors or interruption.")
+ 
+         return [None if result is _UNSET else result for result in results]
+ 
++    def _collect(
++        self, f: Future[_WorkerResult[R]], results: list[R | _ResultState | None], pbar: tqdm.tqdm | None, total: int
++    ) -> None:
++        """Record a completed worker future, if it produced an outcome."""
++        try:
++            index, outcome, duration = f.result()
++        except Exception:
++            return
++        if isinstance(outcome, str) and outcome == "cancelled":
++            return
++        if isinstance(outcome, _Cancelled):
++            return
++        if results[index] is _UNSET and index not in self.finished_indices:
++            if self.item_durations[index] is None:
++                self.item_durations[index] = duration
++            self._process_outcome(results, index, cast(R | Exception | None, outcome))
++        if pbar is not None:
++            self._report_progress(pbar, results, total)
++
+     def _process_outcome(
+         self, results: list[R | _ResultState | None], idx: int, outcome: R | Exception | None
+     ) -> None:
+@@ -322,6 +355,7 @@ class ParallelExecutor:
+                 self.exceptions_map[idx] = outcome
+         else:
+             results[idx] = outcome
++        self.finished_indices.add(idx)
+ 
+     def _report_progress(self, pbar: tqdm.tqdm, results: Collection[Any], total: int) -> None:
+         """Compute progress; compare_results opts into dynamically shaped, score-bearing results."""
+diff --git a/tests/evaluate/test_evaluate.py b/tests/evaluate/test_evaluate.py
+index d864646..19ffcf7 100644
+--- a/tests/evaluate/test_evaluate.py
++++ b/tests/evaluate/test_evaluate.py
+@@ -629,3 +629,88 @@ def test_evaluate_rate_limit_passed_to_executor():
+         assert m.call_args.kwargs["rate_limit"] is limiter
+         ev(program, rate_limit=25.0)
+         assert m.call_args.kwargs["rate_limit"] == 25.0
++
++
++def _partial_devset(n=6):
++    return [new_example(f"q{i}", "a") for i in range(n)]
++
++
++def test_partial_results_max_errors_sequential(tmp_path):
++    devset = _partial_devset()
++
++    def program_fn(question):
++        if question in ("q2", "q3"):
++            raise ValueError("boom")
++        return dspy.Prediction(answer="a")
++
++    class P(dspy.Module):
++        def forward(self, question):
++            return program_fn(question)
++
++    ev = Evaluate(
++        devset=devset,
++        metric=lambda ex, pred: 1.0,
++        num_threads=1,
++        max_errors=2,
++        partial_results=True,
++        save_as_csv=str(tmp_path / "o.csv"),
++    )
++    result = ev(P())
++    assert result.interrupted
++    assert (result.completed, result.total) == (4, 6)
++    assert result.score == 50.0
++    assert [r[0] for r in result.results] == devset[:4]
++    assert (tmp_path / "o.csv").read_text().count("\n") >= 5
++
++    with pytest.raises(Exception, match="Execution cancelled"):
++        ev(P(), partial_results=False)
++
++
++def test_partial_results_keyboard_interrupt_sequential():
++    devset = _partial_devset()
++
++    class P(dspy.Module):
++        def forward(self, question):
++            if question == "q3":
++                raise KeyboardInterrupt
++            return dspy.Prediction(answer="a")
++
++    ev = Evaluate(devset=devset, metric=lambda ex, pred: 1.0, num_threads=1)
++    with pytest.raises(KeyboardInterrupt):
++        ev(P())
++    result = ev(P(), partial_results=True)
++    assert result.interrupted and result.completed == 3 and result.total == 6
++    assert result.score == 100.0
++
++
++def test_partial_results_keyboard_interrupt_threaded():
++    import os
++    import signal
++    import threading
++
++    devset = _partial_devset(4)
++    release = threading.Event()
++    started = threading.Event()
++
++    class P(dspy.Module):
++        def forward(self, question):
++            if question == "q0":
++                return dspy.Prediction(answer="a")
++            started.set()
++            release.wait(10)
++            return dspy.Prediction(answer="a")
++
++    ev = Evaluate(devset=devset, metric=lambda ex, pred: 1.0, num_threads=2, partial_results=True)
++    threading.Timer(0.5, lambda: (started.wait(5), os.kill(os.getpid(), signal.SIGINT))).start()
++    try:
++        result = ev(P())
++    finally:
++        release.set()
++    assert result.interrupted
++    assert result.total == 4
++    assert result.completed == len(result.results) < 4
++
++
++def test_evaluation_result_defaults():
++    r = dspy.evaluate.EvaluationResult(score=1.0, results=[(1, 2, 3)])
++    assert not r.interrupted and r.completed == 1 and r.total == 1

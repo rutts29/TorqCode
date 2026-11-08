@@ -1,0 +1,85 @@
+pooled tasks: 16 over ['langchain_v1', 'dspy']; 10,000 paired bootstrap resamples, 95% percentile interval
+
+R1 primary: list-price cost per task, S3 - S2 (supports if < 0)
+  langchain_v1  fork-agent               S3=   0.254 S2=   0.219 diff=  +0.035
+  langchain_v1  final-response-stream    S3=   0.458 S2=   0.408 diff=  +0.050
+  langchain_v1  middleware-errors        S3=   0.340 S2=   0.255 diff=  +0.086
+  langchain_v1  early-return             S3=   0.235 S2=   0.229 diff=  +0.006
+  langchain_v1  hitl-decision-ids        S3=   0.241 S2=   0.216 diff=  +0.025
+  langchain_v1  hitl-decision-record     S3=   0.256 S2=   0.268 diff=  -0.012
+  langchain_v1  limit-exit-marker        S3=   0.173 S2=   0.151 diff=  +0.022
+  langchain_v1  pii-pseudonymize         S3=   0.329 S2=   0.336 diff=  -0.007
+  dspy          evaluate-latency         S3=   0.195 S2=   0.172 diff=  +0.023
+  dspy          evaluate-partial         S3=   0.367 S2=   0.414 diff=  -0.048
+  dspy          parallel-rate-limit      S3=   0.187 S2=   0.223 diff=  -0.036
+  dspy          stream-adapter-protocol  S3=   0.287 S2=   0.271 diff=  +0.016
+  dspy          stream-cancel            S3=   0.856 S2=   0.438 diff=  +0.418
+  dspy          tool-approval            S3=   0.184 S2=   0.169 diff=  +0.016
+  dspy          fs-tools                 S3=   0.180 S2=   0.227 diff=  -0.047
+  dspy          settings-json            S3=   0.209 S2=   0.145 diff=  +0.065
+  mean paired difference +0.0383; 95% interval [-0.0005, +0.0962]: straddles 0
+
+R2 guard: hidden pass, S3 - S0 (falsified if S3 passes 2+ fewer and interval excludes 0)
+  langchain_v1  fork-agent               S3=   0.000 S0=   1.000 diff=  -1.000
+  langchain_v1  final-response-stream    S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  middleware-errors        S3=   0.000 S0=   1.000 diff=  -1.000
+  langchain_v1  early-return             S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  hitl-decision-ids        S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  hitl-decision-record     S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  limit-exit-marker        S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  pii-pseudonymize         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          evaluate-latency         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          evaluate-partial         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          parallel-rate-limit      S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-adapter-protocol  S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-cancel            S3=   0.000 S0=   1.000 diff=  -1.000
+  dspy          tool-approval            S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          fs-tools                 S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          settings-json            S3=   1.000 S0=   1.000 diff=  +0.000
+  mean paired difference -0.1875; 95% interval [-0.3750, +0.0000]: straddles 0
+
+R4 secondary: list-price cost per task, S3 - S4 (reported either way)
+  langchain_v1  fork-agent               S3=   0.254 S4=   0.204 diff=  +0.050
+  langchain_v1  final-response-stream    S3=   0.458 S4=   0.379 diff=  +0.079
+  langchain_v1  middleware-errors        S3=   0.340 S4=   0.396 diff=  -0.055
+  langchain_v1  early-return             S3=   0.235 S4=   0.225 diff=  +0.010
+  langchain_v1  hitl-decision-ids        S3=   0.241 S4=   0.211 diff=  +0.030
+  langchain_v1  hitl-decision-record     S3=   0.256 S4=   0.266 diff=  -0.010
+  langchain_v1  limit-exit-marker        S3=   0.173 S4=   0.156 diff=  +0.018
+  langchain_v1  pii-pseudonymize         S3=   0.329 S4=   0.291 diff=  +0.038
+  dspy          evaluate-latency         S3=   0.195 S4=   0.181 diff=  +0.014
+  dspy          evaluate-partial         S3=   0.367 S4=   0.420 diff=  -0.053
+  dspy          parallel-rate-limit      S3=   0.187 S4=   0.145 diff=  +0.042
+  dspy          stream-adapter-protocol  S3=   0.287 S4=   0.327 diff=  -0.040
+  dspy          stream-cancel            S3=   0.856 S4=   0.542 diff=  +0.314
+  dspy          tool-approval            S3=   0.184 S4=   0.210 diff=  -0.025
+  dspy          fs-tools                 S3=   0.180 S4=   0.198 diff=  -0.018
+  dspy          settings-json            S3=   0.209 S4=   0.154 diff=  +0.055
+  mean paired difference +0.0281; 95% interval [-0.0053, +0.0731]: straddles 0
+
+R1 descriptive: tokens per task, S3 - S2
+  langchain_v1  fork-agent               S3=410865.000 S2=275336.000 diff=+135529.000
+  langchain_v1  final-response-stream    S3=827401.000 S2=745379.000 diff=+82022.000
+  langchain_v1  middleware-errors        S3=603385.000 S2=264278.000 diff=+339107.000
+  langchain_v1  early-return             S3=329085.000 S2=275175.000 diff=+53910.000
+  langchain_v1  hitl-decision-ids        S3=409187.000 S2=297980.000 diff=+111207.000
+  langchain_v1  hitl-decision-record     S3=468917.000 S2=491745.000 diff=-22828.000
+  langchain_v1  limit-exit-marker        S3=259156.000 S2=151951.000 diff=+107205.000
+  langchain_v1  pii-pseudonymize         S3=469228.000 S2=363628.000 diff=+105600.000
+  dspy          evaluate-latency         S3=287269.000 S2=133038.000 diff=+154231.000
+  dspy          evaluate-partial         S3=529150.000 S2=763800.000 diff=-234650.000
+  dspy          parallel-rate-limit      S3=188428.000 S2=275653.000 diff=-87225.000
+  dspy          stream-adapter-protocol  S3=351493.000 S2=367523.000 diff=-16030.000
+  dspy          stream-cancel            S3=3652843.000 S2=882942.000 diff=+2769901.000
+  dspy          tool-approval            S3=238270.000 S2=148525.000 diff=+89745.000
+  dspy          fs-tools                 S3=160163.000 S2=224741.000 diff=-64578.000
+  dspy          settings-json            S3=295929.000 S2=105984.000 diff=+189945.000
+  mean paired difference +232068.1875; 95% interval [+15820.0000, +595009.9375]: entirely above 0
+
+R3: wall-clock to the last landing, S3 against S0, per workload (run-level, no interval at one run per setup)
+  langchain_v1  S0=  26.7 min  S2=  12.4 min  S4=  12.9 min  S3=  25.2 min   S3-S0=-1.5 min
+  dspy          S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3=  33.7 min   S3-S0=-5.9 min
+
+cost per landed, hidden-passing change (run-level, the protocol's primary measure as a ratio)
+  langchain_v1  S0=$0.259  S2=$0.297  S4=$0.266  S3=$0.381
+  dspy          S0=$0.228  S2=$0.294  S4=$0.311  S3=$0.352

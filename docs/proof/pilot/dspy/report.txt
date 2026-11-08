@@ -1,0 +1,69 @@
+run       workload  setup  agents  pass  land  wall s  throttle s  cpu s   input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
+--------  --------  -----  ------  ----  ----  ------  ----------  ------  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
+S0        dspy      S0     1       8/8   8/8   2379.0  0.0         2475.9  150    212.7k   1.95M    77.4k   280.3k      0       421.7k   $1.82  $1.82     10%       0      0    0       0      0     0        7.0 
+S2-rerun  dspy      S2     4       7/8   8/8   1242.5  0.0         2373.2  188    259.5k   2.57M    76.3k   414.6k      0       378.7k   $2.06  $2.06     9%        3      0    0       0      0     0        4.0 
+S4        dspy      S4     4       7/8   8/8   1427.6  0.0         2795.4  218    248.9k   3.24M    85.6k   510.0k      0       458.2k   $2.18  $2.18     7%        3      0    0       3      0     3        3.0 
+S3-rerun  dspy      S3     4       7/8   7/8   9531.8  0.0         3746.2  286    276.4k   5.34M    82.5k   814.8k      3.65M   548.3k   $2.47  $2.47     5%        0      0    0       0      0     3        9.0 
+* = fake agent, synthetic tokens
+
+Workload dspy: 4 run(s), {'S0': 1, 'S2': 1, 'S4': 1, 'S3': 1}; load at start [1.73, 0.4, 1.4, 0.12], similar; dates ['2026-11-08'], same day; models ['claude-sonnet-5-5']
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 8 common task(s)
+task                     hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+evaluate-latency         1.00            1.00            +0.00             139.2k     133.0k     -6.1k        0.13     0.17     +0.04      0.00           0.00           +0.00          
+evaluate-partial         1.00            1.00            +0.00             269.9k     763.8k     +493.9k      0.22     0.41     +0.19      0.00           2.00           +2.00          
+fs-tools                 1.00            1.00            +0.00             111.6k     224.7k     +113.1k      0.20     0.23     +0.02      0.00           0.00           +0.00          
+parallel-rate-limit      1.00            1.00            +0.00             111.3k     275.7k     +164.4k      0.15     0.22     +0.08      0.00           1.00           +1.00          
+settings-json            1.00            1.00            +0.00             207.9k     106.0k     -101.9k      0.18     0.14     -0.03      0.00           0.00           +0.00          
+stream-adapter-protocol  1.00            1.00            +0.00             371.1k     367.5k     -3.6k        0.25     0.27     +0.02      0.00           0.00           +0.00          
+stream-cancel            1.00            0.00            -1.00             845.6k     882.9k     +37.3k       0.53     0.44     -0.09      0.00           0.00           +0.00          
+tool-approval            1.00            1.00            +0.00             185.9k     148.5k     -37.4k       0.17     0.17     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.125; one run per setup, so no interval
+  tokens: mean paired difference +82469.125; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.030; one run per setup, so no interval
+  rejections: mean paired difference +0.375; one run per setup, so no interval
+
+S4 - S0: 1 vs 1 run(s), 8 common task(s)
+task                     hidden_pass S0  hidden_pass S4  hidden_pass diff  tokens S0  tokens S4  tokens diff  cost S0  cost S4  cost diff  rejections S0  rejections S4  rejections diff
+evaluate-latency         1.00            1.00            +0.00             139.2k     280.1k     +140.9k      0.13     0.18     +0.05      0.00           1.00           +1.00          
+evaluate-partial         1.00            1.00            +0.00             269.9k     886.0k     +616.1k      0.22     0.42     +0.20      0.00           2.00           +2.00          
+fs-tools                 1.00            1.00            +0.00             111.6k     178.4k     +66.8k       0.20     0.20     -0.01      0.00           0.00           +0.00          
+parallel-rate-limit      1.00            1.00            +0.00             111.3k     147.6k     +36.3k       0.15     0.14     -0.00      0.00           0.00           +0.00          
+settings-json            1.00            1.00            +0.00             207.9k     108.9k     -99.0k       0.18     0.15     -0.02      0.00           0.00           +0.00          
+stream-adapter-protocol  1.00            1.00            +0.00             371.1k     572.5k     +201.4k      0.25     0.33     +0.08      0.00           0.00           +0.00          
+stream-cancel            1.00            0.00            -1.00             845.6k     1.08M      +233.6k      0.53     0.54     +0.01      0.00           0.00           +0.00          
+tool-approval            1.00            1.00            +0.00             185.9k     317.1k     +131.2k      0.17     0.21     +0.04      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.125; one run per setup, so no interval
+  tokens: mean paired difference +165920.375; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.044; one run per setup, so no interval
+  rejections: mean paired difference +0.375; one run per setup, so no interval
+
+S3 - S0: 1 vs 1 run(s), 8 common task(s)
+task                     hidden_pass S0  hidden_pass S3  hidden_pass diff  tokens S0  tokens S3  tokens diff  cost S0  cost S3  cost diff  rejections S0  rejections S3  rejections diff
+evaluate-latency         1.00            1.00            +0.00             139.2k     287.3k     +148.1k      0.13     0.20     +0.06      0.00           0.00           +0.00          
+evaluate-partial         1.00            1.00            +0.00             269.9k     529.1k     +259.2k      0.22     0.37     +0.15      0.00           0.00           +0.00          
+fs-tools                 1.00            1.00            +0.00             111.6k     160.2k     +48.5k       0.20     0.18     -0.02      0.00           0.00           +0.00          
+parallel-rate-limit      1.00            1.00            +0.00             111.3k     188.4k     +77.2k       0.15     0.19     +0.04      0.00           0.00           +0.00          
+settings-json            1.00            1.00            +0.00             207.9k     295.9k     +88.1k       0.18     0.21     +0.03      0.00           0.00           +0.00          
+stream-adapter-protocol  1.00            1.00            +0.00             371.1k     351.5k     -19.7k       0.25     0.29     +0.04      0.00           0.00           +0.00          
+stream-cancel            1.00            0.00            -1.00             845.6k     3.65M      +2.81M       0.53     0.86     +0.33      0.00           8.00           +8.00          
+tool-approval            1.00            1.00            +0.00             185.9k     238.3k     +52.4k       0.17     0.18     +0.02      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.125; one run per setup, so no interval
+  tokens: mean paired difference +432636.500; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.081; one run per setup, so no interval
+  rejections: mean paired difference +1.000; one run per setup, so no interval
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed'), ('S3', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S0 vs S2: mean 0.43 over 8 tasks: evaluate-latency 0.61, evaluate-partial 0.31, fs-tools 0.42, parallel-rate-limit 0.52, settings-json 0.48, stream-adapter-protocol 0.57, stream-cancel 0.25, tool-approval 0.31
+  S0 vs S3: mean 0.48 over 7 tasks: evaluate-latency 0.74, evaluate-partial 0.29, fs-tools 0.39, parallel-rate-limit 0.45, settings-json 0.47, stream-adapter-protocol 0.62, tool-approval 0.37
+  S0 vs S4: mean 0.44 over 8 tasks: evaluate-latency 0.63, evaluate-partial 0.47, fs-tools 0.42, parallel-rate-limit 0.46, settings-json 0.36, stream-adapter-protocol 0.65, stream-cancel 0.16, tool-approval 0.34
+  S2 vs S3: mean 0.42 over 7 tasks: evaluate-latency 0.65, evaluate-partial 0.24, fs-tools 0.36, parallel-rate-limit 0.41, settings-json 0.38, stream-adapter-protocol 0.65, tool-approval 0.26
+  S2 vs S4: mean 0.46 over 8 tasks: evaluate-latency 0.71, evaluate-partial 0.39, fs-tools 0.40, parallel-rate-limit 0.45, settings-json 0.37, stream-adapter-protocol 0.57, stream-cancel 0.45, tool-approval 0.33
+  S3 vs S4: mean 0.45 over 7 tasks: evaluate-latency 0.74, evaluate-partial 0.31, fs-tools 0.40, parallel-rate-limit 0.44, settings-json 0.42, stream-adapter-protocol 0.60, tool-approval 0.29
+
+Tool calls per run (workload/setup): {"dspy/S0": {"Bash": 69}, "dspy/S2": {"Bash": 80}, "dspy/S4": {"Bash": 97}, "dspy/S3": {"Bash": 88, "mcp__fleet__land_wait": 21, "mcp__fleet__land_submit": 15, "mcp__fleet__lease_acquire": 9, "mcp__fleet__board_intents": 8, "mcp__fleet__trunk_digest": 8, "mcp__fleet__workspace_sync": 4, "Read": 2, "bash": 1, "mcp__fleet__lease_extend": 1}}
+

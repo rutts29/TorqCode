@@ -1,0 +1,525 @@
+diff --git a/dspy/utils/__init__.py b/dspy/utils/__init__.py
+index 5dd889d..39d48fe 100644
+--- a/dspy/utils/__init__.py
++++ b/dspy/utils/__init__.py
+@@ -7,6 +7,7 @@ from dspy.utils import exceptions
+ from dspy.utils.annotation import experimental
+ from dspy.utils.callback import BaseCallback, with_callbacks
+ from dspy.utils.dummies import DummyLM, DummyVectorizer, dummy_rm
++from dspy.utils.file_tools import FileToolError, make_file_tools
+ from dspy.utils.inspect_history import pretty_print_history
+ from dspy.utils.syncify import syncify
+ 
+@@ -35,4 +36,6 @@ __all__ = [
+     "StatusMessage",
+     "StatusMessageProvider",
+     "pretty_print_history",
++    "FileToolError",
++    "make_file_tools",
+ ]
+diff --git a/dspy/utils/file_tools.py b/dspy/utils/file_tools.py
+new file mode 100644
+index 0000000..357d451
+--- /dev/null
++++ b/dspy/utils/file_tools.py
+@@ -0,0 +1,338 @@
++"""Ready-made file and command tools for agents, confined to a single directory."""
++
++import fnmatch
++import os
++import re
++import shlex
++import signal
++import subprocess
++import time
++from collections.abc import Iterator, Sequence
++
++import dspy
++
++__all__ = ["FileToolError", "make_file_tools"]
++
++_FORBIDDEN_WORDS = {"|", "||", "&", "&&", ";", ">", ">>", "<"}
++
++
++class FileToolError(ValueError):
++    """Raised when a file tool is misused or would leave its sandbox."""
++
++
++def _inside(path: str, root: str) -> bool:
++    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
++
++
++def _segment_regex(seg: str) -> str:
++    out, i = [], 0
++    while i < len(seg):
++        c = seg[i]
++        i += 1
++        if c == "*":
++            out.append("[^/]*")
++        elif c == "?":
++            out.append("[^/]")
++        elif c == "[":
++            j = i + 1 if seg[i : i + 1] in ("!", "^") else i
++            j = j + 1 if seg[j : j + 1] == "]" else j
++            while j < len(seg) and seg[j] != "]":
++                j += 1
++            if j >= len(seg):
++                out.append(r"\[")
++            else:
++                body = seg[i:j]
++                neg = body[:1] in ("!", "^")
++                body = body[1:] if neg else body
++                out.append("[" + ("^" if neg else "") + body.replace("\\", r"\\") + "]")
++                i = j + 1
++        else:
++            out.append(re.escape(c))
++    return "".join(out)
++
++
++def _glob_to_regex(pattern: str) -> re.Pattern:
++    """Translate a glob where `**` as a whole segment crosses directories."""
++    segments = pattern.strip("/").split("/")
++    out = []
++    for i, seg in enumerate(segments):
++        last = i == len(segments) - 1
++        if seg == "**":
++            out.append(".*" if last else "(?:[^/]+/)*")
++        else:
++            out.append(_segment_regex(seg) + ("" if last else "/"))
++    return re.compile("".join(out) + r"\Z", re.DOTALL)
++
++
++def _truncate(text: str, limit: int) -> str:
++    if len(text) > limit:
++        return text[:limit] + "\n[truncated]"
++    return text
++
++
++def _split_nl(text: str) -> list[str]:
++    parts = text.split("\n")
++    lines = [p + "\n" for p in parts[:-1]]
++    if parts[-1]:
++        lines.append(parts[-1])
++    return lines
++
++
++def make_file_tools(
++    root: str | os.PathLike,
++    *,
++    allow_write: bool = False,
++    commands: Sequence[str] = (),
++    timeout: float = 10.0,
++    max_output_chars: int = 20_000,
++) -> list["dspy.Tool"]:
++    """Create tools to search, read, write and run commands, confined to the directory `root`.
++
++    Args:
++        root: The directory the tools are confined to.
++        allow_write: Whether to include the `write_to_file` tool.
++        commands: Names of the commands `run_command` may run. If empty, `run_command` is not included.
++        timeout: Seconds after which a search or command is aborted.
++        max_output_chars: Longest text returned by `read_file` and `run_command`.
++
++    Returns:
++        A list of `dspy.Tool` objects.
++    """
++    if not os.path.isdir(root):
++        raise FileToolError(f"root is not an existing directory: {os.fspath(root)!r}")
++    given_root = os.path.abspath(os.fspath(root))
++    real_root = os.path.realpath(given_root)
++    allowed_commands = list(commands)
++
++    def resolve(path: str) -> tuple[str, str]:
++        """Return (real absolute path, display path relative to root); raise if outside root."""
++        if not isinstance(path, str) or "\0" in path:
++            raise FileToolError(f"invalid path: {path!r}")
++        if os.path.isabs(path):
++            joined = os.path.normpath(path)
++            for base in (given_root, real_root):
++                if _inside(joined, base):
++                    joined = os.path.join(real_root, os.path.relpath(joined, base))
++                    break
++            else:
++                raise FileToolError(f"path is outside the root: {path!r}")
++        else:
++            joined = os.path.join(real_root, path)
++        real = os.path.realpath(joined)
++        if not _inside(real, real_root):
++            raise FileToolError(f"path is outside the root: {path!r}")
++        lexical = os.path.normpath(joined)
++        if ".." not in path.replace("\\", "/").split("/") and _inside(lexical, real_root):
++            shown = lexical
++        else:
++            shown = real
++        rel = os.path.relpath(shown, real_root)
++        return real, ("." if rel == "." else rel.replace(os.sep, "/"))
++
++    def walk(real_dir: str, rel_dir: str) -> Iterator[tuple[str, str]]:
++        """Yield (display path, real path) for files below a directory, following links that stay inside root."""
++
++        def rec(real: str, rel: str, chain: frozenset) -> Iterator[tuple[str, str]]:
++            try:
++                entries = sorted(os.scandir(real), key=lambda e: e.name)
++            except OSError:
++                return
++            for e in entries:
++                child_rel = e.name if rel == "." else f"{rel}/{e.name}"
++                child_real = os.path.realpath(e.path)
++                if not _inside(child_real, real_root):
++                    continue
++                try:
++                    if os.path.isdir(child_real):
++                        if child_real not in chain:
++                            yield from rec(child_real, child_rel, chain | {child_real})
++                    elif os.path.isfile(child_real):
++                        yield child_rel, child_real
++                except OSError:
++                    continue
++
++        yield from rec(real_dir, rel_dir, frozenset({real_dir}))
++
++    def read_text(real: str) -> str:
++        try:
++            with open(real, "rb") as f:
++                return f.read().decode("utf-8")
++        except UnicodeDecodeError as e:
++            raise FileToolError(f"file is not valid UTF-8: {real!r}") from e
++        except OSError as e:
++            raise FileToolError(f"cannot read file: {e}") from e
++
++    def glob_search(pattern: str, path: str = ".") -> list[str]:
++        """Find files whose path matches a glob pattern, newest modification time first.
++
++        Args:
++            pattern: Glob pattern relative to `path`; `**` matches any number of directories.
++            path: Directory to search in, relative to the root.
++        """
++        real, rel = resolve(path)
++        if not os.path.isdir(real):
++            raise FileToolError(f"not a directory: {path!r}")
++        regex = _glob_to_regex(pattern)
++        prefix = "" if rel == "." else rel + "/"
++        found = []
++        for shown, real_file in walk(real, rel):
++            if regex.match(shown[len(prefix) :]):
++                try:
++                    found.append((-os.stat(real_file).st_mtime_ns, shown))
++                except OSError:
++                    continue
++        return [shown for _, shown in sorted(found)]
++
++    def grep_search(
++        pattern: str, path: str = ".", include: str | None = None, output_mode: str = "content"
++    ) -> list[str] | dict[str, int]:
++        """Search file contents with a regular expression.
++
++        Args:
++            pattern: Regular expression to search for.
++            path: Directory or single file to search, relative to the root.
++            include: Glob matched against file base names, e.g. `*.py`.
++            output_mode: `content` for `path:line:text` strings, `files` for matching paths, `count` for a path to matching-line-count dictionary.
++        """
++        if output_mode not in ("content", "files", "count"):
++            raise FileToolError(f"unknown output_mode: {output_mode!r}")
++        try:
++            regex = re.compile(pattern)
++        except re.error as e:
++            raise FileToolError(f"invalid regular expression: {e}") from e
++        deadline = time.monotonic() + timeout
++
++        def check_time():
++            if time.monotonic() > deadline:
++                raise FileToolError(f"search timed out after {timeout} seconds")
++
++        real, rel = resolve(path)
++        if os.path.isdir(real):
++            files = sorted(walk(real, rel))
++        elif os.path.isfile(real):
++            files = [(rel, real)]
++        else:
++            raise FileToolError(f"no such file or directory: {path!r}")
++
++        content, counts = [], {}
++        for shown, real_file in files:
++            check_time()
++            if include is not None and not fnmatch.fnmatchcase(os.path.basename(shown), include):
++                continue
++            try:
++                with open(real_file, "rb") as f:
++                    text = f.read().decode("utf-8")
++            except (UnicodeDecodeError, OSError):
++                continue
++            n = 0
++            for number, line in enumerate(_split_nl(text), start=1):
++                check_time()
++                line = line.rstrip("\n")
++                line = line[:-1] if line.endswith("\r") else line
++                if regex.search(line):
++                    n += 1
++                    content.append(f"{shown}:{number}:{line}")
++            if n:
++                counts[shown] = n
++        if output_mode == "content":
++            return content
++        if output_mode == "files":
++            return list(counts)
++        return counts
++
++    def read_file(path: str, offset: int = 1, limit: int | None = None) -> str:
++        """Read a text file.
++
++        Args:
++            path: File to read, relative to the root.
++            offset: 1-based number of the first line to return.
++            limit: Maximum number of lines to return; all lines if omitted.
++        """
++        if offset < 1:
++            raise FileToolError("offset must be at least 1")
++        if limit is not None and limit < 0:
++            raise FileToolError("limit must not be negative")
++        real, _ = resolve(path)
++        if not os.path.isfile(real):
++            raise FileToolError(f"no such file: {path!r}")
++        lines = _split_nl(read_text(real))
++        end = None if limit is None else offset - 1 + limit
++        return _truncate("".join(lines[offset - 1 : end]), max_output_chars)
++
++    def write_to_file(path: str, content: str) -> str:
++        """Write text to a file, creating parent directories and replacing an existing file.
++
++        Args:
++            path: File to write, relative to the root.
++            content: The text to write, saved as UTF-8.
++        """
++        real, rel = resolve(path)
++        if os.path.isdir(real):
++            raise FileToolError(f"path is a directory: {path!r}")
++        try:
++            os.makedirs(os.path.dirname(real), exist_ok=True)
++            with open(real, "wb") as f:
++                f.write(content.encode("utf-8"))
++        except (OSError, UnicodeEncodeError) as e:
++            raise FileToolError(f"cannot write file: {e}") from e
++        return f"Wrote {len(content)} characters to {rel}"
++
++    def run_command(command: str) -> str:
++        """Run one of the allowed commands (no shell, no pipes or redirection) in the root directory.
++
++        Args:
++            command: The command line, e.g. `ls -l src`.
++        """
++        try:
++            words = shlex.split(command)
++        except ValueError as e:
++            raise FileToolError(f"cannot parse command: {e}") from e
++        if not words:
++            raise FileToolError("empty command")
++        if words[0] not in allowed_commands:
++            raise FileToolError(f"command not allowed: {words[0]!r}; allowed: {allowed_commands}")
++        for word in words[1:]:
++            if word in _FORBIDDEN_WORDS:
++                raise FileToolError(f"shell operator not allowed: {word!r}")
++            if word.startswith("-"):
++                continue
++            if "/" in word or word == ".." or os.path.lexists(os.path.join(real_root, word)):
++                resolve(word)
++
++        try:
++            proc = subprocess.Popen(
++                words,
++                cwd=real_root,
++                stdin=subprocess.DEVNULL,
++                stdout=subprocess.PIPE,
++                stderr=subprocess.PIPE,
++                start_new_session=True,
++            )
++        except OSError as e:
++            raise FileToolError(f"cannot run command: {e}") from e
++        try:
++            out, err = proc.communicate(timeout=timeout)
++        except subprocess.TimeoutExpired as e:
++            try:
++                os.killpg(proc.pid, signal.SIGKILL)
++            except OSError:
++                proc.kill()
++            proc.communicate()
++            raise FileToolError(f"command timed out after {timeout} seconds") from e
++        text = _truncate(out.decode("utf-8", "replace") + err.decode("utf-8", "replace"), max_output_chars)
++        if proc.returncode != 0:
++            if text and not text.endswith("\n"):
++                text += "\n"
++            text += f"exit status {proc.returncode}"
++        return text
++
++    tools = [
++        dspy.Tool(glob_search, name="glob_search"),
++        dspy.Tool(grep_search, name="grep_search"),
++        dspy.Tool(read_file, name="read_file"),
++    ]
++    if allow_write:
++        tools.append(dspy.Tool(write_to_file, name="write_to_file"))
++    if allowed_commands:
++        tools.append(dspy.Tool(run_command, name="run_command"))
++    return tools
+diff --git a/tests/utils/test_file_tools.py b/tests/utils/test_file_tools.py
+new file mode 100644
+index 0000000..747323f
+--- /dev/null
++++ b/tests/utils/test_file_tools.py
+@@ -0,0 +1,156 @@
++import os
++
++import pytest
++
++import dspy
++from dspy.utils import make_file_tools
++from dspy.utils.file_tools import FileToolError
++
++
++@pytest.fixture
++def env(tmp_path):
++    root = tmp_path / "root"
++    (root / "src" / "pkg").mkdir(parents=True)
++    (root / "a.txt").write_text("hello\nworld\nhello again\n")
++    (root / "src" / "m.py").write_text("import os\nx = 1\n")
++    (root / "src" / "pkg" / "n.py").write_text("x = 2\r\ny = 3")
++    (root / "bin.dat").write_bytes(b"\xff\xfehello")
++    (tmp_path / "secret.txt").write_text("hello secret")
++    (root / "evil").symlink_to(tmp_path / "secret.txt")
++    (root / "evildir").symlink_to(tmp_path)
++    (root / "good").symlink_to(root / "src")
++    tools = {t.name: t.func for t in make_file_tools(root, allow_write=True, commands=["ls", "cat", "sleep", "sh"])}
++    return root, tools
++
++
++def test_tool_set(tmp_path):
++    assert all(isinstance(t, dspy.Tool) for t in make_file_tools(tmp_path))
++    assert [t.name for t in make_file_tools(tmp_path)] == ["glob_search", "grep_search", "read_file"]
++    names = [t.name for t in make_file_tools(tmp_path, allow_write=True, commands=["ls"])]
++    assert names[-2:] == ["write_to_file", "run_command"]
++    with pytest.raises(FileToolError):
++        make_file_tools(tmp_path / "nope")
++
++
++def test_glob(env):
++    root, t = env
++    os.utime(root / "src/m.py", (1, 1))
++    os.utime(root / "src/pkg/n.py", (1, 1))
++    res = t["glob_search"]("**/*.py")
++    assert res == ["good/m.py", "good/pkg/n.py", "src/m.py", "src/pkg/n.py"]
++    assert t["glob_search"]("*.py", "src") == ["src/m.py"]
++    assert t["glob_search"]("**/*.py", "src") == ["src/m.py", "src/pkg/n.py"]
++    assert "src" not in t["glob_search"]("*")
++    assert not any("evil" in r or "secret" in r for r in t["glob_search"]("**"))
++    assert t["glob_search"]("*.txt")[0] == "a.txt"
++
++
++def test_glob_order_by_mtime(tmp_path):
++    for n, m in [("b.txt", 5), ("a.txt", 5), ("c.txt", 9)]:
++        (tmp_path / n).write_text("")
++        os.utime(tmp_path / n, (m, m))
++    t = {x.name: x.func for x in make_file_tools(tmp_path)}
++    assert t["glob_search"]("*.txt") == ["c.txt", "a.txt", "b.txt"]
++
++
++def test_grep(env):
++    root, t = env
++    g = t["grep_search"]
++    assert g("hello", "a.txt") == ["a.txt:1:hello", "a.txt:3:hello again"]
++    assert g("hello", output_mode="files") == ["a.txt"]
++    assert g("hello", output_mode="count") == {"a.txt": 2}
++    assert g("x =", include="*.py") == [
++        "good/m.py:2:x = 1",
++        "good/pkg/n.py:1:x = 2",
++        "src/m.py:2:x = 1",
++        "src/pkg/n.py:1:x = 2",
++    ]
++    with pytest.raises(FileToolError):
++        g("(")
++    with pytest.raises(FileToolError):
++        g("a", output_mode="bad")
++    with pytest.raises(FileToolError):
++        g("a", "evildir")
++
++
++def test_grep_timeout(tmp_path):
++    (tmp_path / "f").write_text("a\n" * 10)
++    t = {x.name: x.func for x in make_file_tools(tmp_path, timeout=-1)}
++    with pytest.raises(FileToolError):
++        t["grep_search"]("a")
++
++
++def test_read(env):
++    root, t = env
++    r = t["read_file"]
++    assert r("a.txt") == "hello\nworld\nhello again\n"
++    assert r("a.txt", offset=2, limit=1) == "world\n"
++    assert r("src/pkg/n.py") == "x = 2\r\ny = 3"
++    for bad in (
++        "missing",
++        "src",
++        "bin.dat",
++        "../secret.txt",
++        "evil",
++        "evildir/secret.txt",
++        str(root.parent / "secret.txt"),
++    ):
++        with pytest.raises(FileToolError):
++            r(bad)
++    with pytest.raises(FileToolError):
++        r("a.txt", offset=0)
++    assert r(str(root / "a.txt")).startswith("hello")
++    assert r("good/m.py").startswith("import")
++
++
++def test_read_truncate(tmp_path):
++    (tmp_path / "f").write_text("x" * 50)
++    t = {x.name: x.func for x in make_file_tools(tmp_path, max_output_chars=10)}
++    assert t["read_file"]("f") == "x" * 10 + "\n[truncated]"
++
++
++def test_write(env):
++    root, t = env
++    assert t["write_to_file"]("new/dir/f.txt", "héllo") == "Wrote 5 characters to new/dir/f.txt"
++    assert (root / "new/dir/f.txt").read_text(encoding="utf-8") == "héllo"
++    t["write_to_file"]("a.txt", "z")
++    assert (root / "a.txt").read_text() == "z"
++    for bad in ("src", "../out.txt", "evil", "evildir/x.txt"):
++        with pytest.raises(FileToolError):
++            t["write_to_file"](bad, "x")
++    assert not (root.parent / "out.txt").exists()
++    assert (root.parent / "secret.txt").read_text() == "hello secret"
++
++
++def test_run_command(env):
++    root, t = env
++    run = t["run_command"]
++    assert run("ls src") == "m.py\npkg\n"
++    assert run("cat a.txt").startswith("hello")
++    assert run("ls nothing").endswith("exit status 2")
++    for bad in (
++        "rm a.txt",
++        "ls | cat",
++        "ls && ls",
++        "ls ;",
++        "ls > x",
++        "ls /",
++        "ls ..",
++        "cat evil",
++        "cat ../secret.txt",
++        "ls evildir",
++        "ls 'unclosed",
++        "",
++    ):
++        with pytest.raises(FileToolError):
++            run(bad)
++    assert not (root / "x").exists()
++    assert run("ls -d good").strip() == "good"
++    assert run("ls ./src").startswith("m.py")
++
++
++def test_run_command_timeout(env):
++    root, _ = env
++    t = {x.name: x.func for x in make_file_tools(root, commands=["sleep"], timeout=0.3)}
++    with pytest.raises(FileToolError):
++        t["run_command"]("sleep 5")
