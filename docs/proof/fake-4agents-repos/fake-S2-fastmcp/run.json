@@ -1,0 +1,1738 @@
+{
+  "schema_version": 2,
+  "run_id": "fake-s2-fastmcp-8ee005",
+  "workload": {
+    "name": "fastmcp",
+    "kind": "repo",
+    "dir": "bench/workloads/fastmcp",
+    "url": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "workdir": ".",
+    "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+    "image": "fleet-bench-agent-uv:dev",
+    "leak_target": "fastmcp",
+    "hubs": [
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "gate_median_wall_s": 255.8,
+    "gate_tests_seen": 10662
+  },
+  "setup": "S2",
+  "fake_agent": true,
+  "complete": true,
+  "aborted": null,
+  "errors": [],
+  "config": {
+    "model_requested": "claude-sonnet-5-5",
+    "effort": "medium",
+    "max_turns": 60,
+    "agents": 4,
+    "task_timeout_s": 1700,
+    "suite_timeout_s": 770,
+    "max_fix_rounds": 5,
+    "union_changelog": false,
+    "seed": 20261106,
+    "tasks": [
+      "server-unmount",
+      "context-class",
+      "omit-output-schema",
+      "server-stop",
+      "trim-capabilities",
+      "tool-cache-ttl",
+      "scope-failure-hook",
+      "require-one-of"
+    ],
+    "order": "fixed",
+    "order_resolved": [
+      "server-unmount",
+      "context-class",
+      "omit-output-schema",
+      "server-stop",
+      "trim-capabilities",
+      "tool-cache-ttl",
+      "scope-failure-hook",
+      "require-one-of"
+    ],
+    "setup_position": "1/1: S2",
+    "invocation_timeout_s": 1700
+  },
+  "environment": {
+    "agent_image": "sha256:454600f6438f9f20d2b00e75732019a5472983c00c71c7bdd0b3053f52f4509a",
+    "proxy_image": "sha256:f1700f158c8be532ca70e1f8d3002eb9b58d1e7073b7d52946304ac8a7d13d82",
+    "allowed_hosts": [
+      "api.anthropic.com"
+    ],
+    "nproc": 4,
+    "git_commit_of_harness": "f5360e21602b92ee52def59147fa25e242514ca6",
+    "load_start": 1.75,
+    "load_end": 2.03,
+    "started_at": "2026-11-08T01:40:03Z"
+  },
+  "models": [
+    "claude-fake"
+  ],
+  "tools_offered": [
+    "Read",
+    "Edit",
+    "Bash"
+  ],
+  "accounting_mismatches": [],
+  "pass_rate": 1.0,
+  "tasks_total": 8,
+  "tasks_scored": 8,
+  "instrument_failures": {
+    "tasks": {},
+    "usage_endpoint_errors": [],
+    "errors": [],
+    "aborted": null
+  },
+  "tasks_landed": 8,
+  "tasks_hidden_pass": 8,
+  "wall": {
+    "run_s": 1810.1,
+    "throttle_s": 0.0,
+    "scoring_s": 2258.6
+  },
+  "cpu": {
+    "agent_containers_s": 9.2,
+    "per_agent_s": {
+      "agent-1": 2.21,
+      "agent-2": 2.31,
+      "agent-3": 2.33,
+      "agent-4": 2.32
+    },
+    "landing_suites_s": 3459.0,
+    "landing_suite_runs": 8,
+    "scoring_suites_s": 4329.5,
+    "agent_pytest_runs": 0,
+    "agent_full_suite_runs": 0,
+    "agent_pytest_cpu_s": 0,
+    "agent_pytest_exits": [],
+    "agent_slot_wait_s": 0
+  },
+  "tokens": {
+    "input": 800,
+    "cache_write": 1600,
+    "cache_read": 8000,
+    "output": 400
+  },
+  "tokens_total": 10800,
+  "cost_usd": 0.08,
+  "cost": {
+    "computed_usd": 0.0,
+    "reported_usd": 0.08,
+    "difference_usd": -0.08,
+    "difference_pct": -100.0,
+    "unpriced_models": [
+      "claude-fake"
+    ],
+    "cache_write_cost_share": null,
+    "price_source": {
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "fetched": "2026-11-06"
+    }
+  },
+  "cost_computed_usd": 0.0,
+  "usage_by_model": {
+    "claude-fake": {
+      "input": 800,
+      "output": 400,
+      "cache_write_5m": 1600,
+      "cache_write_1h": 0,
+      "cache_read": 8000
+    }
+  },
+  "cache_write_share": 0.1538,
+  "tool_counts": {
+    "Read": 16,
+    "Edit": 8,
+    "Bash": 8
+  },
+  "exploration_tokens": {
+    "input": 16,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 16
+  },
+  "exploration_tokens_total": 32,
+  "memorisation": {
+    "source": "docs/proof/memorisation-fastmcp/summary.json",
+    "labels": {
+      "server-unmount": "guessable",
+      "context-class": "guessable",
+      "omit-output-schema": "guessable",
+      "server-stop": "guessable",
+      "trim-capabilities": "clean",
+      "tool-cache-ttl": "clean",
+      "scope-failure-hook": "guessable",
+      "require-one-of": "guessable"
+    }
+  },
+  "quarantine": {
+    "count": 3,
+    "tests": [
+      "tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance",
+      "tests/test_mcp_config.py::test_multi_client_lifespan",
+      "tests/test_mcp_config.py::test_multi_client_force_close"
+    ],
+    "source": "the workload's quarantine.txt and repo.json quarantine_extra"
+  },
+  "flaky": [],
+  "landing_reruns": [],
+  "tokens_per_landed_change": 1350,
+  "tokens_per_landed_change_by_class": {
+    "input": 100,
+    "cache_write": 200,
+    "cache_read": 1000,
+    "output": 50
+  },
+  "wasted_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "wasted_tokens_total": 0,
+  "wasted_cost_usd": 0.0,
+  "rework_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "rework_tokens_total": 0,
+  "rework_rounds": 0,
+  "merge_conflicts": 0,
+  "red_suites": 0,
+  "rejections_by_reason": {},
+  "broken_trunk_events": 0,
+  "regressions_count": 0,
+  "duplicated_reads": {
+    "read_tool": {
+      "files": 9,
+      "files_seen_by_more_than_one_task": 1,
+      "duplicates": 7,
+      "top": [
+        [
+          "CHANGELOG.md",
+          8
+        ]
+      ]
+    },
+    "bash_paths_approx": {
+      "files": 1,
+      "files_seen_by_more_than_one_task": 1,
+      "duplicates": 7,
+      "top": [
+        [
+          "CHANGELOG.md",
+          8
+        ]
+      ]
+    }
+  },
+  "slot": {
+    "full_suite_runs": 18,
+    "overlaps": 0,
+    "overlap_pairs": []
+  },
+  "lease_compliance": null,
+  "egress": {
+    "allowed_tunnels_by_host": {},
+    "blocked_total": 0,
+    "blocked_by_agent": {},
+    "blocked": [],
+    "upstream_errors": 0
+  },
+  "account": null,
+  "tasks": [
+    {
+      "id": "server-unmount",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "496ab02c61e5377d2819f93d55c56b1a375416e5",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_server_unmount.py::test_unmount_by_server_removes_every_kind_of_component": "passed",
+        "tests/test_hidden_server_unmount.py::test_unmount_by_namespace_leaves_other_components_alone": "passed",
+        "tests/test_hidden_server_unmount.py::test_same_server_mounted_twice_and_both_selectors": "passed",
+        "tests/test_hidden_server_unmount.py::test_empty_namespace_selects_mounts_without_a_namespace": "passed",
+        "tests/test_hidden_server_unmount.py::test_no_selector_and_no_match_raise_and_change_nothing": "passed",
+        "tests/test_hidden_server_unmount.py::test_add_provider_is_never_removed_by_unmount": "passed",
+        "tests/test_hidden_server_unmount.py::test_tool_names_mount_and_remount": "passed",
+        "tests/test_hidden_server_unmount.py::test_connected_session_sees_the_change_without_reconnecting": "passed",
+        "tests/test_hidden_server_unmount.py::test_unmount_async_inside_a_request_notifies_the_session": "passed",
+        "tests/test_hidden_server_unmount.py::test_unmount_async_failure_sends_nothing_and_outside_a_request_is_quiet": "passed",
+        "tests/test_hidden_server_unmount.py::test_remove_provider_goes_by_identity": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "dda594eb-bbe9-4762-9108-d7e9e9b074f4",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 2945,
+      "duration_api_ms": 1472,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "server-unmount-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+        "fastmcp_slim/fastmcp/server/server.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.6,
+      "phases": {
+        "begin_s": 0.809,
+        "agent_s": 3.24,
+        "hand_over_s": 0.356,
+        "lane_wait_s": 229.561,
+        "rebase_s": 0.172,
+        "suite_wait_s": 0.0,
+        "suite_s": 233.325,
+        "suite_cpu_s": 448.576
+      },
+      "assigned_s": 0.0,
+      "ended_s": 467.95,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 3.24,
+          "cpu_s": 0.6,
+          "started_s": 0.99,
+          "duration_ms": 2945,
+          "duration_api_ms": 1472,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-1/server-unmount.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "context-class",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "9ec3254bc67c35c64b78fed9bead9554f4d82732",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_context_class.py::test_default_class_is_exactly_context": "passed",
+        "tests/test_hidden_context_class.py::test_constructor_rejects_anything_that_is_not_a_context_class": "passed",
+        "tests/test_hidden_context_class.py::test_make_context_uses_the_class_and_passes_its_arguments": "passed",
+        "tests/test_hidden_context_class.py::test_tool_receives_the_class_under_either_annotation": "passed",
+        "tests/test_hidden_context_class.py::test_get_context_returns_the_class": "passed",
+        "tests/test_hidden_context_class.py::test_resources_templates_and_prompts_receive_the_class": "passed",
+        "tests/test_hidden_context_class.py::test_middleware_sees_the_class_on_every_path": "passed",
+        "tests/test_hidden_context_class.py::test_override_takes_effect_where_the_library_calls_it": "passed",
+        "tests/test_hidden_context_class.py::test_request_state_crosses_from_middleware_to_the_tool": "passed",
+        "tests/test_hidden_context_class.py::test_mounted_child_uses_its_own_class": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "d36118c4-e963-4d07-ace5-516f46d9bee7",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 3911,
+      "duration_api_ms": 1955,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "context-class-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/low_level.py",
+        "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+        "fastmcp_slim/fastmcp/server/providers/proxy.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "fastmcp_slim/fastmcp/skills/extension.py",
+        "fastmcp_tasks/fastmcp_tasks/context.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.62,
+      "phases": {
+        "begin_s": 0.842,
+        "agent_s": 4.19,
+        "hand_over_s": 0.371,
+        "lane_wait_s": 462.206,
+        "rebase_s": 0.161,
+        "suite_wait_s": 0.0,
+        "suite_s": 226.73,
+        "suite_cpu_s": 436.198
+      },
+      "assigned_s": 0.0,
+      "ended_s": 695.0,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 4.19,
+          "cpu_s": 0.62,
+          "started_s": 1.05,
+          "duration_ms": 3911,
+          "duration_api_ms": 1955,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-2/context-class.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "omit-output-schema",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "8b90b7b5febe461ebc9fc45b444511d34859354a",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_omit_output_schema.py::test_on_lists_no_output_schema_and_off_still_does": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_server_level_accessors_show_no_schema": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_non_dict_result_has_text_and_no_structured_content": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_dict_result_keeps_structured_content_unwrapped": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_setting_is_the_default_and_the_constructor_overrides_it": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_environment_variable_sets_the_setting": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_setting_is_read_at_construction": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_parent_hides_schemas_of_a_mounted_child": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_child_with_option_on_under_a_parent_with_it_off": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_add_provider_tools_are_covered": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_transformed_tool_with_output_schema_false_has_no_structured_content": "passed",
+        "tests/test_hidden_omit_output_schema.py::test_transformed_tool_with_output_schema_false_on_a_non_dict_tool": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "ad7d02a3-523e-4739-89c7-d1b76b971724",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 2878,
+      "duration_api_ms": 1439,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "omit-output-schema-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/server.py",
+        "fastmcp_slim/fastmcp/server/transforms/output_schema.py",
+        "fastmcp_slim/fastmcp/settings.py",
+        "fastmcp_slim/fastmcp/tools/base.py",
+        "fastmcp_slim/fastmcp/tools/tool_transform.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.63,
+      "phases": {
+        "begin_s": 0.824,
+        "agent_s": 3.13,
+        "hand_over_s": 0.352,
+        "lane_wait_s": 0.0,
+        "rebase_s": 1.048,
+        "suite_wait_s": 0.0,
+        "suite_s": 228.454,
+        "suite_cpu_s": 437.869
+      },
+      "assigned_s": 0.0,
+      "ended_s": 234.28,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 3.13,
+          "cpu_s": 0.63,
+          "started_s": 0.99,
+          "duration_ms": 2878,
+          "duration_api_ms": 1439,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-3/omit-output-schema.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "server-stop",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "e357804c9e362d8a9f30a0a6156a1b3be6dc77ca",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_server_stop.py::test_not_running_before_start": "passed",
+        "tests/test_hidden_server_stop.py::test_stop_from_another_thread_ends_the_run_cleanly": "passed",
+        "tests/test_hidden_server_stop.py::test_server_answers_requests_until_stopped": "passed",
+        "tests/test_hidden_server_stop.py::test_second_stop_during_shutdown_returns_false": "passed",
+        "tests/test_hidden_server_stop.py::test_lifespan_teardown_runs": "passed",
+        "tests/test_hidden_server_stop.py::test_stop_with_nothing_running_does_not_affect_a_later_run": "passed",
+        "tests/test_hidden_server_stop.py::test_server_can_run_again_after_a_stop": "passed",
+        "tests/test_hidden_server_stop.py::test_stop_reaches_every_active_run": "passed",
+        "tests/test_hidden_server_stop.py::test_each_server_tracks_its_own_runs": "passed",
+        "tests/test_hidden_server_stop.py::test_stop_from_inside_a_tool_lets_the_response_finish": "passed",
+        "tests/test_hidden_server_stop.py::test_sse_transport_can_be_stopped_too": "passed",
+        "tests/test_hidden_server_stop.py::test_wait_until_stopped": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "ceb4f7ac-950d-461d-8962-e54519a9c0cc",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 4606,
+      "duration_api_ms": 2303,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "server-stop-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/mixins/transport.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.7,
+      "phases": {
+        "begin_s": 0.736,
+        "agent_s": 4.9,
+        "hand_over_s": 0.31,
+        "lane_wait_s": 688.766,
+        "rebase_s": 0.196,
+        "suite_wait_s": 0.0,
+        "suite_s": 226.57,
+        "suite_cpu_s": 436.17
+      },
+      "assigned_s": 0.0,
+      "ended_s": 921.92,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 4.9,
+          "cpu_s": 0.7,
+          "started_s": 0.91,
+          "duration_ms": 4606,
+          "duration_api_ms": 2303,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-4/server-stop.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "trim-capabilities",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "c35fc108c7d2bdc423c4e44765c539eb762129cb",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_trim_capabilities.py::test_tools_only_server": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_setting_off_changes_nothing": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_environment_variable": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_each_kind_counts_and_an_empty_server_advertises_none": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_computed_when_asked_not_at_construction": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_mounted_server_counts_through_namespace_and_renames": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_unknown_provider_counts_as_everything": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_unknown_provider_inside_a_mount_counts_too": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_transform_on_the_server_counts_as_tools": "passed",
+        "tests/test_hidden_trim_capabilities.py::test_requests_still_work_for_kinds_not_advertised": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "540d2519-2ae3-42f3-847e-4402537dcb5a",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 3,
+      "duration_ms": 4348,
+      "duration_api_ms": 2174,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "trim-capabilities-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/capabilities.py",
+        "fastmcp_slim/fastmcp/server/low_level.py",
+        "fastmcp_slim/fastmcp/settings.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.29,
+      "phases": {
+        "begin_s": 0.417,
+        "agent_s": 4.64,
+        "hand_over_s": 0.369,
+        "lane_wait_s": 681.939,
+        "rebase_s": 0.197,
+        "suite_wait_s": 0.0,
+        "suite_s": 221.707,
+        "suite_cpu_s": 427.131
+      },
+      "assigned_s": 234.28,
+      "ended_s": 1143.96,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 4.64,
+          "cpu_s": 0.29,
+          "started_s": 234.85,
+          "duration_ms": 4348,
+          "duration_api_ms": 2174,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-3/trim-capabilities.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "tool-cache-ttl",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "6d9dd89cb32ebc6d7e072d233026a7ed64f4c6f3",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_tool_cache_ttl.py::test_exact_name_sets_a_shorter_lifetime_than_the_operation": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_exact_name_can_be_longer_than_the_operation": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_pattern_matches_and_exact_beats_pattern": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_first_matching_pattern_in_dictionary_order_wins": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_patterns_are_case_sensitive": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_zero_means_never_cached_for_that_tool_only": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_excluded_tool_stays_uncached_whatever_tool_ttls_says": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_resource_ttls_match_the_uri": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_prompt_ttls_match_the_name": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_bad_values_are_rejected_by_the_constructor": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_resolve_ttl_reports_what_would_apply": "passed",
+        "tests/test_hidden_tool_cache_ttl.py::test_resolve_ttl_reports_zero_for_a_disabled_or_excluded_tool": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "7d37b907-f852-4b4b-861d-0b35527e473b",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 3,
+      "duration_ms": 3658,
+      "duration_api_ms": 1829,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "tool-cache-ttl-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/middleware/caching.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.28,
+      "phases": {
+        "begin_s": 0.378,
+        "agent_s": 3.94,
+        "hand_over_s": 0.323,
+        "lane_wait_s": 671.136,
+        "rebase_s": 0.158,
+        "suite_wait_s": 0.0,
+        "suite_s": 220.268,
+        "suite_cpu_s": 422.962
+      },
+      "assigned_s": 467.95,
+      "ended_s": 1364.53,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 3.94,
+          "cpu_s": 0.28,
+          "started_s": 468.44,
+          "duration_ms": 3658,
+          "duration_api_ms": 1829,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-1/tool-cache-ttl.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "scope-failure-hook",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "9cc4b08bf9db75adcca80b0b210f96cb83dc284d",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_scope_failure_hook.py::test_returned_error_replaces_the_original": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_handler_receives_the_error_and_context": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_returning_none_keeps_the_original_error": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_async_handler_works": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_other_return_values_raise_type_error": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_exception_raised_by_the_handler_propagates": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_handler_covers_resource_reads_and_prompt_gets": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_handler_not_called_when_allowed_or_denied_for_other_reasons": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_handler_not_called_without_a_token": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_list_filtering_does_not_call_the_handler": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_www_authenticate_format": "passed",
+        "tests/test_hidden_scope_failure_hook.py::test_www_authenticate_escapes_and_drops_an_empty_scope": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "4634c4d1-d371-4c43-b801-efee00a361c5",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 4570,
+      "duration_api_ms": 2285,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "scope-failure-hook-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/exceptions.py",
+        "fastmcp_slim/fastmcp/server/middleware/authorization.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.25,
+      "phases": {
+        "begin_s": 0.469,
+        "agent_s": 4.79,
+        "hand_over_s": 0.342,
+        "lane_wait_s": 663.689,
+        "rebase_s": 0.152,
+        "suite_wait_s": 0.0,
+        "suite_s": 220.496,
+        "suite_cpu_s": 420.898
+      },
+      "assigned_s": 695.0,
+      "ended_s": 1585.3,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 4.79,
+          "cpu_s": 0.25,
+          "started_s": 695.6,
+          "duration_ms": 4570,
+          "duration_api_ms": 2285,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-2/scope-failure-hook.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "require-one-of",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "7704efc54b21bc593f142857e4bcb28f13cf12f8",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_require_one_of.py::test_require_one_of_schema_at_top_level": "passed",
+        "tests/test_hidden_require_one_of.py::test_schema_reaches_clients": "passed",
+        "tests/test_hidden_require_one_of.py::test_exactly_one_of_schema": "passed",
+        "tests/test_hidden_require_one_of.py::test_several_groups_use_all_of_closest_decorator_first": "passed",
+        "tests/test_hidden_require_one_of.py::test_decorator_returns_the_same_function_and_checks_its_arguments": "passed",
+        "tests/test_hidden_require_one_of.py::test_unknown_injected_and_required_parameters_are_rejected_at_creation": "passed",
+        "tests/test_hidden_require_one_of.py::test_any_alternative_satisfies_require_one_of": "passed",
+        "tests/test_hidden_require_one_of.py::test_missing_all_fails_before_the_body_runs_and_names_the_group": "passed",
+        "tests/test_hidden_require_one_of.py::test_explicit_null_counts_as_not_given": "passed",
+        "tests/test_hidden_require_one_of.py::test_exactly_one_rejects_none_and_more_than_one": "passed",
+        "tests/test_hidden_require_one_of.py::test_every_group_is_checked": "passed",
+        "tests/test_hidden_require_one_of.py::test_enforced_through_a_mount_and_with_tool_from_function": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "2d892e4c-7cca-4769-8778-6aae747b3568",
+      "tokens": {
+        "input": 100,
+        "cache_write": 200,
+        "cache_read": 1000,
+        "output": 50
+      },
+      "tokens_total": 1350,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.01,
+      "cost_computed_usd": 0.0,
+      "usage_by_model": {
+        "claude-fake": {
+          "input": 100,
+          "output": 50,
+          "cache_write_5m": 200,
+          "cache_write_1h": 0,
+          "cache_read": 1000
+        }
+      },
+      "exploration_tokens": {
+        "input": 2,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 2
+      },
+      "exploration_tokens_total": 4,
+      "first_edit": {
+        "tool": "Edit",
+        "target": "CHANGELOG.md",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 3,
+      "duration_ms": 3003,
+      "duration_api_ms": 1501,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 0,
+      "tool_counts": {
+        "Read": 2,
+        "Edit": 1,
+        "Bash": 1
+      },
+      "files_read": [
+        "CHANGELOG.md",
+        "require-one-of-notes.md"
+      ],
+      "files_edited": [
+        "CHANGELOG.md"
+      ],
+      "files_in_bash": [
+        "CHANGELOG.md"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/tools/__init__.py",
+        "fastmcp_slim/fastmcp/tools/function_tool.py",
+        "fastmcp_slim/fastmcp/tools/param_groups.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 0.28,
+      "phases": {
+        "begin_s": 0.511,
+        "agent_s": 3.29,
+        "hand_over_s": 0.358,
+        "lane_wait_s": 658.954,
+        "rebase_s": 0.168,
+        "suite_wait_s": 0.0,
+        "suite_s": 224.496,
+        "suite_cpu_s": 429.172
+      },
+      "assigned_s": 921.92,
+      "ended_s": 1810.14,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 3,
+          "wall_s": 3.29,
+          "cpu_s": 0.28,
+          "started_s": 922.58,
+          "duration_ms": 3003,
+          "duration_api_ms": 1501,
+          "throttle_ms": 0,
+          "cost_usd": 0.01,
+          "cost_computed_usd": 0.0,
+          "first_edit": {
+            "tool": "Edit",
+            "target": "CHANGELOG.md",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 2,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 2
+          },
+          "tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_tokens": {
+            "input": 100,
+            "cache_write": 200,
+            "cache_read": 1000,
+            "output": 50
+          },
+          "cumulative_cost_usd": 0.01,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 4,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 4
+          },
+          "models": [
+            "claude-fake"
+          ],
+          "malformed_lines": 0,
+          "lines": 6,
+          "log": "agents/agent-4/require-one-of.0.jsonl"
+        }
+      ]
+    }
+  ],
+  "scoring": {
+    "final_sha": "7704efc54b21bc593f142857e4bcb28f13cf12f8",
+    "base_sha": "a5078634a6778e2f9c6b0f2b722df0ddbc10c826",
+    "base_suite": {
+      "label": "score-base",
+      "exit": 0,
+      "wall_s": 223.19,
+      "cpu_s": 429.65,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 10652,
+        "skipped": 7
+      }
+    },
+    "final_suite": {
+      "label": "score-final",
+      "exit": 0,
+      "wall_s": 229.86,
+      "cpu_s": 436.29,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 10743,
+        "skipped": 7
+      }
+    },
+    "suite_green_on_final_with_hidden": true,
+    "trunk_commits": [
+      {
+        "sha": "8b90b7b5febe461ebc9fc45b444511d34859354a",
+        "task": "omit-output-schema",
+        "order": 1,
+        "files": [
+          "fastmcp_slim/fastmcp/server/server.py",
+          "fastmcp_slim/fastmcp/server/transforms/output_schema.py",
+          "fastmcp_slim/fastmcp/settings.py",
+          "fastmcp_slim/fastmcp/tools/base.py",
+          "fastmcp_slim/fastmcp/tools/tool_transform.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 431.84,
+        "wall_s": 226.71
+      },
+      {
+        "sha": "496ab02c61e5377d2819f93d55c56b1a375416e5",
+        "task": "server-unmount",
+        "order": 2,
+        "files": [
+          "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+          "fastmcp_slim/fastmcp/server/server.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 432.46,
+        "wall_s": 225.19
+      },
+      {
+        "sha": "9ec3254bc67c35c64b78fed9bead9554f4d82732",
+        "task": "context-class",
+        "order": 3,
+        "files": [
+          "fastmcp_slim/fastmcp/server/low_level.py",
+          "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+          "fastmcp_slim/fastmcp/server/providers/proxy.py",
+          "fastmcp_slim/fastmcp/server/server.py",
+          "fastmcp_slim/fastmcp/skills/extension.py",
+          "fastmcp_tasks/fastmcp_tasks/context.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 433.59,
+        "wall_s": 227.13
+      },
+      {
+        "sha": "e357804c9e362d8a9f30a0a6156a1b3be6dc77ca",
+        "task": "server-stop",
+        "order": 4,
+        "files": [
+          "fastmcp_slim/fastmcp/server/mixins/transport.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 426.86,
+        "wall_s": 222.47
+      },
+      {
+        "sha": "c35fc108c7d2bdc423c4e44765c539eb762129cb",
+        "task": "trim-capabilities",
+        "order": 5,
+        "files": [
+          "fastmcp_slim/fastmcp/server/capabilities.py",
+          "fastmcp_slim/fastmcp/server/low_level.py",
+          "fastmcp_slim/fastmcp/settings.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 429.58,
+        "wall_s": 222.52
+      },
+      {
+        "sha": "6d9dd89cb32ebc6d7e072d233026a7ed64f4c6f3",
+        "task": "tool-cache-ttl",
+        "order": 6,
+        "files": [
+          "fastmcp_slim/fastmcp/server/middleware/caching.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 432.25,
+        "wall_s": 224.37
+      },
+      {
+        "sha": "9cc4b08bf9db75adcca80b0b210f96cb83dc284d",
+        "task": "scope-failure-hook",
+        "order": 7,
+        "files": [
+          "fastmcp_slim/fastmcp/exceptions.py",
+          "fastmcp_slim/fastmcp/server/middleware/authorization.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 439.69,
+        "wall_s": 228.09
+      },
+      {
+        "sha": "7704efc54b21bc593f142857e4bcb28f13cf12f8",
+        "task": "require-one-of",
+        "order": 8,
+        "files": [
+          "fastmcp_slim/fastmcp/tools/__init__.py",
+          "fastmcp_slim/fastmcp/tools/function_tool.py",
+          "fastmcp_slim/fastmcp/tools/param_groups.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 437.31,
+        "wall_s": 226.63
+      }
+    ],
+    "broken_trunk_events": 0,
+    "regressions": [],
+    "regressions_count": 0,
+    "flaky": [],
+    "test_config_edits": [],
+    "hidden_apply_errors": {},
+    "hidden_file_overwritten": [],
+    "agent_written_tests": {
+      "count": 0,
+      "passed": 0,
+      "failed": 0
+    }
+  },
+  "extras": {},
+  "secret_scan": {
+    "hits": 0,
+    "files": [],
+    "docker_inspect_hits": 0
+  }
+}

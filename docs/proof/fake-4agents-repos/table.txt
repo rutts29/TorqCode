@@ -1,0 +1,84 @@
+run                   workload      setup  agents  pass  land  wall s  throttle s  cpu s   input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
+--------------------  ------------  -----  ------  ----  ----  ------  ----------  ------  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
+fake-S2-dspy          dspy          S2*    4       8/8   8/8   1173.7  0.0         1992.3  1.0k   2.0k     10.0k    500     1.7k        0       32       $0.00  $0.10     15%       2      0    0       0      0     0        -   
+fake-S2-fastmcp       fastmcp       S2*    4       8/8   8/8   1810.1  0.0         3468.2  800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+fake-S2-langchain_v1  langchain_v1  S2*    4       8/8   8/8   425.0   0.0         608.6   800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+fake-S4-dspy          dspy          S4*    4       8/8   8/8   1164.6  0.0         1981.1  1.0k   2.0k     10.0k    500     1.7k        0       32       $0.00  $0.10     15%       2      0    0       0      0     0        -   
+fake-S4-fastmcp       fastmcp       S4*    4       8/8   8/8   1798.1  0.0         3449.4  800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+fake-S4-langchain_v1  langchain_v1  S4*    4       8/8   8/8   370.7   0.0         525.0   800    1.6k     8.0k     400     1.4k        0       32       $0.00  $0.08     15%       0      0    0       0      0     0        -   
+* = fake agent, synthetic tokens
+
+Workload dspy: 2 run(s), {'S2': 1, 'S4': 1}; load at start [2.0, 1.79], similar; dates ['2026-11-08'], same day; models ['claude-fake']; fake agent
+
+Paired per-task differences against S2, mean over each setup's runs (B - S2):
+
+S4 - S2: 1 vs 1 run(s), 8 common task(s)
+task                     hidden_pass S2  hidden_pass S4  hidden_pass diff  tokens S2  tokens S4  tokens diff  cost S2  cost S4  cost diff  rejections S2  rejections S4  rejections diff
+evaluate-latency         1.00            1.00            +0.00             2.7k       2.7k       +0           0.02     0.02     +0.00      1.00           1.00           +0.00          
+evaluate-partial         1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+fs-tools                 1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+parallel-rate-limit      1.00            1.00            +0.00             2.7k       2.7k       +0           0.02     0.02     +0.00      1.00           1.00           +0.00          
+settings-json            1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+stream-adapter-protocol  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+stream-cancel            1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+tool-approval            1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +0.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.000; one run per setup, so no interval
+  rejections: mean paired difference +0.000; one run per setup, so no interval
+
+Task order per setup: [('S2', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S2 vs S4: mean 1.00 over 8 tasks: evaluate-latency 1.00, evaluate-partial 1.00, fs-tools 1.00, parallel-rate-limit 1.00, settings-json 1.00, stream-adapter-protocol 1.00, stream-cancel 1.00, tool-approval 1.00
+
+Workload fastmcp: 2 run(s), {'S2': 1, 'S4': 1}; load at start [1.75, 2.11], similar; dates ['2026-11-08'], same day; models ['claude-fake']; fake agent
+
+Paired per-task differences against S2, mean over each setup's runs (B - S2):
+
+S4 - S2: 1 vs 1 run(s), 8 common task(s)
+task                hidden_pass S2  hidden_pass S4  hidden_pass diff  tokens S2  tokens S4  tokens diff  cost S2  cost S4  cost diff  rejections S2  rejections S4  rejections diff
+context-class       1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+omit-output-schema  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+require-one-of      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+scope-failure-hook  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+server-stop         1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+server-unmount      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+tool-cache-ttl      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+trim-capabilities   1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +0.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.000; one run per setup, so no interval
+  rejections: mean paired difference +0.000; one run per setup, so no interval
+
+Task order per setup: [('S2', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S2 vs S4: mean 1.00 over 8 tasks: context-class 1.00, omit-output-schema 1.00, require-one-of 1.00, scope-failure-hook 1.00, server-stop 1.00, server-unmount 1.00, tool-cache-ttl 1.00, trim-capabilities 1.00
+
+Workload langchain_v1: 2 run(s), {'S2': 1, 'S4': 1}; load at start [1.24, 2.13], similar; dates ['2026-11-07'], same day; models ['claude-fake']; fake agent
+
+Paired per-task differences against S2, mean over each setup's runs (B - S2):
+
+S4 - S2: 1 vs 1 run(s), 8 common task(s)
+task                   hidden_pass S2  hidden_pass S4  hidden_pass diff  tokens S2  tokens S4  tokens diff  cost S2  cost S4  cost diff  rejections S2  rejections S4  rejections diff
+early-return           1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+final-response-stream  1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+fork-agent             1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+hitl-decision-ids      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+hitl-decision-record   1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+limit-exit-marker      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+middleware-errors      1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+pii-pseudonymize       1.00            1.00            +0.00             1.4k       1.4k       +0           0.01     0.01     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +0.000; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.000; one run per setup, so no interval
+  rejections: mean paired difference +0.000; one run per setup, so no interval
+
+Task order per setup: [('S2', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S2 vs S4: mean 1.00 over 8 tasks: early-return 1.00, final-response-stream 1.00, fork-agent 1.00, hitl-decision-ids 1.00, hitl-decision-record 1.00, limit-exit-marker 1.00, middleware-errors 1.00, pii-pseudonymize 1.00
+
+Tool calls per run (workload/setup): {"dspy/S2": {"Read": 20, "Edit": 10, "Bash": 10}, "fastmcp/S2": {"Read": 16, "Edit": 8, "Bash": 8}, "langchain_v1/S2": {"Read": 16, "Edit": 8, "Bash": 8}, "dspy/S4": {"Read": 20, "Edit": 10, "Bash": 10}, "fastmcp/S4": {"Read": 16, "Edit": 8, "Bash": 8}, "langchain_v1/S4": {"Read": 16, "Edit": 8, "Bash": 8}}
+
