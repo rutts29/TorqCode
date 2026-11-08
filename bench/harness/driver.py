@@ -246,7 +246,8 @@ class Runner:
             # began. Bound: each agent takes ceil(tasks/agents) tasks, each with one rework round, at the setup's
             # invocation timeout. Containers never refresh the login (auth.py), so the operator renews it first.
             rounds = -(-len(self.tasks) // n_agents) * 2
-            auth.read_token(setup.invocation_timeout() * rounds, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() // 60:.0f} min)")
+            need = min(setup.invocation_timeout() * rounds, 450 * 60)  # a fresh login lasts 8 h; never ask for more than one can give
+            auth.read_token(need, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() // 60:.0f} min, capped at 450 min)")
         started_at = time.time()
         result: dict = {}
         inspect_hits = 0
