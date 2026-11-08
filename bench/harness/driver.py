@@ -230,7 +230,6 @@ class Runner:
 
         usage_before = {"skipped": "fake agent"}
         if not cfg.fake:
-            auth.read_token(cfg.task_timeout_s)
             gate = usage_tool("--gate", str(cfg.usage_gate))
             log(f"usage gate: {gate.stdout.strip()} exit={gate.returncode}")
             if gate.returncode != 0:
@@ -241,6 +240,13 @@ class Runner:
         sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload)
         setup = SETUPS[cfg.setup](cfg, sandbox, self.run_dir)
         n_agents = 1 if setup.single_agent else cfg.agents
+        if not cfg.fake:
+            # The whole run must fit inside the token's life, not just the first invocation: on 2026-11-08 two dspy
+            # runs started with enough life for one agent and were refused when a later task (or a rework round)
+            # began. Bound: each agent takes ceil(tasks/agents) tasks, each with one rework round, at the setup's
+            # invocation timeout. Containers never refresh the login (auth.py), so the operator renews it first.
+            rounds = -(-len(self.tasks) // n_agents) * 2
+            auth.read_token(setup.invocation_timeout() * rounds, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() // 60:.0f} min)")
         started_at = time.time()
         result: dict = {}
         inspect_hits = 0
