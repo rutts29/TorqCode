@@ -1,0 +1,355 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+index 161fc0d..7ab157c 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
++++ b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+@@ -82,6 +82,13 @@ class ActionRequest(TypedDict):
+     description: NotRequired[str]
+     """The description of the action to be reviewed."""
+ 
++    tool_call_id: NotRequired[str | None]
++    """The `id` of the model's tool call this request is about.
++
++    Set by `batched` mode. A decision can name it to answer this request out of order.
++    `None` if the model's tool call had no ID.
++    """
++
+ 
+ DecisionType = Literal["approve", "edit", "reject", "respond"]
+ 
+@@ -95,6 +102,9 @@ class ReviewConfig(TypedDict):
+     allowed_decisions: list[DecisionType]
+     """The decisions that are allowed for this request."""
+ 
++    tool_call_id: NotRequired[str | None]
++    """The `id` of the model's tool call this configuration is for (`batched` mode)."""
++
+     args_schema: NotRequired[dict[str, Any]]
+     """Unused: the middleware doesn't set it.
+ 
+@@ -166,6 +176,38 @@ class RespondDecision(TypedDict):
+ Decision = ApproveDecision | EditDecision | RejectDecision | RespondDecision
+ 
+ 
++class ApproveDecisionById(ApproveDecision):
++    """An approval that names the tool call it answers."""
++
++    tool_call_id: str
++    """The `id` of the tool call this decision answers."""
++
++
++class EditDecisionById(EditDecision):
++    """An edit that names the tool call it answers."""
++
++    tool_call_id: str
++    """The `id` of the tool call this decision answers."""
++
++
++class RejectDecisionById(RejectDecision):
++    """A rejection that names the tool call it answers."""
++
++    tool_call_id: str
++    """The `id` of the tool call this decision answers."""
++
++
++class RespondDecisionById(RespondDecision):
++    """A response that names the tool call it answers."""
++
++    tool_call_id: str
++    """The `id` of the tool call this decision answers."""
++
++
++DecisionById = ApproveDecisionById | EditDecisionById | RejectDecisionById | RespondDecisionById
++"""A `batched` mode decision that names the tool call it answers, so order is free."""
++
++
+ InterruptMode = Literal["batched", "per_call"]
+ """How HITL pauses: one interrupt per model turn (`batched`) or per gated tool call."""
+ 
+@@ -288,8 +330,12 @@ def _answer_message(tool_call: ToolCall, decision: RejectDecision | RespondDecis
+ class HITLResponse(TypedDict):
+     """Response payload for a HITLRequest."""
+ 
+-    decisions: list[Decision]
+-    """The decisions made by the human."""
++    decisions: list[Decision] | list[DecisionById]
++    """The decisions made by the human.
++
++    Either all without `tool_call_id`, matched to the requests by position, or all with
++    it, matched by ID in any order. Mixing the two is an error.
++    """
+ 
+ 
+ class _DescriptionFactory(Protocol):
+@@ -405,7 +451,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+ 
+     - `"batched"` (default): one interrupt per model turn. Its value is a `HITLRequest`
+         listing every gated call, answered with a `HITLResponse` whose decisions match
+-        the calls by position.
++        the calls by position, or by `tool_call_id` if they carry one.
+     - `"per_call"`: one interrupt per gated tool call, as the call starts. Its value is
+         a `ToolApprovalRequest` and its `response_schema` lists the decisions that tool
+         allows. Each is answered with a single `Decision` keyed by interrupt ID, and
+@@ -448,6 +494,22 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+                 config,
+                 version="v2",
+             )
++            # Or answer by tool call ID, in any order. Each entry of
++            # `value["action_requests"]` has a `tool_call_id`. Name it on every decision
++            # or on none; a mix, a repeat, or an unknown ID raises `ValueError`.
++            agent.invoke(
++                Command(
++                    resume={
++                        "decisions": [
++                            {"type": "reject", "message": "Keep the report.",
++                             "tool_call_id": "delete-1"},
++                            {"type": "approve", "tool_call_id": "send-1"},
++                        ]
++                    }
++                ),
++                config,
++                version="v2",
++            )
+             ```
+ 
+         !!! example "Per-call: one interrupt per gated tool call"
+@@ -623,12 +685,14 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             name=tool_name,
+             args=tool_args,
+             description=description,
++            tool_call_id=tool_call.get("id"),
+         )
+ 
+         # Create ReviewConfig
+         review_config = ReviewConfig(
+             action_name=tool_name,
+             allowed_decisions=config["allowed_decisions"],
++            tool_call_id=tool_call.get("id"),
+         )
+ 
+         return action_request, review_config
+@@ -660,6 +724,60 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         )
+         raise ValueError(msg)
+ 
++    @staticmethod
++    def _match_decisions(decisions: list[Any], reviewed: list[ToolCall]) -> list[Any]:
++        """Return `decisions` ordered to line up with the `reviewed` tool calls.
++
++        Positional unless any decision has a `tool_call_id`, then matched by ID.
++        Raises `ValueError` if they cannot be matched one to one.
++        """
++        if not any("tool_call_id" in d for d in decisions):
++            if len(decisions) != len(reviewed):
++                msg = (
++                    f"Number of human decisions ({len(decisions)}) does not match "
++                    f"number of hanging tool calls ({len(reviewed)})."
++                )
++                raise ValueError(msg)
++            return decisions
++        if not all("tool_call_id" in d for d in decisions):
++            msg = (
++                "Either all human decisions must have a 'tool_call_id' or none of them; "
++                "got a mix."
++            )
++            raise ValueError(msg)
++        ids = [tc.get("id") for tc in reviewed]
++        for i, call_id in enumerate(ids):
++            if not call_id:
++                msg = (
++                    f"Cannot match decisions by 'tool_call_id': reviewed tool call "
++                    f"{reviewed[i]['name']!r} at position {i} has no ID."
++                )
++                raise ValueError(msg)
++            if ids.count(call_id) > 1:
++                msg = (
++                    f"Cannot match decisions by 'tool_call_id': tool call ID {call_id!r} "
++                    "is used by more than one reviewed tool call."
++                )
++                raise ValueError(msg)
++        by_id: dict[str, Any] = {}
++        for d in decisions:
++            decision_id = d["tool_call_id"]
++            if not isinstance(decision_id, str) or decision_id not in ids:
++                msg = (
++                    f"Human decision names tool call ID {decision_id!r}, which is not "
++                    f"one of the tool calls under review: {ids}."
++                )
++                raise ValueError(msg)
++            if decision_id in by_id:
++                msg = f"More than one human decision names tool call ID {decision_id!r}."
++                raise ValueError(msg)
++            by_id[decision_id] = d
++        for call_id in ids:
++            if call_id not in by_id:
++                msg = f"Tool call ID {call_id!r} is under review but has no human decision."
++                raise ValueError(msg)
++        return [by_id[cast("str", call_id)] for call_id in ids]
++
+     def _should_interrupt(
+         self,
+         tool_call: ToolCall,
+@@ -815,13 +933,10 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         # Send interrupt and get response
+         decisions = interrupt(hitl_request)["decisions"]
+ 
+-        # Validate that the number of decisions matches the number of interrupt tool calls
+-        if (decisions_len := len(decisions)) != (interrupt_count := len(interrupt_indices)):
+-            msg = (
+-                f"Number of human decisions ({decisions_len}) does not match "
+-                f"number of hanging tool calls ({interrupt_count})."
+-            )
+-            raise ValueError(msg)
++        # Match decisions to the reviewed calls (by ID or position) before applying any.
++        decisions = self._match_decisions(
++            decisions, [last_ai_msg.tool_calls[i] for i in interrupt_indices]
++        )
+ 
+         # Process decisions and rebuild tool calls in original order
+         revised_tool_calls: list[ToolCall] = []
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
+index 13f8968..09aced7 100644
+--- a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
+@@ -2268,3 +2268,142 @@ def test_per_call_retried_tool_is_not_reviewed_again_when_hitl_wraps_retry() ->
+     assert attempts == ["alice", "alice"]
+     [message] = [m for m in final["messages"] if isinstance(m, ToolMessage)]
+     assert message.content == "sent to alice"
++
++
++def _by_id_state() -> AgentState[Any]:
++    ai_message = AIMessage(
++        content="",
++        tool_calls=[
++            {"name": "delete_file", "args": {"p": "a"}, "id": "delete-1"},
++            {"name": "send_email", "args": {"to": "b"}, "id": "send-1"},
++            {"name": "auto", "args": {}, "id": "auto-1"},
++        ],
++    )
++    return AgentState[Any](messages=[HumanMessage(content="Hi"), ai_message])
++
++
++def _by_id_middleware() -> HumanInTheLoopMiddleware:
++    return HumanInTheLoopMiddleware(interrupt_on={"delete_file": True, "send_email": True})
++
++
++def _resume_with(decisions: list[dict[str, Any]]) -> dict[str, Any] | None:
++    state = _by_id_state()
++    with patch(
++        "langchain.agents.middleware.human_in_the_loop.interrupt",
++        return_value={"decisions": decisions},
++    ):
++        return _by_id_middleware().after_model(state, Runtime())
++
++
++def test_batched_requests_carry_tool_call_ids() -> None:
++    captured: list[Any] = []
++
++    def fake(value: Any) -> Any:
++        captured.append(value)
++        return {"decisions": [{"type": "approve"}, {"type": "approve"}]}
++
++    with patch("langchain.agents.middleware.human_in_the_loop.interrupt", fake):
++        _by_id_middleware().after_model(_by_id_state(), Runtime())
++    assert [a["tool_call_id"] for a in captured[0]["action_requests"]] == ["delete-1", "send-1"]
++    assert [c["tool_call_id"] for c in captured[0]["review_configs"]] == ["delete-1", "send-1"]
++
++
++def test_batched_decisions_by_id_in_any_order() -> None:
++    result = _resume_with(
++        [
++            {"type": "reject", "message": "Do not send", "tool_call_id": "send-1"},
++            {"type": "approve", "tool_call_id": "delete-1"},
++        ]
++    )
++    assert result is not None
++    ai, *tool_messages = result["messages"]
++    assert [tc["id"] for tc in ai.tool_calls] == ["delete-1", "send-1", "auto-1"]
++    assert [m.tool_call_id for m in tool_messages] == ["send-1"]
++    assert "Do not send" in tool_messages[0].content
++
++
++def test_batched_decision_by_id_checks_allowed_decisions_of_matched_tool() -> None:
++    middleware = HumanInTheLoopMiddleware(
++        interrupt_on={
++            "delete_file": {"allowed_decisions": ["approve"]},
++            "send_email": True,
++        }
++    )
++    with (
++        patch(
++            "langchain.agents.middleware.human_in_the_loop.interrupt",
++            return_value={
++                "decisions": [
++                    {"type": "approve", "tool_call_id": "send-1"},
++                    {"type": "reject", "tool_call_id": "delete-1"},
++                ]
++            },
++        ),
++        pytest.raises(ValueError, match="not allowed for tool 'delete_file'"),
++    ):
++        middleware.after_model(_by_id_state(), Runtime())
++
++
++@pytest.mark.parametrize(
++    ("decisions", "match"),
++    [
++        ([{"type": "approve", "tool_call_id": "delete-1"}, {"type": "approve"}], "mix"),
++        (
++            [
++                {"type": "approve", "tool_call_id": "delete-1"},
++                {"type": "approve", "tool_call_id": "delete-1"},
++            ],
++            "delete-1",
++        ),
++        (
++            [
++                {"type": "approve", "tool_call_id": "delete-1"},
++                {"type": "approve", "tool_call_id": "nope"},
++            ],
++            "nope",
++        ),
++        (
++            [
++                {"type": "approve", "tool_call_id": "delete-1"},
++                {"type": "approve", "tool_call_id": "auto-1"},
++            ],
++            "auto-1",
++        ),
++        ([{"type": "approve", "tool_call_id": "delete-1"}], "send-1"),
++    ],
++)
++def test_batched_unmatched_decisions_are_refused(
++    decisions: list[dict[str, Any]], match: str
++) -> None:
++    with pytest.raises(ValueError, match=match):
++        _resume_with(decisions)
++
++
++def test_batched_duplicate_or_missing_call_ids_refuse_id_matching_but_not_positional() -> None:
++    ai_message = AIMessage(
++        content="",
++        tool_calls=[
++            {"name": "delete_file", "args": {}, "id": "same"},
++            {"name": "send_email", "args": {}, "id": "same"},
++        ],
++    )
++    state = AgentState[Any](messages=[HumanMessage(content="Hi"), ai_message])
++    middleware = _by_id_middleware()
++    with (
++        patch(
++            "langchain.agents.middleware.human_in_the_loop.interrupt",
++            return_value={
++                "decisions": [
++                    {"type": "approve", "tool_call_id": "same"},
++                    {"type": "approve", "tool_call_id": "same"},
++                ]
++            },
++        ),
++        pytest.raises(ValueError, match="same"),
++    ):
++        middleware.after_model(state, Runtime())
++    with patch(
++        "langchain.agents.middleware.human_in_the_loop.interrupt",
++        return_value={"decisions": [{"type": "approve"}, {"type": "approve"}]},
++    ):
++        assert middleware.after_model(state, Runtime()) is not None

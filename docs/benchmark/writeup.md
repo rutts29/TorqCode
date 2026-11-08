@@ -55,6 +55,10 @@ Fixed in advance and kept here whatever the result:
 
 | workload | setup | run id | machine | complete | note |
 |---|---|---|---|---|---|
+| langchain_v1 | S3 | s3-632a69 | development box | yes | 6/8; `docs/proof/pilot/langchain_v1/S3` |
+| langchain_v1 | S4 | s4-bb88b3 | development box | yes | 8/8 |
+| langchain_v1 | S0 | s0-7166cc | development box | yes | 8/8 |
+| langchain_v1 | S2 | s2-56668f | development box | yes | 7/8 |
 | fastmcp | S0 (calibration) | s0-fastmcp-2d9f50 | development box, 4c/7.7 GB | yes | 8/8 hidden pass; `docs/proof/calibration-fastmcp/` |
 | dspy | S0 (calibration) | s0-dspy-f1b191 | development box | yes | 7/8 hidden pass; `docs/proof/calibration-dspy/` |
 | langchain_v1 | S0 (calibration) | s0-langchain-v1-3df8db | development box | yes | 8/8 hidden pass; `docs/proof/calibration-langchain_v1/` |

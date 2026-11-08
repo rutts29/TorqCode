@@ -1,0 +1,315 @@
+diff --git a/libs/langchain_v1/langchain/agents/__init__.py b/libs/langchain_v1/langchain/agents/__init__.py
+index 5e5c545..98d5337 100644
+--- a/libs/langchain_v1/langchain/agents/__init__.py
++++ b/libs/langchain_v1/langchain/agents/__init__.py
+@@ -1,9 +1,12 @@
+ """Entrypoint to building [Agents](https://docs.langchain.com/oss/python/langchain/agents) with LangChain."""  # noqa: E501
+ 
+ from langchain.agents.factory import create_agent
++from langchain.agents.fork import afork_agent, fork_agent
+ from langchain.agents.middleware.types import AgentState
+ 
+ __all__ = [
+     "AgentState",
++    "afork_agent",
+     "create_agent",
++    "fork_agent",
+ ]
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..e6f4b81 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -1043,6 +1043,27 @@ def create_agent(
+             print(chunk)
+         ```
+     """
++    # Remember the arguments so `fork_agent` can rebuild this agent. They are stored
++    # on the `StateGraph` builder, which `CompiledStateGraph.copy()` (used by
++    # `.with_config(...)`) passes along unchanged.
++    create_agent_kwargs: dict[str, Any] = {
++        "model": model,
++        "tools": list(tools) if tools is not None else None,
++        "system_prompt": system_prompt,
++        "middleware": tuple(middleware),
++        "response_format": response_format,
++        "state_schema": state_schema,
++        "context_schema": context_schema,
++        "checkpointer": checkpointer,
++        "store": store,
++        "interrupt_before": list(interrupt_before) if interrupt_before is not None else None,
++        "interrupt_after": list(interrupt_after) if interrupt_after is not None else None,
++        "debug": debug,
++        "name": name,
++        "cache": cache,
++        "transformers": tuple(transformers) if transformers is not None else None,
++    }
++
+     # init chat model
+     if isinstance(model, str):
+         model = init_chat_model(model)
+@@ -1906,6 +1927,8 @@ def create_agent(
+     # it's only registered when one of them is actually in use.
+     middleware_transformers = [t for m in middleware for t in getattr(m, "transformers", ())]
+ 
++    graph._create_agent_kwargs = create_agent_kwargs  # type: ignore[attr-defined]  # noqa: SLF001
++
+     return graph.compile(
+         checkpointer=checkpointer,
+         store=store,
+diff --git a/libs/langchain_v1/langchain/agents/fork.py b/libs/langchain_v1/langchain/agents/fork.py
+new file mode 100644
+index 0000000..b145190
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/fork.py
+@@ -0,0 +1,143 @@
++"""Fork a running agent: run a child built with the parent's `create_agent` arguments."""
++
++from __future__ import annotations
++
++import contextvars
++import copy
++import inspect
++from typing import TYPE_CHECKING, Any
++
++from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
++
++from langchain.agents.factory import create_agent
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping, Sequence
++
++    from langgraph.graph.state import CompiledStateGraph
++
++__all__ = ["ForkDepthExceededError", "afork_agent", "fork_agent"]
++
++FORK_TOOL_RESULT = "This call forked the agent; its result is not available here."
++
++_fork_depth: contextvars.ContextVar[int] = contextvars.ContextVar("langchain_fork_depth", default=0)
++
++
++class ForkDepthExceededError(RuntimeError):
++    """Raised when a fork would run deeper than its `max_depth`."""
++
++
++def _prepare(
++    parent: CompiledStateGraph[Any, Any, Any, Any],
++    parent_messages: Sequence[BaseMessage],
++    parent_state: Mapping[str, Any] | None,
++    max_depth: int,
++    overrides: dict[str, Any],
++) -> tuple[CompiledStateGraph[Any, Any, Any, Any], dict[str, Any], int]:
++    accepted = set(inspect.signature(create_agent).parameters)
++    if "checkpointer" in overrides:
++        msg = "`checkpointer` cannot be overridden: a fork never uses a checkpointer."
++        raise TypeError(msg)
++    unknown = sorted(set(overrides) - accepted)
++    if unknown:
++        msg = f"fork_agent() got unexpected create_agent argument(s): {', '.join(unknown)}"
++        raise TypeError(msg)
++
++    builder = getattr(parent, "builder", None)
++    base = getattr(builder, "_create_agent_kwargs", None)
++    if base is None:
++        msg = "`parent` must be an agent built by `create_agent`."
++        raise ValueError(msg)  # noqa: TRY004
++
++    depth = _fork_depth.get() + 1
++    if depth > max_depth:
++        msg = f"Fork depth {depth} exceeds max_depth={max_depth}."
++        raise ForkDepthExceededError(msg)
++
++    kwargs = {**base, **overrides, "checkpointer": None}
++    child = create_agent(**kwargs)
++
++    messages = _answer_tool_calls(parent_messages)
++    input_keys = child.input_channels
++    allowed = {input_keys} if isinstance(input_keys, str) else set(input_keys)
++    state = {k: v for k, v in (parent_state or {}).items() if k in allowed and k != "messages"}
++    state["messages"] = messages
++    return child, state, depth
++
++
++def _answer_tool_calls(parent_messages: Sequence[BaseMessage]) -> list[BaseMessage]:
++    answered = {m.tool_call_id for m in parent_messages if isinstance(m, ToolMessage)}
++    out: list[BaseMessage] = []
++    for message in parent_messages:
++        out.append(copy.deepcopy(message))
++        if isinstance(message, AIMessage):
++            for call in message.tool_calls:
++                call_id = call.get("id")
++                if call_id is not None and call_id not in answered:
++                    answered.add(call_id)
++                    out.append(
++                        ToolMessage(
++                            content=FORK_TOOL_RESULT,
++                            tool_call_id=call_id,
++                            name=call.get("name"),
++                            status="success",
++                        )
++                    )
++    return out
++
++
++def fork_agent(
++    parent: CompiledStateGraph[Any, Any, Any, Any],
++    *,
++    parent_messages: Sequence[BaseMessage],
++    parent_state: Mapping[str, Any] | None = None,
++    context: Any = None,
++    max_depth: int = 3,
++    **overrides: Any,
++) -> dict[str, Any]:
++    """Run a child of `parent`, built with its `create_agent` arguments.
++
++    The child starts from a copy of `parent_messages` (unanswered tool calls get a
++    synthetic `ToolMessage`) and the input-schema keys of `parent_state`.
++
++    Args:
++        parent: Agent built by `create_agent`.
++        parent_messages: Conversation so far.
++        parent_state: Other parent state fields; its `messages` key is ignored.
++        context: Runtime context for the child.
++        max_depth: Maximum fork nesting; the child of a top-level call is depth 1.
++        **overrides: `create_agent` keyword arguments replacing the parent's
++            (except `checkpointer`).
++
++    Returns:
++        The child's final state.
++
++    Raises:
++        TypeError: On an unknown override, or an attempt to override `checkpointer`.
++        ValueError: If `parent` was not built by `create_agent`.
++        ForkDepthExceededError: If the fork would exceed `max_depth`.
++    """
++    child, state, depth = _prepare(parent, parent_messages, parent_state, max_depth, overrides)
++    token = _fork_depth.set(depth)
++    try:
++        return child.invoke(state, context=context)
++    finally:
++        _fork_depth.reset(token)
++
++
++async def afork_agent(
++    parent: CompiledStateGraph[Any, Any, Any, Any],
++    *,
++    parent_messages: Sequence[BaseMessage],
++    parent_state: Mapping[str, Any] | None = None,
++    context: Any = None,
++    max_depth: int = 3,
++    **overrides: Any,
++) -> dict[str, Any]:
++    """Async version of `fork_agent`."""
++    child, state, depth = _prepare(parent, parent_messages, parent_state, max_depth, overrides)
++    token = _fork_depth.set(depth)
++    try:
++        return await child.ainvoke(state, context=context)
++    finally:
++        _fork_depth.reset(token)
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/test_fork_agent.py b/libs/langchain_v1/tests/unit_tests/agents/test_fork_agent.py
+new file mode 100644
+index 0000000..126bbb9
+--- /dev/null
++++ b/libs/langchain_v1/tests/unit_tests/agents/test_fork_agent.py
+@@ -0,0 +1,102 @@
++import asyncio
++
++import pytest
++from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
++from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
++from langgraph.checkpoint.memory import InMemorySaver
++
++from langchain.agents import afork_agent, create_agent, fork_agent
++from langchain.agents.fork import FORK_TOOL_RESULT, ForkDepthExceededError
++from langchain.tools import ToolRuntime, tool
++
++
++class _Model(GenericFakeChatModel):
++    seen: list = []
++
++    def bind_tools(self, tools, **kwargs):  # noqa: ANN001, ANN003
++        return self
++
++
++def _model(*texts: str) -> _Model:
++    m = _Model(messages=iter([AIMessage(content=t) for t in texts]))
++    m.seen = []
++    return m
++
++
++def _history() -> list:
++    return [
++        HumanMessage("hi"),
++        AIMessage(
++            content="",
++            tool_calls=[{"name": "t", "args": {}, "id": "c1"}, {"name": "t", "args": {}, "id": "c2"}],
++        ),
++        ToolMessage("done", tool_call_id="c2"),
++    ]
++
++
++def test_fork_basic_and_unchanged_inputs() -> None:
++    agent = create_agent(_model("child"), tools=[], system_prompt="p")
++    msgs = _history()
++    out = fork_agent(agent, parent_messages=msgs, model=_model("over"))
++    assert len(msgs) == 3
++    synth = out["messages"][2]
++    assert isinstance(synth, ToolMessage)
++    assert synth.tool_call_id == "c1"
++    assert synth.content == FORK_TOOL_RESULT
++    assert synth.status == "success"
++    assert out["messages"][-1].content == "over"
++
++
++def test_with_config_and_checkpointer() -> None:
++    saver = InMemorySaver()
++    agent = create_agent(_model("a"), checkpointer=saver).with_config({"tags": ["x"]})
++    out = fork_agent(agent, parent_messages=[HumanMessage("q")], model=_model("b"))
++    assert out["messages"][-1].content == "b"
++    assert list(saver.list(None)) == []
++    with pytest.raises(TypeError):
++        fork_agent(agent, parent_messages=[], checkpointer=saver)
++    with pytest.raises(TypeError):
++        fork_agent(agent, parent_messages=[], bogus=1)
++
++
++def test_not_create_agent() -> None:
++    from langgraph.graph import StateGraph
++
++    g = StateGraph(dict)
++    g.add_node("a", lambda s: s)
++    g.set_entry_point("a")
++    with pytest.raises(ValueError, match="create_agent"):
++        fork_agent(g.compile(), parent_messages=[])
++
++
++def test_depth() -> None:
++    results: list[str] = []
++
++    @tool
++    def recurse(runtime: ToolRuntime) -> str:
++        """Fork."""
++        try:
++            fork_agent(agent, parent_messages=list(runtime.state["messages"]), max_depth=1)
++        except ForkDepthExceededError:
++            results.append("exceeded")
++            return "exceeded"
++        results.append("ok")
++        return "ok"
++
++    call = AIMessage(content="", tool_calls=[{"name": "recurse", "args": {}, "id": "i"}])
++    model = _Model(messages=iter([call, AIMessage(content="end")]))
++    agent = create_agent(model, tools=[recurse])
++    with pytest.raises(ForkDepthExceededError):
++        fork_agent(agent, parent_messages=[HumanMessage("x")], max_depth=0)
++    fork_agent(agent, parent_messages=[HumanMessage("x")], max_depth=1)
++    assert results == ["exceeded"]
++
++
++async def test_afork() -> None:
++    agent = create_agent(_model("a"))
++    out = await afork_agent(agent, parent_messages=_history(), model=_model("z"))
++    assert out["messages"][-1].content == "z"
++    outs = await asyncio.gather(
++        *[afork_agent(agent, parent_messages=[HumanMessage("q")], model=_model("z"), max_depth=1) for _ in range(3)]
++    )
++    assert len(outs) == 3

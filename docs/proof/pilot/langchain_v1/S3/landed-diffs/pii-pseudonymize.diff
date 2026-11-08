@@ -1,0 +1,518 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/_redaction.py b/libs/langchain_v1/langchain/agents/middleware/_redaction.py
+index df93d70..6f8ebda 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/_redaction.py
++++ b/libs/langchain_v1/langchain/agents/middleware/_redaction.py
+@@ -13,9 +13,14 @@ from urllib.parse import urlparse
+ 
+ from typing_extensions import TypedDict
+ 
+-RedactionStrategy = Literal["block", "redact", "mask", "hash"]
++RedactionStrategy = Literal["block", "redact", "mask", "hash", "pseudonymize"]
+ """Supported strategies for handling detected sensitive values."""
+ 
++_PSEUDONYMIZE_UNSUPPORTED = (
++    "The 'pseudonymize' strategy needs per-conversation state and is only "
++    "supported by PIIMiddleware, not by apply_strategy or RedactionRule."
++)
++
+ 
+ class PIIMatch(TypedDict):
+     """Represents an individual match of sensitive data."""
+@@ -320,8 +325,12 @@ def apply_strategy(
+ 
+     Raises:
+         PIIDetectionError: If the strategy is `'block'` and matches are found.
+-        ValueError: If the strategy is unknown.
++        ValueError: If the strategy is unknown, or is `'pseudonymize'`, which needs
++            per-conversation state and is handled by `PIIMiddleware` itself.
+     """
++    if strategy == "pseudonymize":
++        msg = _PSEUDONYMIZE_UNSUPPORTED
++        raise ValueError(msg)
+     if not matches:
+         return content
+     if strategy == "redact":
+@@ -332,6 +341,9 @@ def apply_strategy(
+         return _apply_hash_strategy(content, matches)
+     if strategy == "block":
+         raise PIIDetectionError(matches[0]["type"], matches)
++    if strategy == "pseudonymize":
++        msg = _PSEUDONYMIZE_UNSUPPORTED
++        raise ValueError(msg)
+     msg = f"Unknown redaction strategy: {strategy}"  # type: ignore[unreachable]
+     raise ValueError(msg)
+ 
+@@ -394,6 +406,54 @@ def resolve_detector(pii_type: str, detector: Detector | str | None) -> Detector
+     return _normalizing_detector
+ 
+ 
++class Pseudonymizer:
++    """Two-way mapping between sensitive values and numbered placeholders.
++
++    Placeholders look like `<TYPE_N>`, where `TYPE` is the upper-cased PII type
++    and `N` counts from 1 in order of registration. An instance is meant to be
++    built fresh for each model call from the conversation's messages, so
++    concurrent runs never share it.
++    """
++
++    def __init__(self, pii_type: str) -> None:
++        """Create an empty mapping for `pii_type`."""
++        self._label = pii_type.upper()
++        self._numbers: dict[str, int] = {}
++        self._values: dict[int, str] = {}
++        self._forward_re: re.Pattern[str] | None = None
++        self._restore_re = re.compile(rf"<{re.escape(self._label)}_(\d+)>")
++
++    def register(self, matches: Sequence[PIIMatch]) -> None:
++        """Assign placeholders to unseen values, matches taken left to right."""
++        for match in sorted(matches, key=operator.itemgetter("start")):
++            value = match["value"]
++            if value and value not in self._numbers:
++                number = len(self._numbers) + 1
++                self._numbers[value] = number
++                self._values[number] = value
++                self._forward_re = None
++
++    def _placeholder(self, value: str) -> str:
++        return f"<{self._label}_{self._numbers[value]}>"
++
++    def to_placeholders(self, text: str) -> str:
++        """Replace every known value in `text` with its placeholder."""
++        if not self._numbers:
++            return text
++        if self._forward_re is None:
++            ordered = sorted(self._numbers, key=len, reverse=True)
++            self._forward_re = re.compile("|".join(re.escape(v) for v in ordered))
++        return self._forward_re.sub(lambda m: self._placeholder(m.group(0)), text)
++
++    def to_values(self, text: str) -> str:
++        """Replace every assigned placeholder in `text` with its value."""
++        if not self._values:
++            return text
++        return self._restore_re.sub(
++            lambda m: self._values.get(int(m.group(1)), m.group(0)), text
++        )
++
++
+ @dataclass(frozen=True)
+ class RedactionRule:
+     """Configuration for handling a single PII type."""
+@@ -408,6 +468,8 @@ class RedactionRule:
+         Returns:
+             The resolved redaction rule.
+         """
++        if self.strategy == "pseudonymize":
++            raise ValueError(_PSEUDONYMIZE_UNSUPPORTED)
+         resolved_detector = resolve_detector(self.pii_type, self.detector)
+         return ResolvedRedactionRule(
+             pii_type=self.pii_type,
+@@ -443,6 +505,7 @@ class ResolvedRedactionRule:
+ __all__ = [
+     "PIIDetectionError",
+     "PIIMatch",
++    "Pseudonymizer",
+     "RedactionRule",
+     "ResolvedRedactionRule",
+     "apply_strategy",
+diff --git a/libs/langchain_v1/langchain/agents/middleware/pii.py b/libs/langchain_v1/langchain/agents/middleware/pii.py
+index 84c6cf6..28ceab5 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/pii.py
++++ b/libs/langchain_v1/langchain/agents/middleware/pii.py
+@@ -12,6 +12,7 @@ from typing_extensions import override
+ from langchain.agents.middleware._redaction import (
+     PIIDetectionError,
+     PIIMatch,
++    Pseudonymizer,
+     RedactionRule,
+     ResolvedRedactionRule,
+     apply_strategy,
+@@ -20,17 +21,21 @@ from langchain.agents.middleware._redaction import (
+     detect_ip,
+     detect_mac_address,
+     detect_url,
++    resolve_detector,
+ )
+ from langchain.agents.middleware.types import (
+     AgentMiddleware,
+     AgentState,
+     ContextT,
++    ExtendedModelResponse,
++    ModelRequest,
++    ModelResponse,
+     ResponseT,
+     hook_config,
+ )
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Callable
++    from collections.abc import Awaitable, Callable
+ 
+     from langgraph.runtime import Runtime
+     from langgraph.stream._types import ProtocolEvent
+@@ -531,6 +536,9 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+     - `redact`: Replace PII with `[REDACTED_TYPE]` placeholders
+     - `mask`: Partially mask PII (e.g., `****-****-****-1234` for credit card)
+     - `hash`: Replace PII with deterministic hash (e.g., `<email_hash:a1b2c3d4>`)
++    - `pseudonymize`: Reversible numbered placeholders (e.g., `<EMAIL_1>`). The
++        model only sees placeholders; tools, state and the final answer see the
++        real values.
+ 
+     Strategy Selection Guide:
+ 
+@@ -540,6 +548,18 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+     | `redact` | No                  | General compliance, log sanitization    |
+     | `mask`   | No                  | Human readability, customer service UIs |
+     | `hash`   | Yes (pseudonymous)  | Analytics, debugging                    |
++    | `pseudonymize` | Yes (reversible) | Model must tell values apart, tools need real values |
++
++    With `pseudonymize`, the request sent to the model is rewritten in
++    `wrap_model_call` (values found in every `HumanMessage`, and in every
++    `ToolMessage` when `apply_to_tool_results` is set, become `<TYPE_N>`, and
++    known values are replaced everywhere else in the messages, including earlier
++    tool-call arguments), and placeholders in the model's response are turned back
++    into values before it enters state. The mapping is rebuilt from the messages on
++    every call, so nothing is stored on the instance and concurrent runs are
++    independent. `before_model` and `after_model` do nothing and no stream
++    transformer is installed, so `run.messages` shows the model's raw output,
++    placeholders included. `apply_to_output=True` is rejected.
+ 
+     Example:
+         ```python
+@@ -580,7 +600,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         # Nonetheless, we escape PYI051 to keep hints and autocompletion for the caller.
+         pii_type: Literal["email", "credit_card", "ip", "mac_address", "url"] | str,  # noqa: PYI051
+         *,
+-        strategy: Literal["block", "redact", "mask", "hash"] = "redact",
++        strategy: Literal["block", "redact", "mask", "hash", "pseudonymize"] = "redact",
+         detector: Callable[[str], list[PIIMatch]] | str | None = None,
+         apply_to_input: bool = True,
+         apply_to_output: bool = False,
+@@ -601,6 +621,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+                 * `redact`: Replace with `[REDACTED_TYPE]` placeholders
+                 * `mask`: Partially mask PII (show last few characters)
+                 * `hash`: Replace with deterministic hash (format: `<type_hash:digest>`)
++                * `pseudonymize`: Reversible `<TYPE_N>` placeholders for the model
+ 
+             detector: Custom detector function or regex pattern.
+ 
+@@ -640,19 +661,34 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+             apply_to_tool_results: Whether to check tool result messages after tool execution.
+ 
+         Raises:
+-            ValueError: If `pii_type` is not built-in and no detector is provided.
++            ValueError: If `pii_type` is not built-in and no detector is provided, or
++                if `strategy="pseudonymize"` is combined with `apply_to_output=True`.
+         """
+         super().__init__()
+ 
++        if strategy == "pseudonymize" and apply_to_output:
++            msg = (
++                "strategy='pseudonymize' restores placeholders in replies instead of "
++                "scanning them; apply_to_output=True is not supported."
++            )
++            raise ValueError(msg)
++
+         self.apply_to_input = apply_to_input
+         self.apply_to_output = apply_to_output
+         self.apply_to_tool_results = apply_to_tool_results
+ 
+-        self._resolved_rule: ResolvedRedactionRule = RedactionRule(
+-            pii_type=pii_type,
+-            strategy=strategy,
+-            detector=detector,
+-        ).resolve()
++        if strategy == "pseudonymize":
++            self._resolved_rule: ResolvedRedactionRule = ResolvedRedactionRule(
++                pii_type=pii_type,
++                strategy=strategy,
++                detector=resolve_detector(pii_type, detector),
++            )
++        else:
++            self._resolved_rule = RedactionRule(
++                pii_type=pii_type,
++                strategy=strategy,
++                detector=detector,
++            ).resolve()
+         self.pii_type = self._resolved_rule.pii_type
+         self.strategy = self._resolved_rule.strategy
+         self.detector = self._resolved_rule.detector
+@@ -669,7 +705,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         # via langgraph's `StreamMux.afail` path. The state-level
+         # `after_model` / `before_model` hooks remain a backstop for
+         # non-streaming consumers.
+-        if self.apply_to_output or self.apply_to_tool_results:
++        if strategy != "pseudonymize" and (self.apply_to_output or self.apply_to_tool_results):
+             self.transformers = (
+                 partial(
+                     _PIIStreamTransformer,
+@@ -716,6 +752,112 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+             new_blocks.append(new_block)
+         return (new_blocks, True) if changed else (content, False)
+ 
++    def _text_pieces(self, content: str | list[Any]) -> list[str]:
++        if isinstance(content, str):
++            return [content]
++        pieces: list[str] = []
++        for block in content:
++            text = block if isinstance(block, str) else block.get("text")
++            if isinstance(text, str):
++                pieces.append(text)
++        return pieces
++
++    def _build_pseudonymizer(self, messages: list[Any]) -> Pseudonymizer:
++        pseudonymizer = Pseudonymizer(self.pii_type)
++        for msg in messages:
++            if (isinstance(msg, HumanMessage) and self.apply_to_input) or (
++                isinstance(msg, ToolMessage) and self.apply_to_tool_results
++            ):
++                for text in self._text_pieces(msg.content):
++                    if text:
++                        pseudonymizer.register(self.detector(text))
++        return pseudonymizer
++
++    @staticmethod
++    def _map_message(msg: BaseMessage, fn: Callable[[str], str]) -> BaseMessage:
++        """Apply `fn` to message text and tool-call arguments; copy only if changed."""
++
++        def deep(value: Any) -> Any:
++            if isinstance(value, str):
++                return fn(value)
++            if isinstance(value, dict):
++                return {k: deep(v) for k, v in value.items()}
++            if isinstance(value, list):
++                return [deep(v) for v in value]
++            return value
++
++        update: dict[str, Any] = {}
++        content = msg.content
++        if isinstance(content, str):
++            new_content: Any = fn(content)
++        else:
++            new_content = []
++            for block in content:
++                if isinstance(block, str):
++                    new_content.append(fn(block))
++                elif isinstance(block.get("text"), str):
++                    new_content.append({**block, "text": fn(block["text"])})
++                elif block.get("type") == "tool_use" and "input" in block:
++                    new_content.append({**block, "input": deep(block["input"])})
++                else:
++                    new_content.append(block)
++        if new_content != content:
++            update["content"] = new_content
++        if isinstance(msg, AIMessage):
++            if msg.tool_calls:
++                new_calls = [{**tc, "args": deep(tc["args"])} for tc in msg.tool_calls]
++                if new_calls != msg.tool_calls:
++                    update["tool_calls"] = new_calls
++        return msg.model_copy(update=update) if update else msg
++
++    def _restore_response(
++        self, response: Any, pseudonymizer: Pseudonymizer
++    ) -> Any:
++        if isinstance(response, AIMessage):
++            return self._map_message(response, pseudonymizer.to_values)
++        if isinstance(response, ModelResponse):
++            return ModelResponse(
++                result=[self._map_message(m, pseudonymizer.to_values) for m in response.result],
++                structured_response=response.structured_response,
++            )
++        if isinstance(response, ExtendedModelResponse):
++            return ExtendedModelResponse(
++                model_response=self._restore_response(response.model_response, pseudonymizer),
++                command=response.command,
++            )
++        return response
++
++    def _pseudonymize_request(
++        self, request: ModelRequest[ContextT]
++    ) -> tuple[ModelRequest[ContextT], Pseudonymizer]:
++        pseudonymizer = self._build_pseudonymizer(request.messages)
++        messages = [self._map_message(m, pseudonymizer.to_placeholders) for m in request.messages]
++        return request.override(messages=messages), pseudonymizer
++
++    @override
++    def wrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], Any],
++    ) -> Any:
++        """Under `pseudonymize`, show the model placeholders and restore its reply."""
++        if self.strategy != "pseudonymize":
++            return handler(request)
++        new_request, pseudonymizer = self._pseudonymize_request(request)
++        return self._restore_response(handler(new_request), pseudonymizer)
++
++    @override
++    async def awrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], Awaitable[Any]],
++    ) -> Any:
++        """Async version of `wrap_model_call`."""
++        if self.strategy != "pseudonymize":
++            return await handler(request)
++        new_request, pseudonymizer = self._pseudonymize_request(request)
++        return self._restore_response(await handler(new_request), pseudonymizer)
++
+     @hook_config(can_jump_to=["end"])
+     @override
+     def before_model(
+@@ -736,6 +878,8 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         Raises:
+             PIIDetectionError: If PII is detected and strategy is `'block'`.
+         """
++        if self.strategy == "pseudonymize":
++            return None
+         if not self.apply_to_input and not self.apply_to_tool_results:
+             return None
+ 
+@@ -837,7 +981,7 @@ class PIIMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT])
+         Raises:
+             PIIDetectionError: If PII is detected and strategy is `'block'`.
+         """
+-        if not self.apply_to_output:
++        if self.strategy == "pseudonymize" or not self.apply_to_output:
+             return None
+ 
+         messages = state["messages"]
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py
+index 6055dc4..b2cadaa 100644
+--- a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py
+@@ -2611,3 +2611,135 @@ class TestPIIStreamingEndToEnd:
+             "raw PII leaked through a subgraph's content-block-finish snapshot"
+         )
+         assert seen_redaction, "transformer never fired at the subgraph scope"
++
++
++class _ScriptedModel(GenericFakeChatModel):
++    """Fake model that records the text of every request it receives."""
++
++    seen: list[list[BaseMessage]] = []
++
++    def bind_tools(self, tools: Any, **kwargs: Any) -> "_ScriptedModel":  # noqa: ARG002
++        return self
++
++
++def _scripted(replies: list[AIMessage]) -> _ScriptedModel:
++    model = _ScriptedModel(messages=iter(replies))
++    model.seen = []
++    original = model._generate
++
++    def record(messages: list[BaseMessage], *args: Any, **kwargs: Any) -> Any:
++        model.seen.append(list(messages))
++        return original(messages, *args, **kwargs)
++
++    object.__setattr__(model, "_generate", record)
++    return model
++
++
++_SENT: list[str] = []
++
++
++@tool
++def send_email(to: str) -> str:
++    """Send an email."""
++    _SENT.append(to)
++    return f"sent to {to}"
++
++
++class TestPseudonymize:
++    def test_constructor_rejects_output(self) -> None:
++        with pytest.raises(ValueError, match="apply_to_output"):
++            PIIMiddleware("email", strategy="pseudonymize", apply_to_output=True)
++
++    def test_apply_strategy_and_rule_reject(self) -> None:
++        from langchain.agents.middleware._redaction import apply_strategy
++
++        with pytest.raises(ValueError, match="pseudonymize"):
++            apply_strategy("a@b.co", detect_email("a@b.co"), "pseudonymize")
++        with pytest.raises(ValueError, match="pseudonymize"):
++            RedactionRule("email", strategy="pseudonymize").resolve()
++
++    def test_no_stream_transformer_and_hooks_noop(self) -> None:
++        mw = PIIMiddleware("email", strategy="pseudonymize", apply_to_tool_results=True)
++        assert not getattr(mw, "transformers", ())
++        state = AgentState(messages=[HumanMessage("ann@school.org")])
++        assert mw.before_model(state, Runtime()) is None
++        assert mw.after_model(state, Runtime()) is None
++
++    @pytest.mark.parametrize("is_async", [False, True])
++    async def test_end_to_end(self, is_async: bool) -> None:  # noqa: FBT001
++        _SENT.clear()
++        model = _scripted(
++            [
++                AIMessage(
++                    "",
++                    tool_calls=[
++                        ToolCall(name="send_email", args={"to": "<EMAIL_2>"}, id="1"),
++                    ],
++                ),
++                AIMessage("<EMAIL_1> attends more often than <EMAIL_99>"),
++            ]
++        )
++        agent = create_agent(
++            model,
++            [send_email],
++            middleware=[PIIMiddleware("email", strategy="pseudonymize")],
++        )
++        inp = {"messages": [HumanMessage("Compare ann@school.org with bob@school.org")]}
++        result = await agent.ainvoke(inp) if is_async else agent.invoke(inp)
++
++        first = model.seen[0][-1].content
++        assert first == "Compare <EMAIL_1> with <EMAIL_2>"
++        # The tool received the real value, and the model never sees it later.
++        assert _SENT == ["bob@school.org"]
++        second = model.seen[1]
++        assert "school.org" not in repr([(m.content, getattr(m, "tool_calls", None)) for m in second])
++        msgs = result["messages"]
++        assert msgs[0].content == "Compare ann@school.org with bob@school.org"
++        assert msgs[1].tool_calls[0]["args"] == {"to": "bob@school.org"}
++        assert msgs[-1].content == "ann@school.org attends more often than <EMAIL_99>"
++        assert "<EMAIL_" not in "".join(str(m.content) for m in msgs[:-1])
++
++    def test_tool_results_blocks_and_numbering(self) -> None:
++        mw = PIIMiddleware("email", strategy="pseudonymize", apply_to_tool_results=True)
++        seen: list[Any] = []
++
++        def handler(req: Any) -> AIMessage:
++            seen.extend(req.messages)
++            return AIMessage(
++                [{"type": "text", "text": "hi <EMAIL_2>"}],
++                tool_calls=[ToolCall(name="t", args={"a": [{"b": "<EMAIL_1>"}]}, id="x")],
++            )
++
++        from langchain.agents.middleware.types import ModelRequest
++
++        msgs = [
++            HumanMessage([{"type": "text", "text": "z@x.org then y@x.org"}, {"type": "image"}]),
++            AIMessage("", tool_calls=[ToolCall(name="t", args={"q": "y@x.org"}, id="c")]),
++            ToolMessage("found w@x.org and z@x.org", tool_call_id="c"),
++        ]
++        req = ModelRequest(model=None, messages=msgs, tools=[])  # type: ignore[arg-type]
++        out = mw.wrap_model_call(req, handler)
++        assert seen[0].content[0]["text"] == "<EMAIL_1> then <EMAIL_2>"
++        assert seen[0].content[1] == {"type": "image"}
++        assert seen[1].tool_calls[0]["args"] == {"q": "<EMAIL_2>"}
++        assert seen[2].content == "found <EMAIL_3> and <EMAIL_1>"
++        assert msgs[2].content == "found w@x.org and z@x.org"
++        assert out.content[0]["text"] == "hi y@x.org"
++        assert out.tool_calls[0]["args"] == {"a": [{"b": "z@x.org"}]}
++
++    def test_known_value_in_tool_result_hidden_without_flag(self) -> None:
++        mw = PIIMiddleware("email", strategy="pseudonymize")
++        seen: list[Any] = []
++
++        def handler(req: Any) -> AIMessage:
++            seen.extend(req.messages)
++            return AIMessage("ok")
++
++        from langchain.agents.middleware.types import ModelRequest
++
++        msgs = [
++            HumanMessage("a@x.org"),
++            ToolMessage("echo a@x.org new b@x.org", tool_call_id="c"),
++        ]
++        mw.wrap_model_call(ModelRequest(model=None, messages=msgs, tools=[]), handler)  # type: ignore[arg-type]
++        assert seen[1].content == "echo <EMAIL_1> new b@x.org"

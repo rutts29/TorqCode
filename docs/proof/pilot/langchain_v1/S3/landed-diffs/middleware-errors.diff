@@ -1,0 +1,604 @@
+diff --git a/libs/langchain_v1/langchain/agents/errors.py b/libs/langchain_v1/langchain/agents/errors.py
+new file mode 100644
+index 0000000..8a3a030
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/errors.py
+@@ -0,0 +1,44 @@
++"""Errors raised by agents."""
++
++from __future__ import annotations
++
++from typing import Any
++
++
++class MiddlewareError(Exception):
++    """A middleware hook failed.
++
++    Raised by agents created with `create_agent(..., middleware_errors="wrap")`.
++    The original exception is available as `original_error` and `__cause__`.
++
++    Attributes:
++        middleware_name: Name of the middleware whose hook raised.
++        hook: Name of the (sync) hook that raised.
++        original_error: The exception the hook raised.
++        request_context: Metadata about what the hook was working on. Never contains
++            argument values or message text.
++    """
++
++    def __init__(
++        self,
++        middleware_name: str,
++        hook: str,
++        original_error: Exception,
++        request_context: dict[str, Any] | None = None,
++    ) -> None:
++        """Create the error."""
++        self.middleware_name = middleware_name
++        self.hook = hook
++        self.original_error = original_error
++        self.request_context = request_context if request_context is not None else {}
++        super().__init__(
++            f"Middleware '{middleware_name}' failed in hook '{hook}': {original_error}"
++        )
++        self.__cause__ = original_error
++
++    def __reduce__(self) -> tuple[Any, ...]:
++        """Support pickling/copying."""
++        return (
++            self.__class__,
++            (self.middleware_name, self.hook, self.original_error, self.request_context),
++        )
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..ec3ea90 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ import functools
+ import importlib
++import inspect
+ import itertools
+ import re
+ from dataclasses import dataclass, field, fields
+@@ -12,6 +13,7 @@ from typing import (
+     Annotated,
+     Any,
+     Generic,
++    Literal,
+     cast,
+     get_args,
+     get_origin,
+@@ -29,6 +31,7 @@ from langchain_core.messages import (
+ from langchain_core.tools import BaseTool
+ from langgraph._internal._runnable import RunnableCallable
+ from langgraph.constants import END, START
++from langgraph.errors import GraphBubbleUp
+ from langgraph.graph.message import REMOVE_ALL_MESSAGES
+ from langgraph.graph.state import StateGraph
+ from langgraph.prebuilt import ToolCallTransformer
+@@ -38,6 +41,7 @@ from langsmith import traceable
+ from typing_extensions import NotRequired, Required, TypedDict, overload
+ 
+ from langchain.agents._subagent_transformer import SubagentTransformer
++from langchain.agents.errors import MiddlewareError
+ from langchain.agents.middleware._trace_policy import (
+     _node_trace_policy,
+     _resolved_transform,
+@@ -820,6 +824,133 @@ def _chain_async_tool_call_wrappers(
+ 
+ 
+ # No `response_format`: there is no structured output, so `ResponseT` resolves to `Any`.
++def _message_count(messages: Any) -> int:
++    try:
++        return len(messages)
++    except TypeError:
++        return 0
++
++
++def _node_context(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
++    state = args[0] if args else kwargs.get("state")
++    messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
++    return {"message_count": _message_count(messages)}
++
++
++def _model_context(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
++    request = args[0] if args else kwargs.get("request")
++    return {"message_count": _message_count(getattr(request, "messages", None))}
++
++
++def _tool_context(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
++    request = args[0] if args else kwargs.get("request")
++    tool_call = getattr(request, "tool_call", None)
++    if not isinstance(tool_call, dict):
++        tool_call = {}
++    call_args = tool_call.get("args")
++    keys = sorted(str(k) for k in call_args) if isinstance(call_args, dict) else []
++    return {
++        "tool_name": tool_call.get("name"),
++        "tool_args_keys": keys,
++        "call_id": tool_call.get("id"),
++    }
++
++
++def _should_wrap(exc: BaseException, from_handler: list[BaseException]) -> bool:
++    return (
++        isinstance(exc, Exception)
++        and not isinstance(exc, (GraphBubbleUp, MiddlewareError))
++        and not any(exc is e for e in from_handler)
++    )
++
++
++def _wrap_middleware_errors(
++    fn: Callable[..., Any],
++    *,
++    middleware_name: str,
++    hook: str,
++    context: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]],
++    is_async: bool,
++    has_handler: bool,
++) -> Callable[..., Any]:
++    """Wrap a middleware hook so its own failures become `MiddlewareError`."""
++
++    def _build(args: tuple[Any, ...], kwargs: dict[str, Any], exc: Exception) -> MiddlewareError:
++        try:
++            ctx = context(args, kwargs)
++        except Exception:  # noqa: BLE001
++            ctx = {}
++        err = MiddlewareError(middleware_name, hook, exc, ctx)
++        err.__cause__ = exc
++        return err
++
++    def _track(
++        args: tuple[Any, ...], kwargs: dict[str, Any], seen: list[BaseException]
++    ) -> tuple[tuple[Any, ...], dict[str, Any]]:
++        if not has_handler:
++            return args, kwargs
++        if len(args) >= 2:  # noqa: PLR2004
++            handler = args[1]
++            if is_async:
++                return (args[0], _ahandler_factory(handler, seen), *args[2:]), kwargs
++            return (args[0], _track_sync(handler, seen), *args[2:]), kwargs
++        if "handler" in kwargs:
++            handler = kwargs["handler"]
++            new = _ahandler_factory(handler, seen) if is_async else _track_sync(handler, seen)
++            return args, {**kwargs, "handler": new}
++        return args, kwargs
++
++    if is_async:
++
++        @functools.wraps(fn)
++        async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
++            seen: list[BaseException] = []
++            a, k = _track(args, kwargs, seen)
++            try:
++                return await fn(*a, **k)
++            except BaseException as exc:
++                if _should_wrap(exc, seen):
++                    raise _build(args, kwargs, exc) from exc  # type: ignore[arg-type]
++                raise
++
++        return async_wrapper
++
++    @functools.wraps(fn)
++    def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
++        seen: list[BaseException] = []
++        a, k = _track(args, kwargs, seen)
++        try:
++            return fn(*a, **k)
++        except BaseException as exc:
++            if _should_wrap(exc, seen):
++                raise _build(args, kwargs, exc) from exc  # type: ignore[arg-type]
++            raise
++
++    return sync_wrapper
++
++
++def _track_sync(handler: Callable[..., Any], seen: list[BaseException]) -> Callable[..., Any]:
++    def tracked(*a: Any, **k: Any) -> Any:
++        try:
++            return handler(*a, **k)
++        except BaseException as e:
++            seen.append(e)
++            raise
++
++    return tracked
++
++
++def _ahandler_factory(handler: Callable[..., Any], seen: list[BaseException]) -> Callable[..., Any]:
++    async def tracked(*a: Any, **k: Any) -> Any:
++        try:
++            return await handler(*a, **k)
++        except BaseException as e:
++            seen.append(e)
++            raise
++
++    return tracked
++
++
+ @overload
+ def create_agent(
+     model: str | BaseChatModel,
+@@ -835,6 +966,7 @@ def create_agent(
+     interrupt_before: list[str] | None = None,
+     interrupt_after: list[str] | None = None,
+     debug: bool = False,
++    middleware_errors: Literal["raise", "wrap"] = "raise",
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
+@@ -857,6 +989,7 @@ def create_agent(
+     interrupt_before: list[str] | None = None,
+     interrupt_after: list[str] | None = None,
+     debug: bool = False,
++    middleware_errors: Literal["raise", "wrap"] = "raise",
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
+@@ -881,6 +1014,7 @@ def create_agent(
+     interrupt_before: list[str] | None = None,
+     interrupt_after: list[str] | None = None,
+     debug: bool = False,
++    middleware_errors: Literal["raise", "wrap"] = "raise",
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
+@@ -903,6 +1037,7 @@ def create_agent(
+     interrupt_before: list[str] | None = None,
+     interrupt_after: list[str] | None = None,
+     debug: bool = False,
++    middleware_errors: Literal["raise", "wrap"] = "raise",
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
+@@ -990,6 +1125,13 @@ def create_agent(
+ 
+             Useful if you want to return directly or run additional processing
+             on an output.
++        middleware_errors: How failures raised by middleware hooks surface.
++
++            `'raise'` (default) propagates the original exception. `'wrap'` wraps
++            exceptions raised by a hook's own code in `MiddlewareError`, naming the
++            middleware, the hook and non-sensitive request context. Graph control flow
++            (e.g. `interrupt`), non-`Exception`s, errors coming from the wrapped handler,
++            and existing `MiddlewareError`s are never wrapped.
+         debug: Whether to enable verbose logging for graph execution.
+ 
+             When enabled, prints detailed information about each node execution, state
+@@ -1014,6 +1156,7 @@ def create_agent(
+ 
+     Raises:
+         AssertionError: If duplicate middleware instances are provided.
++        ValueError: If `middleware_errors` is not `'raise'` or `'wrap'`.
+ 
+     The agent node calls the language model with the messages list (after applying
+     the system prompt). If the resulting [`AIMessage`][langchain.messages.AIMessage]
+@@ -1086,6 +1229,33 @@ def create_agent(
+         for response_schema in tool_strategy_for_setup.schema_specs:
+             structured_tool_info = OutputToolBinding.from_schema_spec(response_schema)
+             structured_output_tools[structured_tool_info.tool.name] = structured_tool_info
++    if middleware_errors not in ("raise", "wrap"):
++        msg = f"middleware_errors must be 'raise' or 'wrap', got {middleware_errors!r}"
++        raise ValueError(msg)
++
++    def _guard(
++        fn: Callable[..., Any],
++        m: AgentMiddleware[Any, Any],
++        hook: str,
++        context: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]],
++        *,
++        has_handler: bool = False,
++    ) -> Callable[..., Any]:
++        attr = getattr(fn, "__name__", "")
++        if middleware_errors != "wrap" or (
++            getattr(type(m), attr, None) is getattr(AgentMiddleware, attr, None)
++        ):
++            # Not opted in, or the hook is the base-class default (not user code).
++            return fn
++        return _wrap_middleware_errors(
++            fn,
++            middleware_name=m.name,
++            hook=hook,
++            context=context,
++            is_async=inspect.iscoroutinefunction(fn),
++            has_handler=has_handler,
++        )
++
+     middleware_tools = [t for m in middleware for t in getattr(m, "tools", [])]
+ 
+     # Collect middleware with wrap_tool_call or awrap_tool_call hooks
+@@ -1102,7 +1272,9 @@ def create_agent(
+     wrap_tool_call_wrapper = None
+     if middleware_w_wrap_tool_call:
+         wrappers = [
+-            traceable(name=f"{m.name}.wrap_tool_call", **_wrap_trace_kwargs(m))(m.wrap_tool_call)
++            traceable(name=f"{m.name}.wrap_tool_call", **_wrap_trace_kwargs(m))(
++                _guard(m.wrap_tool_call, m, "wrap_tool_call", _tool_context, has_handler=True)
++            )
+             for m in middleware_w_wrap_tool_call
+         ]
+         wrap_tool_call_wrapper = _chain_tool_call_wrappers(wrappers)
+@@ -1121,7 +1293,9 @@ def create_agent(
+     awrap_tool_call_wrapper = None
+     if middleware_w_awrap_tool_call:
+         async_wrappers = [
+-            traceable(name=f"{m.name}.awrap_tool_call", **_wrap_trace_kwargs(m))(m.awrap_tool_call)
++            traceable(name=f"{m.name}.awrap_tool_call", **_wrap_trace_kwargs(m))(
++                _guard(m.awrap_tool_call, m, "wrap_tool_call", _tool_context, has_handler=True)
++            )
+             for m in middleware_w_awrap_tool_call
+         ]
+         awrap_tool_call_wrapper = _chain_async_tool_call_wrappers(async_wrappers)
+@@ -1207,7 +1381,9 @@ def create_agent(
+     wrap_model_call_handler = None
+     if middleware_w_wrap_model_call:
+         sync_handlers = [
+-            traceable(name=f"{m.name}.wrap_model_call", **_wrap_trace_kwargs(m))(m.wrap_model_call)
++            traceable(name=f"{m.name}.wrap_model_call", **_wrap_trace_kwargs(m))(
++                _guard(m.wrap_model_call, m, "wrap_model_call", _model_context, has_handler=True)
++            )
+             for m in middleware_w_wrap_model_call
+         ]
+         wrap_model_call_handler = _chain_model_call_handlers(sync_handlers)
+@@ -1217,7 +1393,7 @@ def create_agent(
+     if middleware_w_awrap_model_call:
+         async_handlers = [
+             traceable(name=f"{m.name}.awrap_model_call", **_wrap_trace_kwargs(m))(
+-                m.awrap_model_call
++                _guard(m.awrap_model_call, m, "wrap_model_call", _model_context, has_handler=True)
+             )
+             for m in middleware_w_awrap_model_call
+         ]
+@@ -1632,6 +1808,10 @@ def create_agent(
+                 if m.__class__.abefore_agent is not AgentMiddleware.abefore_agent
+                 else None
+             )
++            if sync_before_agent is not None:
++                sync_before_agent = _guard(sync_before_agent, m, "before_agent", _node_context)
++            if async_before_agent is not None:
++                async_before_agent = _guard(async_before_agent, m, "before_agent", _node_context)
+             before_agent_node = RunnableCallable(sync_before_agent, async_before_agent, trace=False)
+             graph.add_node(
+                 f"{m.name}.before_agent",
+@@ -1656,6 +1836,10 @@ def create_agent(
+                 if m.__class__.abefore_model is not AgentMiddleware.abefore_model
+                 else None
+             )
++            if sync_before is not None:
++                sync_before = _guard(sync_before, m, "before_model", _node_context)
++            if async_before is not None:
++                async_before = _guard(async_before, m, "before_model", _node_context)
+             before_node = RunnableCallable(sync_before, async_before, trace=False)
+             graph.add_node(
+                 f"{m.name}.before_model",
+@@ -1680,6 +1864,10 @@ def create_agent(
+                 if m.__class__.aafter_model is not AgentMiddleware.aafter_model
+                 else None
+             )
++            if sync_after is not None:
++                sync_after = _guard(sync_after, m, "after_model", _node_context)
++            if async_after is not None:
++                async_after = _guard(async_after, m, "after_model", _node_context)
+             after_node = RunnableCallable(sync_after, async_after, trace=False)
+             graph.add_node(
+                 f"{m.name}.after_model",
+@@ -1704,6 +1892,10 @@ def create_agent(
+                 if m.__class__.aafter_agent is not AgentMiddleware.aafter_agent
+                 else None
+             )
++            if sync_after_agent is not None:
++                sync_after_agent = _guard(sync_after_agent, m, "after_agent", _node_context)
++            if async_after_agent is not None:
++                async_after_agent = _guard(async_after_agent, m, "after_agent", _node_context)
+             after_agent_node = RunnableCallable(sync_after_agent, async_after_agent, trace=False)
+             graph.add_node(
+                 f"{m.name}.after_agent",
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/test_middleware_errors.py b/libs/langchain_v1/tests/unit_tests/agents/test_middleware_errors.py
+new file mode 100644
+index 0000000..2f3e45b
+--- /dev/null
++++ b/libs/langchain_v1/tests/unit_tests/agents/test_middleware_errors.py
+@@ -0,0 +1,204 @@
++"""Tests for `middleware_errors="wrap"`."""
++
++from typing import Any
++
++import pytest
++from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
++from langchain_core.messages import AIMessage, HumanMessage
++from langchain_core.tools import tool
++from langgraph.errors import GraphBubbleUp
++
++from langchain.agents import create_agent
++from langchain.agents.errors import MiddlewareError
++from langchain.agents.middleware.types import AgentMiddleware
++
++
++@tool
++def search_web(query: str) -> str:
++    """Search."""
++    return "ok"
++
++
++class _Fake(GenericFakeChatModel):
++    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
++        return self
++
++
++def _model() -> Any:
++    def msgs() -> Any:
++        yield AIMessage(
++            content="",
++            tool_calls=[{"name": "search_web", "args": {"query": "q"}, "id": "call_123"}],
++        )
++        while True:
++            yield AIMessage(content="done")
++
++    return _Fake(messages=msgs())
++
++
++class Boom(AgentMiddleware):
++    def __init__(self, hook: str, exc: BaseException | None = None) -> None:
++        self.hook = hook
++        self.exc = exc or ValueError("boom")
++
++    def _maybe(self, hook: str) -> None:
++        if hook == self.hook:
++            raise self.exc
++
++    def before_agent(self, state: Any, runtime: Any) -> None:
++        self._maybe("before_agent")
++
++    def before_model(self, state: Any, runtime: Any) -> None:
++        self._maybe("before_model")
++
++    def after_model(self, state: Any, runtime: Any) -> None:
++        self._maybe("after_model")
++
++    def after_agent(self, state: Any, runtime: Any) -> None:
++        self._maybe("after_agent")
++
++    def wrap_model_call(self, request: Any, handler: Any) -> Any:
++        self._maybe("wrap_model_call")
++        return handler(request)
++
++    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
++        self._maybe("wrap_tool_call")
++        return handler(request)
++
++
++HOOKS = ["before_agent", "before_model", "after_model", "after_agent", "wrap_model_call", "wrap_tool_call"]
++
++
++def _agent(mw: AgentMiddleware, mode: str = "wrap", tools: Any = None) -> Any:
++    return create_agent(_model(), tools or [search_web], middleware=[mw], middleware_errors=mode)
++
++
++@pytest.mark.parametrize("hook", HOOKS)
++def test_wrap_sync(hook: str) -> None:
++    with pytest.raises(MiddlewareError) as ei:
++        _agent(Boom(hook)).invoke({"messages": [HumanMessage("hi")]})
++    e = ei.value
++    assert e.hook == hook
++    assert e.middleware_name == "Boom"
++    assert isinstance(e.original_error, ValueError)
++    assert e.__cause__ is e.original_error
++    assert str(e) == f"Middleware 'Boom' failed in hook '{hook}': boom"
++    if hook == "wrap_tool_call":
++        assert e.request_context == {
++            "tool_name": "search_web",
++            "tool_args_keys": ["query"],
++            "call_id": "call_123",
++        }
++    else:
++        assert set(e.request_context) == {"message_count"}
++
++
++class AsyncBoom(AgentMiddleware):
++    async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
++        raise ValueError("boom")
++
++    async def abefore_model(self, state: Any, runtime: Any) -> None:
++        raise ValueError("boom")
++
++
++async def test_wrap_async_uses_sync_hook_name() -> None:
++    with pytest.raises(MiddlewareError) as ei:
++        await _agent(AsyncBoom()).ainvoke({"messages": [HumanMessage("hi")]})
++    assert ei.value.hook == "before_model"
++    assert ei.value.request_context == {"message_count": 1}
++
++
++async def test_wrap_async_tool() -> None:
++    class M(AgentMiddleware):
++        async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
++            raise ValueError("boom")
++
++    with pytest.raises(MiddlewareError) as ei:
++        await _agent(M()).ainvoke({"messages": [HumanMessage("hi")]})
++    assert ei.value.hook == "wrap_tool_call"
++
++
++def test_default_raises_bare() -> None:
++    with pytest.raises(ValueError, match="boom"):
++        _agent(Boom("before_model"), mode="raise").invoke({"messages": [HumanMessage("hi")]})
++
++
++def test_invalid_mode() -> None:
++    with pytest.raises(ValueError, match="middleware_errors"):
++        _agent(Boom("x"), mode="nope")
++
++
++def test_not_wrapped_cases() -> None:
++    class Bubble(GraphBubbleUp):
++        pass
++
++    b = Bubble()
++    with pytest.raises(Bubble) as ei:
++        _agent(Boom("before_model", b)).invoke({"messages": [HumanMessage("hi")]})
++    assert ei.value is b
++
++    with pytest.raises(KeyboardInterrupt):
++        _agent(Boom("before_model", KeyboardInterrupt())).invoke({"messages": [HumanMessage("hi")]})
++
++
++def test_handler_error_not_wrapped_but_new_error_is() -> None:
++    @tool
++    def bad(query: str) -> str:
++        """Bad."""
++        raise RuntimeError("tool broke")
++
++    class Reraise(AgentMiddleware):
++        def wrap_tool_call(self, request: Any, handler: Any) -> Any:
++            try:
++                return handler(request)
++            except RuntimeError as e:
++                raise e  # noqa: TRY201
++
++    class Different(AgentMiddleware):
++        def wrap_tool_call(self, request: Any, handler: Any) -> Any:
++            try:
++                return handler(request)
++            except RuntimeError as e:
++                raise RuntimeError(str(e)) from e
++
++    def run(mw: AgentMiddleware) -> None:
++        create_agent(
++            _model_for("bad"), [bad], middleware=[mw], middleware_errors="wrap"
++        ).invoke({"messages": [HumanMessage("hi")]})
++
++    with pytest.raises(Exception, match="tool broke") as ei:
++        run(Reraise())
++    assert not isinstance(ei.value, MiddlewareError)
++    with pytest.raises(MiddlewareError) as ei2:
++        run(Different())
++    assert ei2.value.middleware_name == "Different"
++
++
++def _model_for(name: str) -> Any:
++    def msgs() -> Any:
++        yield AIMessage(
++            content="", tool_calls=[{"name": name, "args": {"query": "q"}, "id": "c1"}]
++        )
++        while True:
++            yield AIMessage(content="done")
++
++    return _Fake(messages=msgs())
++
++
++def test_no_double_wrap() -> None:
++    class Outer(AgentMiddleware):
++        def wrap_model_call(self, request: Any, handler: Any) -> Any:
++            try:
++                return handler(request)
++            except MiddlewareError as e:
++                raise MiddlewareError("x", "y", ValueError("z")) from e
++
++    class Inner(AgentMiddleware):
++        def wrap_model_call(self, request: Any, handler: Any) -> Any:
++            raise ValueError("inner")
++
++    with pytest.raises(MiddlewareError) as ei:
++        create_agent(_model(), [], middleware=[Outer(), Inner()], middleware_errors="wrap").invoke(
++            {"messages": [HumanMessage("hi")]}
++        )
++    assert ei.value.middleware_name == "x"

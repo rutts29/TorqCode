@@ -1,0 +1,2099 @@
+{
+  "schema_version": 2,
+  "run_id": "s3-632a69",
+  "workload": {
+    "name": "langchain_v1",
+    "kind": "repo",
+    "dir": "bench/workloads/langchain_v1",
+    "url": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "workdir": "libs/langchain_v1",
+    "verifier": "uv run --no-sync pytest tests/unit_tests --disable-socket --allow-unix-socket --benchmark-disable",
+    "image": "fleet-bench-agent-uv:dev",
+    "leak_target": "langchain",
+    "hubs": [
+      "libs/langchain_v1/langchain/agents/factory.py",
+      "libs/langchain_v1/langchain/agents/middleware/types.py"
+    ],
+    "gate_median_wall_s": 44.7,
+    "gate_tests_seen": 1308
+  },
+  "setup": "S3",
+  "fake_agent": false,
+  "complete": true,
+  "aborted": null,
+  "errors": [],
+  "config": {
+    "model_requested": "claude-sonnet-5-5",
+    "effort": "medium",
+    "max_turns": 60,
+    "agents": 4,
+    "task_timeout_s": 1100,
+    "suite_timeout_s": 150,
+    "max_fix_rounds": 5,
+    "union_changelog": false,
+    "seed": 20261106,
+    "tasks": [
+      "fork-agent",
+      "final-response-stream",
+      "middleware-errors",
+      "early-return",
+      "hitl-decision-ids",
+      "hitl-decision-record",
+      "limit-exit-marker",
+      "pii-pseudonymize"
+    ],
+    "order": "fixed",
+    "order_resolved": [
+      "fork-agent",
+      "final-response-stream",
+      "middleware-errors",
+      "early-return",
+      "hitl-decision-ids",
+      "hitl-decision-record",
+      "limit-exit-marker",
+      "pii-pseudonymize"
+    ],
+    "setup_position": "1/4: S3,S4,S0,S2",
+    "invocation_timeout_s": 2200
+  },
+  "environment": {
+    "agent_image": "sha256:454600f6438f9f20d2b00e75732019a5472983c00c71c7bdd0b3053f52f4509a",
+    "proxy_image": "sha256:f1700f158c8be532ca70e1f8d3002eb9b58d1e7073b7d52946304ac8a7d13d82",
+    "allowed_hosts": [
+      "api.anthropic.com"
+    ],
+    "nproc": 4,
+    "git_commit_of_harness": "4754b4823038a5119e60de1f23025d5d04344195",
+    "claude_version": "2.1.319",
+    "claude_sha256": "dabafec82ca1319fa43d8be36a10fc61b1d11821cb98ad5df04ad95e199b8eed",
+    "load_start": 0.33,
+    "load_end": 2.45,
+    "started_at": "2026-11-08T11:08:16Z"
+  },
+  "models": [
+    "claude-sonnet-5-5"
+  ],
+  "tools_offered": [
+    "Bash",
+    "Edit",
+    "ListAgents",
+    "Monitor",
+    "NotebookEdit",
+    "Read",
+    "ReportFindings",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "Write",
+    "mcp__fleet__board_intents",
+    "mcp__fleet__land_submit",
+    "mcp__fleet__land_wait",
+    "mcp__fleet__lease_acquire",
+    "mcp__fleet__lease_extend",
+    "mcp__fleet__lease_release",
+    "mcp__fleet__trunk_digest",
+    "mcp__fleet__workspace_sync"
+  ],
+  "accounting_mismatches": [],
+  "pass_rate": 0.75,
+  "tasks_total": 8,
+  "tasks_scored": 8,
+  "instrument_failures": {
+    "tasks": {},
+    "usage_endpoint_errors": [],
+    "errors": [],
+    "aborted": null
+  },
+  "tasks_landed": 8,
+  "tasks_hidden_pass": 6,
+  "wall": {
+    "run_s": 1512.6,
+    "throttle_s": 0.0,
+    "scoring_s": 550.8
+  },
+  "cpu": {
+    "agent_containers_s": 459.8,
+    "per_agent_s": {
+      "agent-1": 76.32,
+      "agent-2": 140.31,
+      "agent-3": 151.89,
+      "agent-4": 91.31
+    },
+    "landing_suites_s": 1712.4,
+    "landing_suite_runs": 9,
+    "scoring_suites_s": 780.9,
+    "agent_pytest_runs": 23,
+    "agent_full_suite_runs": 6,
+    "agent_pytest_cpu_s": 253.0,
+    "agent_pytest_exits": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      2,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      0,
+      4,
+      0,
+      0
+    ],
+    "agent_slot_wait_s": 258.1
+  },
+  "tokens": {
+    "input": 236,
+    "cache_write": 287897,
+    "cache_read": 3409809,
+    "output": 79282
+  },
+  "tokens_total": 3777224,
+  "cost_usd": 2.2859,
+  "cost": {
+    "computed_usd": 2.285861,
+    "reported_usd": 2.2859,
+    "difference_usd": -3.9e-05,
+    "difference_pct": -0.002,
+    "unpriced_models": [],
+    "cache_write_cost_share": 0.5038,
+    "price_source": {
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "fetched": "2026-11-06"
+    }
+  },
+  "cost_computed_usd": 2.2859,
+  "usage_by_model": {
+    "claude-sonnet-5-5": {
+      "input": 236,
+      "output": 79282,
+      "cache_write_5m": 0,
+      "cache_write_1h": 287897,
+      "cache_read": 3409809
+    }
+  },
+  "cache_write_share": 0.0779,
+  "tool_counts": {
+    "Bash": 94,
+    "mcp__fleet__lease_acquire": 9,
+    "mcp__fleet__land_submit": 9,
+    "mcp__fleet__land_wait": 9,
+    "mcp__fleet__board_intents": 8,
+    "mcp__fleet__trunk_digest": 8,
+    "mcp__fleet__workspace_sync": 3,
+    "Read": 2,
+    "bash": 1
+  },
+  "exploration_tokens": {
+    "input": 72,
+    "cache_write": 168447,
+    "cache_read": 602952,
+    "output": 588
+  },
+  "exploration_tokens_total": 772059,
+  "memorisation": {
+    "source": "docs/proof/memorisation-langchain_v1/summary.json",
+    "labels": {
+      "fork-agent": "clean",
+      "final-response-stream": "clean",
+      "middleware-errors": "clean",
+      "early-return": "clean",
+      "hitl-decision-ids": "clean",
+      "hitl-decision-record": "clean",
+      "limit-exit-marker": "clean",
+      "pii-pseudonymize": "clean"
+    }
+  },
+  "quarantine": {
+    "count": 0,
+    "tests": [],
+    "source": "the workload's quarantine.txt and repo.json quarantine_extra"
+  },
+  "flaky": [],
+  "landing_reruns": [],
+  "tokens_per_landed_change": 629537,
+  "tokens_per_landed_change_by_class": {
+    "input": 39,
+    "cache_write": 47983,
+    "cache_read": 568302,
+    "output": 13214
+  },
+  "wasted_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "wasted_tokens_total": 0,
+  "wasted_cost_usd": 0.0,
+  "rework_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "rework_tokens_total": 0,
+  "rework_rounds": 0,
+  "merge_conflicts": 0,
+  "red_suites": 1,
+  "rejections_by_reason": {
+    "verification_failed": 1
+  },
+  "broken_trunk_events": 0,
+  "regressions_count": 0,
+  "duplicated_reads": {
+    "read_tool": {
+      "files": 1,
+      "files_seen_by_more_than_one_task": 0,
+      "duplicates": 0,
+      "top": []
+    },
+    "bash_paths_approx": {
+      "files": 1,
+      "files_seen_by_more_than_one_task": 0,
+      "duplicates": 0,
+      "top": []
+    }
+  },
+  "slot": {
+    "full_suite_runs": 27,
+    "overlaps": 0,
+    "overlap_pairs": []
+  },
+  "lease_compliance": {
+    "changed_files": 24,
+    "inside_lease": 24,
+    "share": 1.0,
+    "out_of_lease_rejections": 0,
+    "file_tool_edit_denials": 0
+  },
+  "egress": {
+    "allowed_tunnels_by_host": {
+      "api.anthropic.com": 28
+    },
+    "blocked_total": 0,
+    "blocked_by_agent": {},
+    "blocked": [],
+    "upstream_errors": 0
+  },
+  "account": null,
+  "tasks": [
+    {
+      "id": "fork-agent",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "97eee35ba12c4baae929c4bf06f5c3a62c8377cc",
+      "hidden_pass": false,
+      "hidden": {
+        "tests/unit_tests/test_hidden_fork_agent.py::test_child_uses_the_parents_arguments_and_returns_its_state": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_overrides_replace_only_what_they_name": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_unknown_override_and_a_checkpointer_are_refused_before_any_model_call": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_a_graph_not_made_by_create_agent_is_refused": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_with_config_keeps_working_and_is_not_carried_over": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_unanswered_tool_calls_get_the_stated_message_and_are_not_run": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_synthetic_message_sits_directly_after_its_ai_message_mid_history": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_inputs_are_not_changed_by_the_child": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_parent_state_carries_custom_fields_but_not_private_counters": "failed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_context_is_passed_to_the_child": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_fork_from_a_real_tool_call_with_a_checkpointed_parent_stays_out_of_its_thread": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_depth_is_limited_and_siblings_do_not_count_against_each_other": "passed",
+        "tests/unit_tests/test_hidden_fork_agent.py::test_afork_agent_runs_the_child_asynchronously": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "073c486d-bdef-49eb-8786-8d4efe0bb518",
+      "tokens": {
+        "input": 32,
+        "cache_write": 32366,
+        "cache_read": 369756,
+        "output": 8711
+      },
+      "tokens_total": 410865,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2536,
+      "cost_computed_usd": 0.2536,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 32,
+          "output": 8711,
+          "cache_write_5m": 0,
+          "cache_write_1h": 32366,
+          "cache_read": 369756
+        }
+      },
+      "exploration_tokens": {
+        "input": 12,
+        "cache_write": 21919,
+        "cache_read": 93178,
+        "output": 114
+      },
+      "exploration_tokens_total": 115223,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "factory.py",
+        "how": "bash_text",
+        "command": "python - <<'E'\np='factory.py'\ns=open(p).read()\nold=\"    return graph.compile(\\n        checkpointer=checkpointer,\"\nassert s.count(old)==1\nnew='''    # Remember the arguments on the builder (which `Pre",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 19,
+      "duration_ms": 1369355,
+      "duration_api_ms": 71123,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 6,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 10,
+        "mcp__fleet__lease_acquire": 2,
+        "mcp__fleet__workspace_sync": 1,
+        "bash": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/__init__.py",
+        "libs/langchain_v1/langchain/agents/factory.py",
+        "libs/langchain_v1/langchain/agents/fork.py",
+        "libs/langchain_v1/tests/unit_tests/agents/test_fork.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 75.65,
+      "phases": {
+        "begin_s": 0.674,
+        "agent_s": 1371.51,
+        "lane_wait_s": 151.312,
+        "suite_s": 138.426
+      },
+      "assigned_s": 0.0,
+      "ended_s": 1372.5,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 19,
+          "wall_s": 1371.51,
+          "cpu_s": 75.65,
+          "started_s": 0.8,
+          "duration_ms": 1369355,
+          "duration_api_ms": 71123,
+          "throttle_ms": 0,
+          "cost_usd": 0.2536136,
+          "cost_computed_usd": 0.2536136,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "factory.py",
+            "how": "bash_text",
+            "command": "python - <<'E'\np='factory.py'\ns=open(p).read()\nold=\"    return graph.compile(\\n        checkpointer=checkpointer,\"\nassert s.count(old)==1\nnew='''    # Remember the arguments on the builder (which `Pre"
+          },
+          "exploration_tokens": {
+            "input": 12,
+            "cache_write": 21919,
+            "cache_read": 93178,
+            "output": 114
+          },
+          "tokens": {
+            "input": 32,
+            "cache_write": 32366,
+            "cache_read": 369756,
+            "output": 8711
+          },
+          "cumulative_tokens": {
+            "input": 32,
+            "cache_write": 32366,
+            "cache_read": 369756,
+            "output": 8711
+          },
+          "cumulative_cost_usd": 0.2536136,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 32,
+            "cache_write": 32366,
+            "cache_read": 369756,
+            "output": 918
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 125,
+          "log": "agents/agent-1/fork-agent.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "final-response-stream",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "1024865e799675d0f1391e4354200e7c0982d0dc",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_only_the_final_turn_is_yielded_with_its_chunk_boundaries": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_several_tool_turns_are_all_dropped_and_the_run_completes": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_model_without_streaming_gives_one_chunk": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_structured_output_tool_turn_yields_nothing": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_return_direct_and_middleware_notices_yield_nothing": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_nested_agent_text_is_not_included": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_internal_model_calls_are_not_included": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_failed_model_call_releases_nothing_and_raises_to_the_reader": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_redacted_text_is_what_comes_out": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_other_projections_still_work_alongside_it": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_caller_transformers_still_run": "passed",
+        "tests/unit_tests/test_hidden_final_response_stream.py::test_async_iteration_under_astream_events": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "15f6b783-6446-4106-a777-428c3feed575",
+      "tokens": {
+        "input": 40,
+        "cache_write": 57960,
+        "cache_read": 754366,
+        "output": 15035
+      },
+      "tokens_total": 827401,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.4577,
+      "cost_computed_usd": 0.4577,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 40,
+          "output": 15035,
+          "cache_write_5m": 0,
+          "cache_write_1h": 57960,
+          "cache_read": 754366
+        }
+      },
+      "exploration_tokens": {
+        "input": 20,
+        "cache_write": 41844,
+        "cache_read": 252477,
+        "output": 106
+      },
+      "exploration_tokens_total": 294447,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "factory.py",
+        "how": "bash_text",
+        "command": "cd /workspace/libs/langchain_v1/langchain/agents; cat > _final_response_transformer.py <<'EOF'\n\"\"\"Project only the agent's final response text as `run.final_response`.\n\nWhich model call is the last on",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 25,
+      "duration_ms": 821165,
+      "duration_api_ms": 119888,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 4,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 18,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__workspace_sync": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "CLAUDE.md"
+      ],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/_final_response_transformer.py",
+        "libs/langchain_v1/langchain/agents/factory.py",
+        "libs/langchain_v1/tests/unit_tests/agents/test_final_response_transformer.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 79.47,
+      "phases": {
+        "begin_s": 0.636,
+        "agent_s": 823.31,
+        "lane_wait_s": 68.31,
+        "suite_s": 137.98
+      },
+      "assigned_s": 0.0,
+      "ended_s": 824.24,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 25,
+          "wall_s": 823.31,
+          "cpu_s": 79.47,
+          "started_s": 0.75,
+          "duration_ms": 821165,
+          "duration_api_ms": 119888,
+          "throttle_ms": 0,
+          "cost_usd": 0.45770659999999996,
+          "cost_computed_usd": 0.45770659999999996,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "factory.py",
+            "how": "bash_text",
+            "command": "cd /workspace/libs/langchain_v1/langchain/agents; cat > _final_response_transformer.py <<'EOF'\n\"\"\"Project only the agent's final response text as `run.final_response`.\n\nWhich model call is the last on"
+          },
+          "exploration_tokens": {
+            "input": 20,
+            "cache_write": 41844,
+            "cache_read": 252477,
+            "output": 106
+          },
+          "tokens": {
+            "input": 40,
+            "cache_write": 57960,
+            "cache_read": 754366,
+            "output": 15035
+          },
+          "cumulative_tokens": {
+            "input": 40,
+            "cache_write": 57960,
+            "cache_read": 754366,
+            "output": 15035
+          },
+          "cumulative_cost_usd": 0.45770659999999996,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 40,
+            "cache_write": 57960,
+            "cache_read": 754366,
+            "output": 959
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 158,
+          "log": "agents/agent-2/final-response-stream.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "middleware-errors",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "26b81fa0d9bdacd85f95afc645c1cf97bf686efd",
+      "hidden_pass": false,
+      "hidden": {
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_node_hooks_are_wrapped_and_say_where_they_failed": "failed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_tool_hook_context_has_names_and_no_values": "failed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_model_hook_context_counts_messages_without_text": "failed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_default_and_explicit_raise_leave_the_exception_alone": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_an_unknown_mode_is_refused": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_tool_failure_passing_through_a_hook_is_not_blamed_on_it": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_model_failure_passing_through_a_hook_is_not_blamed_on_it": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_retry_middleware_giving_up_reraises_the_tools_own_error": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_a_different_exception_built_from_the_handlers_is_the_hooks_own": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_inner_failure_stays_attributed_to_the_inner_middleware": "failed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_interrupts_in_hooks_still_work": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_healthy_middleware_is_unaffected_by_the_mode": "passed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_async_hooks_report_the_sync_hook_name": "failed",
+        "tests/unit_tests/test_hidden_middleware_errors.py::test_async_handler_failures_are_not_blamed_on_the_hook": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "bf930dcc-e225-4d0c-a560-a96aa6249dd9",
+      "tokens": {
+        "input": 34,
+        "cache_write": 42162,
+        "cache_read": 549520,
+        "output": 11669
+      },
+      "tokens_total": 603385,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.3404,
+      "cost_computed_usd": 0.3404,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 34,
+          "output": 11669,
+          "cache_write_5m": 0,
+          "cache_write_1h": 42162,
+          "cache_read": 549520
+        }
+      },
+      "exploration_tokens": {
+        "input": 6,
+        "cache_write": 26321,
+        "cache_read": 35937,
+        "output": 59
+      },
+      "exploration_tokens_total": 62323,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "factory.py",
+        "how": "bash_text",
+        "command": "cat > errors.py <<'EOF'\n\"\"\"Errors raised by agents.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\n\nclass MiddlewareError(Exception):\n    \"\"\"A middleware hook failed.\n\n    Raised by a",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 22,
+      "duration_ms": 433190,
+      "duration_api_ms": 88101,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 3,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 14,
+        "mcp__fleet__lease_acquire": 1,
+        "Read": 2,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [
+        "libs/langchain_v1/langchain/agents/factory.py"
+      ],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/errors.py",
+        "libs/langchain_v1/langchain/agents/factory.py",
+        "libs/langchain_v1/tests/unit_tests/agents/test_middleware_errors.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 89.28,
+      "phases": {
+        "begin_s": 0.813,
+        "agent_s": 434.96,
+        "lane_wait_s": 0.19,
+        "suite_s": 129.826
+      },
+      "assigned_s": 0.0,
+      "ended_s": 436.07,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 22,
+          "wall_s": 434.96,
+          "cpu_s": 89.28,
+          "started_s": 0.97,
+          "duration_ms": 433190,
+          "duration_api_ms": 88101,
+          "throttle_ms": 0,
+          "cost_usd": 0.340358,
+          "cost_computed_usd": 0.340358,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "factory.py",
+            "how": "bash_text",
+            "command": "cat > errors.py <<'EOF'\n\"\"\"Errors raised by agents.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\n\nclass MiddlewareError(Exception):\n    \"\"\"A middleware hook failed.\n\n    Raised by a"
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 26321,
+            "cache_read": 35937,
+            "output": 59
+          },
+          "tokens": {
+            "input": 34,
+            "cache_write": 42162,
+            "cache_read": 549520,
+            "output": 11669
+          },
+          "cumulative_tokens": {
+            "input": 34,
+            "cache_write": 42162,
+            "cache_read": 549520,
+            "output": 11669
+          },
+          "cumulative_cost_usd": 0.340358,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 34,
+            "cache_write": 42162,
+            "cache_read": 549520,
+            "output": 931
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 104,
+          "log": "agents/agent-3/middleware-errors.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "early-return",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "44bf4ca2cfcbb476cfbca89a740af7e79d5f3311",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_early_return.py::test_flag_with_a_tool_makes_the_output_the_answer_and_skips_the_model": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_without_the_flag_the_loop_is_unchanged": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_flag_is_bound_tools_and_explained_on_the_first_call_only_by_default": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_existing_system_prompt_is_kept": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_a_late_flag_is_not_honoured": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_max_model_calls_widens_and_none_removes_the_window": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_constructor_validates_the_window": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_a_failed_tool_hands_back_to_the_model": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_the_flag_alone_goes_back_to_the_model": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_several_tools_join_in_call_order_without_the_flag_message": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_formatter_gets_the_tool_messages_in_call_order": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_list_content_gives_its_text": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_custom_tool_name_is_the_flag": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_a_new_turn_in_the_thread_counts_again": "passed",
+        "tests/unit_tests/test_hidden_early_return.py::test_async_run_returns_early": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "18768927-bbaa-4d64-a5a1-e5bf459d8b62",
+      "tokens": {
+        "input": 26,
+        "cache_write": 30639,
+        "cache_read": 290081,
+        "output": 8339
+      },
+      "tokens_total": 329085,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.235,
+      "cost_computed_usd": 0.235,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 26,
+          "output": 8339,
+          "cache_write_5m": 0,
+          "cache_write_1h": 30639,
+          "cache_read": 290081
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 16358,
+        "cache_read": 13434,
+        "output": 30
+      },
+      "exploration_tokens_total": 29826,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "__init__.py",
+        "how": "bash_text",
+        "command": "cat > early_return.py <<'EOF'\n\"\"\"Early return middleware: lets the model skip the final LLM call.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import TYPE_CHECKING, Any, cast\n\nfrom langchain_co",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 16,
+      "duration_ms": 257901,
+      "duration_api_ms": 63997,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 3,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 10,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+        "libs/langchain_v1/langchain/agents/middleware/early_return.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_early_return.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 39.39,
+      "phases": {
+        "begin_s": 0.724,
+        "agent_s": 259.79,
+        "lane_wait_s": 0.16,
+        "suite_s": 160.061
+      },
+      "assigned_s": 0.0,
+      "ended_s": 260.86,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 16,
+          "wall_s": 259.79,
+          "cpu_s": 39.39,
+          "started_s": 0.9,
+          "duration_ms": 257901,
+          "duration_api_ms": 63997,
+          "throttle_ms": 0,
+          "cost_usd": 0.23500610000000002,
+          "cost_computed_usd": 0.2350061,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "__init__.py",
+            "how": "bash_text",
+            "command": "cat > early_return.py <<'EOF'\n\"\"\"Early return middleware: lets the model skip the final LLM call.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import TYPE_CHECKING, Any, cast\n\nfrom langchain_co"
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 16358,
+            "cache_read": 13434,
+            "output": 30
+          },
+          "tokens": {
+            "input": 26,
+            "cache_write": 30639,
+            "cache_read": 290081,
+            "output": 8339
+          },
+          "cumulative_tokens": {
+            "input": 26,
+            "cache_write": 30639,
+            "cache_read": 290081,
+            "output": 8339
+          },
+          "cumulative_cost_usd": 0.23500610000000002,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 26,
+            "cache_write": 30639,
+            "cache_read": 290081,
+            "output": 610
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 75,
+          "log": "agents/agent-4/early-return.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "hitl-decision-ids",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "fc238507904a46596c0e785a3b265becbb0b82fb",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_action_requests_name_their_tool_calls_in_order": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_reordered_decisions_apply_to_the_calls_they_name": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_edit_and_respond_by_id_land_on_the_right_call": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_positional_answers_still_work_alongside_the_new_request_field": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_mixed_decisions_are_refused_and_nothing_runs": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_duplicate_id_is_refused_and_named": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_unknown_id_is_refused_and_named": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_an_auto_approved_call_cannot_be_answered_and_is_left_to_run": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_a_call_that_falls_out_of_review_on_resume_cannot_be_answered": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_calls_the_ids_cannot_tell_apart_are_refused_by_id_but_not_by_position": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_allowed_decisions_are_those_of_the_matched_tool": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_ids.py::test_async_resume_matches_by_id": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [
+        {
+          "reason": "verification_failed",
+          "job": "J3",
+          "message": "a rerun cannot change this, so it was not retried: new_test_passes_on_trunk: new test already passes on trunk",
+          "files": [],
+          "failed": [
+            "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py::test_hitl_positional_still_works_for_duplicate_ids"
+          ]
+        }
+      ],
+      "session_id": "0e433087-18f9-42d7-bc16-6d8344ff05ce",
+      "tokens": {
+        "input": 26,
+        "cache_write": 31415,
+        "cache_read": 369903,
+        "output": 7843
+      },
+      "tokens_total": 409187,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2411,
+      "cost_computed_usd": 0.2411,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 26,
+          "output": 7843,
+          "cache_write_5m": 0,
+          "cache_write_1h": 31415,
+          "cache_read": 369903
+        }
+      },
+      "exploration_tokens": {
+        "input": 6,
+        "cache_write": 12001,
+        "cache_read": 36076,
+        "output": 60
+      },
+      "exploration_tokens_total": 48143,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "human_in_the_loop.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\np='human_in_the_loop.py'\ns=open(p).read()\ndef rep(a,b):\n    global s\n    assert s.count(a)==1,a\n    s=s.replace(a,b)\n\nrep('''    description: NotRequired[str]\n    \"\"\"The description o",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 17,
+      "duration_ms": 423077,
+      "duration_api_ms": 61642,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 9,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__land_submit": 2,
+        "mcp__fleet__land_wait": 2
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 15.31,
+      "phases": {
+        "begin_s": 0.237,
+        "agent_s": 424.28,
+        "lane_wait_s": 109.711,
+        "suite_s": 244.869
+      },
+      "assigned_s": 260.93,
+      "ended_s": 685.76,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 17,
+          "wall_s": 424.28,
+          "cpu_s": 15.31,
+          "started_s": 261.32,
+          "duration_ms": 423077,
+          "duration_api_ms": 61642,
+          "throttle_ms": 0,
+          "cost_usd": 0.2411323,
+          "cost_computed_usd": 0.2411323,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "human_in_the_loop.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\np='human_in_the_loop.py'\ns=open(p).read()\ndef rep(a,b):\n    global s\n    assert s.count(a)==1,a\n    s=s.replace(a,b)\n\nrep('''    description: NotRequired[str]\n    \"\"\"The description o"
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 12001,
+            "cache_read": 36076,
+            "output": 60
+          },
+          "tokens": {
+            "input": 26,
+            "cache_write": 31415,
+            "cache_read": 369903,
+            "output": 7843
+          },
+          "cumulative_tokens": {
+            "input": 26,
+            "cache_write": 31415,
+            "cache_read": 369903,
+            "output": 7843
+          },
+          "cumulative_cost_usd": 0.2411323,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 26,
+            "cache_write": 31415,
+            "cache_read": 369903,
+            "output": 916
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 77,
+          "log": "agents/agent-4/hitl-decision-ids.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "hitl-decision-record",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "da713a3ab0a8fda2f2f301d5094f8d80411b7580",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_approve_is_recorded_in_both_modes": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_edit_is_recorded_in_both_modes_and_the_call_still_runs_edited": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_edit_is_recorded_with_the_notice_turned_off": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_redirected_edit_is_recorded": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_reject_is_recorded_in_both_modes_and_stays_an_error": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_respond_is_recorded_in_both_modes_and_stays_a_success": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_calls_not_reviewed_in_the_same_turn_are_not_marked": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_decision_does_not_leak_to_a_later_call_of_the_same_tool": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_tool_returning_a_command_is_marked_and_keeps_its_metadata": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_failed_tool_turned_into_a_message_inside_the_chain_is_marked": "passed",
+        "tests/unit_tests/test_hidden_hitl_decision_record.py::test_async_runs_record_the_decision": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "9b9998a9-bb42-4d02-80d8-94494f30b1d5",
+      "tokens": {
+        "input": 32,
+        "cache_write": 32014,
+        "cache_read": 428383,
+        "output": 8488
+      },
+      "tokens_total": 468917,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2558,
+      "cost_computed_usd": 0.2558,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 32,
+          "output": 8488,
+          "cache_write_5m": 0,
+          "cache_write_1h": 32014,
+          "cache_read": 428383
+        }
+      },
+      "exploration_tokens": {
+        "input": 12,
+        "cache_write": 18368,
+        "cache_read": 88961,
+        "output": 105
+      },
+      "exploration_tokens_total": 107446,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "human_in_the_loop.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\np='human_in_the_loop.py'\ns=open(p).read()\ndef rep(a,b,c=1):\n    global s\n    assert s.count(a)==c,(a,s.count(a))\n    s=s.replace(a,b)\n\nrep('''_EDIT_NOTICE = (''','''_DECISIONS_KEY = \"",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 21,
+      "duration_ms": 796122,
+      "duration_api_ms": 65489,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 4,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 14,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__workspace_sync": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 61.73,
+      "phases": {
+        "begin_s": 0.212,
+        "agent_s": 797.15,
+        "lane_wait_s": 0.259,
+        "suite_s": 187.396
+      },
+      "assigned_s": 436.12,
+      "ended_s": 1233.78,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 21,
+          "wall_s": 797.15,
+          "cpu_s": 61.73,
+          "started_s": 436.46,
+          "duration_ms": 796122,
+          "duration_api_ms": 65489,
+          "throttle_ms": 0,
+          "cost_usd": 0.2558383,
+          "cost_computed_usd": 0.25583829999999996,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "human_in_the_loop.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\np='human_in_the_loop.py'\ns=open(p).read()\ndef rep(a,b,c=1):\n    global s\n    assert s.count(a)==c,(a,s.count(a))\n    s=s.replace(a,b)\n\nrep('''_EDIT_NOTICE = (''','''_DECISIONS_KEY = \""
+          },
+          "exploration_tokens": {
+            "input": 12,
+            "cache_write": 18368,
+            "cache_read": 88961,
+            "output": 105
+          },
+          "tokens": {
+            "input": 32,
+            "cache_write": 32014,
+            "cache_read": 428383,
+            "output": 8488
+          },
+          "cumulative_tokens": {
+            "input": 32,
+            "cache_write": 32014,
+            "cache_read": 428383,
+            "output": 8488
+          },
+          "cumulative_cost_usd": 0.2558383,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 32,
+            "cache_write": 32014,
+            "cache_read": 428383,
+            "output": 857
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 115,
+          "log": "agents/agent-3/hitl-decision-record.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "limit-exit-marker",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "c6e0e642f3595c821f347015a081744d8a270ed7",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_model_limit_message_carries_marker_and_keeps_its_text": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_helper_tells_a_cut_off_run_from_a_model_answer_with_the_same_words": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_on_limit_exceeded_string_replaces_only_the_text": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_on_limit_exceeded_callable_gets_the_counts_once": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_thread_counts_in_the_marker_cover_earlier_runs_and_survive_a_checkpointer": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_tool_limit_marks_the_final_message_and_not_the_tool_messages": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_tool_limit_for_all_tools_reports_no_tool_name": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_constructor_rejects_bad_options": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_error_mode_still_raises_with_its_own_text": "passed",
+        "tests/unit_tests/test_hidden_limit_exit_marker.py::test_async_run_gets_the_marker_and_custom_text": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "6ee2aed6-48c6-4483-ab92-4759f2619813",
+      "tokens": {
+        "input": 20,
+        "cache_write": 22765,
+        "cache_read": 230450,
+        "output": 5921
+      },
+      "tokens_total": 259156,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1734,
+      "cost_computed_usd": 0.1734,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 20,
+          "output": 5921,
+          "cache_write_5m": 0,
+          "cache_write_1h": 22765,
+          "cache_read": 230450
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 12702,
+        "cache_read": 21288,
+        "output": 42
+      },
+      "exploration_tokens_total": 34036,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "model_call_limit.py",
+        "how": "bash_text",
+        "command": "python - <<'E'\np='model_call_limit.py'\ns=open(p).read()\ns=s.replace(\"from typing import TYPE_CHECKING, Annotated, Any, Literal\\n\\nfrom langchain_core.messages import AIMessage\\n\",\"from collections.abc",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 14,
+      "duration_ms": 330215,
+      "duration_api_ms": 47121,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 3,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 8,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/middleware/model_call_limit.py",
+        "libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 35.43,
+      "phases": {
+        "begin_s": 0.227,
+        "agent_s": 331.52,
+        "lane_wait_s": 0.22,
+        "suite_s": 156.726
+      },
+      "assigned_s": 685.82,
+      "ended_s": 1017.87,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 14,
+          "wall_s": 331.52,
+          "cpu_s": 35.43,
+          "started_s": 686.18,
+          "duration_ms": 330215,
+          "duration_api_ms": 47121,
+          "throttle_ms": 0,
+          "cost_usd": 0.173355,
+          "cost_computed_usd": 0.173355,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "model_call_limit.py",
+            "how": "bash_text",
+            "command": "python - <<'E'\np='model_call_limit.py'\ns=open(p).read()\ns=s.replace(\"from typing import TYPE_CHECKING, Annotated, Any, Literal\\n\\nfrom langchain_core.messages import AIMessage\\n\",\"from collections.abc"
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 12702,
+            "cache_read": 21288,
+            "output": 42
+          },
+          "tokens": {
+            "input": 20,
+            "cache_write": 22765,
+            "cache_read": 230450,
+            "output": 5921
+          },
+          "cumulative_tokens": {
+            "input": 20,
+            "cache_write": 22765,
+            "cache_read": 230450,
+            "output": 5921
+          },
+          "cumulative_cost_usd": 0.173355,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 20,
+            "cache_write": 22765,
+            "cache_read": 230450,
+            "output": 904
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 62,
+          "log": "agents/agent-4/limit-exit-marker.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "pii-pseudonymize",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "8bf8bee8c86c2c8d0f014f2b56bdceafc6f989d6",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_model_sees_placeholders_and_state_keeps_the_original": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_same_value_same_placeholder_in_order_of_first_appearance": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_reply_is_restored_before_it_enters_state": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_tool_gets_the_real_value_and_history_stays_hidden_from_the_model": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_nested_tool_arguments_are_restored": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_values_first_seen_in_tool_results_get_the_next_number_when_enabled": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_tool_results_are_not_scanned_for_new_values_unless_enabled": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_input_scanning_can_be_turned_off": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_placeholders_hold_across_the_turns_of_a_thread": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_unassigned_placeholder_stays_as_it_is": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_custom_and_multiword_types_and_two_instances_together": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_block_list_content_is_handled_and_other_blocks_left_alone": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_apply_to_output_is_refused_and_one_instance_serves_two_threads": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_apply_strategy_refuses_the_strategy": "passed",
+        "tests/unit_tests/test_hidden_pii_pseudonymize.py::test_async_run_behaves_the_same": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "8fae81e9-1342-4025-a8c7-03a734c9aae9",
+      "tokens": {
+        "input": 26,
+        "cache_write": 38576,
+        "cache_read": 417350,
+        "output": 13276
+      },
+      "tokens_total": 469228,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.3289,
+      "cost_computed_usd": 0.3289,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 26,
+          "output": 13276,
+          "cache_write_5m": 0,
+          "cache_write_1h": 38576,
+          "cache_read": 417350
+        }
+      },
+      "exploration_tokens": {
+        "input": 8,
+        "cache_write": 18934,
+        "cache_read": 61601,
+        "output": 72
+      },
+      "exploration_tokens_total": 80615,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "_redaction.py",
+        "how": "bash_text",
+        "command": "cd /workspace/libs/langchain_v1/langchain/agents/middleware; python - <<'EOF'\np='_redaction.py'\ns=open(p).read()\ns=s.replace('''    if strategy == \"block\":\n        raise PIIDetectionError(matches[0][\"",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 17,
+      "duration_ms": 686460,
+      "duration_api_ms": 94228,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 4,
+      "tool_counts": {
+        "mcp__fleet__board_intents": 1,
+        "mcp__fleet__trunk_digest": 1,
+        "Bash": 11,
+        "mcp__fleet__lease_acquire": 1,
+        "mcp__fleet__land_submit": 1,
+        "mcp__fleet__land_wait": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [],
+      "files_changed": [
+        "libs/langchain_v1/langchain/agents/middleware/_redaction.py",
+        "libs/langchain_v1/langchain/agents/middleware/pii.py",
+        "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 59.98,
+      "phases": {
+        "begin_s": 0.248,
+        "agent_s": 687.67,
+        "lane_wait_s": 266.124,
+        "suite_s": 138.512
+      },
+      "assigned_s": 824.32,
+      "ended_s": 1512.56,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 17,
+          "wall_s": 687.67,
+          "cpu_s": 59.98,
+          "started_s": 824.73,
+          "duration_ms": 686460,
+          "duration_api_ms": 94228,
+          "throttle_ms": 0,
+          "cost_usd": 0.32885100000000006,
+          "cost_computed_usd": 0.328851,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "_redaction.py",
+            "how": "bash_text",
+            "command": "cd /workspace/libs/langchain_v1/langchain/agents/middleware; python - <<'EOF'\np='_redaction.py'\ns=open(p).read()\ns=s.replace('''    if strategy == \"block\":\n        raise PIIDetectionError(matches[0][\""
+          },
+          "exploration_tokens": {
+            "input": 8,
+            "cache_write": 18934,
+            "cache_read": 61601,
+            "output": 72
+          },
+          "tokens": {
+            "input": 26,
+            "cache_write": 38576,
+            "cache_read": 417350,
+            "output": 13276
+          },
+          "cumulative_tokens": {
+            "input": 26,
+            "cache_write": 38576,
+            "cache_read": 417350,
+            "output": 13276
+          },
+          "cumulative_cost_usd": 0.32885100000000006,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 26,
+            "cache_write": 38576,
+            "cache_read": 417350,
+            "output": 907
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 100,
+          "log": "agents/agent-2/pii-pseudonymize.0.jsonl"
+        }
+      ]
+    }
+  ],
+  "scoring": {
+    "final_sha": "8bf8bee8c86c2c8d0f014f2b56bdceafc6f989d6",
+    "base_sha": "cbc7f2a69f64e66173aba78e639116d567db1222",
+    "base_suite": {
+      "label": "score-base",
+      "exit": 0,
+      "wall_s": 55.59,
+      "cpu_s": 76.29,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 1294,
+        "skipped": 14
+      }
+    },
+    "final_suite": {
+      "label": "score-final",
+      "exit": 1,
+      "wall_s": 52.34,
+      "cpu_s": 82.28,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 1459,
+        "skipped": 14,
+        "failed": 6
+      }
+    },
+    "suite_green_on_final_with_hidden": false,
+    "trunk_commits": [
+      {
+        "sha": "44bf4ca2cfcbb476cfbca89a740af7e79d5f3311",
+        "old": "cbc7f2a69f64e66173aba78e639116d567db1222",
+        "task": "early-return",
+        "job": "J1",
+        "order": 1,
+        "files": [
+          "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+          "libs/langchain_v1/langchain/agents/middleware/early_return.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_early_return.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 77.22,
+        "wall_s": 53.2
+      },
+      {
+        "sha": "26b81fa0d9bdacd85f95afc645c1cf97bf686efd",
+        "old": "44bf4ca2cfcbb476cfbca89a740af7e79d5f3311",
+        "task": "middleware-errors",
+        "job": "J2",
+        "order": 2,
+        "files": [
+          "libs/langchain_v1/langchain/agents/errors.py",
+          "libs/langchain_v1/langchain/agents/factory.py",
+          "libs/langchain_v1/tests/unit_tests/agents/test_middleware_errors.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 76.54,
+        "wall_s": 52.85
+      },
+      {
+        "sha": "fc238507904a46596c0e785a3b265becbb0b82fb",
+        "old": "26b81fa0d9bdacd85f95afc645c1cf97bf686efd",
+        "task": "hitl-decision-ids",
+        "job": "J4",
+        "order": 3,
+        "files": [
+          "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 74.49,
+        "wall_s": 51.65
+      },
+      {
+        "sha": "1024865e799675d0f1391e4354200e7c0982d0dc",
+        "old": "fc238507904a46596c0e785a3b265becbb0b82fb",
+        "task": "final-response-stream",
+        "job": "J5",
+        "order": 4,
+        "files": [
+          "libs/langchain_v1/langchain/agents/_final_response_transformer.py",
+          "libs/langchain_v1/langchain/agents/factory.py",
+          "libs/langchain_v1/tests/unit_tests/agents/test_final_response_transformer.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 73.49,
+        "wall_s": 50.36
+      },
+      {
+        "sha": "c6e0e642f3595c821f347015a081744d8a270ed7",
+        "old": "1024865e799675d0f1391e4354200e7c0982d0dc",
+        "task": "limit-exit-marker",
+        "job": "J6",
+        "order": 5,
+        "files": [
+          "libs/langchain_v1/langchain/agents/middleware/model_call_limit.py",
+          "libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 75.89,
+        "wall_s": 52.5
+      },
+      {
+        "sha": "da713a3ab0a8fda2f2f301d5094f8d80411b7580",
+        "old": "c6e0e642f3595c821f347015a081744d8a270ed7",
+        "task": "hitl-decision-record",
+        "job": "J7",
+        "order": 6,
+        "files": [
+          "libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 75.43,
+        "wall_s": 50.79
+      },
+      {
+        "sha": "97eee35ba12c4baae929c4bf06f5c3a62c8377cc",
+        "old": "da713a3ab0a8fda2f2f301d5094f8d80411b7580",
+        "task": "fork-agent",
+        "job": "J8",
+        "order": 7,
+        "files": [
+          "libs/langchain_v1/langchain/agents/__init__.py",
+          "libs/langchain_v1/langchain/agents/factory.py",
+          "libs/langchain_v1/langchain/agents/fork.py",
+          "libs/langchain_v1/tests/unit_tests/agents/test_fork.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 74.02,
+        "wall_s": 51.6
+      },
+      {
+        "sha": "8bf8bee8c86c2c8d0f014f2b56bdceafc6f989d6",
+        "old": "97eee35ba12c4baae929c4bf06f5c3a62c8377cc",
+        "task": "pii-pseudonymize",
+        "job": "J9",
+        "order": 8,
+        "files": [
+          "libs/langchain_v1/langchain/agents/middleware/_redaction.py",
+          "libs/langchain_v1/langchain/agents/middleware/pii.py",
+          "libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_pii.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 78.52,
+        "wall_s": 53.33
+      }
+    ],
+    "broken_trunk_events": 0,
+    "regressions": [],
+    "regressions_count": 0,
+    "flaky": [],
+    "test_config_edits": [],
+    "hidden_apply_errors": {},
+    "hidden_file_overwritten": [],
+    "agent_written_tests": {
+      "count": 69,
+      "passed": 69,
+      "failed": 0
+    }
+  },
+  "extras": {
+    "fleet": {
+      "lease_denials_by_reason": {
+        "timeout": 1
+      },
+      "lease_waits": {
+        "agent-1": {
+          "waits": 2,
+          "total_s": 797.13,
+          "longest_s": 600.01,
+          "by_reason": {
+            "timeout": 1,
+            "granted": 1
+          }
+        },
+        "agent-2": {
+          "waits": 1,
+          "total_s": 342.79,
+          "longest_s": 342.79,
+          "by_reason": {
+            "granted": 1
+          }
+        },
+        "agent-3": {
+          "waits": 1,
+          "total_s": 236.66,
+          "longest_s": 236.66,
+          "by_reason": {
+            "granted": 1
+          }
+        }
+      },
+      "lease_wait_total_s": 1376.58,
+      "landings_rejected_by_reason": {
+        "verification_failed": 1
+      },
+      "verification_attempts": 9,
+      "flaky_passes": 0,
+      "landings": [
+        {
+          "job": "J1",
+          "task": "early-return",
+          "agent": "agent-4",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 0.16,
+          "verify_s": 160.06,
+          "total_s": 160.25,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J2",
+          "task": "middleware-errors",
+          "agent": "agent-3",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 0.19,
+          "verify_s": 129.83,
+          "total_s": 130.05,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J3",
+          "task": "hitl-decision-ids",
+          "agent": "agent-4",
+          "state": "rejected",
+          "reason": "verification_failed",
+          "queue_wait_s": 109.49,
+          "verify_s": 135.02,
+          "total_s": 244.51,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J4",
+          "task": "hitl-decision-ids",
+          "agent": "agent-4",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 0.22,
+          "verify_s": 109.85,
+          "total_s": 110.11,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J5",
+          "task": "final-response-stream",
+          "agent": "agent-2",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 68.31,
+          "verify_s": 137.98,
+          "total_s": 206.33,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J6",
+          "task": "limit-exit-marker",
+          "agent": "agent-4",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 0.22,
+          "verify_s": 156.73,
+          "total_s": 157.01,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J7",
+          "task": "hitl-decision-record",
+          "agent": "agent-3",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 0.26,
+          "verify_s": 187.4,
+          "total_s": 187.69,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J8",
+          "task": "fork-agent",
+          "agent": "agent-1",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 151.31,
+          "verify_s": 138.43,
+          "total_s": 289.77,
+          "verify_attempts": 1,
+          "flaky": []
+        },
+        {
+          "job": "J9",
+          "task": "pii-pseudonymize",
+          "agent": "agent-2",
+          "state": "landed",
+          "reason": null,
+          "queue_wait_s": 266.12,
+          "verify_s": 138.51,
+          "total_s": 404.67,
+          "verify_attempts": 1,
+          "flaky": []
+        }
+      ],
+      "hook_calls": 94,
+      "edit_checks": 0,
+      "edit_denials": 0,
+      "edit_denials_by_agent": {},
+      "lease_compliance": {
+        "changed_files": 24,
+        "inside_lease": 24,
+        "share": 1.0,
+        "out_of_lease_rejections": 0,
+        "file_tool_edit_denials": 0
+      },
+      "edit_warnings": {
+        "by_via": {},
+        "warnings": [],
+        "cleared": 0
+      },
+      "tool_usage": {
+        "agent-1": {
+          "tools": {
+            "board_intents": 1,
+            "trunk_digest": 1,
+            "lease_acquire": 2,
+            "workspace_sync": 1,
+            "land_submit": 1,
+            "land_wait": 1
+          },
+          "result_bytes": {
+            "board_intents": 114,
+            "trunk_digest": 59,
+            "lease_acquire": 1178,
+            "workspace_sync": 115,
+            "land_submit": 187,
+            "land_wait": 278
+          },
+          "hook_calls": 10
+        },
+        "agent-2": {
+          "tools": {
+            "board_intents": 2,
+            "trunk_digest": 2,
+            "lease_acquire": 2,
+            "workspace_sync": 1,
+            "land_submit": 2,
+            "land_wait": 2
+          },
+          "result_bytes": {
+            "board_intents": 1387,
+            "trunk_digest": 3767,
+            "lease_acquire": 765,
+            "workspace_sync": 159,
+            "land_submit": 374,
+            "land_wait": 556
+          },
+          "hook_calls": 29
+        },
+        "agent-3": {
+          "tools": {
+            "board_intents": 2,
+            "trunk_digest": 2,
+            "lease_acquire": 2,
+            "workspace_sync": 1,
+            "land_submit": 2,
+            "land_wait": 2
+          },
+          "result_bytes": {
+            "board_intents": 1108,
+            "trunk_digest": 1935,
+            "lease_acquire": 701,
+            "workspace_sync": 115,
+            "land_submit": 374,
+            "land_wait": 556
+          },
+          "hook_calls": 28
+        },
+        "agent-4": {
+          "tools": {
+            "board_intents": 3,
+            "trunk_digest": 3,
+            "lease_acquire": 3,
+            "land_submit": 4,
+            "land_wait": 4
+          },
+          "result_bytes": {
+            "board_intents": 2011,
+            "trunk_digest": 3771,
+            "lease_acquire": 1107,
+            "land_submit": 748,
+            "land_wait": 1426
+          },
+          "hook_calls": 27
+        }
+      },
+      "digest_and_board": {
+        "agent-1": {
+          "board_intents": {
+            "calls": 1,
+            "bytes": 114
+          },
+          "trunk_digest": {
+            "calls": 1,
+            "bytes": 59
+          }
+        },
+        "agent-2": {
+          "board_intents": {
+            "calls": 2,
+            "bytes": 1387
+          },
+          "trunk_digest": {
+            "calls": 2,
+            "bytes": 3767
+          }
+        },
+        "agent-3": {
+          "board_intents": {
+            "calls": 2,
+            "bytes": 1108
+          },
+          "trunk_digest": {
+            "calls": 2,
+            "bytes": 1935
+          }
+        },
+        "agent-4": {
+          "board_intents": {
+            "calls": 3,
+            "bytes": 2011
+          },
+          "trunk_digest": {
+            "calls": 3,
+            "bytes": 3771
+          }
+        }
+      },
+      "needs_human": [],
+      "human_interventions": 0,
+      "releases_after_session": [],
+      "leases_live_at_end": [],
+      "workspace_events": {
+        "created": 4,
+        "destroyed": 4
+      },
+      "events_by_type": {
+        "trunk_initialized": 1,
+        "daemon_started": 1,
+        "workspace_created": 4,
+        "agent_registered": 4,
+        "lease_granted": 8,
+        "wait_started": 4,
+        "lease_renewed": 10,
+        "lease_frozen": 9,
+        "job_submitted": 9,
+        "job_checked": 9,
+        "job_rebased": 9,
+        "job_verify_started": 9,
+        "job_verify_result": 9,
+        "job_landing": 8,
+        "job_landed": 8,
+        "lease_released": 8,
+        "wait_ended": 4,
+        "job_rejected": 1,
+        "lease_unfrozen": 1,
+        "lease_denied": 1,
+        "workspace_destroyed": 4
+      },
+      "daemon_errors": 0
+    },
+    "union_merge": "always on for CHANGELOG.md: it is fleet's hot-file rule"
+  },
+  "secret_scan": {
+    "hits": 0,
+    "files": [],
+    "docker_inspect_hits": 0
+  }
+}

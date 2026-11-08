@@ -1,0 +1,416 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/__init__.py b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+index 48a930f..db64657 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/__init__.py
++++ b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+@@ -4,6 +4,7 @@ from langgraph.runtime import Runtime
+ 
+ from langchain.agents.middleware._trace_policy import configure_trace_policy
+ from langchain.agents.middleware.context_editing import ClearToolUsesEdit, ContextEditingMiddleware
++from langchain.agents.middleware.early_return import EarlyReturnMiddleware
+ from langchain.agents.middleware.file_search import FilesystemFileSearchMiddleware
+ from langchain.agents.middleware.human_in_the_loop import (
+     HumanInTheLoopMiddleware,
+@@ -58,6 +59,7 @@ __all__ = [
+     "CodexSandboxExecutionPolicy",
+     "ContextEditingMiddleware",
+     "DockerExecutionPolicy",
++    "EarlyReturnMiddleware",
+     "ExtendedModelResponse",
+     "FilesystemFileSearchMiddleware",
+     "HostExecutionPolicy",
+diff --git a/libs/langchain_v1/langchain/agents/middleware/early_return.py b/libs/langchain_v1/langchain/agents/middleware/early_return.py
+new file mode 100644
+index 0000000..3e6f1f9
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/middleware/early_return.py
+@@ -0,0 +1,213 @@
++"""Early return middleware: let the model skip the final LLM call."""
++
++from __future__ import annotations
++
++from collections.abc import Awaitable, Callable
++from typing import Any, cast
++
++from langchain_core.messages import (
++    AIMessage,
++    AnyMessage,
++    HumanMessage,
++    SystemMessage,
++    ToolMessage,
++)
++from langchain_core.tools import BaseTool, StructuredTool
++from langgraph.runtime import Runtime
++from typing_extensions import override
++
++from langchain.agents.middleware.types import (
++    AgentMiddleware,
++    AgentState,
++    ContextT,
++    ModelRequest,
++    ModelResponse,
++    ResponseT,
++    hook_config,
++)
++
++EARLY_RETURN_FINISH_REASON = "early_return"
++
++_SYSTEM_PROMPT_TEMPLATE = (
++    "You can call the `{tool_name}` tool, together with other tools in the same "
++    "turn, to return those tools' output to the user as your final answer, "
++    "without another model call. Use it only when the output of the other tools "
++    "you call now is exactly what the user needs and you have no further steps "
++    "to take or comment to add. Do not use it if you need to see the output "
++    "before continuing."
++)
++
++
++def _current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
++    """Return the messages after the last `HumanMessage`."""
++    for i in range(len(messages) - 1, -1, -1):
++        if isinstance(messages[i], HumanMessage):
++            return messages[i + 1 :]
++    return list(messages)
++
++
++class EarlyReturnMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
++    """Let the model end the run with the output of the tools it just called.
++
++    The middleware adds a no-argument flag tool. If the model calls the flag
++    alongside at least one other tool, the other tools' output becomes the final
++    `AIMessage` and the last model call is skipped.
++
++    The flag is only offered on the first `max_model_calls` model calls of a turn
++    (everything since the last `HumanMessage`).
++
++    Example:
++        ```python
++        agent = create_agent(model, [read_file], middleware=[EarlyReturnMiddleware()])
++        ```
++    """
++
++    def __init__(
++        self,
++        *,
++        tool_name: str = "return_tool_output",
++        max_model_calls: int | None = 1,
++        formatter: Callable[[list[ToolMessage]], str] | None = None,
++    ) -> None:
++        """Initialize the middleware.
++
++        Args:
++            tool_name: Name of the flag tool.
++            max_model_calls: The flag is available while fewer than this many
++                `AIMessage`s exist in the turn. `None` means always.
++            formatter: Optional function building the final content from the other
++                tools' `ToolMessage`s. Defaults to their texts joined by blank lines.
++
++        Raises:
++            ValueError: If `max_model_calls` is lower than 1.
++        """
++        super().__init__()
++        if max_model_calls is not None and max_model_calls < 1:
++            msg = "max_model_calls must be at least 1 or None"
++            raise ValueError(msg)
++        self.tool_name = tool_name
++        self.max_model_calls = max_model_calls
++        self.formatter = formatter
++        self._system_prompt = _SYSTEM_PROMPT_TEMPLATE.format(tool_name=tool_name)
++
++        confirmation = "Returning the output of the other tools to the user."
++
++        def _flag() -> str:
++            return confirmation
++
++        self.tools = [
++            StructuredTool.from_function(
++                func=_flag,
++                name=tool_name,
++                description=(
++                    "Call this together with other tools to return their output to "
++                    "the user as the final answer, skipping the last model call."
++                ),
++            )
++        ]
++
++    def _available(self, messages: list[AnyMessage]) -> bool:
++        if self.max_model_calls is None:
++            return True
++        count = sum(isinstance(m, AIMessage) for m in _current_turn(messages))
++        return count < self.max_model_calls
++
++    def _prepare(self, request: ModelRequest[ContextT]) -> ModelRequest[ContextT]:
++        def is_flag(tool: BaseTool | dict[str, Any]) -> bool:
++            return isinstance(tool, BaseTool) and tool.name == self.tool_name
++
++        others = [t for t in request.tools if not is_flag(t)]
++        if not self._available(request.messages):
++            return request.override(tools=others)
++
++        flag = next((t for t in request.tools if is_flag(t)), self.tools[0])
++        if request.system_message is not None:
++            content = [
++                *request.system_message.content_blocks,
++                {"type": "text", "text": f"\n\n{self._system_prompt}"},
++            ]
++        else:
++            content = [{"type": "text", "text": self._system_prompt}]
++        return request.override(
++            tools=[*others, flag],
++            system_message=SystemMessage(content=cast("list[str | dict[str, str]]", content)),
++        )
++
++    @override
++    def wrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], ModelResponse[ResponseT]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Bind the flag tool and extend the system prompt when it is available."""
++        return handler(self._prepare(request))
++
++    @override
++    async def awrap_model_call(
++        self,
++        request: ModelRequest[ContextT],
++        handler: Callable[[ModelRequest[ContextT]], Awaitable[ModelResponse[ResponseT]]],
++    ) -> ModelResponse[ResponseT] | AIMessage:
++        """Async version of `wrap_model_call`."""
++        return await handler(self._prepare(request))
++
++    def _early_return(self, state: AgentState[ResponseT]) -> dict[str, Any] | None:
++        messages = state["messages"]
++        if not messages or not isinstance(messages[-1], ToolMessage):
++            return None
++
++        turn = _current_turn(messages)
++        ai_indexes = [i for i, m in enumerate(turn) if isinstance(m, AIMessage)]
++        if not ai_indexes:
++            return None
++        if self.max_model_calls is not None and len(ai_indexes) > self.max_model_calls:
++            # The latest AIMessage was produced after the flag stopped being available.
++            return None
++
++        ai_index = ai_indexes[-1]
++        ai_message = cast("AIMessage", turn[ai_index])
++        flag_calls = [c for c in ai_message.tool_calls if c["name"] == self.tool_name]
++        other_calls = [c for c in ai_message.tool_calls if c["name"] != self.tool_name]
++        if not flag_calls or not other_calls:
++            return None
++
++        answers = {
++            m.tool_call_id: m for m in turn[ai_index + 1 :] if isinstance(m, ToolMessage)
++        }
++        call_ids = {c["id"] for c in ai_message.tool_calls}
++        if any(m.status == "error" for id_, m in answers.items() if id_ in call_ids):
++            return None
++
++        results: list[ToolMessage] = []
++        for call in other_calls:
++            result = answers.get(call["id"]) if call["id"] else None
++            if result is None:
++                return None
++            results.append(result)
++
++        content = (
++            self.formatter(results)
++            if self.formatter is not None
++            else "\n\n".join(m.text for m in results)
++        )
++        final = AIMessage(
++            content=content,
++            response_metadata={"finish_reason": EARLY_RETURN_FINISH_REASON},
++        )
++        return {"jump_to": "end", "messages": [final]}
++
++    @hook_config(can_jump_to=["end"])
++    @override
++    def before_model(
++        self, state: AgentState[ResponseT], runtime: Runtime[ContextT]
++    ) -> dict[str, Any] | None:
++        """Return early with the tools' output when the model asked for it."""
++        return self._early_return(state)
++
++    @hook_config(can_jump_to=["end"])
++    @override
++    async def abefore_model(
++        self, state: AgentState[ResponseT], runtime: Runtime[ContextT]
++    ) -> dict[str, Any] | None:
++        """Async version of `before_model`."""
++        return self._early_return(state)
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_early_return.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_early_return.py
+new file mode 100644
+index 0000000..c959309
+--- /dev/null
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_early_return.py
+@@ -0,0 +1,171 @@
++"""Tests for EarlyReturnMiddleware."""
++
++from typing import Any
++
++import pytest
++from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
++from langchain_core.tools import tool
++from langgraph.checkpoint.memory import InMemorySaver
++
++from langchain.agents.factory import create_agent
++from langchain.agents.middleware import EarlyReturnMiddleware, ToolErrorMiddleware
++from langchain.agents.middleware.types import ModelRequest, ModelResponse
++from tests.unit_tests.agents.model import FakeToolCallingModel
++
++
++@tool
++def read_file(path: str) -> str:
++    """Read a file."""
++    return f"contents of {path}"
++
++
++@tool
++def other(x: str) -> str:
++    """Other tool."""
++    return f"other {x}"
++
++
++@tool
++def boom() -> str:
++    """Fails."""
++    msg = "bad"
++    raise ValueError(msg)
++
++
++def _call(name: str, args: dict[str, Any], id_: str) -> ToolCall:
++    return ToolCall(name=name, args=args, id=id_)
++
++
++FLAG = "return_tool_output"
++
++
++def _agent(calls: list[list[ToolCall]], **kw: Any) -> Any:
++    return create_agent(
++        FakeToolCallingModel(tool_calls=calls),
++        [read_file, other, boom],
++        middleware=[ToolErrorMiddleware(lambda exc, req: "failed"), EarlyReturnMiddleware(**kw)],
++        checkpointer=InMemorySaver(),
++    )
++
++
++CFG: Any = {"configurable": {"thread_id": "1"}}
++
++
++def test_invalid_max_model_calls() -> None:
++    with pytest.raises(ValueError, match="max_model_calls"):
++        EarlyReturnMiddleware(max_model_calls=0)
++
++
++def test_early_return() -> None:
++    agent = _agent(
++        [
++            [
++                _call("read_file", {"path": "a"}, "1"),
++                _call(FLAG, {}, "2"),
++                _call("other", {"x": "b"}, "3"),
++            ],
++            [],
++        ]
++    )
++    result = agent.invoke({"messages": [HumanMessage("go")]}, CFG)
++    last = result["messages"][-1]
++    assert isinstance(last, AIMessage)
++    assert last.content == "contents of a\n\nother b"
++    assert last.response_metadata["finish_reason"] == "early_return"
++    assert not last.tool_calls
++    assert sum(isinstance(m, AIMessage) for m in result["messages"]) == 2
++
++
++async def test_early_return_async_and_formatter() -> None:
++    agent = _agent(
++        [[_call("read_file", {"path": "a"}, "1"), _call(FLAG, {}, "2")], []],
++        formatter=lambda ms: "|".join(m.content for m in ms),  # type: ignore[misc]
++    )
++    result = await agent.ainvoke({"messages": [HumanMessage("go")]}, CFG)
++    assert result["messages"][-1].content == "contents of a"
++    assert result["messages"][-1].response_metadata["finish_reason"] == "early_return"
++
++
++def test_flag_alone_continues() -> None:
++    agent = _agent([[_call(FLAG, {}, "1")], []])
++    result = agent.invoke({"messages": [HumanMessage("go")]}, CFG)
++    assert result["messages"][-1].response_metadata.get("finish_reason") != "early_return"
++    assert sum(isinstance(m, AIMessage) for m in result["messages"]) == 2
++
++
++def test_error_continues() -> None:
++    agent = _agent([[_call("boom", {}, "1"), _call(FLAG, {}, "2")], []])
++    result = agent.invoke({"messages": [HumanMessage("go")]}, CFG)
++    assert result["messages"][-1].response_metadata.get("finish_reason") != "early_return"
++    assert sum(isinstance(m, AIMessage) for m in result["messages"]) == 2
++
++
++def test_flag_too_late_continues() -> None:
++    agent = _agent(
++        [
++            [_call("read_file", {"path": "a"}, "1")],
++            [_call("read_file", {"path": "b"}, "2"), _call(FLAG, {}, "3")],
++            [],
++        ]
++    )
++    result = agent.invoke({"messages": [HumanMessage("go")]}, CFG)
++    assert sum(isinstance(m, AIMessage) for m in result["messages"]) == 3
++    assert result["messages"][-1].response_metadata.get("finish_reason") != "early_return"
++
++
++def test_unlimited_and_new_turn() -> None:
++    agent = _agent(
++        [
++            [_call("read_file", {"path": "a"}, "1")],
++            [_call("read_file", {"path": "b"}, "2"), _call(FLAG, {}, "3")],
++        ],
++        max_model_calls=None,
++    )
++    result = agent.invoke({"messages": [HumanMessage("go")]}, CFG)
++    assert result["messages"][-1].content == "contents of b"
++
++    agent = _agent(
++        [
++            [_call("read_file", {"path": "a"}, "1"), _call(FLAG, {}, "2")],
++            [_call("read_file", {"path": "b"}, "3"), _call(FLAG, {}, "4")],
++        ]
++    )
++    first = agent.invoke({"messages": [HumanMessage("one")]}, CFG)
++    assert first["messages"][-1].content == "contents of a"
++    second = agent.invoke({"messages": [HumanMessage("two")]}, CFG)
++    assert second["messages"][-1].content == "contents of b"
++
++
++def test_request_binding() -> None:
++    mw = EarlyReturnMiddleware()
++    seen: list[ModelRequest] = []
++
++    def handler(req: ModelRequest) -> ModelResponse:
++        seen.append(req)
++        return ModelResponse(result=[AIMessage("x")])
++
++    def make(messages: list) -> ModelRequest:
++        return ModelRequest(
++            model=FakeToolCallingModel(),  # type: ignore[arg-type]
++            messages=messages,
++            system_message=SystemMessage("base"),
++            tools=[read_file, mw.tools[0]],
++            state={"messages": messages},  # type: ignore[typeddict-item]
++            runtime=None,  # type: ignore[arg-type]
++        )
++
++    mw.wrap_model_call(make([HumanMessage("a")]), handler)
++    names = [t.name for t in seen[0].tools]  # type: ignore[union-attr]
++    assert FLAG in names
++    assert seen[0].system_message is not None
++    text = seen[0].system_message.text
++    assert text.startswith("base") and FLAG in text
++
++    mw.wrap_model_call(make([HumanMessage("a"), AIMessage("b"), HumanMessage("c")]), handler)
++    assert FLAG in [t.name for t in seen[1].tools]  # type: ignore[union-attr]
++
++    late = [HumanMessage("a"), AIMessage("b"), ToolMessage("t", tool_call_id="1")]
++    mw.wrap_model_call(make(late), handler)
++    assert [t.name for t in seen[2].tools] == ["read_file"]  # type: ignore[union-attr]
++    assert seen[2].system_message is not None
++    assert seen[2].system_message.text == "base"

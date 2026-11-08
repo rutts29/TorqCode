@@ -1,0 +1,286 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/model_call_limit.py b/libs/langchain_v1/langchain/agents/middleware/model_call_limit.py
+index f0c31d4..50ad90c 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/model_call_limit.py
++++ b/libs/langchain_v1/langchain/agents/middleware/model_call_limit.py
+@@ -2,11 +2,12 @@
+ 
+ from __future__ import annotations
+ 
++from collections.abc import Callable
+ from typing import TYPE_CHECKING, Annotated, Any, Literal
+ 
+-from langchain_core.messages import AIMessage
++from langchain_core.messages import AIMessage, BaseMessage
+ from langgraph.channels.untracked_value import UntrackedValue
+-from typing_extensions import NotRequired, override
++from typing_extensions import NotRequired, TypedDict, override
+ 
+ from langchain.agents.middleware.types import (
+     AgentMiddleware,
+@@ -34,6 +35,48 @@ class ModelCallLimitState(AgentState[ResponseT]):
+     run_model_call_count: NotRequired[Annotated[int, UntrackedValue, PrivateStateAttr]]
+ 
+ 
++class ModelCallLimitInfo(TypedDict):
++    """Call counts and limits passed to an `on_limit_exceeded` callable."""
++
++    thread_count: int
++    run_count: int
++    thread_limit: int | None
++    run_limit: int | None
++
++
++_MODEL_LIMIT_KEYS = frozenset({"thread_count", "run_count", "thread_limit", "run_limit"})
++_TOOL_LIMIT_KEYS = frozenset(
++    {"tool_name", "thread_count", "run_count", "thread_limit", "run_limit"}
++)
++
++
++def limit_exit_reason(
++    message: BaseMessage,
++) -> Literal["model_call_limit", "tool_call_limit"] | None:
++    """Tell whether a call-limit middleware wrote `message` to end a run.
++
++    Args:
++        message: Any message, typically the last one in a result.
++
++    Returns:
++        `'model_call_limit'` or `'tool_call_limit'` if the message is the notice
++            written by `ModelCallLimitMiddleware` or `ToolCallLimitMiddleware` under
++            `exit_behavior="end"`, otherwise `None`.
++    """
++    if not isinstance(message, AIMessage):
++        return None
++    metadata = message.response_metadata
++    reason = metadata.get("finish_reason")
++    limit = metadata.get("limit")
++    if not isinstance(limit, dict):
++        return None
++    if reason == "model_call_limit" and set(limit) == _MODEL_LIMIT_KEYS:
++        return "model_call_limit"
++    if reason == "tool_call_limit" and set(limit) == _TOOL_LIMIT_KEYS:
++        return "tool_call_limit"
++    return None
++
++
+ def _build_limit_exceeded_message(
+     thread_count: int,
+     run_count: int,
+@@ -129,6 +172,7 @@ class ModelCallLimitMiddleware(
+         thread_limit: int | None = None,
+         run_limit: int | None = None,
+         exit_behavior: Literal["end", "error"] = "end",
++        on_limit_exceeded: str | Callable[[ModelCallLimitInfo], str] | None = None,
+     ) -> None:
+         """Initialize the call tracking middleware.
+ 
+@@ -145,9 +189,17 @@ class ModelCallLimitMiddleware(
+                     inject an artificial AI message indicating that the limit was
+                     exceeded.
+                 - `'error'`: Raise a `ModelCallLimitExceededError`
++            on_limit_exceeded: Replaces the text of the notice written under
++                `exit_behavior='end'`.
++
++                A string is used as is; a callable is called once with a
++                `ModelCallLimitInfo` and returns the text. `None` keeps the default
++                text. The `response_metadata` marker is always set.
+ 
+         Raises:
+-            ValueError: If both limits are `None` or if `exit_behavior` is invalid.
++            ValueError: If both limits are `None`, if `exit_behavior` is invalid, or
++                if `on_limit_exceeded` is given with `exit_behavior='error'`.
++            TypeError: If `on_limit_exceeded` is not `None`, a string or a callable.
+         """
+         super().__init__()
+ 
+@@ -159,9 +211,20 @@ class ModelCallLimitMiddleware(
+             msg = f"Invalid exit_behavior: {exit_behavior}. Must be 'end' or 'error'"
+             raise ValueError(msg)
+ 
++        if on_limit_exceeded is not None and not (
++            isinstance(on_limit_exceeded, str) or callable(on_limit_exceeded)
++        ):
++            msg = "on_limit_exceeded must be None, a string, or a callable"
++            raise TypeError(msg)
++
++        if on_limit_exceeded is not None and exit_behavior == "error":
++            msg = "on_limit_exceeded cannot be used with exit_behavior='error'"
++            raise ValueError(msg)
++
+         self.thread_limit = thread_limit
+         self.run_limit = run_limit
+         self.exit_behavior = exit_behavior
++        self.on_limit_exceeded = on_limit_exceeded
+ 
+     @hook_config(can_jump_to=["end"])
+     @override
+@@ -200,10 +263,27 @@ class ModelCallLimitMiddleware(
+                 )
+             if self.exit_behavior == "end":
+                 # Create a message indicating the limit was exceeded
+-                limit_message = _build_limit_exceeded_message(
+-                    thread_count, run_count, self.thread_limit, self.run_limit
++                info = ModelCallLimitInfo(
++                    thread_count=thread_count,
++                    run_count=run_count,
++                    thread_limit=self.thread_limit,
++                    run_limit=self.run_limit,
++                )
++                if self.on_limit_exceeded is None:
++                    limit_message = _build_limit_exceeded_message(
++                        thread_count, run_count, self.thread_limit, self.run_limit
++                    )
++                elif isinstance(self.on_limit_exceeded, str):
++                    limit_message = self.on_limit_exceeded
++                else:
++                    limit_message = self.on_limit_exceeded(info)
++                limit_ai_message = AIMessage(
++                    content=limit_message,
++                    response_metadata={
++                        "finish_reason": "model_call_limit",
++                        "limit": dict(info),
++                    },
+                 )
+-                limit_ai_message = AIMessage(content=limit_message)
+ 
+                 return {"jump_to": "end", "messages": [limit_ai_message]}
+ 
+diff --git a/libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py b/libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py
+index 620b7bc..4cda1e7 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py
++++ b/libs/langchain_v1/langchain/agents/middleware/tool_call_limit.py
+@@ -450,7 +450,21 @@ class ToolCallLimitMiddleware(AgentMiddleware[ToolCallLimitState[ResponseT], Con
+                 self.run_limit,
+                 self.tool_name,
+             )
+-            artificial_messages.append(AIMessage(content=final_msg_content))
++            artificial_messages.append(
++                AIMessage(
++                    content=final_msg_content,
++                    response_metadata={
++                        "finish_reason": "tool_call_limit",
++                        "limit": {
++                            "tool_name": self.tool_name,
++                            "thread_count": hypothetical_thread_count,
++                            "run_count": final_run_count,
++                            "thread_limit": self.thread_limit,
++                            "run_limit": self.run_limit,
++                        },
++                    },
++                )
++            )
+ 
+             # Since no calls execute after jumping to `"end"`, don't include this batch in
+             # the thread-level count. Only the run-level count tracks attempted calls.
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py
+index dc444f8..01c287d 100644
+--- a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_model_call_limit.py
+@@ -231,3 +231,68 @@ def test_run_limit_resets_between_invocations() -> None:
+         agent.invoke(InputAgentState(messages=[HumanMessage("Hello fourth")]), thread_config)
+     error_msg = str(exc_info.value)
+     assert "thread limit (3/3)" in error_msg
++
++
++def test_limit_marker_and_custom_notice() -> None:
++    from langchain.agents.middleware.model_call_limit import limit_exit_reason
++
++    seen: list[dict] = []
++
++    def notice(info: dict) -> str:
++        seen.append(dict(info))
++        return f"Stopped after {info['run_count']} calls."
++
++    mw = ModelCallLimitMiddleware(run_limit=1, on_limit_exceeded=notice)
++    state = ModelCallLimitState(messages=[], thread_model_call_count=3, run_model_call_count=1)
++    out = mw.before_model(state, Runtime())
++    assert out is not None
++    msg = out["messages"][0]
++    assert msg.content == "Stopped after 1 calls."
++    assert msg.response_metadata == {
++        "finish_reason": "model_call_limit",
++        "limit": {"thread_count": 3, "run_count": 1, "thread_limit": None, "run_limit": 1},
++    }
++    assert len(seen) == 1
++    assert limit_exit_reason(msg) == "model_call_limit"
++
++    out = ModelCallLimitMiddleware(run_limit=1, on_limit_exceeded="done").before_model(
++        state, Runtime()
++    )
++    assert out is not None
++    assert out["messages"][0].content == "done"
++
++    default = ModelCallLimitMiddleware(run_limit=1).before_model(state, Runtime())
++    assert default is not None
++    assert default["messages"][0].content == "Model call limits exceeded: run limit (1/1)"
++
++
++def test_limit_exit_reason_ignores_lookalikes() -> None:
++    from langchain.agents.middleware.model_call_limit import limit_exit_reason
++
++    assert limit_exit_reason(AIMessage("Model call limits exceeded: run limit (1/1)")) is None
++    assert limit_exit_reason(AIMessage("x", response_metadata={"finish_reason": "stop"})) is None
++    assert limit_exit_reason(HumanMessage("hi")) is None
++
++
++def test_on_limit_exceeded_validation() -> None:
++    with pytest.raises(TypeError):
++        ModelCallLimitMiddleware(run_limit=1, on_limit_exceeded=5)  # type: ignore[arg-type]
++    with pytest.raises(ValueError, match="on_limit_exceeded"):
++        ModelCallLimitMiddleware(run_limit=1, exit_behavior="error", on_limit_exceeded="x")
++
++
++def test_marker_survives_checkpointer() -> None:
++    from langchain.agents.middleware.model_call_limit import limit_exit_reason
++
++    agent = create_agent(
++        FakeToolCallingModel(
++            tool_calls=[[{"name": "simple_tool", "args": {"value": "a"}, "id": "1"}]]
++        ),
++        tools=[simple_tool],
++        middleware=[ModelCallLimitMiddleware(run_limit=1)],
++        checkpointer=InMemorySaver(),
++    )
++    cfg: RunnableConfig = {"configurable": {"thread_id": "t"}}
++    agent.invoke({"messages": [HumanMessage("go")]}, cfg)
++    last = agent.get_state(cfg).values["messages"][-1]
++    assert limit_exit_reason(last) == "model_call_limit"
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py
+index d5207a6..20d0c20 100644
+--- a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_tool_call_limit.py
+@@ -3,6 +3,7 @@
+ import pytest
+ from langchain_core.messages import AIMessage, HumanMessage, ToolCall, ToolMessage
+ from langchain_core.tools import tool
++from langgraph.runtime import Runtime
+ from langgraph.checkpoint.memory import InMemorySaver
+ 
+ from langchain.agents.factory import create_agent
+@@ -851,3 +852,26 @@ def test_parallel_mixed_tool_calls_with_specific_tool_limit() -> None:
+     assert len(search_success) == 1, "Should have 1 successful search call"
+     assert len(search_blocked) == 2, "Should have 2 blocked search calls"
+     assert len(calc_success) == 2, "All calculator calls should succeed (not limited)"
++
++
++def test_end_behavior_marks_final_message() -> None:
++    from langchain.agents.middleware.model_call_limit import limit_exit_reason
++
++    mw = ToolCallLimitMiddleware(tool_name="search", run_limit=1, exit_behavior="end")
++    calls = [{"name": "search", "args": {}, "id": str(i)} for i in range(2)]
++    state = {
++        "messages": [AIMessage("", tool_calls=calls)],
++        "run_tool_call_count": {"search": 1},
++        "thread_tool_call_count": {"search": 1},
++    }
++    out = mw.after_model(state, Runtime())  # type: ignore[arg-type]
++    assert out is not None
++    *tool_msgs, final = out["messages"]
++    assert all(not m.response_metadata for m in tool_msgs)
++    assert final.response_metadata["finish_reason"] == "tool_call_limit"
++    limit = final.response_metadata["limit"]
++    assert set(limit) == {"tool_name", "thread_count", "run_count", "thread_limit", "run_limit"}
++    assert limit["tool_name"] == "search"
++    assert limit["run_count"] == 3
++    assert "(3/1 calls)" in final.content
++    assert limit_exit_reason(final) == "tool_call_limit"

@@ -1,0 +1,372 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+index 7ab157c..aa814dd 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
++++ b/libs/langchain_v1/langchain/agents/middleware/human_in_the_loop.py
+@@ -59,6 +59,24 @@ _EDIT_NOTICE = (
+ )
+ """Default text prepended to the result of a tool call a reviewer edited."""
+ 
++_DECISIONS_KEY = "hitl_decisions"
++"""State key mapping tool call ID to the type of the reviewer's decision on it."""
++
++_HITL_METADATA_KEY = "hitl"
++"""`ToolMessage.response_metadata` key recording the reviewer's decision."""
++
++
++def _mark_decision(message: ToolMessage, decision: str) -> ToolMessage:
++    """Return a copy of `message` whose `response_metadata` records the decision."""
++    return message.model_copy(
++        update={
++            "response_metadata": {
++                **message.response_metadata,
++                _HITL_METADATA_KEY: {"decision": decision},
++            }
++        }
++    )
++
+ 
+ class Action(TypedDict):
+     """Represents an action with a name and args."""
+@@ -324,6 +342,7 @@ def _answer_message(tool_call: ToolCall, decision: RejectDecision | RespondDecis
+         name=tool_call["name"],
+         tool_call_id=tool_call["id"],
+         status="success" if decision["type"] == "respond" else "error",
++        response_metadata={_HITL_METADATA_KEY: {"decision": decision["type"]}},
+     )
+ 
+ 
+@@ -439,6 +458,9 @@ class _HumanInTheLoopState(AgentState[ResponseT]):
+     hitl_edited_tool_calls: NotRequired[Annotated[dict[str, Action], PrivateStateAttr]]
+     """Track tool call edits from `after_model`, so they can be used by `wrap_tool_call`."""
+ 
++    hitl_decisions: NotRequired[Annotated[dict[str, str], PrivateStateAttr]]
++    """Track approve and edit decisions from `after_model`, so `wrap_tool_call` can record them."""
++
+ 
+ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+     """Pause the agent so a person can review tool calls before they run.
+@@ -845,7 +867,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+ 
+     def _resolve_per_call(
+         self, request: ToolCallRequest
+-    ) -> tuple[ToolCallRequest, Action | None] | ToolMessage:
++    ) -> tuple[ToolCallRequest, Action | None, str | None] | ToolMessage:
+         """Ask the reviewer about one tool call, if it's gated.
+ 
+         Returns the request to run, with the reviewer's call if they edited it, or the
+@@ -854,10 +876,10 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         tool_call = request.tool_call
+         config = self.interrupt_on.get(tool_call["name"])
+         if config is None:
+-            return request, None
++            return request, None, None
+         when = config.get("when")
+         if when is not None and not when(request):
+-            return request, None
++            return request, None, None
+ 
+         value = self._tool_approval_request(request, config)
+         response_schema = _decision_schema(
+@@ -867,11 +889,11 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         # comes back as one of this tool's allowed decisions.
+         decision = interrupt(value, response_schema=response_schema)
+         if decision["type"] == "approve":
+-            return request, None
++            return request, None, "approve"
+         if decision["type"] == "edit":
+             # The schema pinned the tool name, so this is always the same tool.
+             executed = decision["edited_action"]
+-            return self._apply_edit(request, executed), executed
++            return self._apply_edit(request, executed), executed, "edit"
+         return _answer_message(tool_call, decision)
+ 
+     def after_model(
+@@ -920,9 +942,12 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         # If no interrupts needed, return early, dropping any earlier turn's edits so
+         # they cannot be applied to this turn's tool calls.
+         if not action_requests:
++            stale: dict[str, Any] = {}
+             if state.get(_EDITED_TOOL_CALLS_KEY):
+-                return {_EDITED_TOOL_CALLS_KEY: {}}
+-            return None
++                stale[_EDITED_TOOL_CALLS_KEY] = {}
++            if state.get(_DECISIONS_KEY):
++                stale[_DECISIONS_KEY] = {}
++            return stale or None
+ 
+         # Create single HITLRequest with all actions and configs
+         hitl_request = HITLRequest(
+@@ -942,6 +967,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         revised_tool_calls: list[ToolCall] = []
+         artificial_tool_messages: list[ToolMessage] = []
+         edited_tool_calls: dict[str, Action] = {}
++        decision_types: dict[str, str] = {}
+         decision_idx = 0
+ 
+         for idx, tool_call in enumerate(last_ai_msg.tool_calls):
+@@ -956,6 +982,11 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+                 )
+                 if revised_tool_call is not None:
+                     revised_tool_calls.append(revised_tool_call)
++                    if (call_id := revised_tool_call.get("id")) and decision["type"] in {
++                        "approve",
++                        "edit",
++                    }:
++                        decision_types[call_id] = decision["type"]
+                     if decision["type"] == "edit" and (edited_id := revised_tool_call.get("id")):
+                         edited_tool_calls[edited_id] = decision["edited_action"]
+                 if tool_message:
+@@ -969,10 +1000,14 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+ 
+         # `wrap_tool_call` reads this back to substitute and annotate the call. Always
+         # written, so an earlier turn's edits cannot survive into this one.
+-        return {
++        update: dict[str, Any] = {
+             "messages": [last_ai_msg, *artificial_tool_messages],
+             _EDITED_TOOL_CALLS_KEY: edited_tool_calls,
+         }
++        # Likewise for the decisions `wrap_tool_call` records on the results.
++        if decision_types or state.get(_DECISIONS_KEY):
++            update[_DECISIONS_KEY] = decision_types
++        return update
+ 
+     async def aafter_model(
+         self, state: AgentState[Any], runtime: Runtime[ContextT]
+@@ -999,6 +1034,16 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             return executed
+         return None
+ 
++    @staticmethod
++    def _recorded_decision(request: ToolCallRequest, *, edited: bool) -> str | None:
++        """The type of the reviewer's approve or edit decision on this call, if any."""
++        if edited:
++            return "edit"
++        tool_call_id = request.tool_call.get("id")
++        if not tool_call_id:
++            return None
++        return (request.state.get(_DECISIONS_KEY) or {}).get(tool_call_id)
++
+     def _apply_edit(self, request: ToolCallRequest, executed: Action) -> ToolCallRequest:
+         """Point the request at the reviewer's call, resolving a redirected tool.
+ 
+@@ -1064,13 +1109,19 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+         result: ToolMessage | Command[Any],
+         request: ToolCallRequest,
+         executed: Action | None,
++        decision: str | None,
+     ) -> ToolMessage | Command[Any]:
+-        """Tell the model a reviewer replaced the call, and with what."""
+-        if not self.edit_notice or executed is None:
++        """Record the reviewer's decision, and tell the model if they replaced the call."""
++        if decision is None:
+             return result
+ 
++        def annotate(message: ToolMessage) -> ToolMessage:
++            if executed is not None:
++                message = self._prepend_notice(message, executed)
++            return _mark_decision(message, decision)
++
+         if isinstance(result, ToolMessage):
+-            return self._prepend_notice(result, executed)
++            return annotate(result)
+ 
+         # A `Command` carries the `ToolMessage` in its state update.
+         if not isinstance(result, Command) or not isinstance(result.update, dict):
+@@ -1084,7 +1135,7 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             update={
+                 **result.update,
+                 "messages": [
+-                    self._prepend_notice(message, executed)
++                    annotate(message)
+                     if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id
+                     else message
+                     for message in messages
+@@ -1118,12 +1169,13 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             resolved = self._resolve_per_call(request)
+             if isinstance(resolved, ToolMessage):
+                 return resolved
+-            to_run, executed = resolved
+-            return self._annotate_edited_result(handler(to_run), to_run, executed)
++            to_run, executed, decision = resolved
++            return self._annotate_edited_result(handler(to_run), to_run, executed, decision)
+         executed = self._reviewer_edit(request)
+         if executed is not None:
+             request = self._apply_edit(request, executed)
+-        return self._annotate_edited_result(handler(request), request, executed)
++        decision = self._recorded_decision(request, edited=executed is not None)
++        return self._annotate_edited_result(handler(request), request, executed, decision)
+ 
+     async def awrap_tool_call(
+         self,
+@@ -1151,9 +1203,10 @@ class HumanInTheLoopMiddleware(AgentMiddleware[StateT, ContextT, ResponseT]):
+             resolved = self._resolve_per_call(request)
+             if isinstance(resolved, ToolMessage):
+                 return resolved
+-            to_run, executed = resolved
+-            return self._annotate_edited_result(await handler(to_run), to_run, executed)
++            to_run, executed, decision = resolved
++            return self._annotate_edited_result(await handler(to_run), to_run, executed, decision)
+         executed = self._reviewer_edit(request)
+         if executed is not None:
+             request = self._apply_edit(request, executed)
+-        return self._annotate_edited_result(await handler(request), request, executed)
++        decision = self._recorded_decision(request, edited=executed is not None)
++        return self._annotate_edited_result(await handler(request), request, executed, decision)
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
+index 09aced7..cfc6c5b 100644
+--- a/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
++++ b/libs/langchain_v1/tests/unit_tests/agents/middleware/implementations/test_human_in_the_loop.py
+@@ -1,3 +1,4 @@
++import asyncio
+ import re
+ import sys
+ from types import SimpleNamespace
+@@ -2407,3 +2408,148 @@ def test_batched_duplicate_or_missing_call_ids_refuse_id_matching_but_not_positi
+         return_value={"decisions": [{"type": "approve"}, {"type": "approve"}]},
+     ):
+         assert middleware.after_model(state, Runtime()) is not None
++
++
++# --- Decision recorded on the tool message (`response_metadata["hitl"]`) ---
++
++
++def _hitl_agent(mode: str, *, edit_notice: str | None = "notice") -> Any:
++    @tool
++    def send_email(to: str) -> Command[Any] | str:
++        """Send an email."""
++        return f"sent to {to}"
++
++    @tool
++    def send_cmd(to: str, runtime: ToolRuntime) -> Command[Any]:
++        """Send, returning a Command."""
++        return Command(
++            update={
++                "messages": [
++                    ToolMessage("cmd", tool_call_id=runtime.tool_call_id or "", name="send_cmd"),
++                    ToolMessage("other", tool_call_id="other", name="x"),
++                ]
++            }
++        )
++
++    @tool
++    def read(path: str) -> str:
++        """Read."""
++        return path
++
++    turn1 = [
++        ToolCall(name="send_email", args={"to": "a"}, id="c1"),
++        ToolCall(name="read", args={"path": "p"}, id="c2"),
++        ToolCall(name="send_cmd", args={"to": "a"}, id="c3"),
++    ]
++    turn2 = [ToolCall(name="send_email", args={"to": "b"}, id="c4")]
++    return create_agent(
++        model=FakeToolCallingModel(tool_calls=[turn1, turn2, []]),
++        tools=[send_email, send_cmd, read],
++        middleware=[
++            HumanInTheLoopMiddleware(
++                {"send_email": True, "send_cmd": True, "read": False},
++                interrupt_mode=cast("InterruptMode", mode),
++                edit_notice=edit_notice,
++            )
++        ],
++        checkpointer=InMemorySaver(),
++    )
++
++
++def _decisions(messages: list[Any]) -> dict[str, Any]:
++    return {
++        m.tool_call_id + ":" + str(m.content): m.response_metadata.get("hitl")
++        for m in messages
++        if isinstance(m, ToolMessage)
++    }
++
++
++@pytest.mark.parametrize("mode", ["batched", "per_call"])
++@pytest.mark.parametrize("edit_notice", ["notice", None])
++@pytest.mark.parametrize("is_async", [False, True])
++async def test_decision_is_recorded_on_tool_messages(
++    mode: str, edit_notice: str | None, is_async: bool
++) -> None:
++    agent = _hitl_agent(mode, edit_notice=edit_notice)
++    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
++    inp: Any = {"messages": [HumanMessage("go")]}
++
++    async def run(value: Any) -> Any:
++        if is_async:
++            return await agent.ainvoke(value, config)
++        return await asyncio.to_thread(agent.invoke, value, config)
++
++    first = await run(inp)
++    approve = {"type": "approve"}
++    edit = {"type": "edit", "edited_action": {"name": "send_cmd", "args": {"to": "z"}}}
++    if mode == "batched":
++        resume: Any = {"decisions": [approve, edit]}
++        second = await run(Command(resume=resume))
++    else:
++        answers = {i.id: approve if "send_email" in str(i.value) else edit for i in first["__interrupt__"]}
++        second = await run(Command(resume=answers))
++    # Turn two: the same tool is reviewed again, and rejected.
++    reject = {"type": "reject", "message": "no"}
++    if mode == "batched":
++        final = await run(Command(resume={"decisions": [reject]}))
++    else:
++        [intr] = second["__interrupt__"]
++        final = await run(Command(resume={intr.id: reject}))
++
++    by_id = {
++        m.tool_call_id: m for m in final["messages"] if isinstance(m, ToolMessage)
++    }
++    assert by_id["c1"].response_metadata["hitl"] == {"decision": "approve"}
++    assert "hitl" not in by_id["c2"].response_metadata  # `False`: never reviewed
++    assert by_id["c3"].response_metadata["hitl"] == {"decision": "edit"}
++    assert by_id["c4"].response_metadata["hitl"] == {"decision": "reject"}
++    assert by_id["c4"].status == "error"
++
++
++@pytest.mark.parametrize("mode", ["batched", "per_call"])
++def test_decision_marks_only_this_calls_message_in_a_command(mode: str) -> None:
++    agent = _hitl_agent(mode)
++    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
++    first = agent.invoke({"messages": [HumanMessage("go")]}, config)
++    approve = {"type": "approve"}
++    if mode == "batched":
++        agent.invoke(Command(resume={"decisions": [approve, approve]}), config)
++    else:
++        agent.invoke(Command(resume={i.id: approve for i in first["__interrupt__"]}), config)
++    messages = agent.get_state(config).values["messages"]
++    cmd = [m for m in messages if isinstance(m, ToolMessage) and m.content in ("cmd", "other")]
++    assert {m.content: m.response_metadata.get("hitl") for m in cmd} == {
++        "cmd": {"decision": "approve"},
++        "other": None,
++    }
++
++
++@pytest.mark.parametrize("mode", ["batched", "per_call"])
++def test_respond_is_recorded_and_existing_metadata_is_kept(mode: str) -> None:
++    @tool
++    def send_email(to: str) -> ToolMessage:
++        """Send an email."""
++        return ToolMessage(
++            f"sent {to}", tool_call_id="c1", name="send_email", response_metadata={"k": 1}
++        )
++
++    agent = create_agent(
++        model=FakeToolCallingModel(
++            tool_calls=[[ToolCall(name="send_email", args={"to": "a"}, id="c1")], []]
++        ),
++        tools=[send_email],
++        middleware=[
++            HumanInTheLoopMiddleware(
++                {"send_email": True}, interrupt_mode=cast("InterruptMode", mode)
++            )
++        ],
++        checkpointer=InMemorySaver(),
++    )
++    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
++    [intr] = agent.invoke({"messages": [HumanMessage("go")]}, config)["__interrupt__"]
++    resume: Any = (
++        {"decisions": [{"type": "approve"}]} if mode == "batched" else {intr.id: {"type": "approve"}}
++    )
++    final = agent.invoke(Command(resume=resume), config)
++    [message] = [m for m in final["messages"] if isinstance(m, ToolMessage)]
++    assert message.response_metadata == {"k": 1, "hitl": {"decision": "approve"}}

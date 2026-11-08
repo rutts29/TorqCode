@@ -1,0 +1,69 @@
+run  workload      setup  agents  pass  land  wall s  throttle s  cpu s   input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h %
+---  ------------  -----  ------  ----  ----  ------  ----------  ------  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  ----
+S0   langchain_v1  S0     1       8/8   8/8   1602.1  0.0         998.4   184    246.6k   2.27M    85.4k   325.3k      0       706.5k   $2.07  $2.07     10%       0      0    0       0      0     0        7.0 
+S2   langchain_v1  S2     4       7/8   8/8   746.8   0.0         1055.2  198    246.6k   2.53M    84.1k   409.4k      0       723.3k   $2.08  $2.08     9%        1      0    0       0      0     0        3.0 
+S4   langchain_v1  S4     4       8/8   8/8   772.0   0.0         1101.3  210    264.8k   2.65M    80.1k   374.4k      0       556.9k   $2.13  $2.13     9%        2      0    0       0      0     0        7.0 
+S3   langchain_v1  S3     4       6/8   8/8   1512.6  0.0         2172.2  236    287.9k   3.41M    79.3k   629.5k      0       772.1k   $2.29  $2.29     8%        0      1    0       0      0     0        8.0 
+* = fake agent, synthetic tokens
+
+Workload langchain_v1: 4 run(s), {'S0': 1, 'S2': 1, 'S4': 1, 'S3': 1}; load at start [2.03, 2.49, 2.42, 0.33], DIFFERS; dates ['2026-11-08'], same day; models ['claude-sonnet-5-5']
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 8 common task(s)
+task                   hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+early-return           1.00            1.00            +0.00             264.0k     275.2k     +11.2k       0.23     0.23     +0.00      0.00           0.00           +0.00          
+final-response-stream  1.00            1.00            +0.00             607.2k     745.4k     +138.1k      0.36     0.41     +0.04      0.00           0.00           +0.00          
+fork-agent             1.00            0.00            -1.00             318.7k     275.3k     -43.4k       0.25     0.22     -0.04      0.00           0.00           +0.00          
+hitl-decision-ids      1.00            1.00            +0.00             247.2k     298.0k     +50.8k       0.19     0.22     +0.02      0.00           0.00           +0.00          
+hitl-decision-record   1.00            1.00            +0.00             323.0k     491.7k     +168.8k      0.27     0.27     -0.01      0.00           1.00           +1.00          
+limit-exit-marker      1.00            1.00            +0.00             177.2k     152.0k     -25.3k       0.16     0.15     -0.01      0.00           0.00           +0.00          
+middleware-errors      1.00            1.00            +0.00             419.8k     264.3k     -155.5k      0.31     0.25     -0.06      0.00           0.00           +0.00          
+pii-pseudonymize       1.00            1.00            +0.00             245.6k     363.6k     +118.0k      0.29     0.34     +0.05      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.125; one run per setup, so no interval
+  tokens: mean paired difference +32848.250; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.002; one run per setup, so no interval
+  rejections: mean paired difference +0.125; one run per setup, so no interval
+
+S4 - S0: 1 vs 1 run(s), 8 common task(s)
+task                   hidden_pass S0  hidden_pass S4  hidden_pass diff  tokens S0  tokens S4  tokens diff  cost S0  cost S4  cost diff  rejections S0  rejections S4  rejections diff
+early-return           1.00            1.00            +0.00             264.0k     249.1k     -14.9k       0.23     0.22     -0.00      0.00           0.00           +0.00          
+final-response-stream  1.00            1.00            +0.00             607.2k     574.3k     -33.0k       0.36     0.38     +0.01      0.00           0.00           +0.00          
+fork-agent             1.00            1.00            +0.00             318.7k     222.3k     -96.4k       0.25     0.20     -0.05      0.00           0.00           +0.00          
+hitl-decision-ids      1.00            1.00            +0.00             247.2k     257.2k     +10.0k       0.19     0.21     +0.02      0.00           0.00           +0.00          
+hitl-decision-record   1.00            1.00            +0.00             323.0k     464.4k     +141.5k      0.27     0.27     -0.01      0.00           1.00           +1.00          
+limit-exit-marker      1.00            1.00            +0.00             177.2k     155.7k     -21.5k       0.16     0.16     -0.00      0.00           0.00           +0.00          
+middleware-errors      1.00            1.00            +0.00             419.8k     742.0k     +322.2k      0.31     0.40     +0.09      0.00           1.00           +1.00          
+pii-pseudonymize       1.00            1.00            +0.00             245.6k     330.4k     +84.8k       0.29     0.29     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +49089.375; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.007; one run per setup, so no interval
+  rejections: mean paired difference +0.250; one run per setup, so no interval
+
+S3 - S0: 1 vs 1 run(s), 8 common task(s)
+task                   hidden_pass S0  hidden_pass S3  hidden_pass diff  tokens S0  tokens S3  tokens diff  cost S0  cost S3  cost diff  rejections S0  rejections S3  rejections diff
+early-return           1.00            1.00            +0.00             264.0k     329.1k     +65.1k       0.23     0.23     +0.01      0.00           0.00           +0.00          
+final-response-stream  1.00            1.00            +0.00             607.2k     827.4k     +220.2k      0.36     0.46     +0.09      0.00           0.00           +0.00          
+fork-agent             1.00            0.00            -1.00             318.7k     410.9k     +92.2k       0.25     0.25     +0.00      0.00           0.00           +0.00          
+hitl-decision-ids      1.00            1.00            +0.00             247.2k     409.2k     +162.0k      0.19     0.24     +0.05      0.00           1.00           +1.00          
+hitl-decision-record   1.00            1.00            +0.00             323.0k     468.9k     +145.9k      0.27     0.26     -0.02      0.00           0.00           +0.00          
+limit-exit-marker      1.00            1.00            +0.00             177.2k     259.2k     +82.0k       0.16     0.17     +0.01      0.00           0.00           +0.00          
+middleware-errors      1.00            0.00            -1.00             419.8k     603.4k     +183.6k      0.31     0.34     +0.03      0.00           0.00           +0.00          
+pii-pseudonymize       1.00            1.00            +0.00             245.6k     469.2k     +223.6k      0.29     0.33     +0.04      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.250; one run per setup, so no interval
+  tokens: mean paired difference +146817.250; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.027; one run per setup, so no interval
+  rejections: mean paired difference +0.125; one run per setup, so no interval
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed'), ('S3', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S0 vs S2: mean 0.40 over 8 tasks: early-return 0.45, final-response-stream 0.46, fork-agent 0.51, hitl-decision-ids 0.34, hitl-decision-record 0.23, limit-exit-marker 0.53, middleware-errors 0.37, pii-pseudonymize 0.28
+  S0 vs S3: mean 0.43 over 8 tasks: early-return 0.47, final-response-stream 0.39, fork-agent 0.62, hitl-decision-ids 0.48, hitl-decision-record 0.26, limit-exit-marker 0.60, middleware-errors 0.36, pii-pseudonymize 0.30
+  S0 vs S4: mean 0.42 over 8 tasks: early-return 0.40, final-response-stream 0.35, fork-agent 0.51, hitl-decision-ids 0.43, hitl-decision-record 0.36, limit-exit-marker 0.57, middleware-errors 0.34, pii-pseudonymize 0.37
+  S2 vs S3: mean 0.43 over 8 tasks: early-return 0.46, final-response-stream 0.41, fork-agent 0.51, hitl-decision-ids 0.43, hitl-decision-record 0.44, limit-exit-marker 0.60, middleware-errors 0.34, pii-pseudonymize 0.27
+  S2 vs S4: mean 0.47 over 8 tasks: early-return 0.52, final-response-stream 0.40, fork-agent 0.54, hitl-decision-ids 0.40, hitl-decision-record 0.44, limit-exit-marker 0.70, middleware-errors 0.41, pii-pseudonymize 0.35
+  S3 vs S4: mean 0.42 over 8 tasks: early-return 0.43, final-response-stream 0.35, fork-agent 0.54, hitl-decision-ids 0.43, hitl-decision-record 0.36, limit-exit-marker 0.63, middleware-errors 0.36, pii-pseudonymize 0.28
+
+Tool calls per run (workload/setup): {"langchain_v1/S0": {"Bash": 85, "bash": 1}, "langchain_v1/S2": {"Bash": 90}, "langchain_v1/S4": {"Bash": 93}, "langchain_v1/S3": {"Bash": 94, "mcp__fleet__lease_acquire": 9, "mcp__fleet__land_submit": 9, "mcp__fleet__land_wait": 9, "mcp__fleet__board_intents": 8, "mcp__fleet__trunk_digest": 8, "mcp__fleet__workspace_sync": 3, "Read": 2, "bash": 1}}
+

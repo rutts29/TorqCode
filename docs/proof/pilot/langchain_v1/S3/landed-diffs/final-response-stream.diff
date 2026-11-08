@@ -1,0 +1,344 @@
+diff --git a/libs/langchain_v1/langchain/agents/_final_response_transformer.py b/libs/langchain_v1/langchain/agents/_final_response_transformer.py
+new file mode 100644
+index 0000000..de4b453
+--- /dev/null
++++ b/libs/langchain_v1/langchain/agents/_final_response_transformer.py
+@@ -0,0 +1,142 @@
++"""Project only the agent's final response text as `run.final_response`.
++
++Which model call is the last one cannot be known while it streams, because many
++providers send text before tool calls. So the text of each *model turn* (one
++call of the agent's own model, in the `model` node, at the run's own level) is
++held back until the turn finishes. A turn that finished without tool calls
++releases its text chunks, in order; a turn with any tool call drops its text.
++"""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING, Any, ClassVar
++
++from langchain_core.messages import AIMessageChunk, BaseMessage, ToolMessage
++from langgraph.stream import StreamTransformer
++from langgraph.stream.stream_channel import StreamChannel
++
++if TYPE_CHECKING:
++    from langgraph.stream._types import ProtocolEvent
++
++_MODEL_NODE = "model"
++_TOOL_CALL_BLOCK_TYPES = frozenset({"tool_call", "tool_call_chunk", "invalid_tool_call"})
++
++
++class FinalResponseTransformer(StreamTransformer):
++    """Expose the text of the agent's final model turn on `run.final_response`."""
++
++    _native: ClassVar[bool] = True
++    required_stream_modes: ClassVar[tuple[str, ...]] = ("messages",)
++
++    def __init__(self, scope: tuple[str, ...] = ()) -> None:
++        """Initialize the transformer, scoped to a single mux/namespace.
++
++        Args:
++            scope: The namespace tuple the owning mux is scoped to.
++        """
++        super().__init__(scope)
++        self._scope_list: list[str] = list(scope)
++        self._log: StreamChannel[str] = StreamChannel()
++        # Per model call (keyed by run id): buffered text chunks and whether a
++        # tool call was seen.
++        self._turns: dict[str, tuple[list[tuple[int, str]], list[bool]]] = {}
++
++    def init(self) -> dict[str, Any]:
++        """Return the `final_response` projection."""
++        return {"final_response": self._log}
++
++    def process(self, event: ProtocolEvent) -> bool:
++        """Buffer model-turn text and release it when a turn ends without tool calls.
++
++        Args:
++            event: The protocol event to observe.
++
++        Returns:
++            Always `True`; this transformer never drops events.
++        """
++        if event["method"] != "messages":
++            return True
++        params = event["params"]
++        if params["namespace"] != self._scope_list:
++            return True
++        payload, metadata = params["data"]
++        if not metadata or metadata.get("langgraph_node") != _MODEL_NODE:
++            return True
++
++        if isinstance(payload, dict) and "event" in payload:
++            self._on_protocol_event(payload, str(metadata.get("run_id", "")))
++        elif (
++            isinstance(payload, BaseMessage)
++            and not isinstance(payload, (AIMessageChunk, ToolMessage))
++            and payload.type == "ai"
++        ):
++            # Non-streaming model: the whole message arrives at once.
++            tool_calls = getattr(payload, "tool_calls", None)
++            invalid = getattr(payload, "invalid_tool_calls", None)
++            if not (tool_calls or invalid) and payload.text:
++                self._log.push(payload.text)
++        return True
++
++    def _on_protocol_event(self, data: dict[str, Any], run_id: str) -> None:
++        kind = data.get("event")
++        if kind == "message-start":
++            if data.get("role") == "tool":
++                self._turns.pop(run_id, None)
++                return
++            self._turns[run_id] = ([], [False])
++            return
++        turn = self._turns.get(run_id)
++        if turn is None:
++            return
++        chunks, has_tool_call = turn
++        if kind == "content-block-start":
++            content = data.get("content") or {}
++            block_type = content.get("type")
++            if block_type in _TOOL_CALL_BLOCK_TYPES:
++                has_tool_call[0] = True
++            elif block_type == "text" and content.get("text"):
++                chunks.append((data.get("index", 0), content["text"]))
++        elif kind == "content-block-delta":
++            delta = data.get("delta") or {}
++            if delta.get("type") == "text-delta" and delta.get("text"):
++                chunks.append((data.get("index", 0), delta["text"]))
++            elif delta.get("type") == "tool-call-delta":
++                has_tool_call[0] = True
++        elif kind == "content-block-finish":
++            content = data.get("content") or {}
++            if content.get("type") in _TOOL_CALL_BLOCK_TYPES:
++                has_tool_call[0] = True
++            elif content.get("type") == "text":
++                self._reconcile_block(chunks, data.get("index", 0), content.get("text") or "")
++        elif kind == "message-finish":
++            del self._turns[run_id]
++            if not has_tool_call[0]:
++                for _, chunk in chunks:
++                    self._log.push(chunk)
++        elif kind == "error":
++            del self._turns[run_id]
++
++    @staticmethod
++    def _reconcile_block(chunks: list[tuple[int, str]], index: int, final: str) -> None:
++        """Make a block's buffered chunks add up to its finalized text.
++
++        Middleware that rewrites text while streaming (e.g. PII redaction) may
++        hold text back from the deltas and release it in the block's final
++        content, so the finished block is the authority on the text.
++        """
++        joined = "".join(text for i, text in chunks if i == index)
++        if joined == final:
++            return
++        if final.startswith(joined):
++            chunks.append((index, final[len(joined) :]))
++            return
++        chunks[:] = [c for c in chunks if c[0] != index]
++        chunks.append((index, final))
++
++    def finalize(self) -> None:
++        """Drop turns that never finished."""
++        self._turns.clear()
++
++    def fail(self, err: BaseException) -> None:
++        """Drop turns that never finished; the mux surfaces the error on the channel."""
++        self._turns.clear()
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index ec3ea90..9b1f3ad 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -40,6 +40,7 @@ from langgraph.types import Command, Send
+ from langsmith import traceable
+ from typing_extensions import NotRequired, Required, TypedDict, overload
+ 
++from langchain.agents._final_response_transformer import FinalResponseTransformer
+ from langchain.agents._subagent_transformer import SubagentTransformer
+ from langchain.agents.errors import MiddlewareError
+ from langchain.agents.middleware._trace_policy import (
+@@ -2110,6 +2111,7 @@ def create_agent(
+             [
+                 ToolCallTransformer,
+                 SubagentTransformer,
++                FinalResponseTransformer,
+                 *middleware_transformers,
+                 *(transformers or ()),
+             ]
+diff --git a/libs/langchain_v1/tests/unit_tests/agents/test_final_response_transformer.py b/libs/langchain_v1/tests/unit_tests/agents/test_final_response_transformer.py
+new file mode 100644
+index 0000000..cf184e8
+--- /dev/null
++++ b/libs/langchain_v1/tests/unit_tests/agents/test_final_response_transformer.py
+@@ -0,0 +1,170 @@
++"""Tests for `run.final_response` (langchain.agents._final_response_transformer)."""
++
++from __future__ import annotations
++
++from typing import Any
++
++import pytest
++from langchain_core.language_models.chat_models import BaseChatModel
++from langchain_core.messages import AIMessage, AIMessageChunk
++from langchain_core.outputs import ChatGenerationChunk
++from langchain_core.tools import tool
++
++from langchain.agents import create_agent
++from langchain.agents.middleware import ModelCallLimitMiddleware, PIIMiddleware
++from langchain.agents.middleware.internal_call_transformer import internal_call_metadata
++from tests.unit_tests.agents.model import FakeToolCallingModel
++
++pytestmark = pytest.mark.filterwarnings(
++    "ignore::langchain_core._api.beta_decorator.LangChainBetaWarning"
++)
++
++_INPUT: Any = {"messages": [("user", "hi")]}
++_CALL = {"name": "search", "args": '{"q": "a"}', "id": "1", "index": 0}
++
++
++class StreamingModel(BaseChatModel):
++    """Streams each turn's chunks; a turn that is an Exception is raised."""
++
++    turns: list[Any]
++    turn: int = 0
++
++    @property
++    def _llm_type(self) -> str:
++        return "streaming-fake"
++
++    def bind_tools(self, tools: Any, **kwargs: Any) -> StreamingModel:
++        return self
++
++    def _generate(self, *args: Any, **kwargs: Any) -> Any:
++        raise NotImplementedError
++
++    def _stream(self, *args: Any, **kwargs: Any) -> Any:
++        turn = self.turns[self.turn]
++        self.turn += 1
++        for chunk in turn:
++            if isinstance(chunk, Exception):
++                raise chunk
++            yield ChatGenerationChunk(message=chunk)
++
++
++@tool
++def search(q: str) -> str:
++    """Search."""
++    return "result"
++
++
++@tool(return_direct=True)
++def direct(q: str) -> str:
++    """Direct."""
++    return "direct result"
++
++
++def _tool_turn(*texts: str) -> list[Any]:
++    return [
++        *(AIMessageChunk(content=t) for t in texts),
++        AIMessageChunk(content="", tool_call_chunks=[_CALL]),
++    ]
++
++
++def test_drops_text_before_tool_call_keeps_chunks() -> None:
++    model = StreamingModel(
++        turns=[
++            _tool_turn("let ", "me look"),
++            [AIMessageChunk(content="the "), AIMessageChunk(content="answer")],
++        ]
++    )
++    run = create_agent(model, [search]).stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == ["the ", "answer"]  # type: ignore[attr-defined]
++
++
++def test_extensions_and_independence() -> None:
++    model = StreamingModel(turns=[[AIMessageChunk(content="a"), AIMessageChunk(content="b")]])
++    run = create_agent(model, []).stream_events(_INPUT, version="v3")
++    assert run.extensions["final_response"] is run.final_response  # type: ignore[attr-defined]
++    assert list(run.final_response) == ["a", "b"]  # type: ignore[attr-defined]
++
++
++def test_non_streaming_model_single_chunk() -> None:
++    call = {"args": {"q": "a"}, "id": "1", "name": "search"}
++    model = FakeToolCallingModel(tool_calls=[[call], []])
++    run = create_agent(model, [search]).stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == ["hi-hi-result"]  # type: ignore[attr-defined]
++
++
++async def test_async_stream() -> None:
++    model = StreamingModel(turns=[_tool_turn("x"), [AIMessageChunk(content="done")]])
++    run = await create_agent(model, [search]).astream_events(_INPUT, version="v3")
++    assert [c async for c in run.final_response] == ["done"]  # type: ignore[attr-defined]
++
++
++def test_nested_agent_text_excluded() -> None:
++    inner_model = StreamingModel(turns=[[AIMessageChunk(content="inner")]])
++    inner = create_agent(inner_model, [], name="inner")
++
++    @tool("ask")
++    def ask(q: str) -> str:
++        """Ask."""
++        return str(inner.invoke({"messages": [("user", q)]})["messages"][-1].content)
++
++    outer = StreamingModel(
++        turns=[
++            [AIMessageChunk(content="", tool_call_chunks=[{**_CALL, "name": "ask"}])],
++            [AIMessageChunk(content="outer")],
++        ]
++    )
++    run = create_agent(outer, [ask], name="outer").stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == ["outer"]  # type: ignore[attr-defined]
++
++
++def test_internal_call_excluded() -> None:
++    from langchain.agents.middleware import AgentMiddleware
++    from langchain.agents.middleware.internal_call_transformer import InternalCallTransformer
++
++    internal = StreamingModel(turns=[[AIMessageChunk(content="secret")]])
++
++    class Mw(AgentMiddleware):
++        transformers = (InternalCallTransformer,)
++
++        def before_model(self, state: Any, runtime: Any) -> None:
++            internal.invoke("x", config={"metadata": internal_call_metadata()})
++
++    model = StreamingModel(turns=[[AIMessageChunk(content="real")]])
++    run = create_agent(model, [], middleware=[Mw()]).stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == ["real"]  # type: ignore[attr-defined]
++
++
++def test_middleware_message_and_return_direct_yield_nothing() -> None:
++    model = StreamingModel(turns=[[AIMessageChunk(content="x")]] * 2)
++    agent = create_agent(model, [], middleware=[ModelCallLimitMiddleware(run_limit=0)])
++    run = agent.stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == []  # type: ignore[attr-defined]
++
++    chunk = AIMessageChunk(content="", tool_call_chunks=[{**_CALL, "name": "direct"}])
++    model = StreamingModel(turns=[[chunk]])
++    run = create_agent(model, [direct]).stream_events(_INPUT, version="v3")
++    assert list(run.final_response) == []  # type: ignore[attr-defined]
++
++
++def test_failed_turn_raises_without_text() -> None:
++    model = StreamingModel(turns=[[AIMessageChunk(content="partial"), RuntimeError("boom")]])
++    run = create_agent(model, []).stream_events(_INPUT, version="v3")
++    got: list[str] = []
++    with pytest.raises(RuntimeError, match="boom"):
++        got.extend(run.final_response)  # type: ignore[attr-defined]
++    assert got == []
++
++
++def test_pii_redaction_applied() -> None:
++    model = StreamingModel(
++        turns=[
++            [AIMessageChunk(content="mail me at "), AIMessageChunk(content="john@example.com ok")]
++        ]
++    )
++    agent = create_agent(
++        model, [], middleware=[PIIMiddleware("email", strategy="redact", apply_to_output=True)]
++    )
++    run = agent.stream_events(_INPUT, version="v3")
++    text = "".join(run.final_response)  # type: ignore[attr-defined]
++    assert "john@example.com" not in text
++    assert "[REDACTED_EMAIL]" in text
