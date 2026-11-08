@@ -36,5 +36,12 @@
     "max_turns": 60,
     "suite_timeout_s": 150,
     "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-langchain_v1): longest agent time 332 s, most turns 20, median agent time 141 s. Rule: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (56 s): 900 + 170 = 1100 s (unchanged from the guess). Turns 1.5x = 30, floor 60 decides. Pilot machines: rescale per protocol A1. S3 doubles. fastmcp is a legitimate test dependency here, so it is not the leak target. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 44.7 s; suite timeout = 3x that; task timeout recomputed with that slot room."
+  },
+  "fastmcp-v2": {
+    "leak_target": "fastmcp",
+    "task_timeout_s": 1700,
+    "max_turns": 60,
+    "suite_timeout_s": 770,
+    "note": "Second, harder fastmcp set at the same pin (bench/workloads/fastmcp-v2/AUTHORING.md). Same leak target, gate and timeouts as fastmcp until its own S0 calibration; then recalibrated."
   }
 }
