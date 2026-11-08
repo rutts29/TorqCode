@@ -1,0 +1,111 @@
+{
+  "id": "task-by-id",
+  "order": 8,
+  "title": "Recover a background tool task by its id in a new client session",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 5722,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/5722",
+      "labels": [
+        "enhancement",
+        "client",
+        "tasks"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "get_tool_task",
+        "def tool_name in fastmcp_tasks/client.py",
+        "_unhydrated_result"
+      ],
+      "pr_searches": [
+        "get_tool_task",
+        "task by id new session",
+        "ToolTask task_id",
+        "5722"
+      ],
+      "findings": "At the pin ToolTask can only be built from a CreateTaskResult inside call_tool_task; there is no way to get a handle from a saved id. PR #6286 (closed, unmerged, 'Document retrieving task results by ID') added only a docs page and a test showing a raw session.send_request(GetTaskRequest(...)) call from a second client, which is what the task replaces with an API; it adds no client function. Recorded per the README's closed-PR rule for the coordinator: same layer (client), different surface (docs and a raw request versus a handle API with hydration rules). The issue thread settles the scope used here: recovery within the existing retention window, no Python type hydration without the tool name."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_tasks/fastmcp_tasks/__init__.py",
+      "fastmcp_tasks/fastmcp_tasks/client.py"
+    ],
+    "tests": [
+      "tests/test_hidden_task_by_id.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_tasks/fastmcp_tasks/__init__.py",
+    "fastmcp_tasks/fastmcp_tasks/client.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_task_by_id.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_task_by_id.py::test_recovered_handle_with_tool_name_hydrates_the_result",
+        "expect_on_trunk": "cannot import name 'get_tool_task'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_task_by_id.py::test_recovered_handle_without_tool_name_returns_plain_json",
+        "expect_on_trunk": "cannot import name 'get_tool_task'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_task_by_id.py::test_unknown_task_id_raises_tool_error",
+        "expect_on_trunk": "cannot import name 'get_tool_task'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_task_by_id.py::test_failed_task_through_a_recovered_handle",
+        "expect_on_trunk": "cannot import name 'get_tool_task'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_task_by_id.py::test_cancel_through_a_recovered_handle",
+        "expect_on_trunk": "cannot import name 'get_tool_task'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fastmcp_tasks.get_tool_task",
+    "ToolTask.tool_name",
+    "ToolTask.create_result"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "get_tool_task",
+      "path": "fastmcp_tasks"
+    },
+    {
+      "token": "get_tool_task",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 90,
+    "solution_patch_lines": 160,
+    "hidden_test_lines": 119,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "reattaching, from a new MCP client session, to a tool call that an earlier session started as a server-side background task, using only its saved task id, with results returned as raw JSON unless the tool name is supplied.",
+    "names": [
+      "get_tool_task",
+      "tool_name"
+    ]
+  }
+}

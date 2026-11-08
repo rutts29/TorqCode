@@ -1,0 +1,21 @@
+{
+  "title": "Reload an OpenAPI provider from a changed spec",
+  "issue": {"number": 968, "url": "https://github.com/PrefectHQ/fastmcp/issues/968", "labels": ["enhancement"]},
+  "novelty": {
+    "grep_at_pin": ["def refresh in providers/openapi", "SpecChanges", "_fingerprints", "reload in providers/openapi"],
+    "pr_searches": ["from_openapi reload", "OpenAPIProvider refresh", "openapi spec changes", "reload openapi", "openapi spec refresh", "968"],
+    "findings": "At the pin OpenAPIProvider parses its spec once, in __init__, with no way to reload. PR searches return only unrelated OpenAPI fixes (#5845 rebinds the provider-owned client across lifespans, which is a different concern). The issue is a question with no design discussion ('is there any way to enable the service to update the corresponding state?'); the spec defines the answer: an async refresh that rebuilds with the constructor's options, switches atomically, keeps the client, reports added/removed/changed identities and notifies the current session. Weakest source in the set for design discussion; recorded as such."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py"
+  ],
+  "interface": ["OpenAPIProvider.refresh", "SpecChanges", "SpecChanges.added", "SpecChanges.removed", "SpecChanges.changed", "SpecChanges.has_changes"],
+  "modules": [],
+  "leak": [["SpecChanges", "fastmcp_slim"], ["async def refresh", "fastmcp_slim/fastmcp/server/providers/openapi"]],
+  "expect_on_trunk": "cannot import name 'SpecChanges'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "reloading an MCP server generated from an OpenAPI specification with a changed specification at runtime, atomically, keeping its construction options and HTTP client, reporting which tools, resources and templates were added, removed or changed, and notifying the connected client.",
+            "names": ["refresh", "SpecChanges"]}
+}

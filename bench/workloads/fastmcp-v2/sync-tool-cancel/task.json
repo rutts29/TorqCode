@@ -1,0 +1,153 @@
+{
+  "id": "sync-tool-cancel",
+  "order": 4,
+  "title": "Let a sync tool see that its call is over",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 5743,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/5743",
+      "labels": [
+        "enhancement",
+        "server"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "CancellationToken",
+        "current_cancellation",
+        "is_cancelled",
+        "abandon_on_cancel",
+        "ToolCancelledError"
+      ],
+      "pr_searches": [
+        "sync tool timeout cancel",
+        "cancellation thread sync tool",
+        "cooperative cancellation",
+        "deadline sync tool",
+        "timeout worker thread",
+        "5743"
+      ],
+      "findings": "At the pin a sync tool's timeout is anyio.fail_after around a non-abandonable worker thread (function_tool._run_body), so the error arrives only when the thread ends, and nothing tells the thread its deadline passed. No abandon_on_cancel anywhere in fastmcp_slim. PR search finds only the merged predecessors #2872 (timeout parameter) and #5379 (reject late results), which the issue builds on; no PR for #5743. A commenter offered to implement a cooperative signal; no PR followed. Related #4354 (client disconnect) is closed as a question."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/dependencies.py",
+      "fastmcp_slim/fastmcp/tools/__init__.py",
+      "fastmcp_slim/fastmcp/tools/cancellation.py",
+      "fastmcp_slim/fastmcp/tools/function_tool.py"
+    ],
+    "tests": [
+      "tests/test_hidden_sync_tool_cancel.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/dependencies.py",
+    "fastmcp_slim/fastmcp/tools/__init__.py",
+    "fastmcp_slim/fastmcp/tools/cancellation.py",
+    "fastmcp_slim/fastmcp/tools/function_tool.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_sync_tool_cancel.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_sync_timeout_ends_the_call_and_signals_the_thread",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_a_thread_that_ignores_the_signal_does_not_delay_the_error",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_late_exceptions_from_the_thread_are_discarded",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_token_outside_a_tool_call",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_a_finished_call_leaves_its_own_token_uncancelled",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_async_tool_sees_the_timeout_while_unwinding",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_other_cancellation_ends_the_call_and_signals_the_thread",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_dependencies_stay_open_until_the_thread_ends_but_the_signal_is_immediate",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sync_tool_cancel.py::test_exports_are_the_same_objects",
+        "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fastmcp.tools.cancellation",
+    "CancellationToken",
+    "CancellationToken.cancelled",
+    "CancellationToken.reason",
+    "CancellationToken.wait",
+    "CancellationToken.raise_if_cancelled",
+    "ToolCancelledError",
+    "current_cancellation",
+    "is_cancelled"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "fastmcp.tools.cancellation"
+  ],
+  "leak_check": [
+    {
+      "token": "CancellationToken",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "current_cancellation",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "ToolCancelledError",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 213,
+    "solution_patch_lines": 347,
+    "hidden_test_lines": 227,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "making a tool call that hits its timeout or is cancelled end immediately even when the tool's synchronous body is still running in a worker thread, and giving the body a thread-safe signal, with the reason, that it can poll or wait on to stop early.",
+    "names": [
+      "CancellationToken",
+      "current_cancellation",
+      "is_cancelled",
+      "ToolCancelledError",
+      "raise_if_cancelled"
+    ]
+  }
+}

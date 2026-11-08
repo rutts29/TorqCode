@@ -1,0 +1,44 @@
+# fastmcp-v2 at 6884153bfe; tasks (8): mount-no-middleware, openapi-client-factory, openapi-refresh, provider-cache, sync-tool-cancel, task-by-id, template-transform, tool-tree
+# agents=4 landing=256.0s; leases cover source files in solution.patch
+
+## source files and size
+mount-no-middleware     138 lines  fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py fastmcp_slim/fastmcp/server/server.py
+openapi-client-factory   84 lines  fastmcp_slim/fastmcp/server/providers/openapi/__init__.py fastmcp_slim/fastmcp/server/providers/openapi/components.py fastmcp_slim/fastmcp/server/providers/openapi/provider.py fastmcp_slim/fastmcp/server/server.py
+openapi-refresh         120 lines  fastmcp_slim/fastmcp/server/providers/openapi/__init__.py fastmcp_slim/fastmcp/server/providers/openapi/provider.py
+provider-cache          167 lines  fastmcp_slim/fastmcp/server/providers/aggregate.py fastmcp_slim/fastmcp/server/providers/base.py fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py fastmcp_slim/fastmcp/server/providers/wrapped_provider.py fastmcp_slim/fastmcp/server/server.py
+sync-tool-cancel        213 lines  fastmcp_slim/fastmcp/server/dependencies.py fastmcp_slim/fastmcp/tools/__init__.py fastmcp_slim/fastmcp/tools/cancellation.py fastmcp_slim/fastmcp/tools/function_tool.py
+task-by-id               90 lines  fastmcp_tasks/fastmcp_tasks/__init__.py fastmcp_tasks/fastmcp_tasks/client.py
+template-transform      357 lines  fastmcp_slim/fastmcp/resources/template_transform.py fastmcp_slim/fastmcp/server/transforms/template_transform.py
+tool-tree               180 lines  fastmcp_slim/fastmcp/server/transforms/tool_tree.py
+
+## pairs
+mount-no-middleware    x openapi-client-factory  shared=server.py  universal=-  imports=fastmcp_provider.py~>server.py,server.py~>__init__.py,server.py~>fastmcp_provider.py
+mount-no-middleware    x openapi-refresh         shared=-  universal=-  imports=server.py~>__init__.py
+mount-no-middleware    x provider-cache          shared=fastmcp_provider.py,server.py  universal=-  imports=aggregate.py~>fastmcp_provider.py,aggregate.py~>server.py,base.py~>server.py,fastmcp_provider.py->base.py,fastmcp_provider.py~>server.py,server.py->aggregate.py,server.py->base.py,server.py~>fastmcp_provider.py,wrapped_provider.py~>server.py
+mount-no-middleware    x sync-tool-cancel        shared=-  universal=-  imports=dependencies.py~>server.py,server.py->dependencies.py,server.py->function_tool.py
+openapi-client-factory x openapi-refresh         shared=__init__.py,provider.py  universal=-  imports=__init__.py->components.py,__init__.py->provider.py,provider.py->components.py,server.py~>__init__.py
+openapi-client-factory x provider-cache          shared=server.py  universal=-  imports=aggregate.py~>server.py,base.py~>server.py,fastmcp_provider.py~>server.py,provider.py->base.py,server.py->aggregate.py,server.py->base.py,server.py~>__init__.py,server.py~>fastmcp_provider.py,wrapped_provider.py~>server.py
+openapi-client-factory x sync-tool-cancel        shared=-  universal=-  imports=components.py->dependencies.py,components.py->function_tool.py,dependencies.py~>server.py,server.py->dependencies.py,server.py->function_tool.py
+openapi-refresh        x provider-cache          shared=-  universal=-  imports=provider.py->base.py,server.py~>__init__.py
+provider-cache         x sync-tool-cancel        shared=-  universal=-  imports=aggregate.py~>dependencies.py,dependencies.py~>server.py,server.py->dependencies.py,server.py->function_tool.py
+
+lease-contending pairs: 6 on 4 files
+  fastmcp_slim/fastmcp/server/server.py: 3 pairs: [('mount-no-middleware', 'openapi-client-factory'), ('mount-no-middleware', 'provider-cache'), ('openapi-client-factory', 'provider-cache')]
+  fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py: 1 pairs: [('mount-no-middleware', 'provider-cache')]
+  fastmcp_slim/fastmcp/server/providers/openapi/__init__.py: 1 pairs: [('openapi-client-factory', 'openapi-refresh')]
+  fastmcp_slim/fastmcp/server/providers/openapi/provider.py: 1 pairs: [('openapi-client-factory', 'openapi-refresh')]
+disjoint pairs (no shared source): 24, of which no import edge either: 19
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     74.1      39.1    1.89x        1.89x
+uniform      10    114.1      45.6    2.50x        2.59x
+uniform      20    194.1      72.8    2.67x        3.17x
+affine        5     74.1      37.9    1.96x        1.96x
+affine       10    114.1      42.2    2.71x        2.74x
+affine       20    194.1      65.9    2.95x        3.45x
+linear        5     74.1      36.6    2.02x        2.02x
+linear       10    114.1      42.5    2.69x        2.69x
+linear       20    194.1      65.1    2.98x        3.05x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS

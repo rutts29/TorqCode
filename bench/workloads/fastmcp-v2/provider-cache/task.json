@@ -1,0 +1,160 @@
+{
+  "id": "provider-cache",
+  "order": 1,
+  "title": "Opt-in caching of provider component listings",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2743,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2743",
+      "labels": [
+        "enhancement",
+        "provider",
+        "v3"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "invalidate_cache",
+        "cache_ttl in providers/ (only ProxyProvider's own _cache_ttl)",
+        "_listing_cache",
+        "TTLCache",
+        "cachetools"
+      ],
+      "pr_searches": [
+        "provider cache_ttl",
+        "provider caching",
+        "BaseProvider cache",
+        "invalidate_cache",
+        "TTLCache",
+        "cachetools",
+        "2743",
+        "--author Alex-Resch (the commenter who described a draft)"
+      ],
+      "findings": "No listing cache on Provider, AggregateProvider or LocalProvider at the pin; the only provider cache is ProxyProvider's own per-kind cache (#3479, merged), which is a different class and stays as it is. PR search finds no PR for #2743; the commenter Alex-Resch described a cachetools-based draft in the issue but opened no PR (no PRs by that author). #5273 and #5479 (closed) are ProxyProvider cache bugs, a different layer. The issue asks for a short-lived cache with an open question on invalidation; the spec settles it: per-provider TTL, single-flight loads, no storing of loads overtaken by an invalidation or of partial aggregate listings, and invalidation propagated up the provider tree."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+      "fastmcp_slim/fastmcp/server/providers/base.py",
+      "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+      "fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py",
+      "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_provider_cache.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+    "fastmcp_slim/fastmcp/server/providers/base.py",
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_provider_cache.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_listing_is_served_from_cache_until_it_expires",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_no_caching_without_a_positive_ttl",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_negative_ttl_is_rejected",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_default_lookups_use_the_cached_listing_and_transforms_still_apply",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_concurrent_callers_share_one_load",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_a_failed_load_reaches_every_waiter_and_is_not_stored",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_invalidate_during_a_load_discards_that_load",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_aggregate_cache_and_invalidation_from_a_child",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_aggregate_does_not_store_a_listing_with_a_failed_child",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_server_changes_reach_a_caching_aggregate_above_it",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_changes_in_a_mounted_server_reach_the_top_of_the_tree",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_provider_cache.py::test_a_caching_provider_behind_a_server_serves_clients",
+        "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "Provider.__init__(cache_ttl=)",
+    "Provider.invalidate_cache",
+    "AggregateProvider.__init__(cache_ttl=)"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "invalidate_cache",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "_listing_cache",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 167,
+    "solution_patch_lines": 392,
+    "hidden_test_lines": 308,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "an opt-in, time-limited cache of a component provider's tool, resource, template and prompt listings, where concurrent loads are shared, failed or overtaken loads are not kept, and invalidating a provider also invalidates every provider that contains it.",
+    "names": [
+      "cache_ttl",
+      "invalidate_cache"
+    ]
+  }
+}

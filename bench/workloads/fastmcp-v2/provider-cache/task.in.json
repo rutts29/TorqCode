@@ -1,0 +1,25 @@
+{
+  "title": "Opt-in caching of provider component listings",
+  "issue": {"number": 2743, "url": "https://github.com/PrefectHQ/fastmcp/issues/2743", "labels": ["enhancement", "provider", "v3"]},
+  "novelty": {
+    "grep_at_pin": ["invalidate_cache", "cache_ttl in providers/ (only ProxyProvider's own _cache_ttl)", "_listing_cache", "TTLCache", "cachetools"],
+    "pr_searches": ["provider cache_ttl", "provider caching", "BaseProvider cache", "invalidate_cache", "TTLCache", "cachetools", "2743", "--author Alex-Resch (the commenter who described a draft)"],
+    "findings": "No listing cache on Provider, AggregateProvider or LocalProvider at the pin; the only provider cache is ProxyProvider's own per-kind cache (#3479, merged), which is a different class and stays as it is. PR search finds no PR for #2743; the commenter Alex-Resch described a cachetools-based draft in the issue but opened no PR (no PRs by that author). #5273 and #5479 (closed) are ProxyProvider cache bugs, a different layer. The issue asks for a short-lived cache with an open question on invalidation; the spec settles it: per-provider TTL, single-flight loads, no storing of loads overtaken by an invalidation or of partial aggregate listings, and invalidation propagated up the provider tree."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/providers/base.py",
+    "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+    "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "interface": ["Provider.__init__(cache_ttl=)", "Provider.invalidate_cache", "AggregateProvider.__init__(cache_ttl=)"],
+  "modules": [],
+  "leak": [["invalidate_cache", "fastmcp_slim"], ["_listing_cache", "fastmcp_slim"]],
+  "expect_on_trunk": "unexpected keyword argument 'cache_ttl'|has no attribute 'invalidate_cache'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {"description": "an opt-in, time-limited cache of a component provider's tool, resource, template and prompt listings, where concurrent loads are shared, failed or overtaken loads are not kept, and invalidating a provider also invalidates every provider that contains it.",
+            "names": ["cache_ttl", "invalidate_cache"]}
+}

@@ -1,0 +1,20 @@
+{
+  "title": "Browse a server's tools as a tree",
+  "issue": {"number": 5381, "url": "https://github.com/PrefectHQ/fastmcp/issues/5381", "labels": ["enhancement", "server"]},
+  "novelty": {
+    "grep_at_pin": ["tool_tree", "ToolTree", "ToolGroup", "browse_tools", "hierarch (only VisibilityFilter docs and namespaces)"],
+    "pr_searches": ["hierarchical tool", "tool tree browse transform", "browse tools", "hierarchical", "5381", "--author arnavp27 (the commenter who proposed a first version)"],
+    "findings": "At the pin the only catalog-replacing transforms are search (regex, BM25), CodeMode and ResourcesAsTools/PromptsAsTools; none has groups or browsing. No PR for #5381; the commenter who proposed a design has no PRs. The issue describes the desired experience (author-defined described branches, top level first, definitions revealed on browsing) and leaves the configuration and result format open; the spec fixes both, and fences the call proxy to browsable tools in the spirit of #5260 (whose own fix is open PR #5263 on the search transform, a different file and a different transform)."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/transforms/tool_tree.py"
+  ],
+  "interface": ["fastmcp.server.transforms.tool_tree", "ToolGroup", "ToolTree", "browse_tools", "call_tool"],
+  "modules": ["fastmcp.server.transforms.tool_tree"],
+  "leak": [["ToolTree", "fastmcp_slim"], ["ToolGroup", "fastmcp_slim"], ["browse_tools", "fastmcp_slim"]],
+  "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "replacing an MCP server's flat tool listing with an author-defined tree of described groups that a model browses level by level, with tool definitions revealed only inside the group being browsed and a call proxy limited to the browsable tools.",
+            "names": ["ToolTree", "ToolGroup", "browse_tools"]}
+}

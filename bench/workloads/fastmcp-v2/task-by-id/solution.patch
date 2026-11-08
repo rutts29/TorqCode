@@ -1,0 +1,160 @@
+diff --git a/fastmcp_tasks/fastmcp_tasks/__init__.py b/fastmcp_tasks/fastmcp_tasks/__init__.py
+index 7d64204..b374a33 100644
+--- a/fastmcp_tasks/fastmcp_tasks/__init__.py
++++ b/fastmcp_tasks/fastmcp_tasks/__init__.py
+@@ -3,7 +3,12 @@
+ from importlib.metadata import PackageNotFoundError, version
+ 
+ from fastmcp.client.extension_hooks import register_internal_client_extension_factory
+-from fastmcp_tasks.client import ToolTask, _build_tasks_client_extension, call_tool_task
++from fastmcp_tasks.client import (
++    ToolTask,
++    _build_tasks_client_extension,
++    call_tool_task,
++    get_tool_task,
++)
+ from fastmcp_tasks.extension import TasksExtension
+ 
+ try:
+@@ -17,4 +22,10 @@ except PackageNotFoundError:
+ # turns on client task support.
+ register_internal_client_extension_factory(_build_tasks_client_extension)
+ 
+-__all__ = ["TasksExtension", "ToolTask", "call_tool_task", "__version__"]
++__all__ = [
++    "TasksExtension",
++    "ToolTask",
++    "__version__",
++    "call_tool_task",
++    "get_tool_task",
++]
+diff --git a/fastmcp_tasks/fastmcp_tasks/client.py b/fastmcp_tasks/fastmcp_tasks/client.py
+index 82c9041..4950838 100644
+--- a/fastmcp_tasks/fastmcp_tasks/client.py
++++ b/fastmcp_tasks/fastmcp_tasks/client.py
+@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, cast
+ import mcp_types
+ from mcp.client.extension import ClaimContext, ClientExtension, ResultClaim
+ from mcp.client.session import ClientRequestContext, ClientSession, ElicitationFnT
++from mcp.shared.exceptions import MCPError
+ from mcp_types import CallToolResult
+ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+ 
+@@ -401,25 +402,37 @@ class ToolTask:
+     def __init__(
+         self,
+         client: Client,
+-        tool_name: str,
+-        create_result: ClientCreateTaskResult,
++        tool_name: str | None,
++        create_result: ClientCreateTaskResult | None,
+         *,
+         raise_on_error: bool = True,
++        task_id: str | None = None,
+     ) -> None:
++        if create_result is None and task_id is None:
++            raise ValueError("ToolTask needs a create_result or a task_id")
+         self._client = client
+         self._tool_name = tool_name
+         self._create_result = create_result
++        self._task_id = task_id if task_id is not None else create_result.task_id  # type: ignore[union-attr]
+         self._raise_on_error = raise_on_error
+         self._cached_result: FastMCPCallToolResult | None = None
+ 
+     @property
+     def task_id(self) -> str:
+         """The server-generated task id."""
+-        return self._create_result.task_id
++        return self._task_id
+ 
+     @property
+-    def create_result(self) -> ClientCreateTaskResult:
+-        """The raw `CreateTaskResult` the server returned for the tasked call."""
++    def tool_name(self) -> str | None:
++        """The tool this task runs, when known; None for a handle recovered by id alone."""
++        return self._tool_name
++
++    @property
++    def create_result(self) -> ClientCreateTaskResult | None:
++        """The raw `CreateTaskResult` the server returned for the tasked call.
++
++        None for a handle recovered with `get_tool_task`.
++        """
+         return self._create_result
+ 
+     @property
+@@ -503,9 +516,12 @@ class ToolTask:
+                 is_error=True,
+             )
+ 
+-        parsed = await self._client._parse_call_tool_result(
+-            self._tool_name, mcp_result, raise_on_error=self._raise_on_error
+-        )
++        if self._tool_name is None:
++            parsed = _unhydrated_result(mcp_result, raise_on_error=self._raise_on_error)
++        else:
++            parsed = await self._client._parse_call_tool_result(
++                self._tool_name, mcp_result, raise_on_error=self._raise_on_error
++            )
+         self._cached_result = parsed
+         return parsed
+ 
+@@ -517,6 +533,58 @@ class ToolTask:
+         return self.result().__await__()
+ 
+ 
++def _unhydrated_result(
++    result: CallToolResult, *, raise_on_error: bool
++) -> FastMCPCallToolResult:
++    """A result parsed with nothing known about its tool: data is the raw JSON."""
++    from fastmcp.client.client import CallToolResult as FastMCPCallToolResult
++
++    if result.is_error and raise_on_error:
++        text = next(
++            (c.text for c in result.content if isinstance(c, mcp_types.TextContent)),
++            "Tool call failed",
++        )
++        raise ToolError(text)
++    return FastMCPCallToolResult(
++        content=list(result.content),
++        structured_content=result.structured_content,
++        meta=result.meta,
++        data=result.structured_content,
++        is_error=result.is_error,
++    )
++
++
++async def get_tool_task(
++    client: Client,
++    task_id: str,
++    *,
++    tool_name: str | None = None,
++    raise_on_error: bool = True,
++) -> ToolTask:
++    """Get a handle to an existing background tool task by its id.
++
++    For use from any session that may see the task, such as a new client in a
++    later process that saved `task.task_id`. Sends one `tasks/get` to check the
++    task exists; the tool is never started again. With `tool_name`, `result()`
++    hydrates through that tool's output schema; without it, `data` is the raw
++    structured content.
++
++    Raises:
++        ToolError: If the server does not know the task.
++    """
++    try:
++        await _send_get(client.session, task_id)
++    except MCPError as e:
++        raise ToolError(f"Task {task_id!r} not found: {e}") from e
++    return ToolTask(
++        client,
++        tool_name,
++        None,
++        raise_on_error=raise_on_error,
++        task_id=task_id,
++    )
++
++
+ async def call_tool_task(
+     client: Client,
+     name: str,

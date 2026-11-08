@@ -1,0 +1,129 @@
+{
+  "id": "openapi-client-factory",
+  "order": 3,
+  "title": "A per-call HTTP client factory for OpenAPI servers",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 4025,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/4025",
+      "labels": [
+        "enhancement",
+        "openapi",
+        "auth"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "client_factory in providers/openapi (absent; ProxyProvider has its own client_factory)",
+        "_client_for_call",
+        "ClientFactory in providers/openapi"
+      ],
+      "pr_searches": [
+        "per-call headers openapi",
+        "http_headers call_tool",
+        "client_factory openapi",
+        "OpenAPIProvider client factory",
+        "4025"
+      ],
+      "findings": "The issue asked for per-call http_headers on call_tool(). The maintainer (jlowin) declined that protocol-surface design and pointed at the server-side alternative the proxy already uses: a client factory read per call. The task builds that alternative. PR #4071 (closed, unmerged) implemented the declined design: an http_headers kwarg on call_tool plus a _meta.fastmcp.http_headers wire field and a ContextVar, in components.py, dependencies.py, mcp_operations.py and server.py. Same OpenAPI layer, different API and mechanism; recorded here per the README's exception for closed PRs, for the coordinator to confirm. No PR adds a client factory to OpenAPIProvider. The maintainer wrote that the exact API was not committed; the issue carries no needs-decision or proposal label."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+      "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
+      "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_openapi_client_factory.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_openapi_client_factory.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_factory_picks_a_client_per_call",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_async_factory_and_request_context_inside_it",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_the_returned_clients_base_url_and_transport_are_used",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_resources_and_templates_use_the_factory",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_client_and_factory_together_are_rejected",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_a_failing_factory_fails_only_that_call",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_factory_clients_are_never_closed",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_client_factory.py::test_without_a_factory_nothing_changes",
+        "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "OpenAPIProvider.__init__(client_factory=)",
+    "FastMCP.from_openapi(client_factory=)"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "client_factory",
+      "path": "fastmcp_slim/fastmcp/server/providers/openapi"
+    },
+    {
+      "token": "_client_for_call",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 84,
+    "solution_patch_lines": 318,
+    "hidden_test_lines": 233,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting a server generated from an OpenAPI specification choose the outgoing HTTP client for each upstream request at call time, through a callable that can read the current MCP request's context, instead of one client fixed at construction.",
+    "names": [
+      "client_factory"
+    ]
+  }
+}

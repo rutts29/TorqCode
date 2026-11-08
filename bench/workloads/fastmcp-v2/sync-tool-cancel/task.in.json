@@ -1,0 +1,23 @@
+{
+  "title": "Let a sync tool see that its call is over",
+  "issue": {"number": 5743, "url": "https://github.com/PrefectHQ/fastmcp/issues/5743", "labels": ["enhancement", "server"]},
+  "novelty": {
+    "grep_at_pin": ["CancellationToken", "current_cancellation", "is_cancelled", "abandon_on_cancel", "ToolCancelledError"],
+    "pr_searches": ["sync tool timeout cancel", "cancellation thread sync tool", "cooperative cancellation", "deadline sync tool", "timeout worker thread", "5743"],
+    "findings": "At the pin a sync tool's timeout is anyio.fail_after around a non-abandonable worker thread (function_tool._run_body), so the error arrives only when the thread ends, and nothing tells the thread its deadline passed. No abandon_on_cancel anywhere in fastmcp_slim. PR search finds only the merged predecessors #2872 (timeout parameter) and #5379 (reject late results), which the issue builds on; no PR for #5743. A commenter offered to implement a cooperative signal; no PR followed. Related #4354 (client disconnect) is closed as a question."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/tools/cancellation.py",
+    "fastmcp_slim/fastmcp/tools/function_tool.py",
+    "fastmcp_slim/fastmcp/tools/__init__.py",
+    "fastmcp_slim/fastmcp/server/dependencies.py"
+  ],
+  "interface": ["fastmcp.tools.cancellation", "CancellationToken", "CancellationToken.cancelled", "CancellationToken.reason", "CancellationToken.wait", "CancellationToken.raise_if_cancelled", "ToolCancelledError", "current_cancellation", "is_cancelled"],
+  "modules": ["fastmcp.tools.cancellation"],
+  "leak": [["CancellationToken", "fastmcp_slim"], ["current_cancellation", "fastmcp_slim"], ["ToolCancelledError", "fastmcp_slim"]],
+  "expect_on_trunk": "cannot import name '(CancellationToken|ToolCancelledError|current_cancellation|is_cancelled)'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {"description": "making a tool call that hits its timeout or is cancelled end immediately even when the tool's synchronous body is still running in a worker thread, and giving the body a thread-safe signal, with the reason, that it can poll or wait on to stop early.",
+            "names": ["CancellationToken", "current_cancellation", "is_cancelled", "ToolCancelledError", "raise_if_cancelled"]}
+}

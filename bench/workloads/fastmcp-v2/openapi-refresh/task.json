@@ -1,0 +1,125 @@
+{
+  "id": "openapi-refresh",
+  "order": 7,
+  "title": "Reload an OpenAPI provider from a changed spec",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 968,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/968",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "def refresh in providers/openapi",
+        "SpecChanges",
+        "_fingerprints",
+        "reload in providers/openapi"
+      ],
+      "pr_searches": [
+        "from_openapi reload",
+        "OpenAPIProvider refresh",
+        "openapi spec changes",
+        "reload openapi",
+        "openapi spec refresh",
+        "968"
+      ],
+      "findings": "At the pin OpenAPIProvider parses its spec once, in __init__, with no way to reload. PR searches return only unrelated OpenAPI fixes (#5845 rebinds the provider-owned client across lifespans, which is a different concern). The issue is a question with no design discussion ('is there any way to enable the service to update the corresponding state?'); the spec defines the answer: an async refresh that rebuilds with the constructor's options, switches atomically, keeps the client, reports added/removed/changed identities and notifies the current session. Weakest source in the set for design discussion; recorded as such."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+      "fastmcp_slim/fastmcp/server/providers/openapi/provider.py"
+    ],
+    "tests": [
+      "tests/test_hidden_openapi_refresh.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/provider.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_openapi_refresh.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_refresh_switches_components_and_reports_changes",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_same_spec_changes_nothing_and_names_stay_stable",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_invalid_spec_keeps_the_previous_components",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_constructor_options_apply_to_the_new_components",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_the_client_and_its_base_url_do_not_change",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_a_call_in_flight_finishes_on_the_old_component",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_refresh.py::test_refresh_inside_a_request_notifies_the_session",
+        "expect_on_trunk": "cannot import name 'SpecChanges'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "OpenAPIProvider.refresh",
+    "SpecChanges",
+    "SpecChanges.added",
+    "SpecChanges.removed",
+    "SpecChanges.changed",
+    "SpecChanges.has_changes"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "SpecChanges",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "async def refresh",
+      "path": "fastmcp_slim/fastmcp/server/providers/openapi"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 120,
+    "solution_patch_lines": 216,
+    "hidden_test_lines": 281,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "reloading an MCP server generated from an OpenAPI specification with a changed specification at runtime, atomically, keeping its construction options and HTTP client, reporting which tools, resources and templates were added, removed or changed, and notifying the connected client.",
+    "names": [
+      "refresh",
+      "SpecChanges"
+    ]
+  }
+}

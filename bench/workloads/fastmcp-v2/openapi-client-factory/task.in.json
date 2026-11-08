@@ -1,0 +1,23 @@
+{
+  "title": "A per-call HTTP client factory for OpenAPI servers",
+  "issue": {"number": 4025, "url": "https://github.com/PrefectHQ/fastmcp/issues/4025", "labels": ["enhancement", "openapi", "auth"]},
+  "novelty": {
+    "grep_at_pin": ["client_factory in providers/openapi (absent; ProxyProvider has its own client_factory)", "_client_for_call", "ClientFactory in providers/openapi"],
+    "pr_searches": ["per-call headers openapi", "http_headers call_tool", "client_factory openapi", "OpenAPIProvider client factory", "4025"],
+    "findings": "The issue asked for per-call http_headers on call_tool(). The maintainer (jlowin) declined that protocol-surface design and pointed at the server-side alternative the proxy already uses: a client factory read per call. The task builds that alternative. PR #4071 (closed, unmerged) implemented the declined design: an http_headers kwarg on call_tool plus a _meta.fastmcp.http_headers wire field and a ContextVar, in components.py, dependencies.py, mcp_operations.py and server.py. Same OpenAPI layer, different API and mechanism; recorded here per the README's exception for closed PRs, for the coordinator to confirm. No PR adds a client factory to OpenAPIProvider. The maintainer wrote that the exact API was not committed; the issue carries no needs-decision or proposal label."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+    "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "interface": ["OpenAPIProvider.__init__(client_factory=)", "FastMCP.from_openapi(client_factory=)"],
+  "modules": [],
+  "leak": [["client_factory", "fastmcp_slim/fastmcp/server/providers/openapi"], ["_client_for_call", "fastmcp_slim"]],
+  "expect_on_trunk": "client_factory|No server URL found in OpenAPI spec",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting a server generated from an OpenAPI specification choose the outgoing HTTP client for each upstream request at call time, through a callable that can read the current MCP request's context, instead of one client fixed at construction.",
+            "names": ["client_factory"]}
+}

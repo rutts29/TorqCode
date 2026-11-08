@@ -1,0 +1,21 @@
+{
+  "title": "Mount a server without running its middleware",
+  "issue": {"number": 2722, "url": "https://github.com/PrefectHQ/fastmcp/issues/2722", "labels": ["enhancement", "breaking change", "server", "v3"]},
+  "novelty": {
+    "grep_at_pin": ["run_middleware in fastmcp_provider.py (absent; the server methods have it, the provider never passes it)", "apply_middleware", "skip_middleware", "def import_server (removed earlier by #4451)"],
+    "pr_searches": ["mount middleware skip", "import_server remove", "FastMCPProvider without middleware", "2722"],
+    "findings": "The issue has two parts: remove import_server() (already done at the pin by #4451) and let FastMCPProvider skip the mounted server's middleware. The second part is absent: FastMCPProvider and its four wrapper classes always call the child's list/call/read/render with middleware. No open or closed PR adds it. The 'breaking change' label belongs to the import_server removal; the task is additive and keeps the default."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "interface": ["FastMCP.mount(run_middleware=)", "FastMCPProvider.__init__(run_middleware=)", "FastMCPProvider.run_middleware"],
+  "modules": [],
+  "leak": [["run_middleware=run_middleware", "fastmcp_slim/fastmcp/server/server.py"], ["self.run_middleware", "fastmcp_slim/fastmcp/server/providers"]],
+  "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "composing one MCP server into another so that requests reaching the inner server skip the inner server's own middleware chain while its transforms, visibility rules and per-component authorization still apply, per mount.",
+            "names": ["run_middleware"]}
+}

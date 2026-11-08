@@ -1,0 +1,318 @@
+diff --git a/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py b/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
+index 34d42d4..4285dc9 100644
+--- a/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
++++ b/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
+@@ -15,6 +15,7 @@ Example:
+ """
+ 
+ from fastmcp.server.providers.openapi.components import (
++    ClientFactory,
+     OpenAPIResource,
+     OpenAPIResourceTemplate,
+     OpenAPITool,
+@@ -28,6 +29,7 @@ from fastmcp.server.providers.openapi.routing import (
+ )
+ 
+ __all__ = [
++    "ClientFactory",
+     "ComponentFn",
+     "MCPType",
+     "OpenAPIProvider",
+diff --git a/fastmcp_slim/fastmcp/server/providers/openapi/components.py b/fastmcp_slim/fastmcp/server/providers/openapi/components.py
+index 83ead90..987cd6e 100644
+--- a/fastmcp_slim/fastmcp/server/providers/openapi/components.py
++++ b/fastmcp_slim/fastmcp/server/providers/openapi/components.py
+@@ -2,10 +2,12 @@
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import json
+ import logging
+ import re
+-from typing import TYPE_CHECKING, Any
++from collections.abc import Awaitable, Callable
++from typing import TYPE_CHECKING, Any, TypeAlias
+ 
+ import httpx2
+ from mcp_types import ToolAnnotations
+@@ -102,6 +104,36 @@ def _raise_for_status(response: httpx2.Response) -> None:
+     )
+ 
+ 
++ClientFactory: TypeAlias = Callable[
++    [], "httpx2.AsyncClient | Awaitable[httpx2.AsyncClient]"
++]
++"""Returns the client for one outgoing request; may be sync or async."""
++
++
++async def _client_for_call(
++    client: httpx2.AsyncClient | None, client_factory: ClientFactory | None
++) -> httpx2.AsyncClient:
++    """The client for one outgoing request: the fixed one, or the factory's.
++
++    The factory runs inside the MCP request being served, so request
++    dependencies such as `get_context()` work in it. Its clients belong to
++    its owner and are never closed here.
++    """
++    if client_factory is None:
++        if client is None:
++            raise RuntimeError("OpenAPI component has neither a client nor a factory")
++        return client
++    produced = client_factory()
++    if inspect.isawaitable(produced):
++        produced = await produced
++    if not isinstance(produced, httpx2.AsyncClient):
++        raise TypeError(
++            "client_factory must return an httpx2.AsyncClient, "
++            f"got {type(produced).__name__}"
++        )
++    return produced
++
++
+ async def _send_request(
+     client: httpx2.AsyncClient,
+     request: httpx2.Request,
+@@ -205,7 +237,7 @@ class OpenAPITool(Tool):
+ 
+     def __init__(
+         self,
+-        client: httpx2.AsyncClient,
++        client: httpx2.AsyncClient | None,
+         route: HTTPRoute,
+         director: RequestDirector,
+         name: str,
+@@ -214,6 +246,8 @@ class OpenAPITool(Tool):
+         output_schema: dict[str, Any] | None = None,
+         tags: set[str] | None = None,
+         annotations: ToolAnnotations | None = None,
++        *,
++        client_factory: ClientFactory | None = None,
+     ):
+         super().__init__(
+             name=name,
+@@ -224,6 +258,7 @@ class OpenAPITool(Tool):
+             annotations=annotations,
+         )
+         self._client = client
++        self._client_factory = client_factory
+         self._route = route
+         self._director = director
+ 
+@@ -243,15 +278,16 @@ class OpenAPITool(Tool):
+                     f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
+                     log_level=logging.WARNING,
+                 )
++        client = await _client_for_call(self._client, self._client_factory)
+         # Build the request — errors here are programming/schema issues,
+         # not HTTP failures, so we catch them separately.
+         try:
+-            base_url = str(self._client.base_url) or "http://localhost"
++            base_url = str(client.base_url) or "http://localhost"
+             directed_request = self._director.build(self._route, arguments, base_url)
+ 
+             # Rebuild through the configured client so its default headers are
+             # merged with the directed headers taking priority.
+-            request = self._client.build_request(
++            request = client.build_request(
+                 method=directed_request.method,
+                 url=str(directed_request.url.copy_with(query=None)),
+                 params=list(directed_request.url.params.multi_items()),
+@@ -279,7 +315,7 @@ class OpenAPITool(Tool):
+             f"run - sending request; headers: {_redact_headers(request.headers)}"
+         )
+ 
+-        response = await _send_request(self._client, request)
++        response = await _send_request(client, request)
+         _raise_for_status(response)
+ 
+         # Try to parse as JSON first
+@@ -320,7 +356,7 @@ class OpenAPIResource(Resource):
+ 
+     def __init__(
+         self,
+-        client: httpx2.AsyncClient,
++        client: httpx2.AsyncClient | None,
+         route: HTTPRoute,
+         director: RequestDirector,
+         uri: str,
+@@ -329,6 +365,8 @@ class OpenAPIResource(Resource):
+         mime_type: str = "application/json",
+         tags: set[str] | None = None,
+         arguments: dict[str, Any] | None = None,
++        *,
++        client_factory: ClientFactory | None = None,
+     ):
+         super().__init__(
+             uri=AnyUrl(uri),
+@@ -338,6 +376,7 @@ class OpenAPIResource(Resource):
+             tags=tags or set(),
+         )
+         self._client = client
++        self._client_factory = client_factory
+         self._route = route
+         self._director = director
+         self._arguments = dict(arguments or {})
+@@ -347,10 +386,11 @@ class OpenAPIResource(Resource):
+ 
+     async def read(self) -> ResourceResult:
+         """Fetch the resource data by making an HTTP request."""
+-        base_url = str(self._client.base_url) or "http://localhost"
++        client = await _client_for_call(self._client, self._client_factory)
++        base_url = str(client.base_url) or "http://localhost"
+         directed_request = self._director.build(self._route, self._arguments, base_url)
+         # Build through the configured client so its defaults are applied.
+-        request = self._client.build_request(
++        request = client.build_request(
+             method=directed_request.method,
+             url=str(directed_request.url.copy_with(query=None)),
+             params=list(directed_request.url.params.multi_items()),
+@@ -368,7 +408,7 @@ class OpenAPIResource(Resource):
+ 
+         # Transport errors from httpx2 are left intact for the server's
+         # actionable error mapping.
+-        response = await _send_request(self._client, request)
++        response = await _send_request(client, request)
+         _raise_for_status(response)
+ 
+         content_type = response.headers.get("content-type", "").lower()
+@@ -410,7 +450,7 @@ class OpenAPIResourceTemplate(ResourceTemplate):
+ 
+     def __init__(
+         self,
+-        client: httpx2.AsyncClient,
++        client: httpx2.AsyncClient | None,
+         route: HTTPRoute,
+         director: RequestDirector,
+         uri_template: str,
+@@ -419,6 +459,8 @@ class OpenAPIResourceTemplate(ResourceTemplate):
+         parameters: dict[str, Any],
+         tags: set[str] | None = None,
+         mime_type: str = _DEFAULT_MIME_TYPE,
++        *,
++        client_factory: ClientFactory | None = None,
+     ):
+         super().__init__(
+             uri_template=uri_template,
+@@ -429,6 +471,7 @@ class OpenAPIResourceTemplate(ResourceTemplate):
+             mime_type=mime_type,
+         )
+         self._client = client
++        self._client_factory = client_factory
+         self._route = route
+         self._director = director
+ 
+@@ -465,4 +508,5 @@ class OpenAPIResourceTemplate(ResourceTemplate):
+             mime_type=self.mime_type,
+             tags=set(self._route.tags or []),
+             arguments=arguments,
++            client_factory=self._client_factory,
+         )
+diff --git a/fastmcp_slim/fastmcp/server/providers/openapi/provider.py b/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
+index 38604b9..a5a033c 100644
+--- a/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
+@@ -16,6 +16,7 @@ from fastmcp.prompts import Prompt
+ from fastmcp.resources import Resource, ResourceTemplate
+ from fastmcp.server.providers.base import Provider
+ from fastmcp.server.providers.openapi.components import (
++    ClientFactory,
+     OpenAPIResource,
+     OpenAPIResourceTemplate,
+     OpenAPITool,
+@@ -83,6 +84,7 @@ class OpenAPIProvider(Provider):
+         openapi_spec: dict[str, Any],
+         client: httpx2.AsyncClient | None = None,
+         *,
++        client_factory: ClientFactory | None = None,
+         route_maps: list[RouteMap] | None = None,
+         route_map_fn: RouteMapFn | None = None,
+         mcp_component_fn: ComponentFn | None = None,
+@@ -100,6 +102,11 @@ class OpenAPIProvider(Provider):
+                 To customize timeout or other settings, pass your own client.
+                 Legacy httpx clients are temporarily accepted with a deprecation
+                 warning.
++            client_factory: Optional callable, sync or async, returning the
++                httpx2 AsyncClient for each outgoing request. It runs inside the
++                MCP request, so it can read `get_context()` or the access token.
++                Its clients are never closed by the provider. Mutually exclusive
++                with `client`.
+             route_maps: Optional list of RouteMap objects defining route mappings
+             route_map_fn: Optional callable for advanced route type mapping
+             mcp_component_fn: Optional callable for component customization
+@@ -112,8 +119,11 @@ class OpenAPIProvider(Provider):
+         """
+         super().__init__()
+ 
+-        self._owns_client = client is None
+-        if client is None:
++        if client is not None and client_factory is not None:
++            raise ValueError("Pass either client or client_factory, not both")
++        self._client_factory = client_factory
++        self._owns_client = client is None and client_factory is None
++        if self._owns_client:
+             client = self._create_default_client(openapi_spec)
+         elif _is_legacy_httpx_client(client):
+             warnings.warn(
+@@ -297,6 +307,7 @@ class OpenAPIProvider(Provider):
+             parameters=combined_schema,
+             output_schema=output_schema,
+             tags=set(route.tags or []) | tags,
++            client_factory=self._client_factory,
+         )
+ 
+         if self._mcp_component_fn is not None:
+@@ -330,6 +341,7 @@ class OpenAPIProvider(Provider):
+             description=base_description,
+             mime_type=_extract_mime_type_from_route(route),
+             tags=set(route.tags or []) | tags,
++            client_factory=self._client_factory,
+         )
+ 
+         if self._mcp_component_fn is not None:
+@@ -393,6 +405,7 @@ class OpenAPIProvider(Provider):
+             parameters=template_params_schema,
+             tags=set(route.tags or []) | tags,
+             mime_type=_extract_mime_type_from_route(route),
++            client_factory=self._client_factory,
+         )
+ 
+         if self._mcp_component_fn is not None:
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index bb5c79f..466fa20 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -124,6 +124,7 @@ if TYPE_CHECKING:
+     from fastmcp.client.client import SDKServer
+     from fastmcp.client.transports import ClientTransport, ClientTransportT
+     from fastmcp.server.extensions import ServerExtension
++    from fastmcp.server.providers.openapi import ClientFactory as OpenAPIClientFactory
+     from fastmcp.server.providers.openapi import ComponentFn as OpenAPIComponentFn
+     from fastmcp.server.providers.openapi import RouteMap
+     from fastmcp.server.providers.openapi import RouteMapFn as OpenAPIRouteMapFn
+@@ -2426,6 +2427,7 @@ class FastMCP(
+         mcp_names: dict[str, str] | None = None,
+         tags: set[str] | None = None,
+         validate_output: bool = True,
++        client_factory: OpenAPIClientFactory | None = None,
+         **settings: Any,
+     ) -> Self:
+         """
+@@ -2448,6 +2450,9 @@ class FastMCP(
+                 extracted from the OpenAPI spec for response validation. If
+                 False, a permissive schema is used instead, allowing any
+                 response structure while still returning structured JSON.
++            client_factory: Optional callable returning the httpx2 AsyncClient
++                for each outgoing request, instead of one fixed `client`.
++                See `OpenAPIProvider`.
+             **settings: Additional settings passed to FastMCP
+ 
+         Returns:
+@@ -2458,6 +2463,7 @@ class FastMCP(
+         provider: Provider = OpenAPIProvider(
+             openapi_spec=openapi_spec,
+             client=client,
++            client_factory=client_factory,
+             route_maps=route_maps,
+             route_map_fn=route_map_fn,
+             mcp_component_fn=mcp_component_fn,

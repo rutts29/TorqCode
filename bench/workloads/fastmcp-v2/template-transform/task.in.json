@@ -1,0 +1,21 @@
+{
+  "title": "Transform resource templates the way tools can be transformed",
+  "issue": {"number": 2039, "url": "https://github.com/PrefectHQ/fastmcp/issues/2039", "labels": ["enhancement"]},
+  "novelty": {
+    "grep_at_pin": ["template_transform", "TransformedResourceTemplate", "ResourceTemplateTransform", "TemplateArgTransform", "transform_resource_template (only the CatalogTransform hook, which replaces whole catalogs)"],
+    "pr_searches": ["resource template transform", "ResourceTemplateTransform", "TransformedResourceTemplate", "2039"],
+    "findings": "At the pin only tools have a transformation layer (tools/tool_transform.py, server/transforms/tool_transform.py). The Transform base and Namespace rewrite template URIs, but nothing renames or hides a template parameter or maps a new URI back to the original template. PR searches return only unrelated template fixes. The issue body is one line ('basically the same [as tool transforms], except special treatment will be needed to URL parameters transformation'); the spec defines that treatment: rewriting path and query expressions, hidden parameters with fixed values, explicit URI templates, and resolving reads back through the parent."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/resources/template_transform.py",
+    "fastmcp_slim/fastmcp/server/transforms/template_transform.py"
+  ],
+  "interface": ["fastmcp.resources.template_transform", "fastmcp.server.transforms.template_transform", "TemplateArgTransform", "TransformedResourceTemplate", "TransformedResourceTemplate.from_template", "TransformedResourceTemplate.parent", "ResourceTemplateTransformConfig", "ResourceTemplateTransformConfig.apply", "ResourceTemplateTransform"],
+  "modules": ["fastmcp.resources.template_transform", "fastmcp.server.transforms.template_transform"],
+  "leak": [["TransformedResourceTemplate", "fastmcp_slim"], ["TemplateArgTransform", "fastmcp_slim"], ["ResourceTemplateTransform", "fastmcp_slim"]],
+  "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {"description": "deriving a new resource template from an existing one by renaming it, renaming or hiding the parameters embedded in its URI template (fixing hidden ones to a value), or giving it a new URI template, with reads of the new URI mapped back to the original template, both as a component method and as a server-level transform keyed by URI template.",
+            "names": ["TransformedResourceTemplate", "from_template", "TemplateArgTransform", "ResourceTemplateTransform", "ResourceTemplateTransformConfig"]}
+}

@@ -1,0 +1,131 @@
+{
+  "id": "tool-tree",
+  "order": 6,
+  "title": "Browse a server's tools as a tree",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 5381,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/5381",
+      "labels": [
+        "enhancement",
+        "server"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "tool_tree",
+        "ToolTree",
+        "ToolGroup",
+        "browse_tools",
+        "hierarch (only VisibilityFilter docs and namespaces)"
+      ],
+      "pr_searches": [
+        "hierarchical tool",
+        "tool tree browse transform",
+        "browse tools",
+        "hierarchical",
+        "5381",
+        "--author arnavp27 (the commenter who proposed a first version)"
+      ],
+      "findings": "At the pin the only catalog-replacing transforms are search (regex, BM25), CodeMode and ResourcesAsTools/PromptsAsTools; none has groups or browsing. No PR for #5381; the commenter who proposed a design has no PRs. The issue describes the desired experience (author-defined described branches, top level first, definitions revealed on browsing) and leaves the configuration and result format open; the spec fixes both, and fences the call proxy to browsable tools in the spirit of #5260 (whose own fix is open PR #5263 on the search transform, a different file and a different transform)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/transforms/tool_tree.py"
+    ],
+    "tests": [
+      "tests/test_hidden_tool_tree.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/transforms/tool_tree.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_tool_tree.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_listing_shows_only_the_entry_points",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_root_shows_top_level_groups_and_ungrouped_tools",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_browsing_into_groups_reveals_children_and_definitions",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_unknown_and_empty_paths_fail",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_call_proxy_is_fenced_to_browsable_tools",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_authorization_and_visibility_shape_the_tree",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_tool_tree.py::test_custom_names_and_invalid_trees",
+        "expect_on_trunk": "No module named 'fastmcp\\.server\\.transforms\\.tool_tree'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fastmcp.server.transforms.tool_tree",
+    "ToolGroup",
+    "ToolTree",
+    "browse_tools",
+    "call_tool"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "fastmcp.server.transforms.tool_tree"
+  ],
+  "leak_check": [
+    {
+      "token": "ToolTree",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "ToolGroup",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "browse_tools",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 180,
+    "solution_patch_lines": 223,
+    "hidden_test_lines": 211,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "replacing an MCP server's flat tool listing with an author-defined tree of described groups that a model browses level by level, with tool definitions revealed only inside the group being browsed and a call proxy limited to the browsable tools.",
+    "names": [
+      "ToolTree",
+      "ToolGroup",
+      "browse_tools"
+    ]
+  }
+}

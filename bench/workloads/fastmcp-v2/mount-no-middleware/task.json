@@ -1,0 +1,127 @@
+{
+  "id": "mount-no-middleware",
+  "order": 2,
+  "title": "Mount a server without running its middleware",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2722,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2722",
+      "labels": [
+        "enhancement",
+        "breaking change",
+        "server",
+        "v3"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "run_middleware in fastmcp_provider.py (absent; the server methods have it, the provider never passes it)",
+        "apply_middleware",
+        "skip_middleware",
+        "def import_server (removed earlier by #4451)"
+      ],
+      "pr_searches": [
+        "mount middleware skip",
+        "import_server remove",
+        "FastMCPProvider without middleware",
+        "2722"
+      ],
+      "findings": "The issue has two parts: remove import_server() (already done at the pin by #4451) and let FastMCPProvider skip the mounted server's middleware. The second part is absent: FastMCPProvider and its four wrapper classes always call the child's list/call/read/render with middleware. No open or closed PR adds it. The 'breaking change' label belongs to the import_server removal; the task is additive and keeps the default."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_mount_no_middleware.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_mount_no_middleware.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_mount_without_middleware_skips_every_child_hook",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_default_mount_still_runs_child_middleware",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_child_middleware_that_blocks_is_bypassed",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_visibility_transforms_and_auth_of_the_child_still_apply",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_provider_option_attribute_and_add_provider",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_the_same_server_mounted_both_ways",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_nested_mounts_keep_their_own_setting",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_mount_no_middleware.py::test_components_from_provider_lookups_honour_the_setting",
+        "expect_on_trunk": "unexpected keyword argument 'run_middleware'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.mount(run_middleware=)",
+    "FastMCPProvider.__init__(run_middleware=)",
+    "FastMCPProvider.run_middleware"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "run_middleware=run_middleware",
+      "path": "fastmcp_slim/fastmcp/server/server.py"
+    },
+    {
+      "token": "self.run_middleware",
+      "path": "fastmcp_slim/fastmcp/server/providers"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 138,
+    "solution_patch_lines": 410,
+    "hidden_test_lines": 273,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "composing one MCP server into another so that requests reaching the inner server skip the inner server's own middleware chain while its transforms, visibility rules and per-component authorization still apply, per mount.",
+    "names": [
+      "run_middleware"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Recover a background tool task by its id in a new client session",
+  "issue": {"number": 5722, "url": "https://github.com/PrefectHQ/fastmcp/issues/5722", "labels": ["enhancement", "client", "tasks"]},
+  "novelty": {
+    "grep_at_pin": ["get_tool_task", "def tool_name in fastmcp_tasks/client.py", "_unhydrated_result"],
+    "pr_searches": ["get_tool_task", "task by id new session", "ToolTask task_id", "5722"],
+    "findings": "At the pin ToolTask can only be built from a CreateTaskResult inside call_tool_task; there is no way to get a handle from a saved id. PR #6286 (closed, unmerged, 'Document retrieving task results by ID') added only a docs page and a test showing a raw session.send_request(GetTaskRequest(...)) call from a second client, which is what the task replaces with an API; it adds no client function. Recorded per the README's closed-PR rule for the coordinator: same layer (client), different surface (docs and a raw request versus a handle API with hydration rules). The issue thread settles the scope used here: recovery within the existing retention window, no Python type hydration without the tool name."
+  },
+  "source_files_expected": [
+    "fastmcp_tasks/fastmcp_tasks/client.py",
+    "fastmcp_tasks/fastmcp_tasks/__init__.py"
+  ],
+  "interface": ["fastmcp_tasks.get_tool_task", "ToolTask.tool_name", "ToolTask.create_result"],
+  "modules": [],
+  "leak": [["get_tool_task", "fastmcp_tasks"], ["get_tool_task", "fastmcp_slim"]],
+  "expect_on_trunk": "cannot import name 'get_tool_task'",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "reattaching, from a new MCP client session, to a tool call that an earlier session started as a server-side background task, using only its saved task id, with results returned as raw JSON unless the tool name is supplied.",
+            "names": ["get_tool_task", "tool_name"]}
+}

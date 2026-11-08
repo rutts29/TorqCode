@@ -1,0 +1,137 @@
+{
+  "id": "template-transform",
+  "order": 5,
+  "title": "Transform resource templates the way tools can be transformed",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "approach": "novel",
+    "issue": {
+      "number": 2039,
+      "url": "https://github.com/PrefectHQ/fastmcp/issues/2039",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "template_transform",
+        "TransformedResourceTemplate",
+        "ResourceTemplateTransform",
+        "TemplateArgTransform",
+        "transform_resource_template (only the CatalogTransform hook, which replaces whole catalogs)"
+      ],
+      "pr_searches": [
+        "resource template transform",
+        "ResourceTemplateTransform",
+        "TransformedResourceTemplate",
+        "2039"
+      ],
+      "findings": "At the pin only tools have a transformation layer (tools/tool_transform.py, server/transforms/tool_transform.py). The Transform base and Namespace rewrite template URIs, but nothing renames or hides a template parameter or maps a new URI back to the original template. PR searches return only unrelated template fixes. The issue body is one line ('basically the same [as tool transforms], except special treatment will be needed to URL parameters transformation'); the spec defines that treatment: rewriting path and query expressions, hidden parameters with fixed values, explicit URI templates, and resolving reads back through the parent."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/resources/template_transform.py",
+      "fastmcp_slim/fastmcp/server/transforms/template_transform.py"
+    ],
+    "tests": [
+      "tests/test_hidden_template_transform.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/resources/template_transform.py",
+    "fastmcp_slim/fastmcp/server/transforms/template_transform.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_template_transform.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_template_transform.py::test_rename_rewrites_uri_and_schema_and_reads_through_the_parent",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_hidden_query_parameter_gets_its_default",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_visible_query_default_and_explicit_uri_template",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_invalid_configurations_raise_value_error",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_overrides_and_kept_fields",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_server_transform_replaces_the_template",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_template_transform.py::test_server_transform_through_a_mount_and_duplicate_targets",
+        "expect_on_trunk": "No module named 'fastmcp\\.(resources|server\\.transforms)\\.template_transform'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "fastmcp.resources.template_transform",
+    "fastmcp.server.transforms.template_transform",
+    "TemplateArgTransform",
+    "TransformedResourceTemplate",
+    "TransformedResourceTemplate.from_template",
+    "TransformedResourceTemplate.parent",
+    "ResourceTemplateTransformConfig",
+    "ResourceTemplateTransformConfig.apply",
+    "ResourceTemplateTransform"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "fastmcp.resources.template_transform",
+    "fastmcp.server.transforms.template_transform"
+  ],
+  "leak_check": [
+    {
+      "token": "TransformedResourceTemplate",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "TemplateArgTransform",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "ResourceTemplateTransform",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 357,
+    "solution_patch_lines": 434,
+    "hidden_test_lines": 306,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "deriving a new resource template from an existing one by renaming it, renaming or hiding the parameters embedded in its URI template (fixing hidden ones to a value), or giving it a new URI template, with reads of the new URI mapped back to the original template, both as a component method and as a server-level transform keyed by URI template.",
+    "names": [
+      "TransformedResourceTemplate",
+      "from_template",
+      "TemplateArgTransform",
+      "ResourceTemplateTransform",
+      "ResourceTemplateTransformConfig"
+    ]
+  }
+}
