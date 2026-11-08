@@ -20,6 +20,13 @@ SECRET_PATTERN = r"sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{20,}"
 SECRET = re.compile(SECRET_PATTERN.encode())
 
 
+
+def last_landing_s(rows) -> float | None:
+    """Seconds from the run's start to the last landing: the protocol's wall-clock measure. None when nothing landed.
+    A task that never lands spends its budget after that moment; `run_s` has the whole run."""
+    ends = [r["ended_s"] for r in rows if r.get("landed") and r.get("ended_s") is not None]
+    return round(max(ends), 1) if ends else None
+
 def _add_usage(into: dict, usage_by_model: dict) -> dict:
     for model, usage in usage_by_model.items():
         slot = into.setdefault(model, pricing.zero_usage())
@@ -235,7 +242,7 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "instrument_failures": instrument,
         "tasks_landed": sum(r["landed"] for r in rows),
         "tasks_hidden_pass": n_pass,
-        "wall": {"run_s": round(run_s, 1), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1)},
+        "wall": {"run_s": round(run_s, 1), "last_landing_s": last_landing_s(rows), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1)},
         "cpu": {
             "agent_containers_s": round(sum(per_agent_cpu.values()), 1), "per_agent_s": per_agent_cpu,
             "landing_suites_s": round(sum(s.cpu_s for s in lane_suites), 1), "landing_suite_runs": len(lane_suites),
@@ -331,7 +338,7 @@ def summary(run: dict) -> str:
         f"- Workload: {run['workload']['name']} at {str(run['workload']['pin'])[:12]}; suite: {run['workload']['verifier']}; quarantined tests: {run['quarantine']['count']}; flaky (passed on a rerun): {len(run['flaky'])} {[(f['stage'], f['test']) for f in run['flaky']] or ''}; landing suites rerun: {len(run['landing_reruns'])}",
         f"- Models: {', '.join(run['models']) or '-'} (requested {run['config']['model_requested']}, effort {run['config']['effort']}); agents: {run['config']['agents']}",
         f"- Hidden tests: {run['tasks_hidden_pass']}/{run['tasks_total']} tasks pass ({run['pass_rate']:.0%}); landed: {run['tasks_landed']}/{run['tasks_total']}",
-        f"- Wall-clock: {run['wall']['run_s']} s to last landing; reported throttle waits {run['wall']['throttle_s']} s; load {run['environment']['load_start']} at start, {run['environment']['load_end']} at end",
+        f"- Wall-clock: {run['wall']['run_s']} s until every agent stopped; {run['wall'].get('last_landing_s', last_landing_s(run['tasks'].values() if isinstance(run['tasks'], dict) else run['tasks']))} s to the last landing (protocol §3); reported throttle waits {run['wall']['throttle_s']} s; load {run['environment']['load_start']} at start, {run['environment']['load_end']} at end",
         f"- CPU-seconds: agents {run['cpu']['agent_containers_s']}, landing suites {run['cpu']['landing_suites_s']} ({run['cpu']['landing_suite_runs']} runs), agents' own pytest {run['cpu']['agent_pytest_cpu_s']} ({run['cpu']['agent_pytest_runs']} runs, {run['cpu']['agent_full_suite_runs']} full)",
         f"- Tokens: input {_k(t['input'])}, cache write {_k(t['cache_write'])}, cache read {_k(t['cache_read'])}, output {_k(t['output'])}, total {_k(run['tokens_total'])}; cache writes {run['cache_write_share'] if run['cache_write_share'] is None else f"{run['cache_write_share']:.1%}"} of input-side tokens and {c['cache_write_cost_share'] if c['cache_write_cost_share'] is None else f"{c['cache_write_cost_share']:.1%}"} of cost",
         f"- Cost: computed ${c['computed_usd']:.2f} (tokens by class x official price, {c['price_source']['url']}, fetched {c['price_source']['fetched']}); Claude Code reported ${c['reported_usd']:.2f}; difference ${c['difference_usd']:+.4f} ({c['difference_pct']}%){f"; no price for {c['unpriced_models']}" if c['unpriced_models'] else ''}",

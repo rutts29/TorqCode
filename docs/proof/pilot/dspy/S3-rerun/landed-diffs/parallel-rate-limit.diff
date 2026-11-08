@@ -1,0 +1,339 @@
+diff --git a/dspy/evaluate/evaluate.py b/dspy/evaluate/evaluate.py
+index 86452de..4229aba 100644
+--- a/dspy/evaluate/evaluate.py
++++ b/dspy/evaluate/evaluate.py
+@@ -13,7 +13,7 @@ import tqdm
+ import dspy
+ from dspy.primitives.prediction import Prediction
+ from dspy.utils.callback import with_callbacks
+-from dspy.utils.parallelizer import ParallelExecutor
++from dspy.utils.parallelizer import ParallelExecutor, RateLimiter
+ 
+ try:
+     from IPython.display import HTML
+@@ -81,6 +81,7 @@ class Evaluate:
+         failure_score: float = 0.0,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        rate_limit: float | RateLimiter | None = None,
+         **kwargs,
+     ):
+         """
+@@ -97,6 +98,8 @@ class Evaluate:
+             failure_score (float): The default score to use if evaluation fails due to an exception.
+             save_as_csv (Optional[str]): The file name where the csv will be saved.
+             save_as_json (Optional[str]): The file name where the json will be saved.
++            rate_limit (Optional[Union[float, RateLimiter]]): Maximum task starts per second, or a shared
++                `RateLimiter`. ``None`` means no limit.
+ 
+         """
+         self.devset = devset
+@@ -109,6 +112,7 @@ class Evaluate:
+         self.failure_score = failure_score
+         self.save_as_csv = save_as_csv
+         self.save_as_json = save_as_json
++        self.rate_limit = rate_limit
+ 
+         if "return_outputs" in kwargs:
+             raise ValueError("`return_outputs` is no longer supported. Results are always returned inside the `results` field of the `EvaluationResult` object.")
+@@ -125,6 +129,7 @@ class Evaluate:
+         callback_metadata: dict[str, Any] | None = None,
+         save_as_csv: str | None = None,
+         save_as_json: str | None = None,
++        rate_limit: float | RateLimiter | None = None,
+     ) -> EvaluationResult:
+         """
+         Args:
+@@ -138,6 +143,8 @@ class Evaluate:
+             display_table (Union[bool, int]): Whether to display the evaluation results in a table. if not provided, use
+                 `self.display_table`. If a number is passed, the evaluation results will be truncated to that number before displayed.
+             callback_metadata (dict): Metadata to be used for evaluate callback handlers.
++            rate_limit (Optional[Union[float, RateLimiter]]): Maximum task starts per second, or a shared
++                `RateLimiter`. if not provided, use `self.rate_limit`.
+ 
+         Returns:
+             The evaluation results are returned as a dspy.EvaluationResult object containing the following attributes:
+@@ -153,6 +160,7 @@ class Evaluate:
+         display_table = display_table if display_table is not None else self.display_table
+         save_as_csv = save_as_csv if save_as_csv is not None else self.save_as_csv
+         save_as_json = save_as_json if save_as_json is not None else self.save_as_json
++        rate_limit = rate_limit if rate_limit is not None else self.rate_limit
+ 
+         if not devset:
+             raise ValueError("devset must contain at least one example, got an empty devset.")
+@@ -168,6 +176,7 @@ class Evaluate:
+             max_errors=(self.max_errors if self.max_errors is not None else dspy.settings.max_errors),
+             provide_traceback=self.provide_traceback,
+             compare_results=True,
++            rate_limit=rate_limit,
+         )
+ 
+         def process_item(example):
+diff --git a/dspy/predict/parallel.py b/dspy/predict/parallel.py
+index e5b587b..480a00c 100644
+--- a/dspy/predict/parallel.py
++++ b/dspy/predict/parallel.py
+@@ -3,7 +3,7 @@ from typing import Any
+ 
+ from dspy.dsp.utils.settings import settings
+ from dspy.primitives.example import Example
+-from dspy.utils.parallelizer import ParallelExecutor
++from dspy.utils.parallelizer import ParallelExecutor, RateLimiter
+ 
+ 
+ class Parallel:
+@@ -17,6 +17,7 @@ class Parallel:
+         disable_progress_bar: bool = False,
+         timeout: int = 120,
+         straggler_limit: int = 3,
++        rate_limit: float | RateLimiter | None = None,
+     ):
+         """
+         A utility class for parallel, multi-threaded execution of (module, example) pairs.
+@@ -26,6 +27,8 @@ class Parallel:
+         Args:
+             num_threads (Optional[int]): The number of threads to use. Defaults to `settings.num_threads`.
+             max_errors (Optional[int]): The maximum number of errors allowed before raising an exception. Defaults to `settings.max_errors`.
++            rate_limit (Optional[Union[float, RateLimiter]]): Maximum task starts per second, or a shared
++                `RateLimiter`. Defaults to None (no limit).
+             access_examples (bool): Whether to unpack `Example` objects via `.inputs()`. Defaults to True.
+             return_failed_examples (bool): Whether to return failed examples. Defaults to False.
+             provide_traceback (Optional[bool]): Whether to provide traceback. Defaults to None.
+@@ -67,6 +70,7 @@ class Parallel:
+         self.disable_progress_bar = disable_progress_bar
+         self.timeout = timeout
+         self.straggler_limit = straggler_limit
++        self.rate_limit = rate_limit
+ 
+         self.error_count = 0
+         self.error_lock = threading.Lock()
+@@ -74,8 +78,14 @@ class Parallel:
+         self.failed_examples = []
+         self.exceptions = []
+ 
+-    def forward(self, exec_pairs: list[tuple[Any, Example]], num_threads: int | None = None) -> list[Any]:
++    def forward(
++        self,
++        exec_pairs: list[tuple[Any, Example]],
++        num_threads: int | None = None,
++        rate_limit: float | RateLimiter | None = None,
++    ) -> list[Any]:
+         num_threads = num_threads if num_threads is not None else self.num_threads
++        rate_limit = rate_limit if rate_limit is not None else self.rate_limit
+ 
+         executor = ParallelExecutor(
+             num_threads=num_threads,
+@@ -84,6 +94,7 @@ class Parallel:
+             disable_progress_bar=self.disable_progress_bar,
+             timeout=self.timeout,
+             straggler_limit=self.straggler_limit,
++            rate_limit=rate_limit,
+         )
+ 
+         def process_pair(pair):
+diff --git a/dspy/utils/parallelizer.py b/dspy/utils/parallelizer.py
+index 1115ea9..e3dffef 100644
+--- a/dspy/utils/parallelizer.py
++++ b/dspy/utils/parallelizer.py
+@@ -32,6 +32,34 @@ class _ResultState(Enum):
+ _UNSET = _ResultState.UNSET
+ 
+ 
++class RateLimiter:
++    """Thread-safe limiter that spaces grants at least ``1 / per_second`` seconds apart."""
++
++    def __init__(self, per_second: float) -> None:
++        if not per_second > 0:
++            raise ValueError(f"per_second must be greater than 0, got {per_second}")
++        self.per_second = per_second
++        self._interval = 1.0 / per_second
++        self._next_slot = 0.0
++        self._lock = threading.Lock()
++
++    def acquire(self, cancel: threading.Event | None = None) -> bool:
++        """Block until the caller may start. Return False if `cancel` is set, in which case the caller must not start."""
++        if cancel is not None and cancel.is_set():
++            return False
++        with self._lock:
++            now = time.monotonic()
++            slot = max(now, self._next_slot)
++            self._next_slot = slot + self._interval
++        delay = slot - now
++        if delay <= 0:
++            return not (cancel is not None and cancel.is_set())
++        if cancel is None:
++            time.sleep(delay)
++            return True
++        return not cancel.wait(delay)
++
++
+ class ParallelExecutor:
+     def __init__(
+         self,
+@@ -42,6 +70,7 @@ class ParallelExecutor:
+         compare_results: bool = False,
+         timeout: float = 120,
+         straggler_limit: int = 3,
++        rate_limit: float | RateLimiter | None = None,
+     ) -> None:
+         """
+         Propagates DSPy settings and callback ancestry into each task while isolating task-local changes,
+@@ -54,6 +83,9 @@ class ParallelExecutor:
+         self.compare_results = compare_results
+         self.timeout = timeout
+         self.straggler_limit = straggler_limit
++        self.rate_limiter: RateLimiter | None = (
++            RateLimiter(rate_limit) if isinstance(rate_limit, (int, float)) else rate_limit
++        )
+ 
+         self.error_count = 0
+         self.error_lock = threading.Lock()
+@@ -109,6 +141,8 @@ class ParallelExecutor:
+             for idx, item in enumerate(data):
+                 if self.cancel_jobs.is_set():
+                     break
++                if self.rate_limiter is not None and not self.rate_limiter.acquire(self.cancel_jobs):
++                    break
+ 
+                 outcome = safe_function(item)
+                 self._process_outcome(results, idx, outcome)
+@@ -142,6 +176,8 @@ class ParallelExecutor:
+         ) -> _WorkerResult[R]:
+             if self.cancel_jobs.is_set():
+                 return index, job_cancelled
++            if self.rate_limiter is not None and not self.rate_limiter.acquire(self.cancel_jobs):
++                return index, job_cancelled
+             # Record actual start time
+             with start_time_lock:
+                 start_time_map[submission_id] = time.time()
+diff --git a/tests/utils/test_rate_limiter.py b/tests/utils/test_rate_limiter.py
+new file mode 100644
+index 0000000..b12a8b5
+--- /dev/null
++++ b/tests/utils/test_rate_limiter.py
+@@ -0,0 +1,125 @@
++import threading
++import time
++
++import pytest
++
++import dspy
++from dspy.utils.parallelizer import ParallelExecutor, RateLimiter
++
++
++def test_invalid_rate():
++    for bad in (0, -1):
++        with pytest.raises(ValueError):
++            RateLimiter(bad)
++        with pytest.raises(ValueError):
++            ParallelExecutor(rate_limit=bad)
++
++
++def test_acquire_spacing_across_threads():
++    limiter = RateLimiter(20.0)
++    grants = []
++    lock = threading.Lock()
++
++    def run():
++        assert limiter.acquire()
++        with lock:
++            grants.append(time.monotonic())
++
++    threads = [threading.Thread(target=run) for _ in range(6)]
++    start = time.monotonic()
++    [t.start() for t in threads]
++    [t.join() for t in threads]
++    grants.sort()
++    assert grants[0] - start < 0.04
++    assert all(b - a >= 0.045 for a, b in zip(grants, grants[1:], strict=False))
++
++
++def test_no_burst_after_idle():
++    limiter = RateLimiter(10.0)
++    limiter.acquire()
++    time.sleep(0.5)
++    limiter.acquire()
++    t = time.monotonic()
++    limiter.acquire()
++    assert time.monotonic() - t >= 0.09
++
++
++def test_cancel_returns_promptly():
++    limiter = RateLimiter(0.1)
++    limiter.acquire()
++    cancel = threading.Event()
++    threading.Timer(0.1, cancel.set).start()
++    t = time.monotonic()
++    assert limiter.acquire(cancel) is False
++    assert time.monotonic() - t < 2
++    assert limiter.acquire(cancel) is False
++
++
++@pytest.mark.parametrize("threads", [1, 4])
++def test_executor_spaces_starts(threads):
++    starts = []
++    lock = threading.Lock()
++
++    def f(x):
++        with lock:
++            starts.append(time.monotonic())
++        return x
++
++    ex = ParallelExecutor(num_threads=threads, rate_limit=20.0, disable_progress_bar=True)
++    assert ex.execute(f, list(range(5))) == list(range(5))
++    starts.sort()
++    assert all(b - a >= 0.045 for a, b in zip(starts, starts[1:], strict=False))
++
++
++def test_shared_limiter():
++    limiter = RateLimiter(20.0)
++    t = time.monotonic()
++    for _ in range(2):
++        ParallelExecutor(num_threads=2, rate_limit=limiter, disable_progress_bar=True).execute(lambda x: x, [1, 2, 3])
++    assert time.monotonic() - t >= 0.25
++
++
++def test_cancel_stops_waiting_tasks():
++    ran = []
++
++    def f(x):
++        ran.append(x)
++        raise ValueError("boom")
++
++    ex = ParallelExecutor(num_threads=4, max_errors=1, rate_limit=2.0, disable_progress_bar=True)
++    t = time.monotonic()
++    with pytest.raises(Exception, match="cancelled"):
++        ex.execute(f, list(range(10)))
++    assert time.monotonic() - t < 3
++    assert len(ran) <= 2
++
++
++def test_wait_not_counted_towards_timeout():
++    calls = []
++
++    def f(x):
++        calls.append(x)
++        return x
++
++    ex = ParallelExecutor(num_threads=4, rate_limit=5.0, timeout=0.3, straggler_limit=10, disable_progress_bar=True)
++    assert ex.execute(f, list(range(4))) == list(range(4))
++    assert len(calls) == 4
++
++
++def test_parallel_and_evaluate_pass_rate_limit():
++    limiter = RateLimiter(20.0)
++    p = dspy.Parallel(num_threads=2, rate_limit=limiter, disable_progress_bar=True)
++    t = time.monotonic()
++    p([(_Mod(), {}) for _ in range(4)])
++    assert time.monotonic() - t >= 0.14
++
++    dev = [dspy.Example(q=str(i)).with_inputs("q") for i in range(4)]
++    ev = dspy.Evaluate(devset=dev, metric=lambda e, p: 1.0, num_threads=2)
++    t = time.monotonic()
++    ev(_Mod(), rate_limit=RateLimiter(20.0))
++    assert time.monotonic() - t >= 0.14
++
++
++class _Mod(dspy.Module):
++    def forward(self, **kwargs):
++        return dspy.Prediction(a=1)
