@@ -1,0 +1,103 @@
+===== VALIDATE fastmcp-v2 (second pass, after expect fixes) 2026-11-08T21:44:24Z load: 1.30 2.07 2.22 =====
+# validate fastmcp-v2 2026-11-08T21:44:24Z
+# pin 6884153bfe5b73098dbe5759d3ebf32a878f324f; tasks: provider-cache mount-no-middleware openapi-client-factory sync-tool-cancel template-transform tool-tree openapi-refresh task-by-id; quarantined tests deselected: 3
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (6884153bfe5b)
+## 2. trunk full suite
+  10659 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   provider-cache: 'invalidate_cache'
+  ok   provider-cache: '_listing_cache'
+  ok   mount-no-middleware: 'run_middleware=run_middleware'
+  ok   mount-no-middleware: 'self.run_middleware'
+  ok   openapi-client-factory: 'client_factory'
+  ok   openapi-client-factory: '_client_for_call'
+  ok   sync-tool-cancel: 'CancellationToken'
+  ok   sync-tool-cancel: 'current_cancellation'
+  ok   sync-tool-cancel: 'ToolCancelledError'
+  ok   template-transform: 'TransformedResourceTemplate'
+  ok   template-transform: 'TemplateArgTransform'
+  ok   template-transform: 'ResourceTemplateTransform'
+  ok   tool-tree: 'ToolTree'
+  ok   tool-tree: 'ToolGroup'
+  ok   tool-tree: 'browse_tools'
+  ok   openapi-refresh: 'SpecChanges'
+  ok   openapi-refresh: 'async def refresh'
+  ok   task-by-id: 'get_tool_task'
+  ok   task-by-id: 'get_tool_task'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  mount-no-middleware: 8 tests
+  ok  openapi-client-factory: 8 tests
+  ok  openapi-refresh: 7 tests
+  ok  provider-cache: 12 tests
+  ok  sync-tool-cancel: 9 tests
+  ok  task-by-id: 5 tests
+  ok  template-transform: 7 tests
+  ok  tool-tree: 7 tests
+PASS  check_tests.py
+  ok  mount-no-middleware: 17 in prompt, 15 already on trunk, 6 stdlib or pytest
+  ok  openapi-client-factory: 16 in prompt, 26 already on trunk, 8 stdlib or pytest
+  ok  openapi-refresh: 21 in prompt, 32 already on trunk, 8 stdlib or pytest
+  ok  provider-cache: 21 in prompt, 17 already on trunk, 8 stdlib or pytest
+  ok  sync-tool-cancel: 20 in prompt, 11 already on trunk, 11 stdlib or pytest
+  ok  task-by-id: 17 in prompt, 3 already on trunk, 6 stdlib or pytest
+  ok  template-transform: 23 in prompt, 11 already on trunk, 5 stdlib or pytest
+  ok  tool-tree: 12 in prompt, 9 already on trunk, 2 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 63 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  provider-cache: solution.patch applies on trunk
+PASS  provider-cache: own hidden pass, others still fail, full suite otherwise green
+PASS  mount-no-middleware: solution.patch applies on trunk
+PASS  mount-no-middleware: own hidden pass, others still fail, full suite otherwise green
+PASS  openapi-client-factory: solution.patch applies on trunk
+PASS  openapi-client-factory: own hidden pass, others still fail, full suite otherwise green
+PASS  sync-tool-cancel: solution.patch applies on trunk
+PASS  sync-tool-cancel: own hidden pass, others still fail, full suite otherwise green
+PASS  template-transform: solution.patch applies on trunk
+PASS  template-transform: own hidden pass, others still fail, full suite otherwise green
+PASS  tool-tree: solution.patch applies on trunk
+PASS  tool-tree: own hidden pass, others still fail, full suite otherwise green
+PASS  openapi-refresh: solution.patch applies on trunk
+PASS  openapi-refresh: own hidden pass, others still fail, full suite otherwise green
+PASS  task-by-id: solution.patch applies on trunk
+PASS  task-by-id: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (provider-cache mount-no-middleware openapi-client-factory sync-tool-cancel template-transform tool-tree openapi-refresh task-by-id): all apply
+  10722 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (task-by-id openapi-refresh tool-tree template-transform sync-tool-cancel openapi-client-factory mount-no-middleware provider-cache): all apply
+  10722 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (sync-tool-cancel template-transform openapi-client-factory openapi-refresh tool-tree mount-no-middleware task-by-id provider-cache): all apply
+  10722 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  provider-cache: 167 lines, 6 files
+  mount-no-middleware: 138 lines, 2 files
+  openapi-client-factory: 84 lines, 4 files
+  sync-tool-cancel: 213 lines, 4 files
+  template-transform: 357 lines, 2 files
+  tool-tree: 180 lines, 1 files
+  openapi-refresh: 120 lines, 2 files
+  task-by-id: 90 lines, 2 files
+PASS  every solution is 60-400 lines
+43.7    1.83x        1.83x
+affine       10    120.0      47.5    2.53x        2.53x
+affine       20    200.0      68.1    2.94x        3.34x
+linear        5     80.0      42.5    1.88x        1.88x
+linear       10    120.0      46.2    2.60x        2.60x
+linear       20    200.0      67.3    2.97x        2.97x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+ALL CHECKS PASSED
+===== VALIDATE fastmcp-v2 second pass exit 0 2026-11-08T22:31:22Z =====

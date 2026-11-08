@@ -1081,6 +1081,663 @@ With more than one group, the top level gets `"allOf": [{"anyOf": [...]}, {"oneO
 
 </details>
 
+## fastmcp-v2
+
+https://github.com/PrefectHQ/fastmcp at `6884153bfe`. 8 tasks.
+
+| # | task | issue | lines | files | hidden tests |
+|---|---|---|---|---|---|
+| 1 | provider-cache | [#2743](https://github.com/PrefectHQ/fastmcp/issues/2743) | 167 | 6 | 12 |
+| 2 | mount-no-middleware | [#2722](https://github.com/PrefectHQ/fastmcp/issues/2722) | 138 | 2 | 8 |
+| 3 | openapi-client-factory | [#4025](https://github.com/PrefectHQ/fastmcp/issues/4025) | 84 | 4 | 8 |
+| 4 | sync-tool-cancel | [#5743](https://github.com/PrefectHQ/fastmcp/issues/5743) | 213 | 4 | 9 |
+| 5 | template-transform | [#2039](https://github.com/PrefectHQ/fastmcp/issues/2039) | 357 | 2 | 7 |
+| 6 | tool-tree | [#5381](https://github.com/PrefectHQ/fastmcp/issues/5381) | 180 | 1 | 7 |
+| 7 | openapi-refresh | [#968](https://github.com/PrefectHQ/fastmcp/issues/968) | 120 | 2 | 7 |
+| 8 | task-by-id | [#5722](https://github.com/PrefectHQ/fastmcp/issues/5722) | 90 | 2 | 5 |
+
+<details><summary>provider-cache: Opt-in caching of provider component listings</summary>
+
+### Opt-in caching of provider component listings
+
+A `Provider` that builds its components from something slow (a database, a remote catalog, a directory scan) is asked for its listing on every `tools/list`, every lookup that falls back to the listing, and every call that resolves a name. There is no way to say "this listing is good for 30 seconds". Add an opt-in cache to the provider base class, and keep it consistent with the rest of the provider tree: a cache must never keep serving components after the code changed them.
+
+```python
+class CatalogProvider(Provider):
+    def __init__(self, db):
+        super().__init__(cache_ttl=30)
+        self.db = db
+
+    async def _list_tools(self) -> list[Tool]:
+        return [make_tool(row) for row in await self.db.fetch_tools()]
+
+    async def on_catalog_changed(self):
+        self.invalidate_cache()
+
+combined = AggregateProvider(cache_ttl=10)
+combined.add_provider(CatalogProvider(db), namespace="cat")
+```
+
+#### What to build
+
+A cache in `fastmcp.server.providers.base.Provider`, a `cache_ttl` option on `AggregateProvider`, and invalidation wired through the places that change what a provider lists.
+
+#### Interface the acceptance tests rely on
+
+```python
+##### fastmcp.server.providers.base.Provider
+def __init__(self, *, cache_ttl: float | None = None) -> None: ...
+def invalidate_cache(self) -> None: ...
+
+##### fastmcp.server.providers.aggregate.AggregateProvider
+def __init__(
+    self,
+    providers: Sequence[Provider] | None = None,
+    *,
+    provider_error_strategy: ProviderErrorStrategy = "warn",
+    cache_ttl: float | None = None,
+) -> None: ...
+```
+
+##### The option
+
+- `cache_ttl` is in seconds. `None` (the default) or `0` means no caching: behaviour is exactly as today.
+- A negative `cache_ttl` raises `ValueError` from the constructor.
+- `FastMCP(cache_ttl=...)` keeps its existing, unrelated meaning (the cache hint sent to clients). A `FastMCP` server never caches its own listings.
+- `ProxyProvider` keeps its own listing cache and its own `cache_ttl`; it does not also use this one.
+
+##### What is cached
+
+With a positive `cache_ttl`, the provider stores the result of each of its four listing methods, `_list_tools()`, `_list_resources()`, `_list_resource_templates()` and `_list_prompts()`, separately.
+
+- The public `list_tools()`, `list_resources()`, `list_resource_templates()` and `list_prompts()` use the stored result. The provider's own transforms are applied to it on every call, so a transform added to this provider takes effect at once.
+- The default implementations of `_get_tool()`, `_get_resource()`, `_get_resource_template()` and `_get_prompt()`, which look a component up in the listing, use the stored result too, and so does the default `get_tasks()`, which the server calls at startup. A subclass that overrides one of them is not cached by this feature for that lookup.
+- A stored result expires `cache_ttl` seconds after the load that produced it finished, measured with `time.monotonic()`. After that the next call loads again.
+- The cache belongs to the provider object. It is shared by every session and request that reaches that provider.
+
+##### Loading
+
+- While a load of one listing is in progress, other callers asking for the same listing wait for it and get its result. The `_list_*` method runs once.
+- If the load raises, the exception propagates to the caller and to every caller waiting on that load. Nothing is stored, so the next call loads again.
+- An `AggregateProvider` does not store a listing during which any of its child providers raised, even when `provider_error_strategy="warn"` returns the remaining children's components. This also holds when the failing provider is nested deeper, inside a child aggregate.
+
+##### Invalidation
+
+`invalidate_cache()` drops every stored listing of this provider.
+
+- A load that is in progress when `invalidate_cache()` is called still returns its result to its callers, but the result is not stored. A caller that arrives after `invalidate_cache()` starts a new load rather than joining the old one.
+- It then invalidates every provider that contains this one, all the way up: an `AggregateProvider` (a `FastMCP` server included) it was added to with `add_provider()`, with or without a namespace; the provider returned by `wrap_transform()` on it; and, for a `FastMCP` server, the provider that mounts it with `mount()` or `add_provider()`. It is safe on any tree shape.
+
+`invalidate_cache()` is called for you whenever the code changes what a provider lists:
+
+- a component is added to or removed from a `LocalProvider`, which includes `FastMCP.add_tool`, the `@mcp.tool` / `@mcp.resource` / `@mcp.prompt` decorators, `add_template` and the `remove_*` methods;
+- `add_transform()`, `enable()` or `disable()` is called on any provider, a `FastMCP` server's own server-level ones included;
+- `add_provider()` (and so `mount()`) is called on an aggregate.
+
+So, for example, a tool added to a server mounted under a caching `AggregateProvider` is listed by that aggregate on its next call.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>mount-no-middleware: Mount a server without running its middleware</summary>
+
+### Mount a server without running its middleware
+
+`FastMCP.mount()` forwards every request for a mounted server's components through that server's own middleware chain. That is right when the child is a self-contained service, but wrong in two common setups: a child whose middleware duplicates the parent's (logging, timing, rate limiting, caching run twice per call), and debugging, where one wants to see the child's components without its middleware in the way. Add a way to mount a server, or wrap it in a `FastMCPProvider`, so that its middleware is skipped while everything else about it still applies.
+
+```python
+parent = FastMCP("gateway", middleware=[LoggingMiddleware(), RateLimitingMiddleware()])
+parent.mount(billing, namespace="billing", run_middleware=False)
+
+### or, through the provider API
+parent.add_provider(FastMCPProvider(billing, run_middleware=False), namespace="billing")
+```
+
+#### Interface the acceptance tests rely on
+
+```python
+##### fastmcp.server.server.FastMCP
+def mount(
+    self,
+    server: FastMCP,
+    namespace: str | None = None,
+    tool_names: dict[str, str] | None = None,
+    *,
+    run_middleware: bool = True,
+) -> None: ...
+
+##### fastmcp.server.providers.fastmcp_provider.FastMCPProvider
+def __init__(self, server: FastMCP, *, run_middleware: bool = True): ...
+run_middleware: bool  # attribute, the value given to the constructor
+```
+
+`FastMCPProvider` is also importable from `fastmcp.server.providers`, as today.
+
+#### Behaviour
+
+##### `run_middleware=True` (the default)
+
+Nothing changes. `mount()` without the argument, `add_provider(server)` with a `FastMCP` server (which wraps it in a `FastMCPProvider`), and `FastMCPProvider(server)` all behave exactly as they do today.
+
+##### `run_middleware=False`
+
+For every operation that reaches the mounted server through this mount or provider, the mounted server's own middleware does not run: none of the hooks of any middleware added to it with `middleware=` or `add_middleware()` is called. That covers:
+
+- listing tools, resources, resource templates and prompts;
+- calling a tool;
+- reading a resource, whether it is a concrete resource or one produced by a resource template;
+- rendering a prompt;
+- running a component obtained from the provider's `get_tool()`, `get_resource()`, `get_resource_template()` (and the resources it creates) or `get_prompt()`, including when such a tool is wrapped with `Tool.from_tool(...)` and called through the wrapper.
+
+Everything else about the mounted server still applies:
+
+- the parent server's middleware runs, as it does for any request to the parent;
+- the mounted server's transforms (its own `add_transform()` ones, `tool_names=` renames and the namespace);
+- its visibility rules from `enable()` and `disable()`: a disabled component is not listed and cannot be called;
+- per-component authorization (`auth=` on a component): a component whose check fails is not listed and cannot be used;
+- its lifespan.
+
+##### Several mounts
+
+- The setting belongs to one mount. The same server can be mounted twice, once with `run_middleware=False` and once without; each mount follows its own setting.
+- A server mounted inside the mounted server keeps the setting of its own mount. If `child` is mounted on `parent` with `run_middleware=False` and `grandchild` is mounted on `child` with the default, a call through `parent` to a grandchild tool runs `grandchild`'s middleware but not `child`'s.
+- Using the mounted server directly, for example with `Client(child)`, always runs its middleware.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>openapi-client-factory: A per-call HTTP client factory for OpenAPI servers</summary>
+
+### A per-call HTTP client factory for OpenAPI servers
+
+`FastMCP.from_openapi()` and `OpenAPIProvider` are bound to one `httpx2.AsyncClient`, chosen when the server is built. A server that serves many tenants, each with its own upstream credentials, base URL or timeout, has to build one FastMCP server per tenant. The proxy provider already solves the same problem with a client factory: instead of a fixed client it holds a callable that returns the client to use for each request, and the callable reads whatever request state it needs (`get_context()`, `get_http_request()`, the access token). Give the OpenAPI provider the same option, on the server side, without adding anything to the MCP protocol surface.
+
+```python
+def tenant_client() -> httpx2.AsyncClient:
+    token = get_access_token()
+    return clients_by_tenant[token.claims["tenant"]]   # pooled, owned by the app
+
+mcp = FastMCP.from_openapi(openapi_spec=spec, client_factory=tenant_client)
+```
+
+#### Interface the acceptance tests rely on
+
+```python
+ClientFactory = Callable[[], httpx2.AsyncClient | Awaitable[httpx2.AsyncClient]]
+
+##### fastmcp.server.providers.openapi.OpenAPIProvider
+def __init__(
+    self,
+    openapi_spec: dict[str, Any],
+    client: httpx2.AsyncClient | None = None,
+    *,
+    client_factory: ClientFactory | None = None,
+    ...                                   # the existing keyword arguments, unchanged
+): ...
+
+##### fastmcp.server.server.FastMCP
+@classmethod
+def from_openapi(
+    cls,
+    openapi_spec: dict[str, Any],
+    client: httpx2.AsyncClient | None = None,
+    ...,                                  # the existing arguments, unchanged
+    client_factory: ClientFactory | None = None,   # keyword argument, passed to OpenAPIProvider
+    **settings: Any,
+) -> Self: ...
+```
+
+#### Behaviour
+
+##### Construction
+
+- `client` and `client_factory` together raise `ValueError`.
+- With `client_factory`, no default client is created, so the spec needs no `servers` entry.
+- The factory is not called during construction.
+- Without `client_factory`, nothing changes: the given client, or the default client built from the spec's first server URL, is used for every request, and the default client is still closed when the provider's lifespan ends.
+
+##### Calls
+
+- The factory is called once for every outgoing HTTP request the provider makes: each tool call, each read of a resource, and each read of a resource created from a resource template. It is called when that request is about to be built, inside the MCP request being served, so `fastmcp.server.dependencies.get_context()`, `get_http_request()`, `get_http_headers()` and `get_access_token()` work inside it, as they do inside a tool, and context variables set by the code that called `FastMCP.call_tool()` / `read_resource()` are visible to it.
+- It may be a plain function returning the client, or return an awaitable that resolves to it (an `async def` function).
+- The request is built and sent with the returned client, exactly as it is today with a fixed client: its `base_url` (or `http://localhost` when it has none), its default headers, its auth flow and its transport all apply.
+- If the factory raises, or returns something that is not an `httpx2.AsyncClient`, that one call fails: a tool call raises `fastmcp.exceptions.ToolError` (through `FastMCP.call_tool`) or returns an error result (through a client); a read raises an error. Later calls are not affected.
+- The provider never closes a client returned by the factory, not after a call and not when its lifespan ends. The factory's owner manages those clients, which may be shared and pooled.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>sync-tool-cancel: Let a sync tool see that its call is over</summary>
+
+### Let a sync tool see that its call is over
+
+A sync tool runs in a worker thread. When its `timeout` fires, the caller does get a timeout error, but only after the worker thread has run to completion: a tool with `timeout=1` that works for 30 seconds answers after 30 seconds. And the tool cannot tell that its deadline has passed, so it keeps working through rows or files, holding connections and locks, for a caller that has already given up. The same happens when the call is cancelled for another reason, such as the client cancelling the request or disconnecting.
+
+```python
+from fastmcp.tools import is_cancelled
+
+@mcp.tool(timeout=5.0)
+def reindex(paths: list[str]) -> int:
+    done = 0
+    for path in paths:
+        if is_cancelled():
+            break          # the caller already has its timeout error
+        index_one(path)
+        done += 1
+    return done
+```
+
+Make a cancelled or timed-out call end at once, and give the tool's code a cooperative signal it can check.
+
+#### Interface the acceptance tests rely on
+
+A new module `fastmcp.tools.cancellation`. `CancellationToken`, `ToolCancelledError`, `current_cancellation` and `is_cancelled` are also exported from `fastmcp.tools`.
+
+```python
+class ToolCancelledError(Exception): ...
+
+class CancellationToken:
+    @property
+    def cancelled(self) -> bool: ...
+    @property
+    def reason(self) -> Literal["timeout", "cancelled"] | None: ...
+    def wait(self, timeout: float | None = None) -> bool: ...
+    def raise_if_cancelled(self) -> None: ...
+
+def current_cancellation() -> CancellationToken: ...
+def is_cancelled() -> bool: ...
+```
+
+##### The token
+
+- Every call of a function tool (`@mcp.tool`, `Tool.from_function`, `FunctionTool`) has its own `CancellationToken`. `current_cancellation()` returns it anywhere in the tool's code: in an async tool, in a sync tool's worker thread, and in code either of them calls. `is_cancelled()` is `current_cancellation().cancelled`.
+- Outside a tool call, `current_cancellation()` returns a token that is never cancelled, so `is_cancelled()` is `False` and nothing raises.
+- `cancelled` is `False` until the call ends early, then `True`. `reason` is `None` until then, then `"timeout"` when the tool's `timeout` fired and `"cancelled"` for any other cancellation of the call. A token is cancelled at most once, and its reason never changes.
+- `wait(timeout=None)` blocks the calling thread until the token is cancelled or `timeout` seconds pass, and returns `cancelled`. It is meant for worker threads; it must not be used on the event loop.
+- `raise_if_cancelled()` raises `ToolCancelledError` if the token is cancelled, and does nothing otherwise.
+- The token is safe to read from any thread.
+- A call that finishes normally leaves its token not cancelled.
+
+##### Timeouts
+
+When a function tool has a `timeout` and it fires:
+
+- The token is cancelled with reason `"timeout"` before the tool's code is interrupted. So in an async tool, code that runs while the cancellation unwinds (an `except` or `finally` block) already sees `is_cancelled()` as `True`.
+- The call fails at once with the same error as today (an `MCPError` with code `-32000` and the message `Tool '<name>' execution timed out after <timeout>s`; a client sees it as an error result), without waiting for a sync tool's worker thread to finish.
+- The worker thread is not killed: it keeps running until the tool's code returns or raises. Whatever it returns or raises afterwards, `ToolCancelledError` included, is discarded and never reaches the caller.
+- One exception to "at once": a sync tool with `Depends(...)` parameters. Its dependencies must stay open while its thread can still use them, so, as today, they are closed only after the thread finishes, and the call ends then. The token is still cancelled at the deadline, so a tool that checks it ends early and the call ends with it.
+
+##### Other cancellation
+
+When the call is cancelled for any other reason while the tool runs (the request is cancelled by the client, the client goes away, or the code awaiting `FastMCP.call_tool(...)` is itself cancelled), the token is cancelled with reason `"cancelled"`, and the cancellation propagates at once, without waiting for a sync tool's worker thread. The thread's later result is discarded in the same way.
+
+##### Unchanged
+
+A tool without a `timeout` that is not cancelled behaves as today, and so does a sync tool with `run_in_thread=False`, which runs on the event loop and cannot be abandoned.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>template-transform: Transform resource templates the way tools can be transformed</summary>
+
+### Transform resource templates the way tools can be transformed
+
+Tools can be reshaped without touching their code: `Tool.from_tool(...)` and the `ToolTransform` server transform rename a tool, rename or hide its arguments, give a hidden argument a fixed value and rewrite descriptions. Resource templates have nothing like it. A template is the same kind of component, with one extra difficulty: its parameters live inside its URI template, so renaming or hiding a parameter changes the URI the template answers to, and a read of the new URI must be turned back into a read of the original template.
+
+```python
+from fastmcp.resources.template_transform import (
+    ResourceTemplateTransformConfig,
+    TemplateArgTransform,
+    TransformedResourceTemplate,
+)
+from fastmcp.server.transforms.template_transform import ResourceTemplateTransform
+
+@mcp.resource("search://{query}{?limit,lang}")
+def search(query: str, limit: int = 10, lang: str = "en") -> str: ...
+
+mcp.add_transform(ResourceTemplateTransform({
+    "search://{query}{?limit,lang}": ResourceTemplateTransformConfig(
+        name="search_docs",
+        arguments={
+            "query": TemplateArgTransform(name="q", description="Search terms"),
+            "lang": TemplateArgTransform(hide=True, default="de"),
+        },
+    ),
+}))
+### clients now see  search://{q}{?limit}
+```
+
+#### Interface the acceptance tests rely on
+
+##### `fastmcp.resources.template_transform`
+
+```python
+@dataclass
+class TemplateArgTransform:
+    name: str | None = None          # new parameter name
+    description: str | None = None   # new description in the parameters schema
+    default: Any = NotSet            # fastmcp.utilities.types.NotSet means "no default"
+    hide: bool = False
+
+class TransformedResourceTemplate(ResourceTemplate):
+    parent: ResourceTemplate          # the template it was made from
+
+    @classmethod
+    def from_template(
+        cls,
+        template: ResourceTemplate,
+        *,
+        uri_template: str | None = None,
+        name: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        mime_type: str | None = None,
+        tags: set[str] | None = None,
+        meta: dict[str, Any] | None = None,
+        arguments: dict[str, TemplateArgTransform] | None = None,
+    ) -> TransformedResourceTemplate: ...
+
+class ResourceTemplateTransformConfig:   # same keyword fields as from_template, all optional
+    uri_template: str | None = None
+    name: str | None = None
+    title: str | None = None
+    description: str | None = None
+    mime_type: str | None = None
+    tags: set[str] | None = None
+    meta: dict[str, Any] | None = None
+    arguments: dict[str, TemplateArgTransform] = {}
+
+    def apply(self, template: ResourceTemplate) -> TransformedResourceTemplate: ...
+```
+
+##### `fastmcp.server.transforms.template_transform`
+
+```python
+class ResourceTemplateTransform(Transform):
+    def __init__(self, transforms: dict[str, ResourceTemplateTransformConfig]) -> None: ...
+```
+
+#### `from_template` rules
+
+A template's parameters are the names in its URI template: path parameters such as `{city}` and query parameters in `{?a,b}` expressions.
+
+- `arguments` keys must be parameters of the parent template. An unknown key raises `ValueError`.
+- `name` renames the parameter. Without an explicit `uri_template`, every `{old}` and every `old` inside a `{?...}` expression is rewritten to the new name. Two parameters ending with the same name raise `ValueError`.
+- `hide=True` removes the parameter from what clients see. A hidden parameter needs a `default`, or `ValueError`; every read passes the default to the parent. Without an explicit `uri_template`, a hidden query parameter is removed from its `{?...}` expression, and an expression left empty is removed. Hiding a path parameter without an explicit `uri_template` raises `ValueError`.
+- `default` on a visible query parameter is used when a URI leaves that parameter out. A `default` on a visible path parameter raises `ValueError`.
+- An explicit `uri_template` must contain exactly the visible parameters, under their new names, or `ValueError`.
+- `description` replaces that parameter's description in the template's `parameters` JSON schema.
+- The transformed template's `parameters` schema is the parent's with renamed keys, hidden parameters removed, and `required` adjusted to match.
+- `name`, `title`, `description`, `mime_type`, `tags` and `meta` replace the parent's when given; otherwise the parent's are kept, as are its version, annotations, icons, authorization checks and path-security policy.
+- The parent template is not changed.
+
+#### Reading
+
+A URI that matches the transformed template is read through the parent: its parameters are mapped back to the parent's names, hidden parameters and missing query defaults are filled in, and the parent's own read runs with them. This works for any parent, including a template from a mounted server or another transformed template, so a mounted server's template still runs through the mounted server. Query parameter values arrive as they do for the parent, so the parent's type conversion still applies. The resource a client gets back has the URI it asked for.
+
+#### `ResourceTemplateTransform`
+
+- Keys are the `uri_template` of the template to transform, as that template appears at the point in the transform chain where the transform sits (for example after a mount's namespace).
+- Listing replaces each matching template with its transformed version and leaves the others alone.
+- A URI that matches a transformed template is resolved to the transformed template. The original URI form of a transformed template no longer resolves through this transform: reading it fails like any unknown resource.
+- Two configs that produce the same `uri_template` raise `ValueError` from the constructor.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>tool-tree: Browse a server's tools as a tree</summary>
+
+### Browse a server's tools as a tree
+
+A server with many tools fills the model's context with tool definitions it mostly does not need. The search transforms (`fastmcp.server.transforms.search`) hide the catalog behind a search tool, but a model has to guess a query before it knows what the server offers. Many catalogs have a real structure (communication → email, chat; scheduling → calendars, meetings) that a flat list or a search box throws away. Add a transform that lets the server author describe that structure, shows the model only the top-level branches, and reveals a branch's sub-branches and tool definitions as the model browses into it.
+
+```python
+from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
+
+mcp.add_transform(ToolTree([
+    ToolGroup("communication", "Sending and reading messages", children=[
+        ToolGroup("email", "Email inboxes", tools=["send_email", "read_inbox"]),
+        ToolGroup("chat", "Team chat", tags={"chat"}),
+    ]),
+    ToolGroup("scheduling", "Calendars and meetings", tools=["book_meeting"]),
+]))
+### tools/list now shows browse_tools and call_tool
+```
+
+#### Interface the acceptance tests rely on
+
+Module `fastmcp.server.transforms.tool_tree`:
+
+```python
+@dataclass
+class ToolGroup:
+    name: str
+    description: str
+    children: Sequence[ToolGroup] = ()
+    tools: Sequence[str] = ()          # member tool names
+    tags: set[str] | None = None       # a tool with any of these tags is a member too
+
+class ToolTree(CatalogTransform):      # fastmcp.server.transforms.catalog.CatalogTransform
+    def __init__(
+        self,
+        groups: Sequence[ToolGroup],
+        *,
+        always_visible: list[str] | None = None,
+        browse_tool_name: str = "browse_tools",
+        call_tool_name: str = "call_tool",
+    ) -> None: ...
+```
+
+##### Construction
+
+`ValueError` if a group name is empty or contains `/`, if two groups under the same parent (or two top-level groups) share a name, or if `browse_tool_name` equals `call_tool_name`.
+
+##### Listing
+
+`tools/list` returns the tools named in `always_visible` that exist, then the browse tool, then the call tool. Every other tool is hidden from the listing but stays callable by its own name, as with the search transforms.
+
+##### The browse tool
+
+It takes one argument, `path: str = ""`: group names joined with `/`, such as `"communication/email"`. Leading and trailing `/` are ignored, and `""` is the root.
+
+It returns this object as its structured result:
+
+```json
+{
+  "path": "communication",
+  "description": "Sending and reading messages",
+  "groups": [
+    {"name": "email", "path": "communication/email", "description": "Email inboxes", "tool_count": 2},
+    {"name": "chat", "path": "communication/chat", "description": "Team chat", "tool_count": 1}
+  ],
+  "tools": []
+}
+```
+
+- `path` is the normalized path; `description` is the group's, or `null` at the root.
+- `groups` are the group's direct children, in declaration order. At the root they are the top-level groups.
+- `tools` are the tools that are direct members of this group, in catalog order, each in the format `fastmcp.server.transforms.search.base.serialize_tools_for_output_json` produces (the same dicts as `tools/list` entries). At the root, `tools` holds the tools that belong to no group.
+- `tool_count` is the number of distinct tools in that child's whole subtree.
+- The catalog is the server's real one at the transform's position, after authorization and visibility, with the `always_visible` tools left out. So a tool the caller may not see is never shown, and is not counted.
+- A group whose subtree holds no such tool is left out of `groups`, at any depth.
+- A tool can belong to several groups (by name or by tag); it is shown in each.
+- A path that names no group, or names a group that was left out because it is empty, is an error: the call fails with a tool error whose message contains the path as given.
+
+##### The call tool
+
+It takes `name: str` and `arguments: dict | None = None` and calls that tool through the server, like the search transforms' call tool. It only reaches tools that browsing can show: calling an `always_visible` tool, the browse or call tool itself, or a tool outside the catalog through it fails with a tool error.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>openapi-refresh: Reload an OpenAPI provider from a changed spec</summary>
+
+### Reload an OpenAPI provider from a changed spec
+
+`OpenAPIProvider` (and so `FastMCP.from_openapi()`) parses the OpenAPI spec once, in its constructor. When the service behind it is redeployed with a changed spec (an endpoint added, one removed, a parameter renamed), the MCP server keeps serving the old routes until the process restarts. Add a way to load a new spec into a running provider, so that it switches over atomically and tells the connected client what changed.
+
+```python
+provider = OpenAPIProvider(openapi_spec=spec_v1, client=client, route_maps=maps)
+mcp.add_provider(provider)
+
+@mcp.tool
+async def reload_api(ctx: Context) -> list[str]:
+    new_spec = (await http.get("https://api.example.com/openapi.json")).json()
+    changes = await provider.refresh(new_spec)
+    return changes.added + changes.removed + changes.changed
+```
+
+#### Interface the acceptance tests rely on
+
+In `fastmcp.server.providers.openapi` (defined in its `provider` module and exported from the package):
+
+```python
+@dataclass(frozen=True)
+class SpecChanges:
+    added: list[str]
+    removed: list[str]
+    changed: list[str]
+
+    @property
+    def has_changes(self) -> bool: ...
+
+class OpenAPIProvider:
+    async def refresh(self, openapi_spec: dict[str, Any]) -> SpecChanges: ...
+```
+
+#### Behaviour
+
+##### What `refresh` builds
+
+- The provider's tools, resources and resource templates are rebuilt from `openapi_spec` exactly as the constructor would build them, with the options given to the constructor: `route_maps`, `route_map_fn`, `mcp_component_fn`, `mcp_names`, `tags` and `validate_output`. Calling `refresh` with the spec the provider was built from changes nothing.
+- Component names are generated afresh for the new spec, so the same spec always yields the same names, and a refresh never produces suffixed duplicates such as `get_user_2` left over from the previous spec.
+- The HTTP client does not change: the client given to the constructor, or the default one the provider created, keeps being used, base URL included. The new spec's `servers` entry is not consulted, and a spec without one is accepted.
+
+##### Atomic switch
+
+- If the new spec cannot be loaded (the constructor would raise `ValueError` for it), `refresh` raises the same `ValueError` and the provider keeps serving the previous components, unchanged.
+- Otherwise the new tools, resources and templates replace the old ones together: no listing or lookup ever sees a mix of the two specs.
+- A call that started before the switch finishes against the component it started with.
+
+##### The result
+
+`refresh` returns a `SpecChanges` whose lists hold component identities, sorted: `"tool:<name>"`, `"resource:<uri>"` and `"template:<uri template>"`.
+
+- `added`: present after the refresh and not before.
+- `removed`: present before and not after.
+- `changed`: present in both, with a different definition: a different HTTP method or path, or a different description, input schema, output schema, MIME type or tags as clients would see them.
+- `has_changes` is `True` when any list is non-empty.
+
+##### Notifications
+
+When `refresh` runs inside an MCP request (there is a current FastMCP `Context` with a session, for example in a tool), it sends to that session `ToolListChangedNotification` if any tool was added, removed or changed, and `ResourceListChangedNotification` if any resource or template was, through `Context.send_notification`. When nothing changed, or outside a request, it sends nothing and does not raise.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
+<details><summary>task-by-id: Recover a background tool task by its id in a new client session</summary>
+
+### Recover a background tool task by its id in a new client session
+
+`call_tool_task()` (from `fastmcp_tasks`) starts a tool as a background task and returns a `ToolTask` handle. The handle is tied to the client session that created it: a process that saves `task.task_id`, exits, and comes back later with a new `Client` has no supported way to get a handle again. It can only send raw `tasks/get` requests and decode the wire result by hand. The server already keeps the task, and answers `tasks/get` from any session allowed to see it; what is missing is the client side.
+
+```python
+async with Client(server, mode="auto") as client:
+    task = await call_tool_task(client, "slow_report", {"days": 30})
+    save(task.task_id)
+
+### later, in another process
+async with Client(server, mode="auto") as client:
+    task = await get_tool_task(client, load(), tool_name="slow_report")
+    if (await task.status()).status == "completed":
+        print((await task.result()).data)
+```
+
+#### Interface the acceptance tests rely on
+
+In `fastmcp_tasks` (defined in `fastmcp_tasks.client`, exported from the package like `call_tool_task`):
+
+```python
+async def get_tool_task(
+    client: Client,
+    task_id: str,
+    *,
+    tool_name: str | None = None,
+    raise_on_error: bool = True,
+) -> ToolTask: ...
+
+class ToolTask:
+    @property
+    def tool_name(self) -> str | None: ...                  # new
+    @property
+    def create_result(self) -> ClientCreateTaskResult | None: ...  # None for a recovered handle
+    # task_id, status(), wait(), result(), cancel() and `await task` as today
+```
+
+#### Behaviour
+
+- `get_tool_task` sends one `tasks/get` for `task_id` on `client`'s session. If the server does not know the task (or the client may not see it), it raises `fastmcp.exceptions.ToolError` whose message contains the task id. Otherwise it returns a `ToolTask` for that task.
+- It never starts the tool again: the tool body runs once, for the original call.
+- The returned handle works like one from `call_tool_task`, on the new client's session: `task_id` is the given id, `status()`, `wait()`, `cancel()` and `await task` behave the same, and `result()` drives the task to completion (answering input prompts through the new client's elicitation handler), raises `ToolError` for a failed or cancelled task when `raise_on_error` is true (the default) and otherwise returns an error result, and caches its result.
+- `tool_name` is the name given to `get_tool_task`, or, for a handle from `call_tool_task`, the name it was called with.
+- `create_result` is `None` for a recovered handle; for a handle from `call_tool_task` it is unchanged.
+- Results:
+  - With `tool_name`, `result()` parses the result as `call_tool_task`'s handle does for that tool, so `data` is hydrated through the tool's output schema (an `int` tool gives `42`).
+  - Without `tool_name`, nothing is known about the tool: `data` is the result's structured content exactly as sent, as plain JSON (an `int` tool gives `{"result": 42}`), or `None` when there is none. `content`, `structured_content` and `is_error` are filled as usual.
+
+Retention is unchanged: a task is found only while the server's task backend still keeps it.
+
+#### How to work
+
+- This is a local fork with no upstream. Do not open issues or pull requests anywhere.
+- Write your own tests under `tests/`, next to the related tests, and make sure they pass along with the tests around your change.
+- Follow the conventions in this repository's own contributor instructions.
+- Keep the change focused on this task.
+
+</details>
+
 ## langchain_v1
 
 https://github.com/langchain-ai/langchain at `98e4a0bd18`. 8 tasks.
