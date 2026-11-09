@@ -190,9 +190,28 @@ origin
 064180b2 Benchmark trunk: Rich 9d8f9a37 with 8 task changes reverted
 ```
 
+## Getting trunk into your pull-request flow
+
+Trunk is verified; your team's review and CI still decide what reaches `main`. `fleet export` hands trunk over as a branch on your remote, and your normal pull request takes it from there:
+
+```
+$ fleet export review/fleet-1
+pushed 04bd965ec865 to review/fleet-1 on git@github.com:you/repo.git
+  sha 04bd965ec8651bd189b8b1e818469770b0abe2ad
+  open the pull request: https://github.com/you/repo/compare/review/fleet-1?expand=1
+  or: gh pr create --head review/fleet-1
+```
+
+- It runs on the host, as you, with your git credentials. No fleet token is involved, and it refuses to run in an agent's session.
+- The remote is `--remote <name|url>`, or the `origin` of the repo you ran `fleet init` in.
+- It never moves the remote's default branch. Pushing to GitHub's `main` stays your decision; `--force-default main` is the one way, and only for that name.
+- Exporting the SHA a branch already has does nothing and says so. A branch that has history trunk lacks is left alone unless you pass `--force`.
+- fleet prints the pull-request link and opens nothing. With fleetd running, the export is also recorded in its log (actor human).
+- Importing is manual: when `main` moves, fetch it and rebase as you would any branch. [Proof](docs/proof/export/transcript.txt) (`scripts/proof/export.sh`).
+
 ## What fleet does not do
 
-- **Pushing to GitHub stays a human decision, by design.** Trunk is a bare repo that fleetd owns. Your checkout fetches from it, and you push when you choose.
+- **Pushing to GitHub stays a human decision, by design.** Trunk is a bare repo that fleetd owns. Your checkout fetches from it, and you push when you choose (or hand it over with `fleet export`).
 - **No harness.** fleet replaces the workflow layer between agents and git, nothing else. It does not plan, assign tasks or pick models. The MCP server is plain JSON-RPC over stdio ([m3 step 1a](docs/proof/m3-transcript.txt)); Claude Code is what the proofs run, and it gets a ready-made config and hook.
 - **Local first.** One machine, a unix socket, SQLite and Docker. No fleet service to sign up for and no fleet account. Remote workspace providers fit behind the same interface when they are needed.
 
