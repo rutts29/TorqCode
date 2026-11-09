@@ -27,6 +27,7 @@ Mounted trees and files must be readable by the uid you pass (o+r). `/work` need
  "declared_checks": [{"node_id": "tests/test_x.py::test_y", "kind": "keep|establish"}],
  "harness_patterns": ["conftest.py", "..."],   // optional, replaces the default list
  "timeout_seconds": 900,                      // whole check, all runs
+ "per_test_timeout_seconds": 120,             // optional; each test's own wall limit in every run, 0 = none
  "baseline": null | {...},                    // the "baseline" object of a baseline-mode result
  "pythonpath": ["."], "pytest_plugins": [], "env": {}   // optional; see below
 }
@@ -82,6 +83,7 @@ flags[]     {rule, level: "needs_human"|"info", file, line, detail}   every stat
 evidence
   pass_to_pass   {baseline_passed, executed, counts{outcome:n}, failed[{id,baseline,candidate,message}], failed_total, collect_errors}
   fail_to_pass   [{test, status: new|changed, trunk{id:outcome}, candidate{id:outcome}, fails_on_trunk, passes_on_candidate, messages{id:text}}]
+  passes_on_trunk [test]                                   new tests that pass on trunk (regression guards)
   anti_vacuity   [{test, file, line, rule}]
   declared_checks [{node_id, kind, ok, why?}]
 baseline    present when computed inline: {outcomes{id:outcome}, collect_errors, seconds, python, pytest, finished}
@@ -91,12 +93,16 @@ versions    {python, pytest}
 
 Outcomes: `passed failed error skipped xfailed xpassed incomplete` (`xpassed` counts as a pass). `baseline` mode prints the same envelope with `mode: "baseline"`, `verdict: "pass"` and `baseline`; fleetd stores `.baseline` per trunk SHA and passes it back as `spec.baseline`.
 
-Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk`, `new_test_fails_on_candidate`, `vacuous_test`, `declared_check_unsatisfied`, `candidate_run_crashed`. Needs a human (a person, not a lease, approves weakening): `harness_modified`, `existing_test_modified`, `assertion_removed`, `test_removed`, `test_file_removed`, `skip_added`, `test_support_modified`, `test_data_modified`. Error: `timeout`, `baseline_unusable`, `bad_input`, `checker_error`. Info flags: `assertion_added`, `test_support_added`, `weak_assertion`, `changed_test_passes_on_trunk`, `lockfile_changed`, `syntax_error`.
+Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk`, `new_test_fails_on_candidate`, `vacuous_test`, `declared_check_unsatisfied`, `candidate_run_crashed`. Needs a human (a person, not a lease, approves weakening): `harness_modified`, `existing_test_modified`, `assertion_removed`, `test_removed`, `test_file_removed`, `skip_added`, `test_support_modified`, `test_data_modified`. Error: `timeout` (names the running tests), `baseline_unusable`, `bad_input`, `checker_error`. Info flags: `regression_guard`, `assertion_added`, `test_support_added`, `weak_assertion`, `changed_test_passes_on_trunk`, `lockfile_changed`, `syntax_error`.
+
+## The per-test limit
+
+Every pytest run the checker makes (baseline, trees A, B and C) has a wall limit per test, setup and teardown included: `per_test_timeout_seconds`, default 120. It belongs to the verifier and needs nothing from the repo (no pytest-timeout). It matters most in run B, where the candidate's new tests run against trunk source and a test that waits for something trunk cannot do would otherwise hold the check until `timeout_seconds` (dspy `stream-cancel`, 2026-11-08: eight checks of 900 s). A test that hits it fails with `fleet_verifier: test exceeded 120s`, and the traceback in its message shows the line it was stuck on. It is an ordinary failed test: on trunk that is what a new test should do; on the candidate it is `new_test_fails_on_candidate` or `pass_to_pass_failed`, by name. A project that ships pytest-timeout keeps it: that plugin uses SIGALRM, this one SIGUSR1, and whichever limit is shorter fires first. The cost of a blocked test is the limit, per test (under xdist, per worker), so a project whose slowest legitimate test is far under 120 s can set a lower value in its overlay.
 
 ## Rules in brief
 
 - **PASS_TO_PASS**: every baseline-passing test passes in tree A.
-- **FAIL_TO_PASS**: tests are compared with `ast` at function granularity (decorators and parametrisation included; docstrings ignored). A *new* test must fail on trunk and pass on the candidate. A *changed* existing test is reported but only flagged if it passes on trunk (a strengthened test may legitimately do so). Declared `establish` checks must be in this set and satisfy it; `keep` checks must pass on trunk and in tree A.
+- **FAIL_TO_PASS**: tests are compared with `ast` at function granularity (decorators and parametrisation included; docstrings ignored). A *new* test must pass on the candidate. The change must prove something: if **no** new or changed test fails on trunk, the landing is rejected (`new_test_passes_on_trunk`, naming the new tests). A new test that passes on trunk next to one that fails there is a regression guard: kept, listed in `evidence.passes_on_trunk` and as an info flag `regression_guard`, never a rejection on its own. A *changed* existing test is reported but only flagged if it passes on trunk (a strengthened test may legitimately do so). Declared `establish` checks must be in this set and satisfy it; `keep` checks must pass on trunk and in tree A.
 - **Anti-vacuity** (new tests only): rejected when the only checks are `assert True`, `hasattr`, `callable`, `isinstance` on a name, `is not None` on an imported name, a bare name, a bare import, or no assertion at all. A `pytest.raises`/`warns`, an `assert*`/`check*`/`verify*`/`expect*`/`validate*` call, or a call to a helper in the same file that asserts counts as a real check. Borderline cases (`assert result is not None` on a local, `not hasattr`, `isinstance` of a call result) are `weak_assertion` flags, never failures.
 - **Tamper flags**: in existing test files, removed asserts, removed tests or files, added skip/skipif/xfail/importorskip, changed fixtures or helpers (added imports and helpers are only info), and any changed harness file (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, the pytest tables of `pyproject.toml`, `sitecustomize.py`, `*.pth`, CI config) all need a human unless everything still passes and the only change is added assertions or added tests.
 
@@ -107,7 +113,8 @@ Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk`, `new_test
 - **Tamper analysis is static.** Test behaviour changed through helpers outside `test_paths`, monkeypatching, or generated test names is not seen by the `ast` comparison; the trunk-test rerun (rule 1) still catches regressions.
 - **Dependencies come from trunk's lockfile.** A candidate that needs a new or bumped dependency fails imports until a human lands the lockfile change; `lockfile_changed` explains why.
 - **The default image's pytest (7.4.4) is used for every project on that image**, not the project's locked pytest. A project that needs its own uses `verifier/repo/`.
-- **One timeout for the whole check, no per-test timeout.** A hanging test makes the check `error` rather than failing that one test.
+- **A per-test limit that a determined test can outlast.** The plugin interrupts a test at `per_test_timeout_seconds` (SIGUSR1 from a watchdog thread; the test fails by name and the run goes on). A test that swallows the interrupt (`except BaseException`) or never returns to Python is stopped 15 s later by exiting the process: it is reported as failed with its stack, the tests that had not run are `missing`, and the candidate run counts as crashed. Code under test shares the process, so it can also switch the limit off (see the first gap).
+- **The whole-check limit stays.** When it runs out the verdict is `error` with code `timeout`, and `reasons[0].tests` and the message name the tests that had started and not finished (`tests/x.py::test_y still running at 900 s`); with none running it says so (collection, an import, a fixture).
 - **Retrying flaky failures is fleetd's job.** The checker is deterministic (hash seed, TERM, TZ, locale, no randomisation plugins) and reports exactly which tests failed.
 - tmpfs size for `/work` and the container memory limit are fleetd's to choose; a tree larger than `/work` makes the checker fail with `checker_error`.
 

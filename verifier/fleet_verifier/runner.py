@@ -14,8 +14,13 @@ HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # /fleet in 
 PASS = ("passed", "xpassed")
 
 
+PER_TEST_TIMEOUT = 120  # seconds, spec.per_test_timeout_seconds; the plugin enforces it in every run
+
+
 class CheckTimeout(Exception):
-    pass
+    def __init__(self, running=()):
+        super().__init__("check exceeded timeout_seconds")
+        self.running = list(running)  # tests that had started and not finished when the check ran out of time
 
 
 @dataclass
@@ -27,6 +32,7 @@ class Run:
     pytest: str = ""
     finished: bool = False  # the plugin saw sessionstart..sessionfinish
     seconds: float = 0.0
+    running: list = field(default_factory=list)  # started, not finished: what a kill leaves behind
 
 
 def env_for(scratch, extra=None):
@@ -64,7 +70,7 @@ def outcome(phases):
 
 
 def _parse(lines):
-    run, phases, collected = Run(), {}, []
+    run, phases, collected, running = Run(), {}, [], {}
     for line in lines:
         try:
             r = json.loads(line)
@@ -81,10 +87,19 @@ def _parse(lines):
             phases.setdefault(r["id"], {})[r["when"]] = (r["outcome"], r["wasxfail"])
             if r["msg"]:
                 run.messages.setdefault(r["id"], r["msg"])
+        elif kind == "start":
+            running[r["id"]] = None
+        elif kind == "end":
+            running.pop(r["id"], None)
+        elif kind == "timeout":  # the plugin's hard stop: a test that did not come back from its interrupt
+            phases.setdefault(r["id"], {}).setdefault("setup", ("passed", False))
+            phases[r["id"]]["call"] = ("failed", False)
+            run.messages.setdefault(r["id"], f"fleet_verifier: test exceeded {r['limit']:g}s and could not be interrupted\n---\n{r['stack']}")
         elif kind == "finish":
             run.finished = True
     for nid in dict.fromkeys([*collected, *phases]):  # collected-but-never-reported counts as incomplete
         run.outcomes[nid] = outcome(phases.get(nid, {}))
+    run.running = list(running)
     return run
 
 
@@ -103,13 +118,16 @@ def _in_workdir(node, workdir):
 def _from_workdir(run, workdir):
     """Report ids from the repo root, as test_paths and the test diff name them."""
     if workdir != ".":
+        run.running = [f"{workdir}/{k}" for k in run.running]
         for d in (run.outcomes, run.messages, run.collect_errors):
             for k in list(d):
                 d[f"{workdir}/{k}"] = d.pop(k)
 
 
 def run_pytest(tree, targets, deadline, spec, scratch_root):
-    """Run pytest over `targets` inside `tree`. Raises CheckTimeout when `deadline` (monotonic) passes.
+    """Run pytest over `targets` inside `tree`. Raises CheckTimeout when `deadline` (monotonic) passes, naming the
+    tests that were running. Every test also has its own limit, `per_test_timeout_seconds` (default 120, 0 = none),
+    enforced by the plugin: a test that blocks fails by name and the run goes on.
 
     Optional spec keys for a project with its own setup (verifier/README.md): `workdir` (the directory pytest runs in
     and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`."""
@@ -117,6 +135,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root):
     workdir = spec.get("workdir", ".")
     cwd = os.path.normpath(os.path.join(tree, workdir))
     env = env_for(scratch, spec.get("env"))
+    env["FLEET_PER_TEST_TIMEOUT"] = str(spec.get("per_test_timeout_seconds", PER_TEST_TIMEOUT))
     if spec.get("git_trees"):
         _commit_tree(tree, env)
     for d in ("home", "tmp"):
@@ -137,11 +156,13 @@ def run_pytest(tree, targets, deadline, spec, scratch_root):
     os.close(w)
     buf, sel = b"", selectors.DefaultSelector()
     sel.register(r, selectors.EVENT_READ)
+    timed_out = False
     try:
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise CheckTimeout()
+                timed_out = True
+                break
             if sel.select(0 if proc.poll() is not None else min(left, 0.5)):
                 chunk = os.read(r, 1 << 16)
                 if not chunk:
@@ -155,9 +176,17 @@ def run_pytest(tree, targets, deadline, spec, scratch_root):
         except ProcessLookupError:
             pass
         proc.wait()
+        if timed_out:  # the group is dead, so the pipe has a writer-free end: read what the plugin had sent
+            while sel.select(0):
+                chunk = os.read(r, 1 << 16)
+                if not chunk:
+                    break
+                buf += chunk
         os.close(r)
         shutil.rmtree(scratch, ignore_errors=True)
     run = _parse(buf.decode("utf-8", "replace").splitlines())
     run.seconds = round(time.monotonic() - start, 2)
     _from_workdir(run, workdir)
+    if timed_out:
+        raise CheckTimeout(run.running)
     return run

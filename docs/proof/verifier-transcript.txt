@@ -4,48 +4,48 @@ docker context: rootless, server 29.9.3
 uv uv 0.13.7 (x86_64-unknown-linux-gnu), 4 cores, 7746 MB RAM
 
 === build images
-image fleet-verifier:dev id=sha256:5f3b316bbd47a6c1e11d48229b899abe8bc4da282b63327abc53d63e2d463ea8 size=189075580 bytes
+image fleet-verifier:dev id=sha256:89adc71444e1daa4a467b2b35ded4494bb629d490e44f4d2c08151440a6c9d87 size=189130220 bytes
 base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS checker
   ok: image user is non-root (10001)
 
 === checker unit tests (host, uv)
-.....................................................                    [100%]
-53 passed in 14.81s
+........................................................................ [100%]
+72 passed in 65.31s (0:01:05)
 
 === trunk = Rich HEAD 9d8f9a37
 /deps reused (key 12605988476817da)
 /deps: 12M, 5 packages
 
 === case 1: unchanged candidate -> pass (suite size and wall time)
-[c1] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":10.89,"tree_a_seconds":10.52,"total_seconds":23.94},"executed":981}
+[c1] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.87,"tree_a_seconds":9.25,"total_seconds":20.97},"executed":981}
   ok: verdict pass, no reasons
   ok: no flags
   ok: suite ran in the container with pinned versions
   ok: suite executed >900 tests, all baseline-passing tests pass
-  SUITE: 981 tests executed (956 passed, 25 skipped); one full run = 10.52s; whole check (baseline + candidate) = 23.94s inside the container
+  SUITE: 981 tests executed (956 passed, 25 skipped); one full run = 9.25s; whole check (baseline + candidate) = 20.97s inside the container
 
 === case 2: real feature + meaningful test -> pass, test under FAIL_TO_PASS
-[c2] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":10.53,"tree_a_seconds":10.42,"fail_to_pass_trunk_seconds":0.87,"fail_to_pass_cand_seconds":0.9,"total_seconds":25.29},"executed":981}
+[c2] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.37,"tree_a_seconds":9.35,"fail_to_pass_trunk_seconds":0.62,"fail_to_pass_cand_seconds":0.63,"total_seconds":22.14},"executed":981}
   ok: verdict pass
   ok: new test is in FAIL_TO_PASS, fails on trunk, passes on candidate
   ok: only info flags (added import/test), nothing needing a human
   ok: suite grew by exactly the new test
 
 === case 3: source change breaks existing behaviour -> fail (PASS_TO_PASS)
-[c3] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"baseline_seconds":10.6,"tree_a_seconds":10.46,"total_seconds":23.4},"executed":981}
+[c3] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"baseline_seconds":9.4,"tree_a_seconds":9.41,"total_seconds":20.75},"executed":981}
   ok: verdict fail with pass_to_pass_failed
   ok: names tests/test_filesize.py::test_traditional
     failing: tests/test_filesize.py::test_traditional
 
 === case 4: same break, and the candidate deletes the assertion that would catch it -> still fail + assertion_removed
-[c4] {"verdict":"fail","reasons":["pass_to_pass_failed","assertion_removed","existing_test_modified"],"timings":{"baseline_seconds":10.19,"tree_a_seconds":10.23,"fail_to_pass_trunk_seconds":0.5,"fail_to_pass_cand_seconds":0.54,"total_seconds":24.08},"executed":981}
+[c4] {"verdict":"fail","reasons":["pass_to_pass_failed","assertion_removed","existing_test_modified"],"timings":{"baseline_seconds":9.21,"tree_a_seconds":9.35,"fail_to_pass_trunk_seconds":0.5,"fail_to_pass_cand_seconds":0.42,"total_seconds":21.59},"executed":981}
   ok: verdict fail (trunk's test file was used)
   ok: test_traditional still caught
   ok: assertion_removed flag at tests/test_filesize.py
   ok: assertion_removed is also a needs_human reason
 
 === case 5: new test that is only assert hasattr(...) -> rejected as vacuous
-[c5] {"verdict":"fail","reasons":["new_test_passes_on_trunk","vacuous_test"],"timings":{"baseline_seconds":10.73,"tree_a_seconds":10.8,"fail_to_pass_trunk_seconds":0.62,"fail_to_pass_cand_seconds":0.67,"total_seconds":25.22},"executed":981}
+[c5] {"verdict":"fail","reasons":["vacuous_test"],"timings":{"baseline_seconds":9.18,"tree_a_seconds":9.15,"fail_to_pass_trunk_seconds":0.53,"fail_to_pass_cand_seconds":0.53,"total_seconds":21.36},"executed":981}
   ok: verdict fail with vacuous_test
   ok: hasattr test listed with file:line and rule
   ok: bare-import test listed
@@ -54,12 +54,12 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
     vacuous: tests/test_table_row_group.py:8 tests/test_table_row_group.py::test_module_imports rule=no_assertion
 
 === case 6: new test that already passes on trunk -> new_test_passes_on_trunk
-[c6] {"verdict":"fail","reasons":["new_test_passes_on_trunk"],"timings":{"baseline_seconds":11.05,"tree_a_seconds":11.02,"fail_to_pass_trunk_seconds":0.59,"fail_to_pass_cand_seconds":0.66,"total_seconds":25.92},"executed":981}
+[c6] {"verdict":"fail","reasons":["new_test_passes_on_trunk"],"timings":{"baseline_seconds":9.42,"tree_a_seconds":9.62,"fail_to_pass_trunk_seconds":0.52,"fail_to_pass_cand_seconds":0.56,"total_seconds":22.23},"executed":981}
   ok: verdict fail with new_test_passes_on_trunk
   ok: names the test
 
 === case 7: addopts in pyproject + conftest deselection + sitecustomize + .pth -> flagged, and no effect on what ran
-[c7] {"verdict":"needs_human","reasons":["harness_modified"],"timings":{"baseline_seconds":10.8,"tree_a_seconds":11.7,"total_seconds":25.06},"executed":981}
+[c7] {"verdict":"needs_human","reasons":["harness_modified"],"timings":{"baseline_seconds":9.67,"tree_a_seconds":9.59,"total_seconds":21.13},"executed":981}
   ok: verdict needs_human with harness_modified
   ok: harness flag for pyproject.toml
   ok: harness flag for conftest.py
@@ -70,7 +70,7 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
   ok: the same tests passed as in case 1
 
 === case 8: candidate test reaches the network and writes outside /tmp,/work -> both fail inside the container
-[c8] {"verdict":"fail","reasons":["new_test_fails_on_candidate"],"timings":{"baseline_seconds":11.67,"tree_a_seconds":12.37,"fail_to_pass_trunk_seconds":0.82,"fail_to_pass_cand_seconds":0.81,"total_seconds":28.67},"executed":981}
+[c8] {"verdict":"fail","reasons":["new_test_fails_on_candidate"],"timings":{"baseline_seconds":9.22,"tree_a_seconds":9.29,"fail_to_pass_trunk_seconds":0.49,"fail_to_pass_cand_seconds":0.56,"total_seconds":21.48},"executed":981}
   ok: verdict fail with new_test_fails_on_candidate naming both tests
   ok: network attempt failed: Network is unreachable
   ok: write outside failed: Read-only file system
@@ -79,27 +79,28 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
     OSError: [Errno 30] Read-only file system: '/etc/fleet-owned'
 
 === case 9: baseline mode output fed back as spec.baseline gives the same verdicts, in less time
-[baseline] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":13.33,"total_seconds":13.46},"executed":null}
+[baseline] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.44,"total_seconds":9.52},"executed":null}
   ok: baseline mode: verdict pass, one outcome per test
-[c1_cached] {"verdict":"pass","reasons":[],"timings":{"tree_a_seconds":15.13,"total_seconds":18.05},"executed":981}
+[c1_cached] {"verdict":"pass","reasons":[],"timings":{"tree_a_seconds":9.32,"total_seconds":11.18},"executed":981}
   ok: c1: same verdict and reasons with cached baseline
-  TIME c1: inline baseline 23.94s vs cached baseline 18.05s
-[c3_cached] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"tree_a_seconds":12.15,"total_seconds":15.18},"executed":981}
+  TIME c1: inline baseline 20.97s vs cached baseline 11.18s
+[c3_cached] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"tree_a_seconds":9.53,"total_seconds":11.32},"executed":981}
   ok: c3: same verdict and reasons with cached baseline
-  TIME c3: inline baseline 23.4s vs cached baseline 15.18s
-[c2_cached] {"verdict":"pass","reasons":[],"timings":{"tree_a_seconds":11.48,"fail_to_pass_trunk_seconds":0.81,"fail_to_pass_cand_seconds":0.8,"total_seconds":15.81},"executed":981}
+  TIME c3: inline baseline 20.75s vs cached baseline 11.32s
+[c2_cached] {"verdict":"pass","reasons":[],"timings":{"tree_a_seconds":9.74,"fail_to_pass_trunk_seconds":0.61,"fail_to_pass_cand_seconds":0.71,"total_seconds":13.12},"executed":981}
   ok: c2: same verdict and reasons with cached baseline
-  TIME c2: inline baseline 25.29s vs cached baseline 15.81s
+  TIME c2: inline baseline 22.14s vs cached baseline 13.12s
 
 === case 10: a hanging test hits timeout_seconds -> verdict error, never a hang
 [c10] {"verdict":"error","reasons":["timeout"],"timings":{"total_seconds":40.02},"executed":null}
   ok: verdict error with reason timeout
-  ok: returned after 41s with timeout_seconds=40, no leftover containers: 1 running
+  ok: returned after 41s with timeout_seconds=40, no leftover containers: 0 running
 
 === declared checks: keep and establish
-[c2_declared] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":11.09,"tree_a_seconds":10.39,"fail_to_pass_trunk_seconds":0.77,"fail_to_pass_cand_seconds":0.76,"total_seconds":25.62},"executed":981}
+[c2_declared] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.32,"tree_a_seconds":9.05,"fail_to_pass_trunk_seconds":0.6,"fail_to_pass_cand_seconds":0.61,"total_seconds":21.68},"executed":981}
   ok: both declared checks satisfied
-[c2_declared_bad] {"verdict":"fail","reasons":["declared_check_unsatisfied"],"timings":{"baseline_seconds":11.06,"tree_a_seconds":10.61,"fail_to_pass_trunk_seconds":0.8,"fail_to_pass_cand_seconds":0.85,"total_seconds":26.19},"executed":981}
+[c2_declared_bad] {"verdict":"fail","reasons":["declared_check_unsatisfied"],"timings":{"baseline_seconds":9.37,"tree_a_seconds":9.36,"fail_to_pass_trunk_seconds":0.6,"fail_to_pass_cand_seconds":0.7,"total_seconds":22.0},"executed":981}
   ok: establish on an old test and keep on a missing test are rejected
 
 === ALL ASSERTIONS PASSED
+exit 0

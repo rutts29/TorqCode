@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import contextlib
 
 import pytest
@@ -175,3 +176,88 @@ def test_project_overlay_workdir_config_args_and_git(tmp_path, monkeypatch):
     # Ids from the repo root; the marker and the deselect kept two tests out; git and cwd held inside the tests.
     assert sorted(outcomes) == [f"libs/app/tests/test_app.py::{t}" for t in ("test_a_child_python_can_import_the_project", "test_ran_from_workdir", "test_tree_is_a_git_repo", "test_value")]
     assert all(v == "passed" for v in outcomes.values()), outcomes
+
+
+# ---- per-test wall limit and naming the running test (the dspy stream-cancel hang, 2026-11-08)
+
+HANGS = {
+    "sleep": "import time\n\ndef test_hang():\n    time.sleep(60)\n",
+    "event": "import threading\n\ndef test_hang():\n    threading.Event().wait()\n",  # blocked in C, like a wait for a cancel
+    "except_exception": "import time\n\ndef test_hang():\n    while True:\n        try:\n            time.sleep(60)\n        except Exception:\n            pass\n",
+}
+
+
+@pytest.mark.parametrize("kind", HANGS)
+def test_hanging_new_test_fails_by_name_within_the_per_test_limit(env, kind):
+    t0 = time.monotonic()
+    _, res = env({"tests/test_hang.py": HANGS[kind] + "\ndef test_after():\n    assert 1 + 1 == 2\n"},
+                 spec={"per_test_timeout_seconds": 2, "timeout_seconds": 60})
+    assert time.monotonic() - t0 < 30  # nowhere near timeout_seconds: B and C each lose 2 s to the hang
+    assert res["verdict"] == "fail"
+    (reason,) = [r for r in res["reasons"] if r["code"] == "new_test_fails_on_candidate"]
+    assert reason["tests"] == ["tests/test_hang.py::test_hang"]  # test_after passed: the session went on
+    rows = {r["test"]: r for r in res["evidence"]["fail_to_pass"]}
+    assert rows["tests/test_hang.py::test_after"]["passes_on_candidate"]
+    row = rows["tests/test_hang.py::test_hang"]
+    assert row["fails_on_trunk"] and row["candidate"] == {"tests/test_hang.py::test_hang": "failed"}
+    assert "fleet_verifier: test exceeded 2s" in row["messages"]["tests/test_hang.py::test_hang"]
+
+
+def test_per_test_limit_can_be_switched_off_and_a_slow_legitimate_test_passes_below_it(env):
+    feature = {"pkg/__init__.py": "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n",
+               "tests/test_mul.py": "import time\nfrom pkg import mul\n\ndef test_mul():\n    time.sleep(2)\n    assert mul(2, 3) == 6\n"}
+    _, res = env(feature, spec={"per_test_timeout_seconds": 1})
+    assert res["verdict"] == "fail" and "new_test_fails_on_candidate" in codes(res)
+    for spec in ({"per_test_timeout_seconds": 0}, {}, {"per_test_timeout_seconds": 5}):  # off, the 120 s default, roomy
+        _, res = env(feature, spec=spec)
+        assert res["verdict"] == "pass", spec
+
+
+def test_a_test_that_ignores_the_interrupt_is_stopped_and_named(env):
+    stubborn = ("import time\n\ndef test_hang():\n    while True:\n        try:\n            time.sleep(60)\n"
+                "        except BaseException:\n            pass\n")
+    t0 = time.monotonic()
+    _, res = env({"tests/test_hang.py": stubborn}, spec={"per_test_timeout_seconds": 1, "timeout_seconds": 60,
+                                                         "env": {"FLEET_PER_TEST_GRACE": "1", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}})
+    assert time.monotonic() - t0 < 30
+    assert res["verdict"] == "fail" and "new_test_fails_on_candidate" in codes(res)
+    row = res["evidence"]["fail_to_pass"][0]
+    assert row["test"] == "tests/test_hang.py::test_hang" and row["candidate"] == {"tests/test_hang.py::test_hang": "failed"}
+    assert "could not be interrupted" in row["messages"]["tests/test_hang.py::test_hang"]
+
+
+def test_whole_check_timeout_names_the_running_test(env):
+    t0 = time.monotonic()
+    code, res = env({"tests/test_hang.py": HANGS["sleep"]}, spec={"per_test_timeout_seconds": 0, "timeout_seconds": 4})
+    assert time.monotonic() - t0 < 30
+    (reason,) = res["reasons"]
+    assert (code, res["verdict"], reason["code"]) == (0, "error", "timeout")
+    assert reason["tests"] == ["tests/test_hang.py::test_hang"]
+    assert reason["message"] == "tests/test_hang.py::test_hang still running at 4 s"
+
+
+def test_timeout_outside_any_test_says_so(env):
+    _, res = env({"pkg/__init__.py": "import time\ntime.sleep(30)\n\ndef add(a, b):\n    return a + b\n"}, spec={"timeout_seconds": 3})
+    (reason,) = res["reasons"]
+    assert reason["code"] == "timeout" and reason["tests"] == [] and "no test running" in reason["message"]
+
+
+# ---- a new test that passes on trunk is a regression guard: kept, and it rejects only when it is all there is
+
+MUL = "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n"
+GUARD = "from pkg import add\n\ndef test_add_still_works():\n    assert add(2, 2) == 4\n"
+
+
+def test_guard_beside_a_fail_to_pass_test_is_accepted_and_reported(env):
+    _, res = env({"pkg/__init__.py": MUL, "tests/test_mul.py": "from pkg import mul\n\ndef test_mul():\n    assert mul(2, 3) == 6\n",
+                  "tests/test_guard.py": GUARD})
+    assert res["verdict"] == "pass" and res["reasons"] == []
+    assert res["evidence"]["passes_on_trunk"] == ["tests/test_guard.py::test_add_still_works"]
+    assert [(f["rule"], f["level"], f["file"]) for f in res["flags"] if f["rule"] == "regression_guard"] == [("regression_guard", "info", "tests/test_guard.py")]
+
+
+def test_only_guards_are_rejected_and_named(env):
+    _, res = env({"tests/test_guard.py": GUARD})
+    assert res["verdict"] == "fail" and codes(res) == ["new_test_passes_on_trunk"]
+    assert res["reasons"][0]["tests"] == ["tests/test_guard.py::test_add_still_works"]
+    assert res["evidence"]["passes_on_trunk"] == res["reasons"][0]["tests"]

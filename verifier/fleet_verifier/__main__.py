@@ -41,6 +41,35 @@ def baseline_doc(run):
             "seconds": run.seconds, "python": run.python, "pytest": run.pytest, "finished": run.finished}
 
 
+def _differing(trunk, cand, test_paths):
+    """Files under test_paths, and conftest.py files anywhere, that are not byte-identical in trunk and candidate."""
+    rels = testdiff.files(trunk, test_paths) | testdiff.files(cand, test_paths) | set(trees.conftests(trunk)) | set(trees.conftests(cand))
+    return {r for r in rels if testdiff.read(trunk, r) != testdiff.read(cand, r)}
+
+
+def next_baseline(trunk, cand, test_paths, a_run, on_cand, cand_files):
+    """The full-suite result of the candidate's tree, composed from runs that already happened, or (None, why).
+
+    Tree A ran the candidate's source with trunk's test files; tree C ran the candidate's own versions of the files that
+    hold new or changed tests. Where those are the only test files that differ, A's outcomes outside those files plus
+    C's outcomes inside them are what a baseline run on the candidate would report. fleetd keeps this only if the
+    candidate lands, so the code that produced it is then trunk's own."""
+    if not a_run.finished or not a_run.outcomes:
+        return None, "candidate run did not finish"
+    if cand_files and not on_cand.finished:
+        return None, "candidate's new tests did not finish"
+    other = sorted(_differing(trunk, cand, test_paths) - set(cand_files))
+    if other:
+        return None, "test files differ beyond the new and changed tests: " + ", ".join(other[:5])
+    replaced = set(cand_files)
+    keep = lambda d: {k: v for k, v in d.items() if k.split("::")[0] not in replaced}  # noqa: E731
+    run = type(a_run)(outcomes={**keep(a_run.outcomes), **on_cand.outcomes},
+                      collect_errors={**keep(a_run.collect_errors), **on_cand.collect_errors},
+                      python=a_run.python, pytest=a_run.pytest, finished=True,
+                      seconds=round(a_run.seconds + on_cand.seconds, 2))
+    return {**baseline_doc(run), "source": "landed_candidate"}, None
+
+
 def timed(fn, *a):
     t = time.monotonic()
     r = fn(*a)
@@ -103,11 +132,18 @@ def check(a, spec, deadline, work, out):
     flags = list(analysis["flags"])
     flags += [{"rule": "changed_test_passes_on_trunk", "level": "info", "file": r["test"].split("::")[0], "line": None,
                "detail": r["test"]} for r in f2p if r["status"] == "changed" and not r["fails_on_trunk"]]
+    guards = verdict.passes_on_trunk(f2p)  # regression guards: information, they reject only when nothing else fails on trunk
+    flags += [{"rule": "regression_guard", "level": "info", "file": t.split("::")[0], "line": None,
+               "detail": f"{t} passes on trunk: kept as a regression guard"} for t in guards]
     out["verdict"], out["reasons"] = verdict.decide(flags, analysis["vacuous"], p2p, f2p, declared, a_run.finished)
     out["flags"] = flags
-    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": analysis["vacuous"], "declared_checks": declared}
+    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": analysis["vacuous"], "declared_checks": declared,
+                      "passes_on_trunk": guards}
     out["timings"] = timings
     out["versions"] = versions
+    out["next_baseline"], why = next_baseline(a.trunk, a.cand, spec["test_paths"], a_run, on_cand, files)
+    if why:
+        out["next_baseline_skipped"] = why
 
 
 def baseline(a, spec, deadline, work, out):
@@ -141,8 +177,8 @@ def main(argv=None):
             (check if a.mode == "check" else baseline)(a, spec, deadline, work, out)
         finally:
             trees.rm(work)
-    except CheckTimeout:
-        out.update(verdict="error", reasons=[{"code": "timeout", "message": "check exceeded timeout_seconds"}])
+    except CheckTimeout as e:
+        out.update(verdict="error", reasons=[verdict.timeout_reason(e.running, time.monotonic() - start)])
     except (ValueError, OSError, KeyError) as e:
         out.update(verdict="error", reasons=[{"code": "bad_input", "message": str(e)}])
         code = 2

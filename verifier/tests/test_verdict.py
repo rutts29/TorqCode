@@ -45,3 +45,29 @@ def test_precedence_fail_over_needs_human_over_pass():
 def test_changed_tests_that_pass_on_trunk_do_not_fail():
     rows = [{"test": "t.py::test_a", "status": "changed", "fails_on_trunk": False, "passes_on_candidate": True}]
     assert verdict.decide([], [], {"failed_total": 0, "failed": []}, rows, [], True)[0] == "pass"
+
+
+def test_timeout_reason_names_running_tests():
+    from fleet_verifier.verdict import timeout_reason
+    r = timeout_reason(["tests/x.py::test_y"], 900.2)
+    assert r == {"code": "timeout", "message": "tests/x.py::test_y still running at 900 s", "tests": ["tests/x.py::test_y"]}
+    many = timeout_reason([f"t.py::t{i}" for i in range(8)], 30)
+    assert many["message"].endswith("t.py::t4 and 3 more still running at 30 s") and len(many["tests"]) == 8
+    assert "no test running" in timeout_reason([], 30)["message"]
+
+
+def test_guard_that_passes_on_trunk_rejects_only_when_nothing_new_fails_on_trunk():
+    p2p = {"failed_total": 0, "failed": []}
+    fix = {"test": "t.py::test_fix", "status": "new", "fails_on_trunk": True, "passes_on_candidate": True}
+    guard = {"test": "t.py::test_still_works", "status": "new", "fails_on_trunk": False, "passes_on_candidate": True}
+    assert verdict.passes_on_trunk([fix, guard]) == ["t.py::test_still_works"]
+    assert verdict.decide([], [], p2p, [fix, guard], [], True) == ("pass", [])  # the guard is information
+    v, reasons = verdict.decide([], [], p2p, [guard], [], True)  # only guards: the change proved nothing
+    assert v == "fail" and [(r["code"], r["tests"]) for r in reasons] == [("new_test_passes_on_trunk", ["t.py::test_still_works"])]
+    changed_fails = {"test": "t.py::test_old", "status": "changed", "fails_on_trunk": True, "passes_on_candidate": True}
+    assert verdict.decide([], [], p2p, [changed_fails, guard], [], True)[0] == "pass"  # a sharpened test that fails on trunk counts
+    changed_passes = {"test": "t.py::test_old", "status": "changed", "fails_on_trunk": False, "passes_on_candidate": True}
+    assert verdict.decide([], [], p2p, [changed_passes], [], True)[0] == "pass"  # no new test: nothing to reject
+    assert verdict.decide([], [], p2p, [changed_passes, guard], [], True)[0] == "fail"
+    broken = {**fix, "passes_on_candidate": False}
+    assert [r["code"] for r in verdict.decide([], [], p2p, [broken, guard], [], True)[1]] == ["new_test_fails_on_candidate"]

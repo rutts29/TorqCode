@@ -9,6 +9,17 @@ MSG = 600
 CAP = 200
 
 
+def timeout_reason(running, seconds):
+    """The whole-check limit ran out. Name the tests that were running: an agent can act on a test, not on a clock."""
+    at, shown = f"at {round(seconds)} s", list(running)[:CAP]
+    if shown:
+        names = ", ".join(shown[:5]) + (f" and {len(shown) - 5} more" if len(shown) > 5 else "")
+        text = f"{names} still running {at}"
+    else:
+        text = f"check exceeded {round(seconds)} s with no test running (collection, an import, or a fixture outside any test)"
+    return {"code": "timeout", "message": text, "tests": shown}
+
+
 def ids_for(key, outcomes):
     """Runtime ids of a static test key `file::[Class::]func`; parametrised variants ride along."""
     return {i: o for i, o in outcomes.items() if i == key or i.startswith(key + "[")}
@@ -40,6 +51,11 @@ def fail_to_pass(keys, status, on_trunk, on_cand):
     return rows
 
 
+def passes_on_trunk(f2p):
+    """New tests that already pass on trunk: regression guards. Reported always; they reject only when they are all there is."""
+    return [r["test"] for r in f2p if r["status"] == "new" and not r["fails_on_trunk"]]
+
+
 def declared(checks, baseline, a_run, f2p):
     out, by_key = [], {r["test"]: r for r in f2p}
     for chk in checks:
@@ -67,13 +83,14 @@ def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished):
                      "tests": [f["id"] for f in p2p["failed"]]})
     if not a_finished:
         fail.append({"code": "candidate_run_crashed", "message": "pytest did not finish on the candidate (killed or interpreter exit)"})
-    for code, pred, text in (
-        ("new_test_passes_on_trunk", lambda r: r["status"] == "new" and not r["fails_on_trunk"], "new test already passes on trunk"),
-        ("new_test_fails_on_candidate", lambda r: r["status"] == "new" and not r["passes_on_candidate"], "new test does not pass on the candidate"),
-    ):
-        tests = [r["test"] for r in f2p if pred(r)]
-        if tests:
-            fail.append({"code": code, "message": text, "tests": tests})
+    guards = passes_on_trunk(f2p)
+    if guards and not any(r["fails_on_trunk"] for r in f2p):  # nothing the change added or sharpened fails without it
+        fail.append({"code": "new_test_passes_on_trunk", "tests": guards,
+                     "message": "no new or changed test fails on trunk, so these tests prove nothing about your change: add or sharpen "
+                                "one that fails without it (a new test that passes on trunk is a regression guard and is kept)"})
+    bad_new = [r["test"] for r in f2p if r["status"] == "new" and not r["passes_on_candidate"]]
+    if bad_new:
+        fail.append({"code": "new_test_fails_on_candidate", "message": "new test does not pass on the candidate", "tests": bad_new})
     if vacuous:
         fail.append({"code": "vacuous_test", "message": "new test only checks existence or asserts nothing",
                      "tests": [f"{v['file']}:{v['line']} {v['test']} ({v['rule']})" for v in vacuous]})
