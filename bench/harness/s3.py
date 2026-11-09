@@ -79,6 +79,16 @@ def build_binaries() -> None:
                    capture_output=True, env={**os.environ, "CGO_ENABLED": "0"})
 
 
+def build_verifier_image(tag: str) -> None:
+    """The verifier image is built from this tree like the binaries are: a tag left over from an older checker is
+    refused by fleetd on every verdict (the nonce), which cost a 28 min run of six verifier errors on 2026-11-09."""
+    builds = {"dev": [["-t", "fleet-verifier:dev", "verifier"], ["--target", "deps", "-t", "fleet-verifier-deps:dev", "verifier"]],
+              "repo": [["-f", "verifier/repo/Dockerfile", "-t", "fleet-verifier:repo", "verifier"]]}
+    for args in builds.get(tag, []):
+        subprocess.run(["docker", "build", "-q", *args], cwd=ROOT, check=True, capture_output=True, timeout=1800, env=docker_env())
+    docker("image", "inspect", f"fleet-verifier:{tag}")  # any other tag is the caller's own image
+
+
 class S3Fleet(Setup):
     name = "S3"
 
@@ -127,7 +137,7 @@ class S3Fleet(Setup):
         workload = self.cfg.workload
         fleet_config = workload.fleet_config()
         tag = fleet_config.pop("verifier_tag", os.environ.get("FLEET_VERIFIER_TAG", "dev"))
-        docker("image", "inspect", f"fleet-verifier:{tag}")
+        build_verifier_image(tag)
         self.deps_cache = CACHE_DIR / workload.verifier_deps_name()
         cache, self.base_sha = workload.base_commit()
         # A checkout at the no-history base, for `fleet init`. Nothing of upstream comes with the fetch.
