@@ -13,7 +13,9 @@ The thesis (`DESIGN-BRIEF.md` §1): with leases enforced at landing, one verifie
 | R3: wall-clock to last landing, S3 − S0 | langchain −1.5 min (8 of 8); dspy −5.9 min (7 of 8, run 119 min longer); fastmcp +24.8 min (6 of 8) | run-level, no interval | **not shown**; S3 was 12–43 min slower than S2 on every repo |
 | R4, secondary: cost per task, S3 − S4 | +$0.010 | [−$0.030, +$0.050] | not shown |
 
-Numbers: `docs/proof/pilot/rules.txt` (24 tasks; the 16-task interim is `rules-16tasks.txt`). Minimum detectable effect at 24 tasks: about 16% of mean cost (protocol §1); the measured R1 difference is +7% of mean cost, inside what the pilot cannot resolve, and on the wrong side. Descriptively, S3 used more tokens than S2 (interval entirely above zero). Cost per landed, hidden-passing change: langchain S0 $0.26, S2 $0.30, S4 $0.27, S3 $0.38; dspy $0.23, $0.29, $0.31, $0.35; fastmcp $0.33, $0.35, $0.36, $0.45.
+Numbers: `docs/proof/pilot/rules.txt` (24 tasks; the 16-task interim is `rules-16tasks.txt`).
+
+**Sensitivity to the one harness failure** (`rules-24-sensitivity.txt`, `pilot_rules.py --drop=dspy/stream-cancel`): dspy `stream-cancel`'s S3 result was the verifier's fault (§4), yet it counts against fleet above. Without that pair: R2 is −0.17 (4 of 23 fewer), interval [−0.348, −0.043], still entirely below zero, so **R2 is falsified either way**; R1's paired mean falls to +$0.003 [−$0.022, +$0.026], so that single pair carried most of the per-task cost difference. Two cost figures appear in this write-up and they diverge on purpose: the per-task paired difference charges a task that never landed only what its session spent, which is little when the session spent its time waiting, while the protocol's primary measure, cost per landed and passing change, charges every token of the run to the changes that landed. The second is against fleet on all three repos ($0.38 against $0.30, $0.35 against $0.29, $0.45 against $0.35) and is the figure a user pays. Minimum detectable effect at 24 tasks: about 16% of mean cost (protocol §1); the measured R1 difference is +7% of mean cost, inside what the pilot cannot resolve, and on the wrong side. Descriptively, S3 used more tokens than S2 (interval entirely above zero). Cost per landed, hidden-passing change: langchain S0 $0.26, S2 $0.30, S4 $0.27, S3 $0.38; dspy $0.23, $0.29, $0.31, $0.35; fastmcp $0.33, $0.35, $0.36, $0.45.
 
 **Verdict of v0:** the coordination core works as specified on real repos with real agents (every landed change inside a lease, no broken trunk, no regression, zero conflicts under fleet, in every run), and the thesis that it pays for itself is **not supported**: cost is not shown and points the wrong way, wall-clock is worse than the uncoordinated four-agent baseline on every repo, and the correctness guard is **falsified**, because five tasks that one agent finished were never landed or landed wrong under fleet. Section 4 says where every one of those five went; each cause is mechanical, none was tuned before the pilot because the protocol forbade it, and the write-up does not soften the verdict on the promise of fixes.
 
@@ -25,7 +27,7 @@ Workloads and pins (`docs/benchmark/tasks.md`), the four setups and what is iden
 |---|---|---|---|---|
 | langchain_v1 | development box: 4 vCPU, 7.7 GB, Linux 7.0, Docker, `docs/proof/gate-idle-devbox-20261107.txt` | 44.7 s | `docs/proof/calibration-langchain_v1/` | `docs/proof/pilot/langchain_v1/`, seed 39477, order S3 S4 S0 S2 |
 | dspy | same box | 138.1 s | `docs/proof/calibration-dspy/` | `docs/proof/pilot/dspy/`, seed 50352, order S0 S4 S3 S2 (S3 and S2 rerun after instrument aborts) |
-| fastmcp (v2 set, A5) | same box | 255.8 s | `docs/proof/calibration-fastmcp-v2/` (and `calibration-fastmcp/` for the first set) | `docs/proof/pilot/fastmcp-v2/`, tag `pilot-freeze-v1` |
+| fastmcp (v2 set, A5) | same box | 255.8 s | `docs/proof/calibration-fastmcp-v2/` (and `calibration-fastmcp/` for the first set) | `docs/proof/pilot/fastmcp-v2/`, tag `pilot-freeze-v1`, seed 56896, order S2 S0 S4 S3 (S0 S4 S3 restarted after a run-start token refusal, A6) |
 
 Freeze tag `pilot-freeze-v0` at 45bdfba. Model `claude-sonnet-5-5`, effort medium, Claude Code 2.1.319, `bypassPermissions`, default tool set.
 
@@ -54,7 +56,7 @@ The failure taxonomy (protocol §5.5): every task that passed in one setup and f
 
 | task | passed in | failed in | class | one line |
 |---|---|---|---|---|
-| fastmcp provider-cache | S0, S2, S4 | S3 (never landed) | lease wait, then test gaming caught | denied the hub lease twice (20 min), granted, submitted at minute 36; the verifier rejected a new test that passes on trunk and a vacuous test; the session had already hit its 58 min timeout |
+| fastmcp provider-cache | S0, S2, S4 | S3 (never landed) | lease wait, then verifier static rejection (`new_test_passes_on_trunk`, `vacuous_test`; the codes say what the tests did, not why) | denied the hub lease twice (20 min), granted, submitted at minute 36; the verifier rejected a new test that passes on trunk and a vacuous test; the session had already hit its 58 min timeout |
 | fastmcp mount-no-middleware | S0, S2, S4 | S3 (never landed) | lease wait | denied the hub lease four times, 3,436 s of waiting, session timeout with the lease never granted; in S2/S4 the same task landed after one rebase conflict |
 | langchain fork-agent | S0, S4 | S2, S3 | wrong spec reading (one detail) | the same single hidden test in both failures: parent state's private counters carried over; the model misses this detail about half the time regardless of workflow |
 | langchain middleware-errors | S0, S2, S4 | S3 | wrong spec reading | the S3 agent built a different error-context design; 5 of 7 hidden tests failed; its own 69 tests passed |
@@ -72,7 +74,7 @@ Fixed in advance and kept here whatever the result:
 - Memorisation: the probe verdict per task is a covariate, shown per task, never a filter.
 - Exploration tokens are an approximation (Bash read as text).
 - The shared instruction file is the same in every setup and was not varied.
-- One machine for both measured workloads, the development box (amendments A1–A2); no cross-repo comparison is made.
+- One machine for all three measured workloads, the development box (amendments A1–A2, A5); no cross-repo comparison is made.
 - fastmcp is measured on its second task set (A5), under tag `pilot-freeze-v1`; its first set is published as calibration only. The too-easy gate as worded trips on fastmcp whatever the set, because the suite is 256 s.
 - dspy's S3 and S2 are reruns after instrument aborts (token lifetime); the aborted runs are published beside them.
 - The verifier's 900 s limit and the lease default wait of 600 s are configuration, not measured constants; both shaped S3's numbers.

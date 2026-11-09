@@ -51,7 +51,17 @@ def bootstrap(diffs: list[float], n: int = 10_000, seed: int = 20261108) -> tupl
 
 
 def main(argv: list[str]) -> int:
+    drop = set()
+    for a in list(argv):
+        if a.startswith("--drop="):  # --drop=workload/task-id : a sensitivity check that leaves one pair out (reported as such)
+            drop.add(a.removeprefix("--drop=")); argv.remove(a)
     works = [load(s) for s in argv]
+    for w, S in works:
+        for setup in S.values():
+            for tid in [t for t in setup["tasks"] if f"{w}/{t}" in drop]:
+                del setup["tasks"][tid]
+    if drop:
+        print(f"SENSITIVITY: dropped {sorted(drop)}")
     tasks = [(w, tid) for w, S in works for tid in S["S0"]["tasks"]]
     print(f"pooled tasks: {len(tasks)} over {[w for w, _ in works]}; 10,000 paired bootstrap resamples, 95% percentile interval\n")
     for title, what, a, b in RULES:
