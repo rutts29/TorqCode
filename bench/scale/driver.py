@@ -176,6 +176,14 @@ class Client:
 # per commit at N=1,000 inside the driver's one-core quota, which made the
 # harness, not fleetd, the limiter.
 
+def human_token(run):
+    """The human's token, from .fleet as `fleet` on the host reads it; "" until fleetd made it."""
+    try:
+        return (run.fleet_dir / "human.token").read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
 def write_object(objdir, kind: bytes, content: bytes):
     """Write a loose object the way git does, return its id."""
     store = kind + b" %d\0" % len(content) + content
@@ -363,6 +371,9 @@ class Agent(threading.Thread):
 
     def main(self):
         r, rng = self.r, self.rng
+        # Registering an agent is the human's call (0.0.2, review A F2): the host's
+        # .fleet/human.token, as `fleet agent setup` reads it. Then the agent's own token.
+        self.cli.token = human_token(r)
         st, js = self.call("register", "POST", "/v1/agents", {"Name": self.name_}, key=str(uuid.uuid4()))
         if st != 200:
             raise RuntimeError(f"register: {st} {js}")
@@ -499,7 +510,17 @@ class Agent(threading.Thread):
             if st == 200:
                 return js["lease"]
             reason = ((js.get("denial") or {}).get("reason")) if isinstance(js, dict) else None
-            if st == 409 and reason in ("timeout", "deadlock", "conflict"):
+            # 0.0.2: a blocked request keeps a ticket after its wait; the agent waits on
+            # the ticket with one blocking call each time, never by asking again.
+            while st == 409 and reason == "queued" and not r.stop.is_set():
+                ticket = js["denial"]["ticket"]
+                t = time.monotonic()
+                st, js = self.call("lease_ticket_wait", "GET", f"/v1/leases/tickets/{ticket}/wait?timeout=600s", timeout=650)
+                r.calls.append((round(r.now(), 4), self.name_, "acquire_blocked_s", st, round((time.monotonic() - t) * 1000, 3), "ticket"))
+                reason = ((js.get("denial") or {}).get("reason")) if isinstance(js, dict) else None
+            if st == 200 and "lease" in js:
+                return js["lease"]
+            if st == 409 and reason in ("timeout", "deadlock", "conflict", "expired", "dropped"):
                 if not self.sleep(self.rng.uniform(1.0, 5.0) / r.C):  # pilot: re-asked within a few seconds
                     return None
                 continue
@@ -671,8 +692,8 @@ def crasher(run: Run, pidfile: Path, at: float):
     pid = int(pidfile.read_text().strip())
     os.kill(pid, 9)
     kill_t = run.now()
-    # back when a fresh fleetd answers on the socket
-    cli = Client(run.sock)
+    # back when a fresh fleetd answers on the socket (every call needs a token since 0.0.2: the human's)
+    cli = Client(run.sock, human_token(run))
     while not run.stop.is_set():
         try:
             if int(pidfile.read_text().strip()) != pid:
@@ -691,10 +712,11 @@ def run_cmd(a):
     threading.stack_size(512 * 1024)
     run = Run(a)
     pidfile = Path(a.pidfile)
-    # wait for fleetd
+    # wait for fleetd (it writes .fleet/human.token before it listens)
     cli = Client(run.sock)
     for _ in range(200):
         try:
+            cli.token = human_token(run)
             if cli.call("GET", "/v1/status", timeout=5)[0] == 200:
                 break
         except CONN_ERRORS:

@@ -43,21 +43,18 @@ CONFIG_SEEN = "/fleet-agent"
 TRUNK_SEEN = "/fleet-trunk.git"
 WORKSPACE_SEEN = "/workspace"
 
-# In S2 the wait for the lane happens after the session ends. Here the session is what waits, in
-# lease_acquire and land_wait, costing no tokens, so the limit on one invocation must leave room for it.
-TIMEOUT_FACTOR = 2
 SETTLE_LIMIT_S = 3600  # a job that has not settled by then means fleetd is stuck: a harness failure
 
 # What a resumed session is told. Part of the benchmark, like FEEDBACK in setups.py.
 S3_FEEDBACK = {
     "no_landing": (
         "You ended your turn, but nothing has landed: no landing job was submitted. If the task is not finished, "
-        "finish it. Commit your work, call land_submit with your lease id, then land_wait. If you hold no lease, "
+        "finish it. Commit your work, then call land_submit with your lease id: it returns the outcome. If you hold no lease, "
         "call lease_acquire first."
     ),
     "rejected": (
         "You ended your turn, but your work has not landed. Your last landing was rejected ({reason}): {message} "
-        "Do what the land_wait result told you, then call land_submit and land_wait again. If your lease is gone, "
+        "Do what the result told you, then call land_submit again. If your lease is gone, "
         "call lease_acquire first."
     ),
 }
@@ -201,9 +198,6 @@ class S3Fleet(Setup):
 
     def agent_env(self, agent: Agent, task: dict) -> dict:
         return self.envs[agent.name]
-
-    def invocation_timeout(self) -> int:
-        return self.cfg.task_timeout_s * TIMEOUT_FACTOR
 
     def begin_task(self, agent: Agent, task: dict) -> None:
         # One workspace per agent and a fresh branch per task from the current trunk, as S2 does.

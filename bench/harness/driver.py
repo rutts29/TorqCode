@@ -1,6 +1,7 @@
 """One benchmark run: start the sandbox and the agents, hand out tasks, account for everything."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from collections import deque
 from pathlib import Path
 
 import auth
+import budget
 import report
 import scoring
 import stream
@@ -93,6 +95,7 @@ class Runner:
         self.errors: list[str] = []
         self.aborted: str | None = None
         self.t0 = 0.0
+        self.tree_status: list[str] = []
         self.tracked: set[str] | None = None
         self.prompts = {t["id"]: (self.workload.task_dir(t["id"]) / "prompt.md").read_text() for t in self.tasks}
 
@@ -101,10 +104,19 @@ class Runner:
             self.aborted = why
             log(f"ABORT: {why}")
 
+    def stop_session(self, agent: Agent, session: str, signal_name: str) -> None:
+        """Signal the invocation's processes in the container (found by the session id on their command lines)."""
+        try:
+            subprocess.run(["docker", "exec", agent.container, "sh", "-c", budget.KILL_SCRIPT, "sh", session, signal_name],
+                           capture_output=True, timeout=60, env={**os.environ, "DOCKER_CONTEXT": os.environ.get("DOCKER_CONTEXT", "rootless")})
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"{agent.name}: could not signal the session ({signal_name}): {exc}")
+
     def invoke(self, agent: Agent, setup: Setup, task: dict, prompt: str, session: str, attempt: int,
                resume: bool, tag: str | None = None) -> dict:
         cfg = self.cfg
-        timeout = setup.invocation_timeout()
+        timeout = setup.invocation_timeout()  # the agent's active-time budget (A7); the container's own limit is the safety stop
+        hard = int(timeout * budget.HARD_FACTOR)
         token = b"fake-token" if cfg.fake else auth.read_token(timeout).value.encode()
         logdir = self.run_dir / "agents" / agent.name
         logdir.mkdir(parents=True, exist_ok=True)
@@ -119,23 +131,33 @@ class Runner:
             })
         argv = claude_args(cfg, prompt, session, resume, setup.claude_flags(agent))
         envs = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
-        cmd = ["docker", "exec", "-i", *envs, agent.container, "/opt/bench/agent_entry.sh", str(timeout), *argv]
-        cpu0, t0 = agent.cpu_s(), time.monotonic()
+        cmd = ["docker", "exec", "-i", *envs, agent.container, "/opt/bench/agent_entry.sh", str(hard + 30), *argv]
+        cpu0, t0, wall0 = agent.cpu_s(), time.monotonic(), time.time()
         with open(logdir / f"{stem}.jsonl", "wb") as out, open(logdir / f"{stem}.stderr", "wb") as err:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err,
                                     env={**os.environ, "DOCKER_CONTEXT": os.environ.get("DOCKER_CONTEXT", "rootless")})
             proc.stdin.write(token + b"\n")
             proc.stdin.close()
             del token
-            try:
-                # The container's own `timeout` fires first; this only catches a hung docker client.
-                rc = proc.wait(timeout=timeout + 90)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                rc = -9
+
+            def wait(seconds: float) -> None:
+                try:
+                    proc.wait(timeout=seconds)
+                except subprocess.TimeoutExpired:
+                    pass
+            spent = budget.watch(lambda: proc.poll() is None, wait, budget.Budget(logdir / f"{stem}.jsonl", wall0, timeout, hard),
+                                 lambda sig: self.stop_session(agent, session, sig))
+            rc = proc.returncode
+            if spent["killed_by"]:
+                rc = 124  # what the container's own `timeout` reports for a limit: the budget ran out
         inv = stream.parse_stream(logdir / f"{stem}.jsonl", self.tracked)
-        inv.update(attempt=attempt, resume=resume, exit=rc, wall_s=round(time.monotonic() - t0, 2),
+        inv.update(attempt=attempt, resume=resume, exit=rc, wall_s=round(time.monotonic() - t0, 2), **spent,
                    cpu_s=round(agent.cpu_s() - cpu0, 2), started_s=round(t0 - self.t0, 2), log=f"agents/{agent.name}/{stem}.jsonl")
+        if not inv["has_result"]:
+            # A killed session's stream holds only each message's opening usage snapshot: take the last usage the API returned
+            # from the session transcript Claude Code keeps in the container, and say when the kill came mid-turn.
+            found = agent.sh(f'f=$(find /root/.claude/projects -name "{session}.jsonl" 2>/dev/null | head -n 1); [ -n "$f" ] && cat "$f"; true', check=False)
+            stream.apply_transcript(inv, stream.transcript_messages(found.stdout or ""))
         inv["failed"] = rc != 0 or not inv["has_result"] or bool(inv["is_error"])
         if inv["failed"]:
             log(f"{agent.name} {task['id']}: invocation failed: exit={rc} subtype={inv['subtype']} "
@@ -222,6 +244,8 @@ class Runner:
         cfg = self.cfg
         if self.run_dir.exists() and any(self.run_dir.iterdir()):
             raise SystemExit(f"{self.run_dir} already has content; pick a new --out")
+        self.tree_status = tree_status()
+        refuse_dirty(self.tree_status, cfg.fake, cfg.allow_dirty)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         set_log_file(self.run_dir / "harness.log")
         load_start = os.getloadavg()
@@ -249,8 +273,9 @@ class Runner:
             # (A factor of two for rework asked for 450 min on an eight-task S0 that takes 60–80 min and refused a
             # 297 min token on 2026-11-09; this bound asks for 232 min there.)
             rounds = -(-len(self.tasks) // n_agents)
-            need = min(setup.invocation_timeout() * rounds, 450 * 60)  # a fresh login lasts 8 h; never ask for more than one can give
-            auth.read_token(need, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() // 60:.0f} min, capped at 450 min)")
+            blocked_allowance = 2 if setup.name == "S3" else 1  # the token must outlive time blocked in fleet calls too (an estimate; the budget itself is active time)
+            need = min(setup.invocation_timeout() * blocked_allowance * rounds, 450 * 60)  # a fresh login lasts 8 h; never ask for more than one can give
+            auth.read_token(need, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() * blocked_allowance // 60:.0f} min, capped at 450 min)")
         started_at = time.time()
         result: dict = {}
         inspect_hits = 0
@@ -324,10 +349,35 @@ class Runner:
             return docker("image", "inspect", "-f", "{{.Id}}", name).stdout.strip()
 
         env = {"agent_image": image_id(self.workload.image), "proxy_image": image_id(PROXY_IMAGE), "allowed_hosts": list(ALLOWED_HOSTS),
-               "nproc": os.cpu_count(), "git_commit_of_harness": _head()}
+               "nproc": os.cpu_count(), "git_commit_of_harness": _head(),
+               # which build ran (review D12): the binaries S3 used, and whether the tree they came from had uncommitted changes at the start
+               "fleetd_sha256": _sha256(s3.FLEETD_BIN) if cfg.setup == "S3" else None,
+               "fleet_sha256": _sha256(s3.FLEET_BIN) if cfg.setup == "S3" else None,
+               "tree_dirty": bool(self.tree_status), "tree_dirty_paths": self.tree_status[:50], "allow_dirty": cfg.allow_dirty}
         if not cfg.fake:
             env.update(claude_version=CLAUDE_VERSION, claude_sha256=claude_binary_sha256())
         return env
+
+
+def _sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def tree_status(root: Path = ROOT) -> list[str]:
+    """`git status --porcelain` of the repo the harness and the binaries are built from: tracked changes and untracked files
+    that are not ignored. Empty means clean."""
+    p = subprocess.run(["git", "-C", str(root), "status", "--porcelain"], capture_output=True, text=True)
+    return [l for l in p.stdout.splitlines() if l.strip()]
+
+
+def refuse_dirty(status: list[str], fake: bool, allow_dirty: bool) -> None:
+    """A measured run must say which code it ran: refuse a dirty tree unless the operator passes --allow-dirty (then it is recorded)."""
+    if status and not fake and not allow_dirty:
+        raise SystemExit(f"refusing a measured run from a dirty tree ({len(status)} paths, first: {status[:3]}); "
+                         "commit or stash, or pass --allow-dirty (recorded in run.json)")
 
 
 def _head() -> str:

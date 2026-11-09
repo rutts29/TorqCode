@@ -206,7 +206,7 @@ def drop_a_test() -> str:
 def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
     """Submit and wait, and do what the result says for what this kind can fix in its session."""
     while True:
-        job, bad = tools.call("land_submit", lease_id=lease)
+        job, bad = tools.call("land_submit", lease_id=lease, wait=False)  # the fake handles rejections itself, between submit and wait
         if bad and job.get("denied") == "out_of_lease":  # refused before any job exists
             tools.call("lease_extend", lease_id=lease, paths=job["paths"])
             continue

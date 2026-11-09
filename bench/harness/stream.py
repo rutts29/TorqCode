@@ -280,6 +280,8 @@ def parse_stream(path: Path, tracked: set[str] | None = None) -> dict:
             out["usage_by_model"] = usage_by_model(since if since is not None else out["model_usage"])
             out["permission_denials"] = len(ev.get("permission_denials") or [])
     out["tool_counts"] = dict(tools)
+    out["message_priced"] = per_message_priced  # in memory only (id -> (model, priced usage)): apply_transcript reads it
+    out["tokens_truncated"] = False
     out["cost_computed_usd"], out["unpriced_models"] = pricing.cost(out["usage_by_model"])
     out["message_tokens"] = zero_tokens()
     # Exploration: the messages before the one that holds the first edit, in stream order. Message usage
@@ -295,8 +297,55 @@ def parse_stream(path: Path, tracked: set[str] | None = None) -> dict:
         # misses subagents, so this is a lower bound, marked by usage_source.
         out["tokens"] = dict(out["message_tokens"])
         out["usage_source"] = "messages_lower_bound"
+        out["tokens_truncated"] = True
         for model, priced in per_message_priced.values():
             into = out["usage_by_model"].setdefault(model, pricing.zero_usage())
             for c in pricing.CLASSES:
                 into[c] += priced[c]
     return out
+
+
+def transcript_messages(text: str) -> dict[str, tuple[str, dict[str, int]]]:
+    """Per assistant message id, (model, priced usage) from the session transcript Claude Code keeps (~/.claude/projects/*/<session>.jsonl).
+    The stream carries each message's usage as it was when the message *started*, so output is a snapshot of a few tokens;
+    the transcript's records are written after the message ends. A message appears once per content block, so the record
+    with the largest output count is the last one the API returned."""
+    best: dict[str, tuple[str, dict[str, int]]] = {}
+    for raw in text.splitlines():
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            continue
+        msg = ev.get("message") if ev.get("type") == "assistant" else None
+        if not isinstance(msg, dict) or not msg.get("id") or not msg.get("usage"):
+            continue
+        priced = _message_priced(msg["usage"])
+        if msg["id"] not in best or priced["output"] >= best[msg["id"]][1]["output"]:
+            best[msg["id"]] = (msg.get("model") or "?", priced)
+    return best
+
+
+def apply_transcript(inv: dict, transcript: dict[str, tuple[str, dict[str, int]]]) -> None:
+    """A session killed before its result line (the stream's lower bound undercounts output about tenfold, review D11): take each
+    message's tokens from the last usage record the API returned, as the transcript has it, falling back to the stream's own
+    snapshot for a message the transcript does not hold. `tokens_truncated` stays true when the kill came mid-turn: the
+    stream's last message has no transcript record, or there is no transcript, so its output is a snapshot."""
+    ids = list(inv.get("message_priced") or {})
+    if inv["has_result"]:
+        return
+    found = [i for i in ids if i in transcript]
+    if not found:
+        inv["tokens_truncated"] = True
+        return
+    usage: dict[str, dict[str, int]] = {}
+    tokens = zero_tokens()
+    for i in ids:
+        model, priced = transcript.get(i) or inv["message_priced"][i]
+        into = usage.setdefault(model, pricing.zero_usage())
+        for c in pricing.CLASSES:
+            into[c] += priced[c]
+        tokens = add_tokens(tokens, {"input": priced["input"], "output": priced["output"], "cache_read": priced["cache_read"],
+                                     "cache_write": priced["cache_write_1h"] + priced["cache_write_5m"]})
+    inv["tokens"], inv["usage_by_model"], inv["usage_source"] = tokens, usage, "transcript_last_usage"
+    inv["cost_computed_usd"], inv["unpriced_models"] = pricing.cost(usage)
+    inv["tokens_truncated"] = ids[-1] not in transcript

@@ -48,7 +48,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--setup", required=True, help="S0, S1, S2, S3 or S4; a comma-separated list runs each in turn, under --out/<setup>")
     p.add_argument("--setup-order", default="given", help="with several setups: 'given', or random:SEED")
     p.add_argument("--tasks", default="all", help="'all' or comma-separated task ids")
-    p.add_argument("--order", default="fixed", help="the order agents pull tasks in: fixed, reverse, random:SEED, or id,id,...; recorded in run.json")
+    p.add_argument("--order", default=None, help="the order agents pull tasks in: fixed, reverse, random:SEED, or id,id,...; recorded in run.json. "
+                   "Default: fixed, and with --label development-rerun random:SEED (A7), the seed being --order-seed or drawn once and recorded")
+    p.add_argument("--order-seed", default=None, help="the SEED for the default random order of a development rerun")
+    p.add_argument("--label", default=None, help="stamp run.json and the summary header; development-rerun: 'in-sample (A7): never pooled with the pilot'")
+    p.add_argument("--allow-dirty", action="store_true", help="start a measured (non-fake) run from a tree with uncommitted changes; recorded in run.json")
     p.add_argument("--agents", type=int, default=4, help="concurrent model sessions (S0 is always 1)")
     p.add_argument("--model", default="claude-sonnet-5-5")
     p.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
@@ -76,6 +80,18 @@ def main(argv: list[str]) -> int:
     elif a.setup_order != "given":
         p.error("--setup-order: want 'given' or random:SEED")
 
+    order, order_seed = a.order, None
+    if order is None:
+        if a.label == "development-rerun":
+            order_seed = a.order_seed or str(random.SystemRandom().randrange(10**6))
+            order = f"random:{order_seed}"
+        else:
+            order = "fixed"
+    elif order.startswith("random:"):
+        order_seed = order.removeprefix("random:")
+    if order_seed:
+        print(f"task order: random:{order_seed} (recorded in run.json config.order_seed)", file=sys.stderr)
+
     workload = workloads.load(a.workload)
 
     def config(setup: str, position: int) -> Config:
@@ -85,7 +101,8 @@ def main(argv: list[str]) -> int:
             suite_timeout_s=a.suite_timeout or workload.suite_timeout_s, workload=workload,
             max_fix_rounds=a.max_fix_rounds, out=a.out / setup if len(setups) > 1 else a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
             fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
-            probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=a.order,
+            probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=order, order_seed=order_seed,
+            allow_dirty=a.allow_dirty, label=a.label,
             setup_position=f"{position}/{len(setups)}: {','.join(setups)}",
         )
     from driver import Runner  # after the argument parse, so `report` needs nothing else

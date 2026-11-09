@@ -10,6 +10,8 @@ import re
 import time
 from pathlib import Path
 
+import budget
+import friendliness
 import pricing
 from common import SCHEMA_VERSION, Config
 from stream import TOKEN_CLASSES, add_tokens, sub_tokens, tokens_total, zero_tokens
@@ -109,6 +111,9 @@ def _task_row(rec: dict, score: dict, probe: str | None = None) -> dict:
         "files_in_bash": sorted({f for i in invs for f in i["files_in_bash"]}),
         "files_changed": score["files_changed"],
         "accounting_ok": accounting_ok,
+        "tokens_truncated": any(i.get("tokens_truncated") for i in invs),  # a killed session whose last message the API's usage record does not cover
+        "active_s": round(sum(i.get("active_s") or 0 for i in invs), 2),
+        "blocked_s": round(sum(i.get("blocked_s") or 0 for i in invs), 2),
         "permission_denials": sum(i["permission_denials"] for i in invs),
         "cpu_s": round(sum(i["cpu_s"] for i in invs), 2),
         "phases": rec["phases"],
@@ -118,7 +123,7 @@ def _task_row(rec: dict, score: dict, probe: str | None = None) -> dict:
             {k: i.get(k) for k in ("attempt", "resume", "exit", "failed", "subtype", "terminal_reason", "stop_reason",
                                    "api_error_status", "num_turns", "wall_s", "cpu_s", "started_s", "duration_ms",
                                    "duration_api_ms", "throttle_ms", "cost_usd", "cost_computed_usd", "first_edit", "exploration_tokens", "tokens", "cumulative_tokens", "cumulative_cost_usd", "usage_source", "message_tokens",
-                                   "models", "malformed_lines", "lines", "log")}
+                                   "models", "malformed_lines", "lines", "log", "active_s", "blocked_s", "killed_by", "tokens_truncated")}
             for i in invs
         ],
     }
@@ -215,12 +220,13 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
     throttle_ms = sum(r["throttle_ms"] for r in rows)
     models = sorted({m for r in rows for i in r["invocations"] for m in (i["models"] or [])})
     input_side = tokens["input"] + tokens["cache_write"] + tokens["cache_read"]
-    return {
+    result = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "workload": workload.describe(),
         "setup": cfg.setup,
         "fake_agent": cfg.fake,
+        "label": cfg.label,
         "complete": not (errors or aborted),
         "aborted": aborted,
         "errors": errors,
@@ -230,12 +236,14 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
             "max_fix_rounds": cfg.max_fix_rounds, "union_changelog": cfg.union_changelog, "seed": cfg.seed,
             "tasks": [t["id"] for t in tasks], "order": cfg.order, "order_resolved": cfg.order_resolved,
             "setup_position": cfg.setup_position, "invocation_timeout_s": setup.invocation_timeout(),
+            "active_time_budget": True, "hard_stop_s": int(setup.invocation_timeout() * budget.HARD_FACTOR), "order_seed": cfg.order_seed,
         },
         "environment": {**env, "load_start": round(load_start[0], 2), "load_end": round(os.getloadavg()[0], 2),
                         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_at))},
         "models": models,
         "tools_offered": next((i["init"].get("tools") for rec in records.values() for i in rec["invocations"] if i.get("init")), None),
         "accounting_mismatches": [r["id"] for r in rows if not r["accounting_ok"]],
+        "tokens_truncated_tasks": [r["id"] for r in rows if r["tokens_truncated"]],
         "pass_rate": round(n_pass / n, 4) if n else 0,
         "tasks_total": len(rows),
         "tasks_scored": n,
@@ -293,6 +301,8 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "scoring": {k: v for k, v in scored.items() if k != "per_task"},
         "extras": extras,
     }
+    result["agent_friendliness"] = friendliness.compute(result, Path(cfg.out).resolve())  # the 0.1.0 gate counts, from the same run's own data
+    return result
 
 
 def secret_scan(run_dir: Path, setup) -> dict:
@@ -329,12 +339,21 @@ def _k(n: int | None) -> str:
     return f"{n / 1e6:.2f}M" if n >= 1_000_000 else f"{n / 1e3:.1f}k" if n >= 1000 else str(n)
 
 
+LABELS = {"development-rerun": "development rerun (in-sample, A7): never pooled with the pilot"}
+
+
+def label_lines(label: str | None) -> list[str]:
+    """The header every summary of a labelled run carries."""
+    return [f"**{LABELS.get(label, 'label: ' + label)}**", ""] if label else []
+
+
 def summary(run: dict) -> str:
     t = run["tokens"]
     c = run["cost"]
     lines = [
         f"# {run['setup']} run {run['run_id']}{' (FAKE AGENT, synthetic tokens)' if run['fake_agent'] else ''}",
         "",
+        *label_lines(run.get("label")),
         f"- Workload: {run['workload']['name']} at {str(run['workload']['pin'])[:12]}; suite: {run['workload']['verifier']}; quarantined tests: {run['quarantine']['count']}; flaky (passed on a rerun): {len(run['flaky'])} {[(f['stage'], f['test']) for f in run['flaky']] or ''}; landing suites rerun: {len(run['landing_reruns'])}",
         f"- Models: {', '.join(run['models']) or '-'} (requested {run['config']['model_requested']}, effort {run['config']['effort']}); agents: {run['config']['agents']}",
         f"- Hidden tests: {run['tasks_hidden_pass']}/{run['tasks_total']} tasks pass ({run['pass_rate']:.0%}); landed: {run['tasks_landed']}/{run['tasks_total']}",
@@ -352,6 +371,8 @@ def summary(run: dict) -> str:
     ]
     if run["lease_compliance"]:
         lines.append(f"- Lease compliance: {run['lease_compliance']}")
+    if run.get("tokens_truncated_tasks"):
+        lines.append(f"- Tokens truncated (a session was killed mid-turn; its output is the API's last usage record, or the stream's opening snapshot where the transcript lacked it): {run['tokens_truncated_tasks']}")
     if run["errors"] or run["aborted"]:
         lines.append(f"- INCOMPLETE: aborted={run['aborted']} errors={run['errors']}")
     instrument = run.get("instrument_failures") or {}
@@ -360,6 +381,8 @@ def summary(run: dict) -> str:
     fleet = run.get("extras", {}).get("fleet")
     if fleet:
         lines += _fleet_summary(fleet)
+    if run.get("agent_friendliness"):
+        lines += friendliness.summary_lines(run["agent_friendliness"])
     lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in run["tasks"]:
@@ -543,4 +566,8 @@ def compare(run_dirs: list[Path]) -> str:
         group = [r for _, r in members]
         out += "\n" + comparison_label(name, group) + "\n" + paired(group) + landed_similarity(members)
     tools = {f"{_workload_of(r)}/{r['setup']}": r.get("tool_counts") for r in runs}
+    # The block as the run recorded it; a run from before the block gets it computed from its directory, and is not rewritten.
+    blocks = [(f"{_workload_of(r)}/{Path(d).name}", friendliness.of(r, d)) for d, r in zip(run_dirs, runs)]
+    out += ("\nAgent-friendliness per run (0.1.0 gate counts; sources named in bench/harness/friendliness.py; '-' = not recorded):\n"
+            + friendliness.table(blocks) + "\n")
     return out + "\nTool calls per run (workload/setup): " + json.dumps(tools) + "\n"

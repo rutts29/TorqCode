@@ -52,6 +52,9 @@ class Config:
     probe_resume: bool
     usage_gate: float
     order: str = "fixed"
+    order_seed: str | None = None  # the seed behind a random:SEED order, recorded in run.json
+    allow_dirty: bool = False      # a measured run from a tree with uncommitted changes (recorded)
+    label: str | None = None       # e.g. development-rerun (A7): stamped in run.json and the summary header
     order_resolved: list[str] = dataclasses.field(default_factory=list)
     setup_position: str = ""
     workload: object = None  # a workload.Workload; common.py stays below it in the import order

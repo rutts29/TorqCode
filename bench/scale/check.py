@@ -103,7 +103,7 @@ def main():
                     overlap_bad.append((e["id"], L["id"], oid, sorted(o["paths"] & ps)[:3]))
             leases[L["id"]] = {"agent": L["agent"], "paths": ps, "epoch": L["epoch"], "expires": ts(L["expires_at"]), "status": "active"}
         elif typ == "lease_renewed":
-            for lid in p["lease_ids"]:
+            for lid in p.get("lease_ids") or []:  # 0.0.2: a renewal may renew only a ticket
                 leases[lid]["expires"] = ts(p["expires_at"])
         elif typ == "lease_frozen":
             leases[p["lease_id"]]["status"] = "frozen"

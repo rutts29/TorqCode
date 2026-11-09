@@ -14,34 +14,34 @@
     "suite_timeout_s": 120,
     "full_suite_min_items": 500,
     "probe_summary": "docs/proof/memorisation-control/summary.json",
-    "note": "From docs/proof/calibration-tasks-heavy: longest agent time 286 s and most turns 13, under load 9-10. Rule: timeout 2x, turns 1.5x, floors of 900 s and 60 turns. The floors decide here. S3 doubles the timeout, since its session also waits."
+    "note": "From docs/proof/calibration-tasks-heavy: longest agent time 286 s and most turns 13, under load 9-10. Rule: timeout 2x, turns 1.5x, floors of 900 s and 60 turns. The floors decide here. The session budget is the agent's active time (protocol A7): time blocked in fleet calls is not counted."
   },
   "fastmcp": {
     "leak_target": "fastmcp",
     "task_timeout_s": 1700,
     "max_turns": 60,
     "suite_timeout_s": 770,
-    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-fastmcp): longest agent time 434 s, most turns 16, median agent time 186 s. Rule: max(900, 2x longest agent time) + room for the agent's own full-suite run waiting for the slot (3x the gate's median -n 2 wall, 325 s): 900 + 975 = 1900 s (unchanged from the guess). Turns 1.5x = 24, floor 60 decides. Pilot machines: rescale the slot room by their remeasured -n 2 median (protocol A1). S3 doubles the timeout, since its session also waits. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 255.8 s; suite timeout = 3x that; task timeout recomputed with that slot room."
+    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-fastmcp): longest agent time 434 s, most turns 16, median agent time 186 s. Rule: max(900, 2x longest agent time) + room for the agent's own full-suite run waiting for the slot (3x the gate's median -n 2 wall, 325 s): 900 + 975 = 1900 s (unchanged from the guess). Turns 1.5x = 24, floor 60 decides. Pilot machines: rescale the slot room by their remeasured -n 2 median (protocol A1). The budget is the agent's active time (protocol A7), so time blocked in fleet calls is not counted. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 255.8 s; suite timeout = 3x that; task timeout recomputed with that slot room."
   },
   "dspy": {
     "leak_target": "dspy",
     "task_timeout_s": 3200,
     "max_turns": 60,
     "suite_timeout_s": 420,
-    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-dspy): longest agent time 1359 s (stream-cancel, two invocations), most turns 18, median agent time 84 s. Rule: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (155 s): 2718 + 465 = 3200 s. The pre-calibration guess of 1400 s would have cut stream-cancel off. Turns 1.5x = 27, floor 60 decides. Pilot machines: rescale per protocol A1. S3 doubles. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 138.1 s; suite timeout = 3x that; task timeout recomputed with that slot room."
+    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-dspy): longest agent time 1359 s (stream-cancel, two invocations), most turns 18, median agent time 84 s. Rule: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (155 s): 2718 + 465 = 3200 s. The pre-calibration guess of 1400 s would have cut stream-cancel off. Turns 1.5x = 27, floor 60 decides. Pilot machines: rescale per protocol A1. The budget is the agent's active time (protocol A7). Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 138.1 s; suite timeout = 3x that; task timeout recomputed with that slot room."
   },
   "langchain_v1": {
     "leak_target": "langchain",
     "task_timeout_s": 1100,
     "max_turns": 60,
     "suite_timeout_s": 150,
-    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-langchain_v1): longest agent time 332 s, most turns 20, median agent time 141 s. Rule: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (56 s): 900 + 170 = 1100 s (unchanged from the guess). Turns 1.5x = 30, floor 60 decides. Pilot machines: rescale per protocol A1. S3 doubles. fastmcp is a legitimate test dependency here, so it is not the leak target. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 44.7 s; suite timeout = 3x that; task timeout recomputed with that slot room."
+    "note": "Calibrated 2026-11-07 on the development box (docs/proof/calibration-langchain_v1): longest agent time 332 s, most turns 20, median agent time 141 s. Rule: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (56 s): 900 + 170 = 1100 s (unchanged from the guess). Turns 1.5x = 30, floor 60 decides. Pilot machines: rescale per protocol A1. The budget is the agent's active time (protocol A7). fastmcp is a legitimate test dependency here, so it is not the leak target. Idle gate remeasure on the development box (2026-11-07, docs/proof/gate-idle-devbox-20261107.txt): median -n 2 wall 44.7 s; suite timeout = 3x that; task timeout recomputed with that slot room."
   },
   "fastmcp-v2": {
     "leak_target": "fastmcp",
     "task_timeout_s": 1750,
     "max_turns": 60,
     "suite_timeout_s": 770,
-    "note": "Calibrated 2026-11-09 on the development box (docs/proof/calibration-fastmcp-v2): longest agent time 488 s, most turns 21, median agent time 194 s. Rule: max(900, 2x longest) + 3x the idle gate's -n 2 median (256 s) = 1744 -> 1750 s. Turns floor 60 decides. S3 doubles. The measured fastmcp workload of the pilot (protocol A5)."
+    "note": "Calibrated 2026-11-09 on the development box (docs/proof/calibration-fastmcp-v2): longest agent time 488 s, most turns 21, median agent time 194 s. Rule: max(900, 2x longest) + 3x the idle gate's -n 2 median (256 s) = 1744 -> 1750 s. Turns floor 60 decides. The budget is the agent's active time (protocol A7). The measured fastmcp workload of the pilot (protocol A5)."
   }
 }
