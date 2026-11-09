@@ -1,0 +1,174 @@
+{
+ "invariants": {
+  "event_ids_contiguous": {
+   "ok": true,
+   "detail": "11477 events, max id 11477"
+  },
+  "lane_serial": {
+   "ok": true,
+   "detail": "9 jobs worked; interleaved: []"
+  },
+  "epoch_monotone": {
+   "ok": true,
+   "detail": "max epoch 597; bad: []"
+  },
+  "grant_paths_disjoint_from_live_leases": {
+   "ok": true,
+   "detail": "536 leases checked; overlaps: []"
+  },
+  "landing_lease_live_and_fenced": {
+   "ok": true,
+   "detail": "5 landings; bad: []"
+  },
+  "landing_chain_cas": {
+   "ok": true,
+   "detail": "bad: []"
+  },
+  "no_two_landings_share_a_candidate": {
+   "ok": true,
+   "detail": "5 landings, 5 distinct candidates, 5 distinct commits, 5 distinct jobs"
+  },
+  "trunk_first_parent_equals_landed_events": {
+   "ok": true,
+   "detail": "trunk has 5 commits after init, log has 5 landings; trailer mismatches []"
+  },
+  "duplicate_keys_deduped": {
+   "ok": true,
+   "detail": "46 duplicate requests (7 concurrent submits, 39 sequential acquires); bad: []"
+  },
+  "one_job_per_submit_key": {
+   "ok": true,
+   "detail": "9 submit keys"
+  },
+  "no_job_on_a_dead_lease": {
+   "ok": true,
+   "detail": "jobs on dead leases: []"
+  },
+  "restart_replayed": {
+   "ok": true,
+   "detail": "2 daemon starts for 1 kill -9s"
+  },
+  "no_driver_errors": {
+   "ok": true,
+   "detail": "agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 315"
+  },
+  "false_out_of_lease_explained_by_landing_window": {
+   "ok": true,
+   "detail": "0/0 matched to a job_landed of those paths within 30 s after the refusal"
+  }
+ },
+ "liveness": {
+  "only_dead_holders_expire": {
+   "ok": false,
+   "detail": "441 expiries: 6 dead holders, 41 during a fleetd restart window, 20 after the driver stopped; stray (driver lag): 374 [('L240', 1794224742.786), ('L43', 1794224749.184), ('L9', 1794224752.907)]"
+  },
+  "work_happened": {
+   "ok": true,
+   "detail": "5 landings on trunk"
+  },
+  "dead_holder_lease_expires": {
+   "ok": true,
+   "detail": "6 agents died holding a lease; 6 expired before the run ended; missing: []"
+  },
+  "zombie_submit_refused": {
+   "ok": true,
+   "detail": "6 zombie submits on lapsed leases; refused: 6; statuses Counter({(409, 'not_active'): 6})"
+  },
+  "stray_expiries_under_1pct_of_grants": {
+   "ok": false,
+   "detail": "374 stray expiries"
+  }
+ },
+ "metrics": {
+  "events_total": 11477,
+  "events_in_run": 10156,
+  "events_per_s": 56.3,
+  "batches_per_s": 37.0,
+  "event_types": {
+   "lease_denied": 2479,
+   "lease_renewed": 2064,
+   "wait_started": 2035,
+   "wait_ended": 1515,
+   "agent_registered": 1000,
+   "lease_granted": 528,
+   "lease_expired": 421,
+   "lease_extended": 61,
+   "lease_frozen": 7,
+   "job_submitted": 7,
+   "job_checked": 7,
+   "job_rebased": 6,
+   "job_verify_started": 5,
+   "job_verify_result": 5,
+   "lease_released": 4,
+   "job_landing": 3,
+   "job_landed": 3,
+   "job_rejected": 2,
+   "lease_unfrozen": 2,
+   "daemon_started": 1,
+   "job_restarted": 1
+  },
+  "db_bytes": 4206592,
+  "jobs": 9,
+  "landed_in_run": 3,
+  "landings_per_hour": 60,
+  "landed_hub": 0,
+  "grants": 528,
+  "grants_hub": 9,
+  "rejected": {
+   "verifier_error": 4
+  },
+  "queue_wait_s": {
+   "n": 9,
+   "p50": 41.277000188827515,
+   "p99": 85.40599989891052,
+   "max": 85.40599989891052
+  },
+  "jobs_ahead_at_submit": {
+   "p50": 1,
+   "p99": 3,
+   "max": 3
+  },
+  "verify_s": {
+   "n": 9,
+   "mean": 4.050333340962728,
+   "p50": 0.9869999885559082
+  },
+  "stub_mean_s": 0.4729967867047619,
+  "V_stub_per_hour": 7611,
+  "lane_cycle_s": 36.55774599313736,
+  "V_measured_per_hour": 98,
+  "lander_overhead_s": {
+   "n": 9,
+   "mean": 7.8909233411153155,
+   "p50": 0.5019080638885498,
+   "p99": 26.824804067611694
+  },
+  "flaky_reruns": 0,
+  "expired": 441,
+  "lease_waits": 2035,
+  "wait_timeouts": 1509,
+  "fault_counts": {
+   "dup_acquire": 39,
+   "die": 6,
+   "submit_refused": 266,
+   "zombie_submit": 6,
+   "extend_refused": 49,
+   "dup_submit": 7,
+   "cut_wait_same_key": 426,
+   "fleetd_kill9": 1
+  },
+  "false_out_of_lease": 0,
+  "cut_wait_logged_events": {
+   "wait_started": 226,
+   "wait_started wait_ended(timeout) lease_denied": 198,
+   "lease_expired wait_started wait_ended(timeout) lease_denied": 1,
+   "wait_started lease_expired wait_ended(granted) lease_granted": 1
+  },
+  "fleetd_down_s": [
+   4.427
+  ],
+  "duration_s": 180.24947595596313,
+  "stray_expiries": 374,
+  "valid": false
+ }
+}

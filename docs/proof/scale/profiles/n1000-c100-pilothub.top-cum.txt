@@ -1,0 +1,55 @@
+# go tool pprof -top -cum (diagnostic fleetd build = cmd/fleetd + net/http/pprof, same tree, deleted after)
+File: fleetd-prof
+Build ID: 6e7debe55c34749a264a7c08878466a1726946e4
+Type: cpu
+Time: 2026-11-09 09:12:46 UTC
+Duration: 20s, Total samples = 22.18s (110.89%)
+Showing nodes accounting for 11.62s, 52.39% of 22.18s total
+Dropped 633 nodes (cum <= 0.11s)
+Showing top 45 nodes out of 202
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     19.68s 88.73%  net/http.(*conn).serve
+     0.01s 0.045% 0.045%     19.34s 87.20%  net/http.(*ServeMux).ServeHTTP
+         0     0% 0.045%     19.34s 87.20%  net/http.serverHandler.ServeHTTP
+         0     0% 0.045%     19.30s 87.02%  net/http.HandlerFunc.ServeHTTP
+     0.17s  0.77%  0.81%     14.76s 66.55%  github.com/rutts29/fleet/internal/lease.(*State).blockersOf
+         0     0%  0.81%        13s 58.61%  github.com/rutts29/fleet/internal/lease.(*State).Blockers (inline)
+         0     0%  0.81%     12.57s 56.67%  github.com/rutts29/fleet/internal/api.(*server).board
+         0     0%  0.81%     12.52s 56.45%  github.com/rutts29/fleet/internal/engine.(*Engine).View
+     0.01s 0.045%  0.86%     12.27s 55.32%  github.com/rutts29/fleet/internal/api.(*server).board.func1
+     0.35s  1.58%  2.43%     12.20s 55.00%  github.com/rutts29/fleet/internal/lease.anyOverlap (inline)
+     0.40s  1.80%  4.24%     11.85s 53.43%  github.com/rutts29/fleet/internal/lease.Overlap
+     5.02s 22.63% 26.87%      7.57s 34.13%  strings.IndexAny
+         0     0% 26.87%      4.16s 18.76%  github.com/rutts29/fleet/internal/engine.(*Engine).Do
+     0.20s   0.9% 27.77%      3.96s 17.85%  github.com/rutts29/fleet/internal/lease.literal (inline)
+     0.02s  0.09% 27.86%      3.92s 17.67%  github.com/rutts29/fleet/internal/lease.isGlob (inline)
+     0.09s  0.41% 28.27%      3.90s 17.58%  strings.ContainsAny (inline)
+         0     0% 28.27%      3.38s 15.24%  github.com/rutts29/fleet/internal/engine.(*Engine).exec
+     0.41s  1.85% 30.12%      3.36s 15.15%  runtime.concatstring2
+         0     0% 30.12%      3.28s 14.79%  github.com/rutts29/fleet/internal/api.(*server).lease
+     1.97s  8.88% 39.00%      2.95s 13.30%  runtime.concatstrings
+     0.02s  0.09% 39.09%      2.79s 12.58%  github.com/rutts29/fleet/internal/eventlog.(*Log).query
+         0     0% 39.09%      2.21s  9.96%  github.com/rutts29/fleet/internal/api.(*server).digest
+     0.01s 0.045% 39.13%      2.21s  9.96%  github.com/rutts29/fleet/internal/engine.(*State).Decide
+         0     0% 39.13%      2.20s  9.92%  github.com/rutts29/fleet/internal/lease.(*State).Decide
+         0     0% 39.13%      2.09s  9.42%  github.com/rutts29/fleet/internal/engine.(*Engine).Digest
+         0     0% 39.13%      2.09s  9.42%  github.com/rutts29/fleet/internal/eventlog.(*Log).Since (inline)
+         0     0% 39.13%      1.92s  8.66%  github.com/rutts29/fleet/internal/lease.(*State).acquire
+     0.01s 0.045% 39.18%      1.91s  8.61%  github.com/rutts29/fleet/internal/lease.(*State).grow
+     0.01s 0.045% 39.22%      1.84s  8.30%  runtime.systemstack
+         0     0% 39.22%      1.61s  7.26%  github.com/rutts29/fleet/internal/lease.(*State).conflicts
+         0     0% 39.22%      1.55s  6.99%  runtime.gcBgMarkWorker
+     1.52s  6.85% 46.08%      1.52s  6.85%  strings.(*asciiSet).contains (inline)
+         0     0% 46.08%      1.49s  6.72%  runtime.gcBgMarkWorker.func2
+     0.01s 0.045% 46.12%      1.49s  6.72%  runtime.gcDrain
+         0     0% 46.12%      1.44s  6.49%  database/sql.(*Rows).Next
+         0     0% 46.12%      1.41s  6.36%  database/sql.(*Rows).Next.func1
+     0.01s 0.045% 46.17%      1.39s  6.27%  database/sql.(*Rows).nextLocked
+     0.03s  0.14% 46.30%      1.38s  6.22%  modernc.org/sqlite.(*rows).Next
+     0.09s  0.41% 46.71%      1.25s  5.64%  runtime.mallocgc
+         0     0% 46.71%      1.23s  5.55%  github.com/rutts29/fleet/internal/api.(*server).activity
+     0.05s  0.23% 46.93%      1.23s  5.55%  github.com/rutts29/fleet/internal/lease.Lease.Patterns (inline)
+     0.01s 0.045% 46.98%      1.19s  5.37%  database/sql.withLock
+     1.18s  5.32% 52.30%      1.18s  5.32%  runtime.memmove
+     0.02s  0.09% 52.39%      1.07s  4.82%  github.com/rutts29/fleet/internal/lease.sortedIDs (inline)
+         0     0% 52.39%      1.04s  4.69%  github.com/rutts29/fleet/internal/api.(*server).touch

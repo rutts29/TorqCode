@@ -1,0 +1,165 @@
+{
+ "invariants": {
+  "event_ids_contiguous": {
+   "ok": true,
+   "detail": "19105 events, max id 19105"
+  },
+  "lane_serial": {
+   "ok": true,
+   "detail": "46 jobs worked; interleaved: []"
+  },
+  "epoch_monotone": {
+   "ok": true,
+   "detail": "max epoch 636; bad: []"
+  },
+  "grant_paths_disjoint_from_live_leases": {
+   "ok": true,
+   "detail": "517 leases checked; overlaps: []"
+  },
+  "landing_lease_live_and_fenced": {
+   "ok": true,
+   "detail": "32 landings; bad: []"
+  },
+  "landing_chain_cas": {
+   "ok": true,
+   "detail": "bad: []"
+  },
+  "no_two_landings_share_a_candidate": {
+   "ok": true,
+   "detail": "32 landings, 32 distinct candidates, 32 distinct commits, 32 distinct jobs"
+  },
+  "trunk_first_parent_equals_landed_events": {
+   "ok": true,
+   "detail": "trunk has 32 commits after init, log has 32 landings; trailer mismatches []"
+  },
+  "work_happened": {
+   "ok": true,
+   "detail": "32 landings on trunk"
+  },
+  "duplicate_keys_deduped": {
+   "ok": true,
+   "detail": "53 duplicate requests (12 concurrent submits, 41 sequential acquires); bad: []"
+  },
+  "one_job_per_submit_key": {
+   "ok": true,
+   "detail": "517 submit keys"
+  },
+  "dead_holder_lease_expires": {
+   "ok": true,
+   "detail": "7 agents died holding a lease; 7 expired before the run ended; missing: []"
+  },
+  "zombie_submit_refused": {
+   "ok": true,
+   "detail": "7 zombie submits on lapsed leases; refused: 7; statuses Counter({(409, 'not_active'): 7})"
+  },
+  "no_job_on_a_dead_lease": {
+   "ok": true,
+   "detail": "jobs on dead leases: []"
+  },
+  "restart_replayed": {
+   "ok": true,
+   "detail": "2 daemon starts for 1 kill -9s"
+  },
+  "no_driver_errors": {
+   "ok": true,
+   "detail": "agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0"
+  }
+ },
+ "liveness": {
+  "only_dead_holders_expire": {
+   "ok": true,
+   "detail": "7 expiries: 7 dead holders, 0 during a fleetd restart window, 0 after the driver stopped; stray (driver lag): 0 []"
+  },
+  "stray_expiries_under_1pct_of_grants": {
+   "ok": true,
+   "detail": "0 stray expiries"
+  }
+ },
+ "metrics": {
+  "events_total": 19105,
+  "events_in_run": 17964,
+  "events_per_s": 20.0,
+  "batches_per_s": 10.5,
+  "event_types": {
+   "wait_started": 4556,
+   "lease_denied": 4259,
+   "wait_ended": 3743,
+   "lease_renewed": 2537,
+   "agent_registered": 1000,
+   "lease_granted": 517,
+   "lease_frozen": 517,
+   "job_submitted": 517,
+   "lease_extended": 119,
+   "job_checked": 29,
+   "job_verify_started": 29,
+   "job_verify_result": 29,
+   "job_rebased": 28,
+   "job_landing": 20,
+   "job_landed": 20,
+   "lease_released": 20,
+   "job_rejected": 8,
+   "lease_unfrozen": 8,
+   "lease_expired": 7,
+   "daemon_started": 1
+  },
+  "db_bytes": 6090752,
+  "jobs": 517,
+  "landed_in_run": 20,
+  "landings_per_hour": 80,
+  "landed_hub": 0,
+  "grants": 517,
+  "grants_hub": 1,
+  "rejected": {
+   "verifier_error": 10,
+   "verification_failed": 3
+  },
+  "queue_wait_s": {
+   "n": 46,
+   "p50": 685.9399998188019,
+   "p99": 783.5369999408722,
+   "max": 783.5369999408722
+  },
+  "jobs_ahead_at_submit": {
+   "p50": 252,
+   "p99": 492,
+   "max": 495
+  },
+  "verify_s": {
+   "n": 47,
+   "mean": 4.923702133462784,
+   "p50": 3.191999912261963
+  },
+  "stub_mean_s": 0.4729967867047619,
+  "V_stub_per_hour": 7611,
+  "lane_cycle_s": 32.96047485316241,
+  "V_measured_per_hour": 109,
+  "lander_overhead_s": {
+   "n": 45,
+   "mean": 9.885750468571981,
+   "p50": 5.61371111869812,
+   "p99": 92.49730491638184
+  },
+  "flaky_reruns": 1,
+  "expired": 7,
+  "lease_waits": 4556,
+  "wait_timeouts": 3743,
+  "fault_counts": {
+   "die": 7,
+   "dup_acquire": 41,
+   "dup_submit": 12,
+   "cut_wait_same_key": 489,
+   "fleetd_kill9": 1,
+   "zombie_submit": 7
+  },
+  "cut_wait_logged_events": {
+   "wait_started": 370,
+   "wait_started wait_ended(timeout) lease_denied": 119
+  },
+  "fleetd_down_s": [
+   4.502
+  ],
+  "duration_s": 900.0158638954163,
+  "stray_expiries": 0,
+  "valid": true
+ }
+}

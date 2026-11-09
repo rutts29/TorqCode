@@ -1,0 +1,163 @@
+{
+ "invariants": {
+  "event_ids_contiguous": {
+   "ok": true,
+   "detail": "14497 events, max id 14497"
+  },
+  "lane_serial": {
+   "ok": true,
+   "detail": "22 jobs worked; interleaved: []"
+  },
+  "epoch_monotone": {
+   "ok": true,
+   "detail": "max epoch 638; bad: []"
+  },
+  "grant_paths_disjoint_from_live_leases": {
+   "ok": true,
+   "detail": "517 leases checked; overlaps: []"
+  },
+  "landing_lease_live_and_fenced": {
+   "ok": true,
+   "detail": "15 landings; bad: []"
+  },
+  "landing_chain_cas": {
+   "ok": true,
+   "detail": "bad: []"
+  },
+  "no_two_landings_share_a_candidate": {
+   "ok": true,
+   "detail": "15 landings, 15 distinct candidates, 15 distinct commits, 15 distinct jobs"
+  },
+  "trunk_first_parent_equals_landed_events": {
+   "ok": true,
+   "detail": "trunk has 15 commits after init, log has 15 landings; trailer mismatches []"
+  },
+  "work_happened": {
+   "ok": true,
+   "detail": "15 landings on trunk"
+  },
+  "duplicate_keys_deduped": {
+   "ok": false,
+   "detail": "49 duplicate requests (10 concurrent submits, 39 sequential acquires); bad: [{'kind': 'dup_submit', 'agent': 's0787', 'ok': False, 'first': 202, 'second': 0, 'job': 'J29', 'job2': None, 'replayed': [True, None], 't': 493.511}]"
+  },
+  "one_job_per_submit_key": {
+   "ok": true,
+   "detail": "498 submit keys"
+  },
+  "dead_holder_lease_expires": {
+   "ok": true,
+   "detail": "7 agents died holding a lease; 7 expired before the run ended; missing: []"
+  },
+  "zombie_submit_refused": {
+   "ok": true,
+   "detail": "7 zombie submits on lapsed leases; refused: 7; statuses Counter({(409, 'not_active'): 7})"
+  },
+  "no_job_on_a_dead_lease": {
+   "ok": true,
+   "detail": "jobs on dead leases: []"
+  },
+  "restart_replayed": {
+   "ok": true,
+   "detail": "2 daemon starts for 1 kill -9s"
+  },
+  "no_driver_errors": {
+   "ok": true,
+   "detail": "agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 7"
+  }
+ },
+ "liveness": {
+  "only_dead_holders_expire": {
+   "ok": false,
+   "detail": "14 expiries: 7 dead holders, 3 during a fleetd restart window, 0 after the driver stopped; stray (driver lag): 4 [('L278', 1794217469.847), ('L29', 1794217469.698), ('L439', 1794217471.564)]"
+  },
+  "stray_expiries_under_1pct_of_grants": {
+   "ok": true,
+   "detail": "4 stray expiries"
+  }
+ },
+ "metrics": {
+  "events_total": 14497,
+  "events_in_run": 13403,
+  "events_per_s": 14.9,
+  "batches_per_s": 9.3,
+  "event_types": {
+   "lease_renewed": 3428,
+   "wait_started": 2751,
+   "lease_denied": 2520,
+   "wait_ended": 1997,
+   "agent_registered": 1000,
+   "lease_granted": 517,
+   "lease_frozen": 497,
+   "job_submitted": 497,
+   "lease_extended": 121,
+   "lease_expired": 14,
+   "job_checked": 10,
+   "job_rebased": 10,
+   "job_verify_started": 9,
+   "job_verify_result": 8,
+   "lease_released": 6,
+   "job_landing": 5,
+   "job_landed": 5,
+   "job_rejected": 3,
+   "lease_unfrozen": 3,
+   "daemon_started": 1,
+   "job_restarted": 1
+  },
+  "db_bytes": 5066752,
+  "jobs": 498,
+  "landed_in_run": 5,
+  "landings_per_hour": 20,
+  "landed_hub": 0,
+  "grants": 517,
+  "grants_hub": 3,
+  "rejected": {
+   "verifier_error": 5,
+   "verification_failed": 1
+  },
+  "queue_wait_s": {
+   "n": 22,
+   "p50": 590.8460001945496,
+   "p99": 612.1099998950958,
+   "max": 612.1099998950958
+  },
+  "jobs_ahead_at_submit": {
+   "p50": 244,
+   "p99": 484,
+   "max": 489
+  },
+  "verify_s": {
+   "n": 22,
+   "mean": 8.4377727616917,
+   "p50": 1.0789999961853027
+  },
+  "stub_mean_s": 0.4729967867047619,
+  "V_stub_per_hour": 7611,
+  "lane_cycle_s": 82.86039458002362,
+  "V_measured_per_hour": 43,
+  "lander_overhead_s": {
+   "n": 21,
+   "mean": 12.099507513500395,
+   "p50": 2.192535877227783,
+   "p99": 75.22588276863098
+  },
+  "flaky_reruns": 0,
+  "expired": 14,
+  "lease_waits": 2751,
+  "wait_timeouts": 1997,
+  "fault_counts": {
+   "die": 7,
+   "dup_acquire": 39,
+   "dup_submit": 10,
+   "cut_wait_same_key": 472,
+   "fleetd_kill9": 1,
+   "submit_refused": 7,
+   "zombie_submit": 7
+  },
+  "fleetd_down_s": [
+   6.279
+  ],
+  "duration_s": 900.4066474437714,
+  "stray_expiries": 4,
+  "valid": true
+ }
+}

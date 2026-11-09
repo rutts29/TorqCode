@@ -1,0 +1,102 @@
+
+== machine
+2026-11-09T11:29:25Z
+7.0.0-42-generic
+4
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2161        1035          31        4889        5584
+Swap:           4095        1415        2680
+0.97 1.24 1.34 3/432 2256441
+263412c4e81f821eb93a452f7c3f37e8dbc1d2c0
+?? bench/scale/
+?? docs/proof/scale/
+?? internal/lease/testdata/
+?? internal/verify/command.go
+?? internal/verify/command_test.go
+?? scripts/proof/scale.sh
+go version go1.27.3 linux/amd64
+Python 3.14.4
+git version 2.53.0
+
+== build fleetd and fleet from this tree
+ok  	github.com/rutts29/fleet/internal/verify	1.323s
+
+== distributions from the pilot's event logs
+{"verdict": {"fail_static": 0.0938, "pass": 0.6562, "timeout": 0.25}, "verdict_counts": {"pass": 21, "fail_static": 3, "timeout": 8}, "resubmit_after_reject": 0.8182, "rejections": 11, "resubmits": 9, "hub_share": 0.4783, "hub_tasks": 11, "hub_paths": 3, "hub_weights": [7.0, 5.667, 3.333], "lease_requests": 38, "wait_share": 0.2414, "wait_episodes": 7, "first_requests": 29, "extend_per_task": 0.087, "tasks": 23, "board_per_task": 2.217, "digest_per_task": 1.0, "activity_per_task": 12.217, "land_wait_per_submit": 1.344}
+  paths_per_lease              {'n': 23, 'min': 0, 'p50': 2, 'mean': 2.6, 'max': 7}
+  new_paths_per_lease          {'n': 23, 'min': 0, 'p50': 1, 'mean': 1.1, 'max': 4}
+  gap_before_request_s         {'n': 29, 'min': 12.019126, 'p50': 53.298021, 'mean': 141.8, 'max': 901.445307}
+  lease_to_submit_s            {'n': 23, 'min': 2.939467, 'p50': 71.33442, 'mean': 198.8, 'max': 1173.593448}
+  verify_s_pass                {'n': 21, 'min': 109.847502, 'p50': 273.855508, 'mean': 305.9, 'max': 655.831566}
+  wait_granted_s               {'n': 6, 'min': 197.121187, 'p50': 269.7047745, 'mean': 300.2, 'max': 485.47173}
+  verify_s_fail_static         {'n': 3, 'min': 135.021465, 'p50': 652.543655, 'mean': 504.1, 'max': 724.747008}
+  fix_after_reject_s           {'n': 9, 'min': 1.596794, 'p50': 9.304966, 'mean': 20.3, 'max': 103.182034}
+  wait_timeout_s               {'n': 8, 'min': 600.003963, 'p50': 600.006477, 'mean': 712.5, 'max': 900.003746}
+  hub_paths_per_hub_task       {'n': 11, 'min': 1, 'p50': 2, 'mean': 1.7, 'max': 3}
+  verify_s_timeout             {'n': 8, 'min': 901.369746, 'p50': 901.5315545000001, 'mean': 917.5, 'max': 1029.290544}
+  wait_cancelled_s             {'n': 1, 'min': 135.772798, 'p50': 135.772798, 'mean': 135.8, 'max': 135.772798}
+
+== fsync ceiling: one writer, WAL, synchronous=FULL, one row per transaction, same disk
+fsync_ceiling_commits_per_s 1846
+
+== run n1000-nohub (measured): 1000 agents, 900s, agent compression 10, verifier compression 1000, kill -9 at 0.5 --hub-share=0
+scripts/proof/scale.sh: line 86: 2256671 Killed                     "${FLEETD_BIN:-$ROOT/bin/fleetd}" --dir "$fdir" >> "$w/fleetd.log" 2>&1
+driver: 1000 agents, 59508 calls, 166 fault records, 0 threads still running
+PASS  event_ids_contiguous: 14691 events, max id 14691
+PASS  lane_serial: 975 jobs worked; interleaved: []
+PASS  epoch_monotone: max epoch 2111; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 1707 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 673 landings; bad: []
+PASS  landing_chain_cas: bad: []
+PASS  no_two_landings_share_a_candidate: 673 landings, 673 distinct candidates, 673 distinct commits, 673 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 673 commits after init, log has 673 landings; trailer mismatches []
+PASS  work_happened: 673 landings on trunk
+PASS  duplicate_keys_deduped: 126 duplicate requests (61 concurrent submits, 65 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 1914 submit keys
+PASS  dead_holder_lease_expires: 19 agents died holding a lease; 19 expired before the run ended; missing: []
+PASS  zombie_submit_refused: 16 zombie submits on lapsed leases; refused: 16; statuses Counter({(409, 'not_active'): 16})
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0
+PASS  false_out_of_lease_explained_by_landing_window: 4/4 matched to a job_landed of those paths within 30 s after the refusal
+ok    (liveness) only_dead_holders_expire: 19 expiries: 19 dead holders, 0 during a fleetd restart window, 0 after the driver stopped; stray (driver lag): 0 []
+ok    (liveness) stray_expiries_under_1pct_of_grants: 0 stray expiries
+   size 5.4M	/home/dev/fleet/.work/scale/n1000-nohub/seed/.fleet/events.db
+   size 7.4M	/home/dev/fleet/.work/scale/n1000-nohub/seed/.fleet/trunk.git
+1.07 3.91 7.53 1/434 2303456
+
+== run n1000-overload (stress): 1000 agents, 180s, agent compression 100, verifier compression 1000, kill -9 at 0.5 
+scripts/proof/scale.sh: line 86: 2303560 Killed                     "${FLEETD_BIN:-$ROOT/bin/fleetd}" --dir "$fdir" >> "$w/fleetd.log" 2>&1
+driver: 1000 agents, 17865 calls, 800 fault records, 0 threads still running
+PASS  event_ids_contiguous: 11477 events, max id 11477
+PASS  lane_serial: 9 jobs worked; interleaved: []
+PASS  epoch_monotone: max epoch 597; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 536 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 5 landings; bad: []
+PASS  landing_chain_cas: bad: []
+PASS  no_two_landings_share_a_candidate: 5 landings, 5 distinct candidates, 5 distinct commits, 5 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 5 commits after init, log has 5 landings; trailer mismatches []
+PASS  duplicate_keys_deduped: 46 duplicate requests (7 concurrent submits, 39 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 9 submit keys
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 315
+PASS  false_out_of_lease_explained_by_landing_window: 0/0 matched to a job_landed of those paths within 30 s after the refusal
+note  (liveness) only_dead_holders_expire: 441 expiries: 6 dead holders, 41 during a fleetd restart window, 20 after the driver stopped; stray (driver lag): 374 [('L240', 1794224742.786), ('L43', 1794224749.184), ('L9', 1794224752.907)]
+ok    (liveness) work_happened: 5 landings on trunk
+ok    (liveness) dead_holder_lease_expires: 6 agents died holding a lease; 6 expired before the run ended; missing: []
+ok    (liveness) zombie_submit_refused: 6 zombie submits on lapsed leases; refused: 6; statuses Counter({(409, 'not_active'): 6})
+note  (liveness) stray_expiries_under_1pct_of_grants: 374 stray expiries
+   size 4.1M	/home/dev/fleet/.work/scale/n1000-overload/seed/.fleet/events.db
+   size 1.7M	/home/dev/fleet/.work/scale/n1000-overload/seed/.fleet/trunk.git
+2.53 3.49 6.66 1/432 2305717
+
+== report
+Traceback (most recent call last):
+  File "/home/dev/fleet/bench/scale/report.py", line 188, in <module>
+    main()
+    ~~~~^^
+  File "/home/dev/fleet/bench/scale/report.py", line 162, in main
+    w(f"| {r['name']} | {died} | {inv['dead_holder_lease_expires']['detail'].split(';')[1].strip()} | {sum(x['ok'] for x in z)}/{len(z)} | "
+                                  ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyError: 'dead_holder_lease_expires'

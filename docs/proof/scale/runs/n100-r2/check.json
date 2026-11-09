@@ -1,0 +1,164 @@
+{
+ "invariants": {
+  "event_ids_contiguous": {
+   "ok": true,
+   "detail": "5513 events, max id 5513"
+  },
+  "lane_serial": {
+   "ok": true,
+   "detail": "279 jobs worked; interleaved: []"
+  },
+  "epoch_monotone": {
+   "ok": true,
+   "detail": "max epoch 276; bad: []"
+  },
+  "grant_paths_disjoint_from_live_leases": {
+   "ok": true,
+   "detail": "226 leases checked; overlaps: []"
+  },
+  "landing_lease_live_and_fenced": {
+   "ok": true,
+   "detail": "203 landings; bad: []"
+  },
+  "landing_chain_cas": {
+   "ok": true,
+   "detail": "bad: []"
+  },
+  "no_two_landings_share_a_candidate": {
+   "ok": true,
+   "detail": "203 landings, 203 distinct candidates, 203 distinct commits, 203 distinct jobs"
+  },
+  "trunk_first_parent_equals_landed_events": {
+   "ok": true,
+   "detail": "trunk has 203 commits after init, log has 203 landings; trailer mismatches []"
+  },
+  "work_happened": {
+   "ok": true,
+   "detail": "203 landings on trunk"
+  },
+  "duplicate_keys_deduped": {
+   "ok": true,
+   "detail": "18 duplicate requests (7 concurrent submits, 11 sequential acquires); bad: []"
+  },
+  "one_job_per_submit_key": {
+   "ok": true,
+   "detail": "279 submit keys"
+  },
+  "dead_holder_lease_expires": {
+   "ok": true,
+   "detail": "2 agents died holding a lease; 1 expired before the run ended; missing: []"
+  },
+  "zombie_submit_refused": {
+   "ok": true,
+   "detail": "1 zombie submits on lapsed leases; refused: 1; statuses Counter({(409, 'not_active'): 1})"
+  },
+  "no_job_on_a_dead_lease": {
+   "ok": true,
+   "detail": "jobs on dead leases: []"
+  },
+  "restart_replayed": {
+   "ok": true,
+   "detail": "2 daemon starts for 1 kill -9s"
+  },
+  "no_driver_errors": {
+   "ok": true,
+   "detail": "agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0"
+  }
+ },
+ "liveness": {
+  "only_dead_holders_expire": {
+   "ok": true,
+   "detail": "1 expiries: 1 dead holders, 0 during a fleetd restart window, 0 after the driver stopped; stray (driver lag): 0 []"
+  },
+  "stray_expiries_under_1pct_of_grants": {
+   "ok": true,
+   "detail": "0 stray expiries"
+  }
+ },
+ "metrics": {
+  "events_total": 5513,
+  "events_in_run": 5329,
+  "events_per_s": 8.9,
+  "batches_per_s": 5.0,
+  "event_types": {
+   "wait_started": 910,
+   "lease_denied": 821,
+   "wait_ended": 729,
+   "job_verify_started": 284,
+   "job_verify_result": 284,
+   "lease_frozen": 279,
+   "job_submitted": 279,
+   "job_checked": 279,
+   "job_rebased": 279,
+   "lease_granted": 226,
+   "lease_released": 220,
+   "job_landing": 203,
+   "job_landed": 203,
+   "agent_registered": 100,
+   "job_rejected": 76,
+   "lease_unfrozen": 76,
+   "lease_extended": 50,
+   "lease_renewed": 29,
+   "lease_expired": 1,
+   "daemon_started": 1
+  },
+  "db_bytes": 2277376,
+  "jobs": 279,
+  "landed_in_run": 203,
+  "landings_per_hour": 1217,
+  "landed_hub": 60,
+  "grants": 226,
+  "grants_hub": 68,
+  "rejected": {
+   "verifier_error": 59,
+   "verification_failed": 17
+  },
+  "queue_wait_s": {
+   "n": 279,
+   "p50": 0.377000093460083,
+   "p99": 3.677000045776367,
+   "max": 4.011000156402588
+  },
+  "jobs_ahead_at_submit": {
+   "p50": 0,
+   "p99": 5,
+   "max": 6
+  },
+  "verify_s": {
+   "n": 284,
+   "mean": 0.5002816848351922,
+   "p50": 0.37000012397766113
+  },
+  "stub_mean_s": 0.4729967867047619,
+  "V_stub_per_hour": 7611,
+  "lane_cycle_s": 2.137894467484179,
+  "V_measured_per_hour": 1684,
+  "lander_overhead_s": {
+   "n": 279,
+   "mean": 0.16955473602458995,
+   "p50": 0.16833209991455078,
+   "p99": 0.24928021430969238
+  },
+  "flaky_reruns": 5,
+  "expired": 1,
+  "lease_waits": 910,
+  "wait_timeouts": 664,
+  "fault_counts": {
+   "dup_acquire": 11,
+   "die": 2,
+   "dup_submit": 7,
+   "fleetd_kill9": 1,
+   "cut_wait_same_key": 90,
+   "zombie_submit": 1
+  },
+  "cut_wait_logged_events": {
+   "wait_started": 90
+  },
+  "fleetd_down_s": [
+   0.115
+  ],
+  "duration_s": 600.3073945045471,
+  "stray_expiries": 0,
+  "valid": true
+ }
+}

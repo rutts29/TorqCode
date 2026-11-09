@@ -1,0 +1,60 @@
+# go tool pprof -top -cum; diagnostic fleetd build = cmd/fleetd + net/http/pprof from the same tree, built to .work and deleted after; N=1000, agent C=10, verifier C=1000, pilot hub share, seconds 60-90 of a 150 s run
+File: fleetd-prof
+Build ID: 6e7debe55c34749a264a7c08878466a1726946e4
+Type: cpu
+Time: 2026-11-09 11:49:52 UTC
+Duration: 30s, Total samples = 32.91s (109.70%)
+Showing nodes accounting for 24.24s, 73.66% of 32.91s total
+Dropped 528 nodes (cum <= 0.16s)
+Showing top 50 nodes out of 130
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     29.99s 91.13%  net/http.(*conn).serve
+         0     0%     0%     29.83s 90.64%  net/http.(*ServeMux).ServeHTTP
+     0.01s  0.03%  0.03%     29.83s 90.64%  net/http.HandlerFunc.ServeHTTP
+         0     0%  0.03%     29.83s 90.64%  net/http.serverHandler.ServeHTTP
+     0.41s  1.25%  1.28%     27.73s 84.26%  github.com/rutts29/fleet/internal/lease.(*State).blockersOf
+         0     0%  1.28%     26.46s 80.40%  github.com/rutts29/fleet/internal/lease.(*State).Blockers (inline)
+         0     0%  1.28%     25.79s 78.37%  github.com/rutts29/fleet/internal/api.(*server).board
+         0     0%  1.28%     25.67s 78.00%  github.com/rutts29/fleet/internal/engine.(*Engine).View
+     0.01s  0.03%  1.31%     25.50s 77.48%  github.com/rutts29/fleet/internal/api.(*server).board.func1
+     0.53s  1.61%  2.92%     23.40s 71.10%  github.com/rutts29/fleet/internal/lease.anyOverlap (inline)
+     0.76s  2.31%  5.23%     22.87s 69.49%  github.com/rutts29/fleet/internal/lease.Overlap
+    10.54s 32.03% 37.25%     14.81s 45.00%  strings.IndexAny
+     0.30s  0.91% 38.16%      7.94s 24.13%  github.com/rutts29/fleet/internal/lease.literal (inline)
+     0.05s  0.15% 38.32%      7.43s 22.58%  github.com/rutts29/fleet/internal/lease.isGlob (inline)
+     0.21s  0.64% 38.95%      7.38s 22.42%  strings.ContainsAny (inline)
+     0.76s  2.31% 41.26%      6.35s 19.30%  runtime.concatstring2
+     3.75s 11.39% 52.66%      5.59s 16.99%  runtime.concatstrings
+         0     0% 52.66%      2.94s  8.93%  github.com/rutts29/fleet/internal/engine.(*Engine).Do
+         0     0% 52.66%      2.62s  7.96%  github.com/rutts29/fleet/internal/api.(*server).lease
+         0     0% 52.66%      2.52s  7.66%  runtime.systemstack
+     2.50s  7.60% 60.26%      2.50s  7.60%  strings.(*asciiSet).contains (inline)
+         0     0% 60.26%      2.18s  6.62%  runtime.gcBgMarkWorker
+         0     0% 60.26%      2.18s  6.62%  runtime.gcBgMarkWorker.func2
+         0     0% 60.26%      2.18s  6.62%  runtime.gcDrain
+     1.99s  6.05% 66.30%      1.99s  6.05%  runtime.memmove
+         0     0% 66.30%      1.93s  5.86%  github.com/rutts29/fleet/internal/engine.(*Engine).exec
+     0.04s  0.12% 66.42%      1.93s  5.86%  github.com/rutts29/fleet/internal/lease.Lease.Patterns (inline)
+     1.70s  5.17% 71.59%      1.70s  5.17%  strings.makeASCIISet (inline)
+     0.03s 0.091% 71.68%      1.58s  4.80%  github.com/rutts29/fleet/internal/lease.sortedIDs (inline)
+         0     0% 71.68%      1.51s  4.59%  github.com/rutts29/fleet/internal/engine.(*State).Decide
+         0     0% 71.68%      1.51s  4.59%  github.com/rutts29/fleet/internal/lease.(*State).Decide
+         0     0% 71.68%      1.44s  4.38%  github.com/rutts29/fleet/internal/lease.(*State).acquire
+         0     0% 71.68%      1.44s  4.38%  github.com/rutts29/fleet/internal/lease.(*State).grow
+         0     0% 71.68%      1.42s  4.31%  runtime.gcDrainMarkWorkerIdle (inline)
+         0     0% 71.68%      1.36s  4.13%  slices.Sort[go.shape.[]string,go.shape.string] (inline)
+     0.06s  0.18% 71.86%      1.36s  4.13%  slices.pdqsortOrdered[go.shape.string]
+         0     0% 71.86%      1.36s  4.13%  sort.Strings
+     0.07s  0.21% 72.08%      1.34s  4.07%  runtime.mallocgc
+     0.11s  0.33% 72.41%      1.31s  3.98%  runtime.growslice
+         0     0% 72.41%      1.26s  3.83%  github.com/rutts29/fleet/internal/lease.(*State).conflicts
+     0.05s  0.15% 72.56%      1.23s  3.74%  runtime.markroot
+         0     0% 72.56%      1.09s  3.31%  runtime.markroot.func1
+         0     0% 72.56%      1.06s  3.22%  runtime.scanstack
+         0     0% 72.56%      1.01s  3.07%  github.com/rutts29/fleet/internal/engine.(*Engine).wakeup
+         0     0% 72.56%      0.98s  2.98%  github.com/rutts29/fleet/internal/eventlog.(*Log).query
+     0.36s  1.09% 73.66%      0.90s  2.73%  slices.partitionOrdered[go.shape.string]
+         0     0% 73.66%      0.82s  2.49%  github.com/rutts29/fleet/internal/api.(*server).digest
+         0     0% 73.66%      0.79s  2.40%  github.com/rutts29/fleet/internal/engine.(*Engine).Digest
+         0     0% 73.66%      0.79s  2.40%  github.com/rutts29/fleet/internal/eventlog.(*Log).Since (inline)
+         0     0% 73.66%      0.76s  2.31%  runtime.gcDrainMarkWorkerDedicated (inline)
