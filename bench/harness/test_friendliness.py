@@ -79,6 +79,10 @@ def write_run_dir(d: Path) -> None:
     # a timed-out session whose lease calls answered at once: it did not wait for a lease
     (d / "agents/agent-1/slow-but-not-waiting.0.jsonl").write_text("\n".join([
         use("a", "lease_acquire", 1), result("a", 1), use("b", "land_submit", 90), result("b", 91)]) + "\n")
+    # a session that finished: two lease calls (one a lease_wait) and two landing calls, one of them 150 s of verification
+    (d / "agents/agent-1/ok.0.jsonl").write_text("\n".join([
+        use("a", "lease_acquire", 10), result("a", 12), use("b", "lease_wait", 20), result("b", 23),
+        use("c", "land_submit", 30), result("c", 180), use("d", "land_wait", 181), result("d", 185)]) + "\n")
     (d / "fleet-repo/.fleet/verify").mkdir(parents=True)
     (d / "fleet-repo/.fleet/config.json").write_text(json.dumps({"lease_wait": "10m0s"}))
     slots = [{"job": "J1", "attempt": 1, "containers": 2}, {"job": "J2", "attempt": 1, "containers": 1}, {"job": "J3", "attempt": 1, "containers": 2}]
@@ -96,12 +100,44 @@ class Block(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_blocked_lease_calls_come_from_fleets_wait_events_and_the_configured_wait_from_its_config(self):
-        self.assertEqual(self.b["blocked_lease_calls"]["longest_s"], 600.0)
-        self.assertEqual(self.b["blocked_lease_calls"]["total_s"], 750.5)
-        self.assertEqual(self.b["blocked_lease_calls"]["calls"], 3)
-        self.assertEqual(self.b["blocked_lease_calls"]["unfinished"], 1)  # a wait that began and was cut before it ended
-        self.assertEqual(self.b["blocked_lease_calls"]["configured_wait_s"], 600.0)
+    def test_blocked_lease_calls_are_the_durations_the_agents_calls_took_in_the_session_logs(self):
+        b = self.b["blocked_lease_calls"]
+        # waited-out: 400 s and 396 s (the last cut off by the kill, which left an error result); ok: 2 s and a 3 s lease_wait;
+        # a call answered at once (slow-but-not-waiting) is not blocked
+        self.assertEqual((b["longest_s"], b["total_s"], b["calls"]), (400.0, 801.0, 4))
+        self.assertTrue(b["from_stream"])
+        self.assertEqual(b["configured_wait_s"], 600.0)
+
+    def test_landing_calls_are_reported_apart_from_lease_calls(self):
+        d = self.b["blocked_landing_calls"]
+        self.assertEqual((d["longest_s"], d["total_s"], d["calls"]), (150.0, 155.0, 3))  # 150 + 4 + the 1 s land_submit of the timed-out session
+
+    def test_the_ticket_queue_is_fleets_own_wait_record_and_is_not_the_lease_call(self):
+        q = self.b["ticket_queue"]
+        self.assertEqual((q["longest_s"], q["total_s"], q["tickets"], q["unfinished"]), (600.0, 750.5, 3, 1))
+        self.assertIn("informational", q["source"])
+
+    def test_a_ticket_queued_for_minutes_behind_capped_calls_does_not_read_as_a_long_lease_call(self):
+        # the first 0.0.2 run: agent-2's ticket lived 355 s while each of its lease calls was capped at 60 s
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "agents/agent-2").mkdir(parents=True)
+            (d / "agents/agent-2/t.0.jsonl").write_text("\n".join(
+                [x for i in range(6) for x in (use(f"w{i}", "lease_wait", 60 * i), result(f"w{i}", 60 * i + 59))]) + "\n")
+            run = s3_run()
+            run["extras"]["fleet"]["lease_waits"] = {"agent-2": {"waits": 1, "total_s": 355.56, "longest_s": 355.56, "by_reason": {"granted": 1}}}
+            run["extras"]["fleet"]["lease_wait_total_s"] = 355.56
+            b = friendliness.compute(run, d)
+        self.assertEqual(b["blocked_lease_calls"]["longest_s"], 59.0)
+        self.assertEqual(b["ticket_queue"]["longest_s"], 355.56)
+        self.assertEqual(pilot_rules.gate_lines(b, 60.0)[0][0], "PASS")
+
+    def test_a_run_without_session_logs_falls_back_to_the_ticket_queue_and_says_so(self):
+        b = friendliness.compute(s3_run(), None)
+        self.assertFalse(b["blocked_lease_calls"]["from_stream"])
+        self.assertEqual(b["blocked_lease_calls"]["longest_s"], 600.0)
+        self.assertIsNone(b["blocked_landing_calls"]["total_s"])
+        self.assertIn("no session logs", b["blocked_lease_calls"]["source"])
 
     def test_a_session_killed_while_waiting_is_counted_and_one_that_never_waited_is_not(self):
         t = self.b["lease_wait_timeouts"]
@@ -163,10 +199,22 @@ class Block(unittest.TestCase):
     def test_the_block_is_json_and_the_summary_and_table_render_it(self):
         json.dumps(self.b)
         self.assertIn("naming nothing 1", "\n".join(friendliness.summary_lines(self.b)))
-        self.assertIn("longest blocked s", friendliness.table([("x/S3", self.b)]))
+        self.assertIn("longest lease call s", friendliness.table([("x/S3", self.b)]))
+        self.assertIn("blocked in landing calls", "\n".join(friendliness.summary_lines(self.b)))
+        self.assertIn("ticket queue, informational", "\n".join(friendliness.summary_lines(self.b)))
 
-    def test_a_run_that_recorded_the_block_is_not_recomputed(self):
-        self.assertEqual(friendliness.of({"agent_friendliness": {"k": 1}}, self.dir), {"k": 1})
+    def test_a_run_that_recorded_this_version_of_the_block_is_not_recomputed(self):
+        run = s3_run()
+        run["agent_friendliness"] = {"version": friendliness.VERSION, "k": 1}
+        self.assertEqual(friendliness.of(run, self.dir), {"version": friendliness.VERSION, "k": 1})
+
+    def test_a_block_recorded_by_the_first_version_is_recomputed_from_the_directory(self):
+        run = s3_run()
+        run["agent_friendliness"] = {"blocked_lease_calls": {"longest_s": 355.56}}  # version 1: the ticket's life taken for the call
+        b = friendliness.of(run, self.dir)
+        self.assertEqual(b["version"], friendliness.VERSION)
+        self.assertEqual(b["blocked_lease_calls"]["longest_s"], 400.0)
+        self.assertEqual(run["agent_friendliness"], {"blocked_lease_calls": {"longest_s": 355.56}})  # the run itself is untouched
 
     def test_duration_strings_are_goes(self):
         self.assertEqual(friendliness.parse_duration("10m0s"), 600.0)
@@ -298,7 +346,7 @@ class Wired(unittest.TestCase):
             d = pilot_dir(root, "S3", "S3", 1.0, 2, 600)
             run = json.loads((d / "run.json").read_text())
             self.assertNotIn("agent_friendliness", run)
-            self.assertIn("longest blocked s", report.friendliness.table([("w/S3", report.friendliness.of(run, d))]))
+            self.assertIn("longest lease call s", report.friendliness.table([("w/S3", report.friendliness.of(run, d))]))
             self.assertNotIn("agent_friendliness", json.loads((d / "run.json").read_text()))  # reading it never rewrites the run
 
 

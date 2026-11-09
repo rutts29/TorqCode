@@ -6,13 +6,21 @@ changes a measured quantity or an existing field; every number is read from one 
   run.json                                           task rows (`rejections`, `tool_counts`, `invocations`),
                                                      `merge_conflicts`, `broken_trunk_events`, `regressions_count`,
                                                      `cpu.landing_suite_runs`, `tasks_landed`, `extras.fleet`
-  extras.fleet (S3 only; from fleet's event log)     `lease_waits`, `lease_wait_total_s`, `events_by_type`,
-                                                     `verification_attempts`, `landings`
+  extras.fleet (S3 only; from fleet's event log)     `lease_waits`, `lease_wait_total_s`, `events_by_type` (the ticket
+                                                     queue), `verification_attempts`, `landings`
   <run_dir>/{agents,logs}/<agent>/<task>.<n>.jsonl   the stream-json session logs: the timestamp of every fleet tool
-                                                     call and of its result
+                                                     call and of its result. The blocked-call figures are these durations,
+                                                     tool_use to tool_result, of what the agent's tool call experienced
   <run_dir>/fleet-repo/.fleet/verify/                slots.jsonl (`containers` per verification attempt) and
                                                      <job>-<attempt>.json (`timings`): which full-suite runs happened
   <run_dir>/fleet-repo/.fleet/config.json            `lease_wait`: the configured wait
+
+Three different times are kept apart (version 2 of the block). A *lease call* (`lease_acquire`, `lease_extend`, `lease_wait`)
+is capped at the configured wait, and is what the gate's "no blocked call longer than the configured wait" measures. A
+*landing call* (`land_submit`, `land_wait`) blocks through verification, which is the lane's work and not a lease wait. The
+*ticket queue* is fleet's own record, from `wait_started` to `wait_ended`: with tickets an agent is queued for minutes
+while each of its calls is capped, so that figure is informational and not a gate line. Before tickets (the pilot) a lease
+call and its wait were one thing, and the lease-call and ticket-queue figures agree to within the stream's timestamp lag.
 
 A setup without fleet (S0, S2, S4) has no lease calls, so its fleet fields read zero and `fleet` is false; it still has
 rejections, conflicts, verification runs and timed-out sessions. A field whose source is missing reads None, never 0:
@@ -26,7 +34,9 @@ import re
 from pathlib import Path
 
 FLEET_TOOL = "mcp__fleet__"
-LEASE_CALLS = ("lease_acquire", "lease_extend")
+LEASE_CALLS = ("lease_acquire", "lease_extend", "lease_wait")
+LANDING_CALLS = ("land_submit", "land_wait")
+VERSION = 2  # of the block: 2 splits lease calls, landing calls and the ticket queue (1 took the ticket queue for the lease call)
 TIMEOUT_EXIT = 124  # GNU timeout's exit status, which the container's entry point returns when the invocation limit fires
 BLOCKED_MIN_S = 1.0  # a lease call that took at least this long was blocked; a denial or a grant answers in milliseconds
 LOG_DIRS = ("agents", "logs")  # a run's own directory, and the name the published copies under docs/proof use
@@ -52,14 +62,16 @@ when = _when  # the stream log's timestamps, for budget.py
 
 
 def session_calls(log: Path) -> list[dict]:
-    """Every fleet tool call of one session, in order: name, start, end (None if the session ended first) and
-    whether the result was an error. The session log carries a timestamp on each assistant and user line."""
+    """Every fleet tool call of one session, in order: name, start, end (None if the session ended first),
+    `end_at` (the log's last timestamp) and whether the result was an error. The session log carries a timestamp on each assistant and user line."""
     calls: dict[str, dict] = {}
+    last = None
     for raw in log.read_text(errors="replace").splitlines():
         try:
             ev = json.loads(raw)
         except ValueError:
             continue
+        last = _when(ev.get("timestamp")) or last
         if ev.get("type") not in ("assistant", "user"):
             continue
         content = (ev.get("message") or {}).get("content")
@@ -71,6 +83,8 @@ def session_calls(log: Path) -> list[dict]:
             elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
                 c = calls[block["tool_use_id"]]
                 c["t1"], c["error"] = _when(ev.get("timestamp")), bool(block.get("is_error"))
+    for c in calls.values():
+        c["end_at"] = last  # the last moment the log shows: where a call that never returned stopped
     return list(calls.values())
 
 
@@ -84,6 +98,28 @@ def _session_logs(run_dir: Path, task: str) -> dict[int, Path]:
             if m:
                 found[int(m.group(1))] = p
     return found
+
+
+def _all_logs(run_dir: Path | None) -> list[Path]:
+    """Every session log of the run (agents/ or logs/)."""
+    if run_dir is None:
+        return []
+    return [p for base in LOG_DIRS for p in sorted((run_dir / base).glob("*/*.jsonl"))]
+
+
+def _call_durations(run_dir: Path | None) -> dict[str, list[float]] | None:
+    """Per fleet tool name, how long each call took as the session saw it: tool_use to tool_result, or to the log's end for a
+    call the kill cut off. None when the run has no session logs."""
+    logs = _all_logs(run_dir)
+    if not logs:
+        return None
+    out: dict[str, list[float]] = {}
+    for log in logs:
+        for c in session_calls(log):
+            end = c["t1"] if c["t1"] is not None else c["end_at"]
+            if c["t0"] is not None and end is not None:
+                out.setdefault(c["name"], []).append(max(0.0, end - c["t0"]))
+    return out
 
 
 def _timeouts(run: dict, run_dir: Path | None) -> dict:
@@ -205,16 +241,42 @@ def _configured_wait(run_dir: Path | None) -> float | None:
         return None
 
 
-def _blocked(fleet: dict | None, run_dir: Path | None) -> dict:
+def _stream_blocked(durations: dict[str, list[float]], names: tuple[str, ...]) -> dict:
+    """Calls to `names` that took BLOCKED_MIN_S or more: the longest, the total, the count."""
+    blocked = [d for n in names for d in durations.get(n, []) if d >= BLOCKED_MIN_S]
+    return {"longest_s": round(max(blocked, default=0.0), 2), "total_s": round(sum(blocked), 2), "calls": len(blocked)}
+
+
+def _ticket_queue(fleet: dict | None) -> dict:
+    """Fleet's own record of waiting for a lease: wait_started to wait_ended in the event log, the life of a ticket. Informational."""
     if fleet is None:
-        return {"longest_s": 0.0, "total_s": 0.0, "calls": 0, "unfinished": 0, "configured_wait_s": None,
-                "source": "no lease calls: this setup has no fleet"}
+        return {"longest_s": 0.0, "total_s": 0.0, "tickets": 0, "unfinished": 0,
+                "source": "no tickets: this setup has no fleet"}
     waits = fleet["lease_waits"].values()
     by_type = fleet.get("events_by_type") or {}
     return {"longest_s": max((w["longest_s"] for w in waits), default=0.0), "total_s": fleet["lease_wait_total_s"],
-            "calls": sum(w["waits"] for w in waits), "unfinished": by_type.get("wait_started", 0) - by_type.get("wait_ended", 0),
-            "configured_wait_s": _configured_wait(run_dir),
-            "source": "extras.fleet.lease_waits (wait_started/wait_ended in fleet's event log); configured wait: fleet-repo/.fleet/config.json"}
+            "tickets": sum(w["waits"] for w in waits), "unfinished": by_type.get("wait_started", 0) - by_type.get("wait_ended", 0),
+            "source": "extras.fleet.lease_waits (wait_started/wait_ended in fleet's event log): how long an agent held a ticket, informational"}
+
+
+def _blocked(fleet: dict | None, run_dir: Path | None) -> tuple[dict, dict]:
+    """(blocked in lease calls, blocked in landing calls). Lease calls come from the session logs; a run without logs falls back to
+    the ticket-queue figures for the lease side (`from_stream` false), which is exact for a run from before tickets."""
+    if fleet is None:
+        zero = {"longest_s": 0.0, "total_s": 0.0, "calls": 0}
+        return ({**zero, "configured_wait_s": None, "from_stream": False, "source": "no lease calls: this setup has no fleet"},
+                {**zero, "source": "no landing calls: this setup has no fleet"})
+    durations = _call_durations(run_dir)
+    cfg = _configured_wait(run_dir)
+    if durations is None:
+        q = _ticket_queue(fleet)
+        return ({"longest_s": q["longest_s"], "total_s": q["total_s"], "calls": q["tickets"], "configured_wait_s": cfg, "from_stream": False,
+                 "source": "no session logs in this run: the ticket-queue figures stand in (extras.fleet.lease_waits), which overstate a lease call when tickets queue"},
+                {"longest_s": None, "total_s": None, "calls": None, "source": "no session logs in this run: not recorded"})
+    return ({**_stream_blocked(durations, LEASE_CALLS), "configured_wait_s": cfg, "from_stream": True,
+             "source": "session logs: mcp__fleet__lease_acquire/lease_extend/lease_wait, tool_use to tool_result, calls of 1 s or more; configured wait: fleet-repo/.fleet/config.json"},
+            {**_stream_blocked(durations, LANDING_CALLS),
+             "source": "session logs: mcp__fleet__land_submit/land_wait, tool_use to tool_result, calls of 1 s or more (verification, not a lease wait)"})
 
 
 def compute(run: dict, run_dir: Path | str | None = None) -> dict:
@@ -225,10 +287,14 @@ def compute(run: dict, run_dir: Path | str | None = None) -> dict:
     timeouts = _timeouts(run, run_dir) if run_dir else {"sessions_timed_out": None, "after_lease_wait": None, "blocked_at_timeout": None, "tasks": [], "without_log": []}
     if fleet is None and timeouts["after_lease_wait"] is not None:
         timeouts["after_lease_wait"] = timeouts["blocked_at_timeout"] = 0  # no lease calls, so none was waited on
+    lease_calls, landing_calls = _blocked(fleet, run_dir)
     return {
+        "version": VERSION,
         "setup": run["setup"],
         "fleet": fleet is not None,
-        "blocked_lease_calls": _blocked(fleet, run_dir),
+        "blocked_lease_calls": lease_calls,
+        "blocked_landing_calls": landing_calls,
+        "ticket_queue": _ticket_queue(fleet),
         "lease_wait_timeouts": {
             "sessions_timed_out": timeouts["sessions_timed_out"],
             "after_lease_wait": timeouts["after_lease_wait"],
@@ -247,8 +313,10 @@ def compute(run: dict, run_dir: Path | str | None = None) -> dict:
 
 
 def of(run: dict, run_dir: Path | str | None = None) -> dict:
-    """The block as the run recorded it, or computed now from the run's directory when it predates the block."""
-    return run.get("agent_friendliness") or compute(run, run_dir)
+    """The block as the run recorded it, or computed now from the run's directory when the run predates the block or recorded
+    an older version of it (version 1 took the ticket queue for the lease call). The run's file is never rewritten."""
+    recorded = run.get("agent_friendliness")
+    return recorded if recorded and recorded.get("version") == VERSION else compute(run, run_dir)
 
 
 def _n(v, fmt="{}"):
@@ -257,8 +325,10 @@ def _n(v, fmt="{}"):
 
 def summary_lines(b: dict) -> list[str]:
     bl, to, rj, vf, pt = b["blocked_lease_calls"], b["lease_wait_timeouts"], b["rejections"], b["verifications"], b["protocol_turns"]
+    ld, tq = b["blocked_landing_calls"], b["ticket_queue"]
     return [
-        f"- Agent-friendliness (0.1.0 gate counts): longest blocked lease call {_n(bl['longest_s'])} s (configured wait {_n(bl['configured_wait_s'])} s), {_n(bl['total_s'])} s blocked in all; "
+        f"- Agent-friendliness (0.1.0 gate counts): longest blocked lease call {_n(bl['longest_s'])} s (configured wait {_n(bl['configured_wait_s'])} s), {_n(bl['total_s'])} s blocked in lease calls, "
+        f"{_n(ld['total_s'])} s blocked in landing calls (longest {_n(ld['longest_s'])} s); ticket queue, informational: longest {_n(tq['longest_s'])} s, {_n(tq['total_s'])} s in all; "
         f"sessions timed out {_n(to['sessions_timed_out'])}, of them after a lease wait {_n(to['after_lease_wait'])} (blocked on a lease call at the kill: {_n(to['blocked_at_timeout'])})",
         f"- Rejections: {rj['total']}; naming a test {rj['naming_a_test']}, naming files only {rj['naming_files_only']}, naming nothing {rj['naming_nothing']}; "
         f"verification attempts per landing {_n(vf['attempts_per_landing'])}, full-suite runs per attempt {_n(vf['full_suite_runs_per_attempt'])}, per landing {_n(vf['full_suite_runs_per_landing'])} ({_n(vf['full_suite_runs'])} runs, {_n(vf['baseline_runs'])} of them baselines); "
@@ -266,13 +336,13 @@ def summary_lines(b: dict) -> list[str]:
     ]
 
 
-COLUMNS = ["run", "setup", "longest blocked s", "blocked s", "timed out", "after lease wait", "rej test", "rej files", "rej none",
+COLUMNS = ["run", "setup", "longest lease call s", "in lease calls s", "in landing calls s", "ticket queue s", "timed out", "after lease wait", "rej test", "rej files", "rej none",
            "verif/landing", "suites/attempt", "turns/task", "max turns", "confl", "broken", "regr"]
 
 
 def table_row(name: str, b: dict) -> list:
     bl, to, rj, vf, pt = b["blocked_lease_calls"], b["lease_wait_timeouts"], b["rejections"], b["verifications"], b["protocol_turns"]
-    return [name, b["setup"], _n(bl["longest_s"]), _n(bl["total_s"]), _n(to["sessions_timed_out"]), _n(to["after_lease_wait"]), rj["naming_a_test"],
+    return [name, b["setup"], _n(bl["longest_s"]), _n(bl["total_s"]), _n(b["blocked_landing_calls"]["total_s"]), _n(b["ticket_queue"]["total_s"]), _n(to["sessions_timed_out"]), _n(to["after_lease_wait"]), rj["naming_a_test"],
             rj["naming_files_only"], rj["naming_nothing"], _n(vf["attempts_per_landing"]), _n(vf["full_suite_runs_per_attempt"]),
             _n(pt["per_task_mean"]), _n(pt["per_task_max"]), _n(b["conflicts"]), _n(b["broken_trunk_events"]), _n(b["regressions"])]
 
