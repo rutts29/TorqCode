@@ -34,6 +34,9 @@ type Config struct {
 	// TestSlotLock, when set, is a file fleetd flocks around each verification,
 	// so a whole setup runs at most one full suite at a time.
 	TestSlotLock string `json:"test_slot_lock,omitempty"`
+	// VerifierCommand, when set, replaces the container with one local command per
+	// attempt (verify.Command). Only the LLM-free scale run uses it, to stub the suite.
+	VerifierCommand []string `json:"verifier_command,omitempty"`
 
 	// Socket overrides where fleetd listens. Containers mount the socket's own
 	// directory, not .fleet, and a unix socket path is limited to 108 bytes.

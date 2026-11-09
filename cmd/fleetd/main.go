@@ -158,7 +158,12 @@ func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger)
 	if _, err := lander.TrunkTip(context.Background(), trunk); err != nil {
 		return nil, fmt.Errorf("no trunk in %s (run `fleet init`): %w", dir, err)
 	}
-	l := lander.New(eng, verify.New(vc, dir, trunk, log), dir, hot, log)
+	var v lander.Verifier = verify.New(vc, dir, trunk, log)
+	if len(cfg.VerifierCommand) > 0 { // the scale run's stub: no containers
+		log.Warn("verifier_command set: verifying with a local command, not the container", "argv", cfg.VerifierCommand)
+		v = verify.Command{Argv: cfg.VerifierCommand, Timeout: vc.Timeout}
+	}
+	l := lander.New(eng, v, dir, hot, log)
 	if os.Getenv("FLEETD_DEBUG_PAUSE_BEFORE_CAS") != "" {
 		// Debug only: proofs use this to kill -9 between the landing event and the ref update.
 		l.PauseBeforeCAS = func(ctx context.Context) {

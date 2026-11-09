@@ -50,6 +50,24 @@ Exploration tokens before the first edit per setup (with its stated approximatio
 
 Per-setup and per-task numbers for 3.1–3.5 are in `docs/proof/pilot/<workload>/README.md` (langchain_v1, dspy, fastmcp-v2) (tables), `report.txt` (tokens by class, cache-write share, exploration tokens, slot and lane figures) and each run's `summary.md`. Headlines: cache writes were 46–54% of cost in every setup, with no systematic difference between one and four agents; S3's lease waits were 1,377 s (langchain) and 1,139 s (dspy); verifier time per landing was 110–187 s (langchain) and 273–293 s (dspy) against suite times of 50 s and 138 s, because baseline and candidate both ran; S3 had 0 conflicts and 0 out-of-lease edits in both repos, S2/S4 had 1–3 conflicts per run, each reworked in minutes. Diff similarity across setups is not computed in v0.
 
+### 3.6 Agent-friendliness, as counts
+
+the maintainer's framing (2026-11-09): the pivot condition for fleet is "not agent-friendly", not "not cheaper"; the cost and speed rules are the stronger claim and keep their pre-registered test. What the harness recorded about the agent's experience under each workflow, per repo, from the measured runs (`run.json` fields `merge_conflicts`, `broken_trunk_events`, `regressions_count`, `lease_compliance`, `extras.fleet`):
+
+| | langchain_v1 | dspy | fastmcp-v2 |
+|---|---|---|---|
+| rebase conflicts the agent had to rework: S2 / S4 / S3 | 1 / 2 / 0 | 3 / 3 / 0 | 1 / 1 / 0 |
+| broken-trunk events, S3 | 0 | 0 | 0 |
+| regressions on final trunk, S3 | 0 | 0 | 0 |
+| changed files inside the agent's lease, S3 | 24 of 24 | 28 of 28 | 20 of 20 |
+| out-of-lease edits refused at the fence, S3 | 0 needed | 0 needed | 0 needed |
+| rejections with the failing test named, S3 | 1 | 0 | 2 (static codes) |
+| rejections naming nothing, S3 | 0 | 8 (verifier timeouts) | 0 |
+| seconds agents spent blocked in a lease call, S3 | 1,377 | 1,139 | 5,121 |
+| sessions that timed out waiting for a lease, S3 | 0 | 0 | 2 |
+
+What fleet gave the agent that the GitHub-style workflow did not: no collisions, nothing unverified on trunk, mistakes caught before landing with the test named, every edit inside a declared intent, and the same behaviour headless or interactive with no forced tools (`docs/proof/interactive-session/`). What fleet did to the agent that it should not: a tool call that blocks for ten minutes with nothing to do, two sessions that spent their whole budget waiting, a rejection that names nothing, a landing that takes 28 minutes on a 4-minute suite, and about twenty turns of protocol per task. The second list is the whole explanation of §1's result and is v1's first work; the first list is what v0 proved.
+
 ## 4. Transcript reading
 
 The failure taxonomy (protocol §5.5): every task that passed in one setup and failed in another, read in both.
