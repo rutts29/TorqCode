@@ -90,7 +90,7 @@ Added with the 2026-11-06 product decision: the guarantee is isolation plus the 
 
 ## 4. Agent setup (`cmd/fleet/agent.go`, `internal/mcp/setup.go`)
 
-`fleet agent setup NAME` registers the agent and writes, under the workspace's `.git/fleet/` (never in the tracked tree, so it cannot be committed): the MCP config with `${FLEET_TOKEN}` as a placeholder, the hook settings, and a short protocol in `CLAUDE.local.md`. `fleet agent command NAME` prints the exact `claude -p` line. Choices and why:
+`fleet agent setup NAME` registers the agent and writes, under the workspace's `.git/fleet/` (never in the tracked tree, so it cannot be committed): the MCP config with `${FLEET_TOKEN}` as a placeholder, the hook settings, and a short protocol in `CLAUDE.local.md`. `fleet agent command NAME` prints the environment, the MCP server entry and the optional hook entry, and forces no permission mode or tool list (`--headless-example` adds a labelled `claude -p` line). Since 0.1.0 setup writes the token to a mode-600 file in the config directory and the MCP config names that file (`--print-token` keeps the placeholder form above). Choices and why:
 
 - `--permission-mode dontAsk` with an explicit `--allowedTools` list: no prompts, and the file tools cannot rewrite `.git/` or `.claude/`, which `bypassPermissions` would allow.
 - `--mcp-config ... --strict-mcp-config`: only fleet's server, no project or user servers leaking in.

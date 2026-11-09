@@ -173,7 +173,8 @@ func (m *lane) after(ev engine.Event) {
 			m.chain = append(m.chain, q.Tip)
 		}
 	case queue.TrunkInitialized, queue.TrunkMovedEvent, queue.QueuePaused, queue.JobSubmitted, queue.JobResubmitted, queue.JobChecked,
-		queue.JobParked, queue.JobLanding, queue.JobRejected, queue.QueueDrainStarted, queue.QueueDrainEnded:
+		queue.JobParked, queue.JobLanding, queue.JobRejected, queue.QueueDrainStarted, queue.QueueDrainEnded,
+		queue.JobStepFailing, queue.JobStepRecovered:
 	}
 }
 

@@ -62,7 +62,7 @@ fleetd on /home/dev/fleet/.work/demo/rich/.fleet
 [...]
 ```
 
-**Two agents, each in its own workspace.** `fleet agent setup` registers the agent, writes its MCP config, hook settings and a short `CLAUDE.local.md` into the workspace, and prints the token once and the `claude` command to run. The `tee` and `sed` keep the token out of the recording; without them setup prints `export FLEET_TOKEN=...`.
+**Two agents, each in its own workspace.** `fleet agent setup` registers the agent, writes its MCP config, hook settings and a short `CLAUDE.local.md` into the workspace, and writes the token to a mode-600 file (`--print-token` prints it once instead; the demo uses that so the recording can mask it with `tee` and `sed`).
 
 ```console
 $ fleet workspace create alice --with-venv
@@ -71,7 +71,7 @@ workspace alice for alice
   branch agent/alice at trunk 064180b2b53a
   venv   .venv (package files: hardlink)
 [...]
-$ fleet agent setup alice | tee $DEMO/alice.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
+$ fleet agent setup alice --print-token | tee $DEMO/alice.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
 agent alice set up in workspace alice
   config /home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice/.git/fleet
   export FLEET_TOKEN=<masked>   (shown once; kept nowhere)
@@ -79,19 +79,19 @@ agent alice set up in workspace alice
 cd /home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice && PATH=/home/dev/.local/state/fleet/workspaces/rich-01e1ba17/alice/.venv/bin:"$PATH" [...]
 $ fleet workspace create bob --with-venv
 [...]
-$ fleet agent setup bob | tee $DEMO/bob.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
+$ fleet agent setup bob --print-token | tee $DEMO/bob.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"
 [...]
 ```
 
 **Two tasks that both need `rich/console.py`.** Both are from [`bench/tasks/`](bench/tasks/): `tty-interactive` (an environment variable overrides interactive-mode detection) and `print-empty-end` (`Console.print()` with no objects honours `end`). Each prompt is the task alone; the agent learns the fleet protocol from `CLAUDE.local.md`.
 
-**Both agents at once.** `run_agent` runs the exact command `fleet agent command` prints (headless `claude -p`, `dontAsk`, fleet's MCP config and hook settings), plus the model and effort, `--setting-sources project,local` to keep this machine's personal Claude Code settings out, and `--no-session-persistence`. `feed.py` prints one line per tool call and keeps the whole stream in a file. Interactive sessions work the same way: a normal Claude Code TUI session went through a whole task in [`docs/proof/interactive-session/`](docs/proof/interactive-session/).
+**Both agents at once.** `fleet agent command` prints what any session needs (the environment, the MCP server entry, the optional hook entry) and forces no permission mode or tool list; `--headless-example` adds a labelled `claude -p` line. `run_agent` runs that example, plus the demo's own `dontAsk` and tool list, the model and effort, `--setting-sources project,local` to keep this machine's personal Claude Code settings out, and `--no-session-persistence`. `feed.py` prints one line per tool call and keeps the whole stream in a file. Interactive sessions work the same way: a normal Claude Code TUI session went through a whole task in [`docs/proof/interactive-session/`](docs/proof/interactive-session/).
 
 ```console
-$ run_agent() {  # run_agent NAME TASK: the command fleet prints for NAME, plus this run's model and settings
+$ run_agent() {  # run_agent NAME TASK: the example line fleet prints for NAME, plus this run's permission mode, tools, model and settings
   ( export FLEET_TOKEN=$(grep -oP "FLEET_TOKEN=\K[A-Z2-7]+" $DEMO/$1.setup)
     export PROMPT=$(cat bench/tasks/$2/prompt.md)
-    timeout -k 10 1800 bash -c "$(fleet agent command $1) --model claude-sonnet-5-5 --effort medium --setting-sources project,local --no-session-persistence"
+    timeout -k 10 1800 bash -c "$(fleet agent command $1 --headless-example) --permission-mode dontAsk --allowedTools \"Read Edit Write NotebookEdit Glob Grep Bash mcp__fleet__*\" --strict-mcp-config --model claude-sonnet-5-5 --effort medium --setting-sources project,local --no-session-persistence"
   ) | scripts/demo/feed.py $1 $DEMO/$1.jsonl
 }
 $ run_agent alice tty-interactive & A=$!

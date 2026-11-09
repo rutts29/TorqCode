@@ -116,7 +116,8 @@ func (s *State) Decide(cmd lease.Command, now time.Time) ([]Event, error) {
 			out = append(append(out, Event{Queue: qe}), wrapLease(evs)...)
 		case queue.TrunkInitialized, queue.TrunkMovedEvent, queue.QueuePaused, queue.QueueResumed, queue.JobResubmitted,
 			queue.JobChecked, queue.JobRebased, queue.JobVerifyStarted, queue.JobVerifyResult, queue.JobParked,
-			queue.JobLanding, queue.JobRestarted, queue.JobVerifyInvalidated, queue.QueueDrainStarted, queue.QueueDrainEnded:
+			queue.JobLanding, queue.JobRestarted, queue.JobVerifyInvalidated, queue.QueueDrainStarted, queue.QueueDrainEnded,
+			queue.JobStepFailing, queue.JobStepRecovered:
 			out = append(out, Event{Queue: qe})
 		}
 	}

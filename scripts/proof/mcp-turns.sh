@@ -87,7 +87,7 @@ poll "fleetd is up (pid $DPID)" 30 '.last_event_id > 0' "$FLEET" status --json
 step "1. three workspaces and agents, all from the same trunk"
 for name in a b c; do
 	"$FLEET" workspace create "$name" --json >"$OUT/ws-$name.json"
-	"$FLEET" agent setup "$name" --json >"$OUT/setup-$name.json"
+	"$FLEET" agent setup "$name" --print-token --json >"$OUT/setup-$name.json"
 	tok=$(jq -r .token "$OUT/setup-$name.json")
 	[ "${#tok}" -ge 32 ] || fail "no token for $name"
 	export "TOKEN_$name=$tok"

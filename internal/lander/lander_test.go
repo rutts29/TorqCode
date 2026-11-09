@@ -87,7 +87,8 @@ type env struct {
 	fake  *fakeVerifier
 	stop  func()
 	pause func(ctx context.Context)
-	width int // verify_width; FLEET_LANDER_TEST_WIDTH runs the whole suite at another width
+	retry time.Duration // the lander's wait after a failed step; 0 keeps its default
+	width int           // verify_width; FLEET_LANDER_TEST_WIDTH runs the whole suite at another width
 }
 
 var gitIdent = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=agent", "GIT_AUTHOR_EMAIL=agent@x",
@@ -194,6 +195,9 @@ func (e *env) openEngine() {
 func (e *env) lander() *Lander {
 	l := New(e.eng, e.fake, e.dir, []HotFile{{Path: "CHANGELOG.md", Rule: "union"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	l.PauseBeforeCAS, l.Width = e.pause, e.width
+	if e.retry > 0 {
+		l.retry = e.retry
+	}
 	return l
 }
 
@@ -1060,5 +1064,61 @@ func TestCandidateCannotPickItsOwnMergeRule(t *testing.T) {
 	j := e.settled(e.submit("a2", id2, ws2, commitAll(t, ws2, "second")))
 	if j.State != queue.Rejected || j.Rejection.Reason != queue.RebaseConflict {
 		t.Fatalf("got %+v", j)
+	}
+}
+
+// A landing step that fails and is retried leaves two events, not one per retry: the first
+// failure with the step and the error, and the recovery (review B, "no event" retries).
+func TestRetriedLandingStepIsRecordedOnceAndRecovers(t *testing.T) {
+	e := newEnv(t)
+	e.retry = 5 * time.Millisecond
+	lock := filepath.Join(e.dir, "trunk.git", "refs", "heads", "main.lock")
+	var calls int
+	e.pause = func(context.Context) { // before every update-ref of the landing: the ref is locked for the first four
+		calls++
+		var err error
+		switch calls {
+		case 1:
+			err = os.WriteFile(lock, nil, 0o644)
+		case 5:
+			err = os.Remove(lock)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	e.startDaemon()
+	id := e.acquire("a1", "rich/a.py")
+	ws := e.workspace("ws1")
+	writeFile(t, ws, "rich/a.py", "class A:\n    def f(self):\n        return 7\n")
+	job := e.await(e.submit("a1", id, ws, commitAll(t, ws, "fix a")), func(j queue.Job) bool { return j.State == queue.Landed && j.Failing == nil })
+	if calls != 5 || e.tip() != job.New {
+		t.Fatalf("%d landing attempts, trunk %s, job %+v", calls, e.tip(), job)
+	}
+	var failing, recovered []string
+	rows, err := e.eng.Events(context.Background(), 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		switch r.Type {
+		case string(queue.JobStepFailing):
+			failing = append(failing, string(r.Payload))
+		case string(queue.JobStepRecovered):
+			recovered = append(recovered, string(r.Payload))
+		}
+	}
+	if len(failing) != 1 || len(recovered) != 1 {
+		t.Fatalf("want one failing and one recovered event, got %v and %v", failing, recovered)
+	}
+	for _, want := range []string{`"job":"` + job.ID + `"`, `"step":"landing"`, `main.lock`} {
+		if !strings.Contains(failing[0], want) {
+			t.Errorf("failing event lacks %s: %s", want, failing[0])
+		}
+	}
+	types := e.eventTypes()
+	if slices.Index(types, string(queue.JobStepFailing)) > slices.Index(types, string(queue.JobLanded)) ||
+		slices.Index(types, string(queue.JobStepRecovered)) < slices.Index(types, string(queue.JobLanded)) {
+		t.Errorf("order of events: %v", types)
 	}
 }

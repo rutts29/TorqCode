@@ -1,0 +1,29 @@
+# Item 7: gate.py sync refuses a workload whose venv/uv-cache/checkout directory (or the set's own directory) is a symlink.
+# Throwaway tree under .work/proof-small/gate-throwaway (a fake workload 'toy-h1' whose venv links to 'toy''s); no real workload is synced.
+
+$ ls -la .work/proof-small/gate-throwaway/data/toy-h1
+total 16
+drwxrwxr-x 3 dev dev 4096 Nov  9 22:58 .
+drwxrwxr-x 4 dev dev 4096 Nov  9 22:58 ..
+drwxrwxr-x 2 dev dev 4096 Nov  9 22:58 uv-cache
+lrwxrwxrwx 1 dev dev  107 Nov  9 22:58 venv -> /home/dev/fleet/.work/proof-small/gate-throwaway/data/toy/venv
+
+$ FLEET_BENCH_DIR=<throwaway data> python3 gate.py sync toy-h1   # WORKLOADS pointed at the throwaway workloads dir
+gate: refusing to sync, a directory it would rewrite is a symlink (the set shares its environment with another):
+  /home/dev/fleet/.work/proof-small/gate-throwaway/data/toy-h1/venv -> /home/dev/fleet/.work/proof-small/gate-throwaway/data/toy/venv
+sync the set that owns the directory, not the one that links to it
+exit status: 1
+
+$ cat the measured set's marker (must be unchanged), and the held-out set's base dir (must not exist)
+the measured set's environment
+ls: cannot access '/home/dev/fleet/.work/proof-small/gate-throwaway/data/toy-h1/base': No such file or directory
+
+$ python3 -m unittest -v bench/workloads/tools/test_gate_sync.py
+test_a_symlinked_checkout_cache_or_root_is_refused (bench.workloads.tools.test_gate_sync.SyncRefusesSymlinks.test_a_symlinked_checkout_cache_or_root_is_refused) ... ok
+test_a_symlinked_venv_is_refused_and_nothing_changes (bench.workloads.tools.test_gate_sync.SyncRefusesSymlinks.test_a_symlinked_venv_is_refused_and_nothing_changes) ... ok
+test_plain_directories_go_ahead (bench.workloads.tools.test_gate_sync.SyncRefusesSymlinks.test_plain_directories_go_ahead) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.014s
+
+OK

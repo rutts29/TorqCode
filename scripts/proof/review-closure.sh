@@ -420,11 +420,13 @@ f_b5() { # B5
 	jqok "and a2 is not handed a1's lease" '.lease == null and .error != null' "$(body "$r")"
 	r=$(api POST "/v1/leases/$L/release" -t "$A1" -k shared-key)
 	echo "   a1's release under its acquire's key: $r"
-	eq "a release under an acquire's key" "$(code "$r")" 422
+	eq "a release under an acquire's key (a different request body since 0.1.0: 409; was 422 for the command kind)" "$(code "$r")" 409
 	jqok "a1's lease $L is still live" "[.leases[] | select(.id==\"$L\")] | length == 1" "$(body "$(api GET /v1/board -t "$(H)")")"
-	# observation, not gating: the key is bound to agent and command kind, not to the request body
+	# since 0.1.0 the key is bound to the request body too: another body under the same key is refused
 	r=$(api POST /v1/leases -t "$A1" -k shared-key -d '{"goal":"a1 other work","paths":["y.py"]}')
-	echo "   observation: a1, same key, an acquire of different paths: $(code "$r") $(body "$r" | jq -c '{error,replayed,lease:(.lease|if . then {id,paths} else null end)}')"
+	echo "   a1, same key, an acquire of different paths: $(code "$r") $(body "$r" | jq -c '{error,replayed,lease:(.lease|if . then {id,paths} else null end)}')"
+	eq "the same key with another body" "$(code "$r")" 409
+	jqok "and it is not answered with the first request's lease" '.lease == null and .replayed != true' "$(body "$r")"
 	r=$(api POST "/v1/leases/$L/release" -t "$A1" -k fresh-key)
 	jqok "the release under a fresh key works" '.lease.status == "released"' "$(body "$r")"
 }

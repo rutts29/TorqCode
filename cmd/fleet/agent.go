@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -80,17 +82,19 @@ func (c *cli) hookCmd(args []string) error {
 // agentResult is what `fleet agent setup` and `fleet agent command` print.
 type agentResult struct {
 	Agent     string            `json:"agent"`
-	Token     string            `json:"token,omitempty"` // setup only, once
+	Token     string            `json:"token,omitempty"`      // setup --print-token only, once
+	TokenFile string            `json:"token_file,omitempty"` // setup: where the token was written (mode 600)
 	Workspace string            `json:"workspace"`
 	Files     mcp.AgentFiles    `json:"files"`
 	Env       map[string]string `json:"env"`
-	Flags     []string          `json:"flags"`
+	Flags     []string          `json:"flags"`              // the two files, for a client that takes flags: no mode, no tool list
 	VenvBin   string            `json:"venv_bin,omitempty"` // put first on the session's PATH
-	Command   string            `json:"command"`
+	Command   string            `json:"command,omitempty"`  // --headless-example only
 }
 
-// agentSetup registers an agent and writes what a headless session needs into
-// its workspace. The token is printed once and written nowhere.
+// agentSetup registers an agent and writes what a session needs into its
+// workspace. The token goes to a mode-600 file in the config directory and its
+// path is printed; --print-token prints the token once and writes it nowhere.
 func (c *cli) agentSetup(args []string) error {
 	wsName := c.fs.String("workspace", "", "the workspace to configure (default: NAME)")
 	bin := c.fs.String("bin", "", "the fleet binary as the agent will see it (default: this one)")
@@ -101,6 +105,7 @@ func (c *cli) agentSetup(args []string) error {
 	tokenFile := c.fs.String("token-file-path", "", "the file the agent's tools read the token from, as the agent will see it; the caller writes it")
 	noInstructions := c.fs.Bool("no-instructions", false, "do not write CLAUDE.local.md: the caller gives the agent the protocol itself")
 	ttl := c.fs.Duration("ttl", 0, "the token expires this long after setup (default: never)")
+	printToken := c.fs.Bool("print-token", false, "print the token once and keep it nowhere, instead of writing it to a mode-600 file")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -125,9 +130,28 @@ func (c *cli) agentSetup(args []string) error {
 	if _, err := api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name, TTL: ttlString(*ttl)}, &reg); err != nil {
 		return err
 	}
-	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath, config: *configSeen, tokenFile: *tokenFile}, dir, reg.Token)
+	// Where the token goes. A caller that names the file (--token-file-path) writes it
+	// itself and gets the token back; --print-token keeps the token in the output;
+	// otherwise fleet writes it into the config directory, where only the owner reads it.
+	hostConfig := mcp.FilesFor(info.Path).Dir
+	if *configDir != "" {
+		hostConfig = *configDir
+	}
+	seen := seenPaths{dir: *dirSeen, workspace: *wsPath, config: *configSeen, tokenFile: *tokenFile}
+	if seen.config == "" {
+		seen.config = *configDir // no path as the agent sees it: the host's
+	}
+	hostTokenFile := ""
+	if *tokenFile == "" && !*printToken {
+		hostTokenFile = filepath.Join(hostConfig, "token")
+		seen.tokenFile = hostTokenFile
+		if *configSeen != "" {
+			seen.tokenFile = filepath.Join(*configSeen, "token")
+		}
+	}
+	r := agentCommand(name, info, seen, dir, reg.Token, false)
 	opts := mcp.AgentOptions{Bin: *bin, HotFiles: cfg.HotFiles, ConfigDir: *configDir, NoInstructions: *noInstructions}
-	if *tokenFile != "" {
+	if seen.tokenFile != "" {
 		// Nothing in this environment is secret, so it can be literal.
 		opts.MCPEnv = map[string]string{}
 		for _, k := range []string{"FLEET_DIR", "FLEET_WORKSPACE", "FLEET_WORKSPACE_DIR", "FLEET_TOKEN_FILE"} {
@@ -137,17 +161,42 @@ func (c *cli) agentSetup(args []string) error {
 	if _, err := mcp.WriteAgentFiles(info.Path, opts); err != nil {
 		return err
 	}
+	if hostTokenFile != "" {
+		if err := writeTokenFile(hostTokenFile, reg.Token); err != nil {
+			return err
+		}
+		r.Token, r.TokenFile = "", hostTokenFile
+	}
 	return c.print(r, func(p *printer) {
-		p.printf("agent %s set up in workspace %s\n  config %s\n  export FLEET_TOKEN=%s   (shown once; kept nowhere)\n\n%s\n", name, info.Name, r.Files.Dir, reg.Token, r.Command)
+		p.printf("agent %s set up in workspace %s\n  config %s\n", name, info.Name, r.Files.Dir)
+		if hostTokenFile != "" {
+			p.printf("  token  %s   (mode 600; FLEET_TOKEN_FILE names it)\n", hostTokenFile)
+		} else if *printToken {
+			p.printf("  export FLEET_TOKEN=%s   (shown once; kept nowhere)\n", reg.Token)
+		}
+		p.printf("\n")
+		renderSession(p, r, info.Path)
 	})
 }
 
-// agentPrintCommand prints the command line again, for a session on an agent
-// already set up. The token is the caller's to supply.
+// writeTokenFile writes the token for FLEET_TOKEN_FILE, readable by its owner only.
+func writeTokenFile(path, token string) error {
+	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
+		return fmt.Errorf("write the token file: %w", err)
+	}
+	return os.Chmod(path, 0o600) // a file that already existed keeps its old mode otherwise
+}
+
+// agentPrintCommand prints what a session on an agent already set up needs, again:
+// the environment, the MCP server entry and the optional hook entry (--headless-example: only a labelled
+// example `claude -p` line, which a script can run). It forces
+// nothing on the session: no permission mode, no tool list, no workflow. The
+// token is the caller's to supply, unless setup wrote it to a file.
 func (c *cli) agentPrintCommand(args []string) error {
 	wsName := c.fs.String("workspace", "", "the agent's workspace (default: NAME)")
 	wsPath := c.fs.String("workspace-path", "", "the workspace's path as the agent will see it, for agents in containers")
 	dirSeen := c.fs.String("fleet-dir-path", "", "the .fleet directory as the agent will see it, for agents in containers")
+	headless := c.fs.Bool("headless-example", false, "print only an example `claude -p` line (a comment, then the line), for a script to run or adapt")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -159,8 +208,23 @@ func (c *cli) agentPrintCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath}, dir, "")
-	return c.print(r, func(p *printer) { p.printf("%s\n", r.Command) })
+	seen := seenPaths{dir: *dirSeen, workspace: *wsPath}
+	if f := filepath.Join(mcp.FilesFor(info.Path).Dir, "token"); fileExists(f) { // written by `fleet agent setup`
+		seen.tokenFile = f
+	}
+	r := agentCommand(name, info, seen, dir, "", *headless)
+	return c.print(r, func(p *printer) {
+		if *headless {
+			p.printf("# Example only (headless; choose your own permission mode and tools):\n%s\n", r.Command)
+			return
+		}
+		renderSession(p, r, info.Path)
+	})
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
 }
 
 func (c *cli) loadWorkspace(name string) (workspace.Info, string, error) {
@@ -186,7 +250,7 @@ func (c *cli) loadWorkspace(name string) (workspace.Info, string, error) {
 // empty field means the host path.
 type seenPaths struct{ dir, workspace, config, tokenFile string }
 
-func agentCommand(name string, info workspace.Info, seen seenPaths, dirReal, token string) agentResult {
+func agentCommand(name string, info workspace.Info, seen seenPaths, dirReal, token string, headless bool) agentResult {
 	ws, dir := info.Path, dirReal
 	if seen.workspace != "" {
 		ws = seen.workspace
@@ -199,18 +263,77 @@ func agentCommand(name string, info workspace.Info, seen seenPaths, dirReal, tok
 		files = mcp.FilesIn(seen.config)
 	}
 	env := mcp.Env(dir, ws, info.Name, token, seen.tokenFile)
+	// Flags is for a harness to merge with its own (the proofs and the benchmark read it
+	// from --json); it includes the headless mode and tool list fleet is tested with.
+	// Nothing printed for a person or an example forces them: see headlessExample.
 	flags := mcp.Flags(files)
-	venvBin, path := "", ""
+	venvBin := ""
 	if info.Venv {
 		venvBin = filepath.Join(ws, ".venv", "bin")
-		path = fmt.Sprintf("PATH=%s:\"$PATH\" VIRTUAL_ENV=%s ", shellQuote(venvBin), shellQuote(filepath.Join(ws, ".venv")))
 	}
+	r := agentResult{Agent: name, Token: token, Workspace: ws, Files: files, Env: env, Flags: flags, VenvBin: venvBin}
+	if headless {
+		r.Command = headlessExample(r)
+	}
+	return r
+}
+
+// headlessExample is one `claude -p` line, for someone who wants a starting point.
+// It is an example: it names no permission mode, because that is the user's call.
+func headlessExample(r agentResult) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "cd %s && %sFLEET_DIR=%s FLEET_WORKSPACE_DIR=%s CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0 FLEET_TOKEN=\"$FLEET_TOKEN\" claude -p \"$PROMPT\" --output-format stream-json --verbose", shellQuote(ws), path, shellQuote(dir), shellQuote(ws))
-	for _, f := range flags {
+	fmt.Fprintf(&b, "cd %s &&", shellQuote(r.Workspace))
+	if r.VenvBin != "" {
+		fmt.Fprintf(&b, " PATH=%s:\"$PATH\" VIRTUAL_ENV=%s", shellQuote(r.VenvBin), shellQuote(filepath.Join(r.Workspace, ".venv")))
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Env)) {
+		v := r.Env[k]
+		if k == "FLEET_TOKEN" && v == "" {
+			v = "$FLEET_TOKEN"
+		} else {
+			v = shellQuote(v)
+		}
+		fmt.Fprintf(&b, " %s=%s", k, v)
+	}
+	b.WriteString(` claude -p "$PROMPT" --output-format stream-json --verbose`)
+	for _, f := range []string{"--settings", r.Files.Settings, "--mcp-config", r.Files.MCP} { // the two files, and no more
 		fmt.Fprintf(&b, " %s", shellQuote(f))
 	}
-	return agentResult{Agent: name, Token: token, Workspace: ws, Files: files, Env: env, Flags: flags, VenvBin: venvBin, Command: b.String()}
+	return b.String()
+}
+
+// renderSession prints what any session needs, whether it is an interactive
+// terminal, an IDE or someone else's harness: the environment, the MCP server
+// entry, and the optional hook entry. hostWorkspace is where to read the generated
+// files from, which differs from r.Workspace for an agent in a container.
+func renderSession(p *printer, r agentResult, hostWorkspace string) {
+	p.printf("Environment for the session (the socket is %s):\n", api.SocketPath(r.Env["FLEET_DIR"]))
+	for _, k := range slices.Sorted(maps.Keys(r.Env)) {
+		v := r.Env[k]
+		if k == "FLEET_TOKEN" && v == "" {
+			v = "<your agent token>"
+		}
+		p.printf("  %s=%s\n", k, v)
+	}
+	if r.VenvBin != "" {
+		p.printf("  PATH=%s:$PATH   (the workspace's virtualenv, for its tests)\n", r.VenvBin)
+	}
+	host := mcp.FilesFor(hostWorkspace)
+	if r.Files.Dir != mcp.FilesFor(r.Workspace).Dir { // generated outside the workspace: only the caller knows where it is on the host
+		host = r.Files
+	}
+	p.printf("\nMCP server entry, the fleet tools (merge it into your client's MCP config, or: claude --mcp-config %s):\n  %s\n", r.Files.MCP, r.Files.MCP)
+	if b, err := os.ReadFile(host.MCP); err == nil {
+		p.printf("%s\n", indent(string(b)))
+	}
+	p.printf("\nHook entry, optional: a PreToolUse hook that denies an edit outside your lease and says why (merge it into your settings, or: claude --settings %s). Landing enforces the same lease without it:\n  %s\n", r.Files.Settings, r.Files.Settings)
+	if b, err := os.ReadFile(host.Settings); err == nil {
+		p.printf("%s\n", indent(string(b)))
+	}
+}
+
+func indent(s string) string {
+	return "  " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n  ")
 }
 
 // syncHere brings the checkout at cwd up to trunk. Where the workspace index is

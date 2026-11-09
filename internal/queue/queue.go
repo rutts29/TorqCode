@@ -140,15 +140,23 @@ type Job struct {
 	Old           string   `json:"old,omitempty"`     // landing: the tip the CAS expects
 	New           string   `json:"new,omitempty"`     // landing: the verified SHA
 
-	Attempt  int      `json:"attempt,omitempty"`        // never resets, so a result from an older run can never match (A16)
-	Spent    float64  `json:"verify_seconds,omitempty"` // finished attempts on the current Rebased, in seconds
-	Failures int      `json:"failures,omitempty"`       // failed verifications of the current Rebased
-	Approved bool     `json:"approved,omitempty"`       // a human accepted its flags; a re-verify does not park it again
-	Flaky    []string `json:"flaky,omitempty"`          // failed once, then passed (C2)
-	Verdict  *Verdict `json:"verdict,omitempty"`        // the latest
+	Attempt  int          `json:"attempt,omitempty"`        // never resets, so a result from an older run can never match (A16)
+	Spent    float64      `json:"verify_seconds,omitempty"` // finished attempts on the current Rebased, in seconds
+	Failures int          `json:"failures,omitempty"`       // failed verifications of the current Rebased
+	Approved bool         `json:"approved,omitempty"`       // a human accepted its flags; a re-verify does not park it again
+	Flaky    []string     `json:"flaky,omitempty"`          // failed once, then passed (C2)
+	Verdict  *Verdict     `json:"verdict,omitempty"`        // the latest
+	Failing  *StepFailure `json:"failing,omitempty"`        // a step the lander retries has failed since Since (job_step_failing)
 
 	Rejection *Rejection `json:"rejection,omitempty"`
 	Times     Times      `json:"times"`
+}
+
+// StepFailure is the first failure of a run of failed retries of one step.
+type StepFailure struct {
+	Step  string    `json:"step"`
+	Error string    `json:"error"`
+	Since time.Time `json:"since,omitzero"`
 }
 
 // Times are when a job reached each stage: the benchmark's queue-wait numbers.
@@ -267,6 +275,16 @@ func (s *State) Apply(ev Event) error {
 	case QueueDrainStarted, QueueDrainEnded:
 		s.Draining = ev.Type == QueueDrainStarted
 		return nil
+	case JobStepFailing, JobStepRecovered: // a note on the job: no move
+		if !known || (ev.Type == JobStepFailing && j.State.Terminal()) { // a landing's recovery follows job_landed
+			return fmt.Errorf("%w: %s for %s", ErrCorrupt, ev.Type, ev.Job)
+		}
+		j.Failing = nil
+		if ev.Type == JobStepFailing {
+			j.Failing = &StepFailure{Step: ev.Step, Error: ev.Error, Since: ev.At}
+		}
+		s.Jobs[ev.Job] = j
+		return nil
 	case JobSubmitted:
 		if known {
 			return fmt.Errorf("%w: job %s submitted twice", ErrCorrupt, ev.Job)
@@ -319,6 +337,9 @@ func (s *State) Apply(ev Event) error {
 	}
 	if !known || !canMove(from, j.State) {
 		return fmt.Errorf("%w: job %s cannot go from %q to %q", ErrCorrupt, ev.Job, from, j.State)
+	}
+	if j.State == Rejected {
+		j.Failing = nil // it gave up: the rejection is the record
 	}
 	s.Jobs[ev.Job] = j
 	if j.State.Terminal() {

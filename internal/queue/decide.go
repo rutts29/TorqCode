@@ -37,7 +37,16 @@ const (
 	// next daemon start, which ends it, or until the human ends it.
 	QueueDrainStarted EventType = "queue_drain_started"
 	QueueDrainEnded   EventType = "queue_drain_ended"
+	// JobStepFailing records the first failure of a step the lander retries (a git or
+	// verifier error that is not a verdict); JobStepRecovered the next time the job's
+	// step succeeds. Retries in between write nothing. A job that ends while failing
+	// simply ends: its rejection is the record.
+	JobStepFailing   EventType = "job_step_failing"
+	JobStepRecovered EventType = "job_step_recovered"
 )
+
+// MaxStepErrorRunes is how much of a failing step's error text the log keeps.
+const MaxStepErrorRunes = 500
 
 // IsEvent reports whether a logged event type belongs to the queue.
 func IsEvent(t string) bool {
@@ -69,6 +78,8 @@ type Event struct {
 	Moved         bool       `json:"trunk_moved,omitempty"` // rebased: because trunk moved under the job
 	Attempt       int        `json:"attempt,omitempty"`     // verify started, verify result
 	Verdict       *Verdict   `json:"verdict,omitempty"`     // verify result
+	Step          string     `json:"step,omitempty"`        // step failing: the state the job was in
+	Error         string     `json:"error,omitempty"`       // step failing: the error text, cut
 	Flaky         []string   `json:"flaky,omitempty"`       // verify result: failed earlier, passed now
 	Old           string     `json:"old,omitempty"`         // landing
 	New           string     `json:"new,omitempty"`         // landing
@@ -195,6 +206,16 @@ type (
 		byLander
 		Tip string
 	}
+	// StepFailed reports that the lander's step on the job failed and will be retried; only
+	// the first failure of a run of them is recorded. StepRecovered reports the step worked.
+	StepFailed struct {
+		byLander
+		Job, Step, Error string
+	}
+	StepRecovered struct {
+		byLander
+		Job, Step string // only the step that failed recovers it: another step's success says nothing
+	}
 	// Approve and HumanReject settle a parked job.
 	Approve struct {
 		byHuman
@@ -251,6 +272,10 @@ func (s *State) Decide(cmd Command, leases *lease.State, now time.Time) ([]Event
 func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event, error) {
 	var j Job
 	var err error
+	switch cmd.(type) {
+	case StepFailed, StepRecovered:
+		return s.stepEvents(cmd, at)
+	}
 	switch c := cmd.(type) { // the oldest job moves, and up to Width-1 behind it, speculatively; one lane, FIFO
 	case CheckDone:
 		j, err = s.window(c.Job, c.Width, Submitted)
@@ -360,6 +385,40 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 	return []Event{e}, nil
 }
 
+// stepEvents records a retried step failing once and recovering once: the second
+// failure of a run, and a recovery with nothing failing, are no events at all. A landed
+// job can still recover: the lander reports it after job_landed.
+func (s *State) stepEvents(cmd Command, at time.Time) ([]Event, error) {
+	var id string
+	switch c := cmd.(type) {
+	case StepFailed:
+		id = c.Job
+	case StepRecovered:
+		id = c.Job
+	}
+	j, ok := s.Jobs[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownJob, id)
+	}
+	switch c := cmd.(type) {
+	case StepFailed:
+		if j.State.Terminal() || j.Failing != nil {
+			return nil, nil
+		}
+		e := job(JobStepFailing, j, at)
+		e.Step, e.Error = c.Step, truncate(c.Error, MaxStepErrorRunes)
+		return []Event{e}, nil
+	case StepRecovered:
+		if j.Failing == nil || j.Failing.Step != c.Step {
+			return nil, nil
+		}
+		e := job(JobStepRecovered, j, at)
+		e.Step = c.Step
+		return []Event{e}, nil
+	}
+	return nil, nil
+}
+
 // head returns the job if it is the lane's oldest and in an allowed state.
 func (s *State) head(id string, allowed ...JobState) (Job, error) { return s.window(id, 1, allowed...) }
 
@@ -392,7 +451,8 @@ func (s *State) invalidateBehind(evs []Event, at time.Time) []Event {
 		case JobRebased:
 			why = fmt.Sprintf("%s was rebased onto %s", ev.Job, ev.Base)
 		case TrunkInitialized, TrunkMovedEvent, QueuePaused, QueueResumed, JobSubmitted, JobResubmitted, JobChecked,
-			JobVerifyStarted, JobVerifyResult, JobParked, JobLanding, JobLanded, JobVerifyInvalidated, QueueDrainStarted, QueueDrainEnded:
+			JobVerifyStarted, JobVerifyResult, JobParked, JobLanding, JobLanded, JobVerifyInvalidated, QueueDrainStarted, QueueDrainEnded,
+			JobStepFailing, JobStepRecovered:
 			continue
 		}
 		pos := slices.Index(s.Lane, ev.Job) // every job these events name is in the lane

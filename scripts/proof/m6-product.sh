@@ -95,7 +95,7 @@ setup_agent() {
 	local name=$1
 	shift
 	"$FLEET" workspace create "$name" "$@" --json >"$OUT/ws-$name.json"
-	"$FLEET" agent setup "$name" --json >"$OUT/setup-$name.json"
+	"$FLEET" agent setup "$name" --print-token --json >"$OUT/setup-$name.json"
 	TOK[$name]=$(jq -r .token "$OUT/setup-$name.json")
 	[ "${#TOK[$name]}" -ge 32 ] || fail "no token for $name"
 	printf '%s\n' "${TOK[$name]}" >>"$TOKENS"

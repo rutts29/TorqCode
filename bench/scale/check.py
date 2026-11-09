@@ -18,8 +18,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-LANDER_JOB = {"job_checked", "job_rebased", "job_verify_started", "job_verify_result", "job_parked", "job_landing",
-              "job_landed", "job_rejected", "job_restarted"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lane as lane_invariants  # noqa: E402  the lane invariants for the configured width
 
 
 def ts(s):
@@ -62,17 +62,10 @@ def main():
     ids = [e["id"] for e in evs]
     inv("event_ids_contiguous", ids == list(range(1, len(ids) + 1)), f"{len(ids)} events, max id {ids[-1] if ids else 0}")
 
-    # 2. lane serial: the lander's events for each job form one contiguous block
-    seq = [e["p"]["job"] for e in evs if e["type"] in LANDER_JOB]
-    done, cur, interleaved = set(), None, []
-    for j in seq:
-        if j != cur:
-            if j in done:
-                interleaved.append(j)
-            if cur is not None:
-                done.add(cur)
-            cur = j
-    inv("lane_serial", not interleaved, f"{len(set(seq))} jobs worked; interleaved: {interleaved[:5]}")
+    # 2. the lane, for the width the run was configured with (.fleet/config.json verify_width; absent is 1)
+    width = lane_invariants.configured_width(fdir)
+    for name, (ok, detail) in lane_invariants.lane_checks(evs, width).items():
+        inv(name, ok, f"width {width}: {detail}" if width > 1 else detail)
 
     # Replay leases and the queue the way fleetd does, at each event's time.
     leases = {}  # id -> dict(agent, paths(set), epoch, expires, status)
@@ -80,7 +73,6 @@ def main():
     overlap_bad = []
     jobs = {}  # id -> dict
     trunk = None
-    chain_bad = []
     landed_order = []  # (job, new)
     fence_bad = []
     expired, released_by = [], {}
@@ -135,8 +127,6 @@ def main():
         elif typ == "job_verify_result":
             jobs[p["job"]]["vend"].append(ts(p["at"]))
         elif typ == "job_landing":
-            if p["old"] != trunk:
-                chain_bad.append((p["job"], p["old"], trunk))
             jobs[p["job"]]["new"] = p["new"]
         elif typ == "job_landed":
             j = jobs[p["job"]]
@@ -154,7 +144,6 @@ def main():
     inv("epoch_monotone", not epoch_bad, f"max epoch {max_epoch}; bad: {epoch_bad[:3]}")
     inv("grant_paths_disjoint_from_live_leases", not overlap_bad, f"{len(leases)} leases checked; overlaps: {overlap_bad[:3]}")
     inv("landing_lease_live_and_fenced", not fence_bad, f"{len(landed_order)} landings; bad: {fence_bad[:3]}")
-    inv("landing_chain_cas", not chain_bad, f"bad: {chain_bad[:3]}")
     cands = [c for _, _, c in landed_order]
     news = [n for _, n, _ in landed_order]
     jl = [j for j, _, _ in landed_order]
@@ -221,7 +210,7 @@ def main():
     # what the log holds for each blocked acquire cut by the kill -9, by idempotency key
     bykey = defaultdict(list)
     for e in evs:
-        bykey[e["key"].rsplit("#", 1)[0]].append(e["type"] + ("(" + e["p"].get("reason", "") + ")" if e["type"] == "wait_ended" else ""))
+        bykey[e["key"].rsplit("#", 1)[0].split("~")[0]].append(e["type"] + ("(" + e["p"].get("reason", "") + ")" if e["type"] == "wait_ended" else ""))
     cut_events = Counter(" ".join(bykey.get(f.get("key"), [])) for f in F if f["kind"] == "cut_wait_same_key")
     # ---------------------------------------------------------------- metrics
     run_lo, run_hi = drv["wall_start"], drv["wall_stop"]

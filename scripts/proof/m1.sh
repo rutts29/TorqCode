@@ -294,7 +294,7 @@ eq "exactly one event appended for two identical requests" "$(status_field .last
 check "the retry is answered from the log" '.replayed == true' "$OUT/i2.json"
 eq "both replies carry the same lease" "$(jq -c .lease "$OUT/i2.json")" "$(jq -c .lease "$OUT/i1.json")"
 "$FLEET" events --json >"$OUT/ev.json"
-check "one row carries the key" '[.[] | select(.idempotency_key | startswith("proof-m1-idem#"))] | length == 1' "$OUT/ev.json"
+check "one row carries the key" '[.[] | select(.idempotency_key | startswith("proof-m1-idem~"))] | length == 1' "$OUT/ev.json"
 
 step "10. the event log"
 "$FLEET" events

@@ -110,9 +110,20 @@ def export_pin(cfg: dict, dest: pathlib.Path) -> None:
     subprocess.run(["git", *identity, "commit", "-q", "--no-verify", "-m", "Initial commit"], cwd=dest, check=True)
 
 
+def refuse_symlinks(root: pathlib.Path) -> None:
+    """sync rewrites the venv, the wheel cache and the exported checkout in place. The held-out sets share their
+    parent set's venv by symlink, so a sync through that link would rewrite the measured set's environment.
+    Nothing is touched before this has looked at every directory sync would write."""
+    linked = [f"{p} -> {os.readlink(p)}" for p in (root, root / "venv", root / "uv-cache", root / "base") if p.is_symlink()]
+    if linked:
+        sys.exit("gate: refusing to sync, a directory it would rewrite is a symlink (the set shares its environment with another):\n  "
+                 + "\n  ".join(linked) + "\nsync the set that owns the directory, not the one that links to it")
+
+
 def sync(cfg: dict) -> None:
     root = DATA / cfg["slug"]
     base = root / "base"
+    refuse_symlinks(root)
     export_pin(cfg, base)
     for sub in ("venv", "uv-cache"):
         (root / sub).mkdir(parents=True, exist_ok=True)

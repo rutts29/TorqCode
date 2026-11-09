@@ -366,3 +366,44 @@ func TestGoalLineCannotStartATrailer(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A step the lander retries is on record once when it first fails and once when it works:
+// the retries between, and a recovery with nothing failing, write nothing.
+func TestRetriedStepIsRecordedOncePerRunOfFailures(t *testing.T) {
+	f := newFixture(t)
+	f.toVerifying()
+	if evs := f.do(StepRecovered{Job: "J1", Step: "landing"}); len(evs) != 0 {
+		t.Fatalf("recovery with nothing failing wrote %v", types(evs))
+	}
+	long := make([]byte, 2*MaxStepErrorRunes)
+	for i := range long {
+		long[i] = 'x'
+	}
+	evs := f.do(StepFailed{Job: "J1", Step: "landing", Error: string(long)})
+	if !reflect.DeepEqual(types(evs), []EventType{JobStepFailing}) || evs[0].Step != "landing" || len(evs[0].Error) >= len(long) {
+		t.Fatalf("first failure: %+v", evs)
+	}
+	if got := f.s.Jobs["J1"].Failing; got == nil || got.Step != "landing" || f.s.Jobs["J1"].State != Verifying {
+		t.Fatalf("job after the failure: %+v", f.s.Jobs["J1"])
+	}
+	for range 3 {
+		if evs := f.do(StepFailed{Job: "J1", Step: "landing", Error: "again"}); len(evs) != 0 {
+			t.Fatalf("a retry wrote %v", types(evs))
+		}
+	}
+	if evs := f.do(StepRecovered{Job: "J1", Step: "verifying"}); len(evs) != 0 {
+		t.Fatalf("another step's success recovered the failure: %v", types(evs))
+	}
+	if evs := f.do(StepRecovered{Job: "J1", Step: "landing"}); !reflect.DeepEqual(types(evs), []EventType{JobStepRecovered}) || f.s.Jobs["J1"].Failing != nil {
+		t.Fatalf("recovery: %v, %+v", types(evs), f.s.Jobs["J1"].Failing)
+	}
+	// A second run of failures is news again; a job that ends while failing keeps no failure on it.
+	f.do(StepFailed{Job: "J1", Step: "verifying", Error: "e"})
+	f.do(Reject{Job: "J1", Rejection: Rejection{Reason: VerifierError}})
+	if j := f.s.Jobs["J1"]; j.State != Rejected || j.Failing != nil {
+		t.Fatalf("rejected while failing: %+v", j)
+	}
+	if _, err := f.s.Decide(StepFailed{Job: "nope"}, f.leases, t0); !errors.Is(err, ErrUnknownJob) {
+		t.Fatalf("unknown job: %v", err)
+	}
+}

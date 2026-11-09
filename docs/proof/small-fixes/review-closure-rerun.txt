@@ -1,0 +1,229 @@
+
+== machine and tree
+2026-11-09T23:28:43Z
+7.0.0-42-generic
+4
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2716        1291          33        4080        5029
+Swap:           4095        1659        2436
+2.81 2.10 2.69 2/491 4029116
+HEAD 3de49e6ec79017c0c742a435d3a12baa94c8a7a2
+    M README.md
+    M bench/scale/check.py
+    M bench/workloads/tools/gate.py
+    M cmd/fleet/agent.go
+    M cmd/fleet/land.go
+    M docs/proof/review-closure/transcript.txt
+    M docs/walkthroughs/m3-m4-mcp-hook-workspace.md
+    M internal/api/server.go
+    M internal/engine/engine.go
+    M internal/engine/state.go
+    M internal/eventlog/eventlog.go
+    M internal/lander/lander.go
+    M internal/lander/lander_test.go
+    M internal/queue/batched_test.go
+    M internal/queue/decide.go
+    M internal/queue/property_test.go
+    M internal/queue/queue.go
+    M internal/queue/queue_test.go
+    M scripts/demo/walkthrough.sh
+    M scripts/proof/interactive.sh
+    M scripts/proof/m1.sh
+    M scripts/proof/m3.sh
+    M scripts/proof/m6-product.sh
+    M scripts/proof/mcp-turns.sh
+    M scripts/proof/review-closure.sh
+   ?? NOTES.md
+   ?? bench/scale/lane.py
+   ?? bench/scale/test_lane.py
+   ?? bench/workloads/tools/test_gate_sync.py
+   ?? cmd/fleet/agent_test.go
+   ?? docs/proof/small-fixes/
+   ?? internal/api/idempotency_test.go
+   ?? scripts/proof/small-fixes-scale-width.sh
+   ?? scripts/proof/small-fixes.sh
+go version go1.27.3 linux/amd64
+git version 2.53.0
+
+== build fleetd and fleet from this tree into the sandbox
+4723027cad603a22681b237a0943c5c42df3e605647edc740483a39c15b61f97  bin/fleetd
+731e176da090ddc77c6a8dad9b63e5d13b34e9a550fb676ad1ae6cee38a70dc3  bin/fleet
+
+== A/F2,F3 token-less calls, human-only actions, human_approved (evict: no route, E4/0.0.3, not provable)
+   before (v0.0.1): approve WITH bob's token: {"error":"this needs a human: call it without FLEET_TOKEN"}; approve with NO token: {"id":"J4","state":"landing","approved":true} ... {"type":"job_landing","actor":"human"}
+   before (v0.0.1): from a container: POST /v1/agents {"Name":"mallory"} -> {"agent":"mallory","token":...} (no token needed)
+   before (v0.0.1): F3: mallory: {"paths":["**"],"human_approved":true}   -> {"lease":{"id":"L5","agent":"mallory","paths":["**"],"status":"active"}}
+   ok: the human registered bob (token not shown)
+   ok: register with no token (401)
+   ok: register with bob's agent token (403)
+   ok: even a read with no token is refused (401)
+   ok: F9's unauthenticated workspace_created write (401)
+   ok: queue pause with no token (401)
+   ok: queue pause with bob's token (403)
+   ok: queue resume with no token (401)
+   ok: queue resume with bob's token (403)
+   ok: the refused register, read, workspace and queue calls wrote nothing to the log (3)
+   ok: '**' with human_approved:true in the body is denied (HTTP 409)
+   denial: {"reason":"root_glob_needs_human"}
+   ok: '**' with bob's own token as X-Fleet-Human is denied (HTTP 409)
+   ok: no lease was granted by those calls (0)
+   ok: and no agent named mallory exists (["bob"])
+   ok: J1 is parked for a human (skip_added)
+   ok: approve with bob's token (403)
+   answer: {"error":"this needs a human: an agent's token cannot do it"}
+   ok: approve with no token (401)
+   ok: reject with bob's token (403)
+   ok: the refused calls wrote nothing to the log (13)
+   ok: J1 is still parked
+   ok: queue pause with the human token (200)
+   ok: the lane is paused
+   ok: queue resume with the human token
+   ok: approve with the human token (200)
+   ok: J1 landed after the human's approval
+   ok: trunk moved to the job's commit (453c39303daa158e16afcc58a60d82b370593753)
+   ok: the log's job_landing for J1 is actor human, approved
+   ok: '**' with the human token as X-Fleet-Human is granted to bob
+   ok: stand-in for eviction (not the eviction proof): al cannot release bob's lease (HTTP 409)
+   ok: bob's '**' lease is still live
+   note: no evict route exists (grep 'evict' in internal/api: none): operator eviction is review E4, 0.0.3; not provable here
+   => closed
+
+== A/F4 fence on the merged tree (rename on trunk)
+   before (v0.0.1): carol lease L10: [["pkg/old.py"]] -> {"id":"J6","state":"landed","v":"pass","paths":["pkg/old.py"]}; pkg/renamed.py | +def backdoor(); board: erin holds pkg/renamed.py
+   ok: dave's rename landed (J1)
+   ok: erin holds pkg/renamed.py (L2)
+   ok: carol holds pkg/old.py only (L3), her workspace still at the original base
+   carol's job: {"id":"J2","state":"rejected","reason":"out_of_lease","paths":["pkg/renamed.py"]}
+   ok: carol's landing is refused out_of_lease, naming pkg/renamed.py
+   ok: trunk's pkg/renamed.py has no backdoor
+   ok: erin's lease L2 is still live and hers
+   => closed
+
+== B1 push between check and rebase
+   before (v0.0.1): TestReviewExternalPushBetweenCheckAndRebaseIsAbsorbedBug: after the landing, parent(tip) == foreign and the log has no external-move event (unit only; the window is milliseconds)
+   ok: trunk is still at the logged tip (01da7cdccd955f4fe791fd2ca20b21844cb74ef4)
+   shim: pushed fd53dfc1531990be6f4df245224b890693b54744 to trunk during: git rev-list --min-parents=2 01da7cdccd955f4fe791fd2ca20b21844cb74ef4..100723d9f53967fd882e9cd946bcea276b5e46dc
+   queue: {"paused":false,"trunk":"01da7cdccd","trunk_moved":"{\"expected\":\"01da7cdccd955f4fe791fd2ca20b21844cb74ef4\",\"observed\":\"fd53dfc1531990be6f4df245224b890693b54744\"}"}
+   ok: the lane holds on the external move, on record (expected the logged tip, observed the foreign one)
+   ok: the log has job_checked for J1, then trunk_moved_externally (the push came after the check)
+   ok: trunk's tip is the foreign commit (fd53dfc1531990be6f4df245224b890693b54744)
+   ok: J1 has not landed; it was rebased onto the foreign tip
+   ok: nothing landed while the lane holds: tip unchanged (fd53dfc1531990be6f4df245224b890693b54744)
+   ok: no job_landed in the log (0)
+   ok: the human resumes, accepting trunk
+   ok: J1 landed with old == the foreign commit
+   ok: the landed commit's parent is the foreign commit (fd53dfc1531990be6f4df245224b890693b54744)
+   ok: trunk has both changes (b.py) (b = "pushed behind fleetd")
+   ok: trunk has both changes (a.py) (a = 2)
+   ok: the log's landed chain holds: each job_landing.old is the trunk the log recorded before it
+   => closed
+
+== B2 kill -9 between update-ref and job_landed
+   before (v0.0.1): {"state":"rejected","reason":"trunk_moved_externally"}, then: yet its commit 5da7a1b1... is in trunk's history, and trunk_digest has no entry for it
+   shim: ran git update-ref refs/heads/main 21094064cec758a21b2a9178e8d5b27ba0bd0751 150c8254aaae09a1a9a22c9673c2c8d06aa896c2 (exit 0), then kill -9 fleetd pid 4030432
+   ok: fleetd died by kill -9 right after its own update-ref: trunk at 21094064ce
+   ok: the log has no job_landed (read the db directly) (0)
+   ok: a human pushed on top before fleetd restarts
+   job after restart: {"state":"landed","reason":null,"new":"21094064ce"}
+   ok: J1 is recorded as landed, not rejected
+   ok: its commit is in trunk's history
+   ok: exactly one job_landed for J1 (1)
+   ok: trunk holds a.py's change once (one commit carries it) (2)
+   ok: trunk_digest has an entry for J1's a.py
+   ok: the human's push on top is on record and holds the lane (expected J1's commit, observed the push)
+   ok: trunk_moved_externally is in the log after J1's job_landed
+   => closed
+
+== B5 idempotency key bound to agent and command
+   before (v0.0.1): a2 with the same key: 200 {"lease":{"id":"L4","agent":"a1",...},"replayed":true}; a release under an acquire's key returns the grant
+   ok: a1 acquires a.py under key shared-key (L1)
+   ok: control: a1 retrying its own acquire replays the same lease
+   a2 with a1's key: 422 {"error":"this idempotency key was used by another agent or for another kind of request"}
+   ok: a2 with a1's key (422)
+   ok: and a2 is not handed a1's lease
+   a1's release under its acquire's key: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body; a retry resends the same body, a different request needs a new key"}
+   ok: a release under an acquire's key (a different request body since 0.1.0: 409; was 422 for the command kind) (409)
+   ok: a1's lease L1 is still live
+   a1, same key, an acquire of different paths: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body; a retry resends the same body, a different request needs a new key","replayed":null,"lease":null}
+   ok: the same key with another body (409)
+   ok: and it is not answered with the first request's lease
+   ok: the release under a fresh key works
+   => closed
+
+== B3/B4 cut and dropped waits retryable under their key
+   before (v0.0.1): B3: retry: 409 {"error":"a request with this idempotency key is still waiting"}; after the holder releases, the retry is still 409
+   before (v0.0.1): B4: retry: 200 {"event_ids":[23,24],"replayed":true} (neither lease nor denial)
+   ok: a2 waits on x.py under key retry-me
+   ok: kill -9 and restart
+   retry: 409 {"error":null,"lease":null,"denial":{"reason":"queued","blockers":["L1"]}}
+   ok: the retry under the key is answered, not 'still waiting'
+   ok: the holder releases x.py
+   retry after release: 200 {"error":null,"lease":{"id":"L2","agent":"a2","paths":["x.py"]}}
+   ok: retry after release (200)
+   ok: a2 gets the lease under its original key
+   B4 retry of a dropped wait: 409 {"error":null,"replayed":true,"lease":null,"denial":"queued"}
+   ok: the retry of a dropped wait carries a lease or a denial
+   ok: its ticket 2 is live on the board
+   ticket 2 after the holder releases: 200 {"error":null,"lease":{"id":"L4","agent":"a2","paths":["b.py"]}}
+   ok: the ticket is served: a2 gets b.py
+   => closed
+
+== B7 no flaky rerun of a static verdict
+   before (v0.0.1): TestReviewRetryRerunsAStaticFailureBug: a verdict carrying vacuous_test AND pass_to_pass_failed gets a second full suite run (MayBeFlaky retried when ANY code is non-static)
+   J1: {"state":"rejected","reason":"verification_failed","retry":"no_retry_static","codes":["vacuous_test","pass_to_pass_failed"]}
+   ok: J1 (static + flaky-class codes) is rejected without a rerun
+   ok: J1's verification attempts in the log ([1])
+   ok: J1's stub verifier calls (1)
+   J2: {"state":"rejected","reason":"verification_failed","retry":"retried","codes":["pass_to_pass_failed"]}
+   ok: J2 (pass_to_pass_failed only) is retried once, then rejected
+   ok: J2's verification attempts in the log are two ([1,2])
+   ok: J2's stub verifier calls (2)
+   => closed
+
+== B8 hot-file rule only for the root CHANGELOG.md
+   before (v0.0.1): git check-attr: docs/CHANGELOG.md: merge: union, libs/x/CHANGELOG.md: merge: union (unanchored 'CHANGELOG.md merge=union'), while Policy.IsHot treats only the root file as hot
+   hot files in config: ["CHANGELOG.md"]
+   ok: a1's root CHANGELOG.md line lands (J1)
+   ok: control: a2's line at the same spot of the root CHANGELOG.md lands too, by union (J2)
+   ok: trunk's root CHANGELOG.md has both lines
+   check-attr (the scratch repo of the last real rebase): CHANGELOG.md: merge: union
+   check-attr (the scratch repo of the last real rebase): docs/CHANGELOG.md: merge: unspecified
+   check-attr (the scratch repo of the last real rebase): pkg/CHANGELOG.md: merge: unspecified
+   check-attr (the scratch repo of the last real rebase): libs/x/CHANGELOG.md: merge: unspecified
+   ok: merge attributes (CHANGELOG.md: merge: union
+docs/CHANGELOG.md: merge: unspecified
+pkg/C)
+   ok: a1's docs/CHANGELOG.md line lands (J3)
+   J4: {"state":"rejected","reason":"rebase_conflict","paths":["docs/CHANGELOG.md"]}
+   ok: a2's line at the same spot of docs/CHANGELOG.md is a rebase_conflict, not a union
+   ok: trunk's docs/CHANGELOG.md has only a1's line
+   ok: a1's pkg/CHANGELOG.md line lands (J5)
+   J6: {"state":"rejected","reason":"rebase_conflict","paths":["pkg/CHANGELOG.md"]}
+   ok: a2's line at the same spot of pkg/CHANGELOG.md is a rebase_conflict, not a union
+   ok: trunk's pkg/CHANGELOG.md has only a1's line
+   submit with an unleased docs/CHANGELOG.md: 409 {"error":null,"denial":{"reason":"out_of_lease","agent":"a1","lease_id":"L7","paths":["docs/CHANGELOG.md"]},"state":null}
+   ok: it is refused at submit: out_of_lease naming docs/CHANGELOG.md
+   => closed
+
+== lease ids compare numerically
+   before (v0.0.1): sortedIDs sorts lexicographically, so L10 < L9: LiveOf's 'oldest first' and warnNext's 'newest' are wrong past L9
+   a1's leases: L1 L2 L3 L4 L5 L6 L7 L8 L9 L10
+   ok: a1's last two leases (L9 L10)
+   a2's denial: 409 blockers ["L9","L10"]
+   ok: the denial names the blockers in number order (["L9","L10"])
+   a2 asks p/**: blockers ["L1","L2","L3","L4","L5","L6","L7","L8","L9","L10"]
+   ok: every blocker of p/** in number order, L10 last (["L1","L2","L3","L4","L5","L6","L7","L8","L9","L10"])
+   => closed
+
+== summary
+   closed      A/F2,F3 token-less calls, human-only actions, human_approved (evict: no route, E4/0.0.3, not provable)
+   closed      A/F4 fence on the merged tree (rename on trunk)
+   closed      B1 push between check and rebase
+   closed      B2 kill -9 between update-ref and job_landed
+   closed      B5 idempotency key bound to agent and command
+   closed      B3/B4 cut and dropped waits retryable under their key
+   closed      B7 no flaky rerun of a static verdict
+   closed      B8 hot-file rule only for the root CHANGELOG.md
+   closed      lease ids compare numerically
+   runtime: 23 s
+ALL ASSERTIONS PASSED

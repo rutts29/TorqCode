@@ -41,19 +41,19 @@ run 'until fleet status >/dev/null 2>&1; do sleep 0.2; done; fleet status'
 
 section "4. two agents, each in its own workspace"
 run 'fleet workspace create alice --with-venv'
-run 'fleet agent setup alice | tee $DEMO/alice.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"'
+run 'fleet agent setup alice --print-token | tee $DEMO/alice.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"'
 run 'fleet workspace create bob --with-venv'
-run 'fleet agent setup bob | tee $DEMO/bob.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"'
+run 'fleet agent setup bob --print-token | tee $DEMO/bob.setup | sed -E "s/(FLEET_TOKEN=)[A-Z2-7]+/\1<masked>/"'
 
 section "5. two tasks that both need rich/console.py"
 run 'head -3 bench/tasks/tty-interactive/prompt.md'
 run 'head -3 bench/tasks/print-empty-end/prompt.md'
 
 section "6. both agents at once"
-run 'run_agent() {  # run_agent NAME TASK: the command fleet prints for NAME, plus this run'"'"'s model and settings
+run 'run_agent() {  # run_agent NAME TASK: the example line fleet prints for NAME, plus this run'"'"'s permission mode, tools, model and settings
   ( export FLEET_TOKEN=$(grep -oP "FLEET_TOKEN=\K[A-Z2-7]+" $DEMO/$1.setup)
     export PROMPT=$(cat bench/tasks/$2/prompt.md)
-    timeout -k 10 1800 bash -c "$(fleet agent command $1) --model claude-sonnet-5-5 --effort medium --setting-sources project,local --no-session-persistence"
+    timeout -k 10 1800 bash -c "$(fleet agent command $1 --headless-example) --permission-mode dontAsk --allowedTools \"Read Edit Write NotebookEdit Glob Grep Bash mcp__fleet__*\" --strict-mcp-config --model claude-sonnet-5-5 --effort medium --setting-sources project,local --no-session-persistence"
   ) | scripts/demo/feed.py $1 $DEMO/$1.jsonl
 }'
 run 'run_agent alice tty-interactive & A=$!'

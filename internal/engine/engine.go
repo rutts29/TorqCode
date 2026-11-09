@@ -25,7 +25,8 @@ import (
 // version named, instead of being replayed with events it does not know.
 //
 //	1  v0.0.1 to 0.0.3
-//	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); agent_revoked, lease_evicted,
+//	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); job_step_failing and
+//	   job_step_recovered (a retried landing step, once per run of failures); agent_revoked, lease_evicted,
 //	   queue_drain_started, queue_drain_ended, and the optional fields agent_registered.expires_at,
 //	   wait_started.at, lease.evicted (operations, review E1/E4); version 1 payloads are unchanged
 //
@@ -398,6 +399,18 @@ func (e *Engine) Await(ctx context.Context, key string, cond func(s *State, now 
 // Events pages through the log.
 func (e *Engine) Events(ctx context.Context, afterID int64, limit int) ([]eventlog.Event, error) {
 	return e.log.Since(ctx, afterID, limit)
+}
+
+// KeyUsedWithOtherBody finds an earlier use of the client's request key with a request body other than the one
+// tagged tag (the API appends "~"+tag to the client's key before Do). It returns the key that earlier use ran
+// under (the client's key and its tag) and who sent it.
+func (e *Engine) KeyUsedWithOtherBody(ctx context.Context, key, tag string) (usedKey, actor string, ok bool, err error) {
+	ev, ok, err := e.log.FirstKeyOutside(ctx, key+"~", key+"~"+tag+"#")
+	if err != nil || !ok {
+		return "", "", false, err
+	}
+	used, _, _ := strings.Cut(ev.IdempotencyKey, "#")
+	return used, ev.Actor, true, nil
 }
 
 // RunReaper records lease_expired for lapsed leases every interval. It is

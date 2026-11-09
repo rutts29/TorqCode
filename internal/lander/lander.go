@@ -106,6 +106,9 @@ func (l *Lander) Run(ctx context.Context) error {
 				}
 				if e.err != nil && ctx.Err() == nil && !errors.Is(e.err, context.Canceled) { // canceled: invalidated
 					l.log.Error("verification step failed; will retry", "job", e.job, "err", e.err)
+					l.noteFailing(ctx, e.job, queue.Verifying, e.err)
+				} else if e.err == nil {
+					l.noteRecovered(ctx, e.job, queue.Verifying)
 				}
 			default:
 				drained = true
@@ -179,6 +182,9 @@ func (l *Lander) Run(ctx context.Context) error {
 			}
 			switch {
 			case err == nil:
+				if j.State != queue.Verifying { // a verification's outcome is reported when it ends
+					l.noteRecovered(ctx, j.ID, j.State)
+				}
 			case ctx.Err() != nil:
 				return nil
 			case errors.Is(err, engine.ErrBroken):
@@ -187,6 +193,7 @@ func (l *Lander) Run(ctx context.Context) error {
 				deferred[j.ID] = heads[j.ID] // tried on this commit ahead; again once it lands or changes
 			default:
 				l.log.Error("landing step failed; will retry", "job", j.ID, "state", j.State, "err", err)
+				l.noteFailing(ctx, j.ID, j.State, err)
 				select {
 				case <-time.After(l.retry):
 				case <-ctx.Done():
@@ -657,6 +664,30 @@ func fileChanges(changes []gitx.Change, syms map[string][]string) []queue.FileCh
 		out = append(out, fc)
 	}
 	return out
+}
+
+// noteFailing and noteRecovered put a retried step's first failure and its recovery
+// in the log. The queue decides whether a call is news (one event per run of failures),
+// so calling them on every retry is cheap; the log is a record, so a failure to write
+// it is logged and does not stop the lane.
+func (l *Lander) noteFailing(ctx context.Context, job string, step queue.JobState, err error) {
+	if e := l.do(ctx, queue.StepFailed{Job: job, Step: string(step), Error: err.Error()}); e != nil && ctx.Err() == nil {
+		l.log.Error("cannot record the failing step", "job", job, "err", e)
+	}
+}
+
+func (l *Lander) noteRecovered(ctx context.Context, job string, step queue.JobState) {
+	var failing bool
+	l.eng.View(func(s *engine.State, _ time.Time, _ int64) {
+		f := s.Queue.Jobs[job].Failing
+		failing = f != nil && f.Step == string(step)
+	})
+	if !failing {
+		return
+	}
+	if e := l.do(ctx, queue.StepRecovered{Job: job, Step: string(step)}); e != nil && ctx.Err() == nil {
+		l.log.Error("cannot record the recovered step", "job", job, "err", e)
+	}
 }
 
 func (l *Lander) do(ctx context.Context, cmd queue.Command) error {

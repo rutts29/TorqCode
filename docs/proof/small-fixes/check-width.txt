@@ -1,0 +1,96 @@
+# Item 6: bench/scale/check.py reads verify_width from the run's .fleet/config.json and asserts the lane invariants for it.
+# The event log of the recorded N=100 batched run (docs/proof/batched-lane/scale-n100/) is gone (only its check output was kept),
+# so: (a) fixture tests of bench/scale/lane.py, (b) two fresh short stub-verifier scale runs (N=20, 90 s, kill -9 at 45 s), width 2 and width 1.
+# duplicate_keys_deduped, dead_holder_lease_expires and zombie_submit_refused FAIL in both only because a 90 s, 20-agent run injected none of those faults (they need >0 of each); not lane checks.
+
+$ python3 -m unittest -v bench/scale/test_lane.py
+test_a_batched_run_passes_at_width_two (bench.scale.test_lane.BatchedLane.test_a_batched_run_passes_at_width_two) ... ok
+test_a_landing_whose_old_is_not_the_previous_landings_new_fails (bench.scale.test_lane.BatchedLane.test_a_landing_whose_old_is_not_the_previous_landings_new_fails) ... ok
+test_a_serial_run_also_passes_at_width_two (bench.scale.test_lane.BatchedLane.test_a_serial_run_also_passes_at_width_two) ... ok
+test_invalidated_and_reverified_lands (bench.scale.test_lane.BatchedLane.test_invalidated_and_reverified_lands) ... ok
+test_landing_a_commit_other_than_the_one_verified_fails (bench.scale.test_lane.BatchedLane.test_landing_a_commit_other_than_the_one_verified_fails) ... ok
+test_landing_on_a_verification_older_than_an_invalidation_fails (bench.scale.test_lane.BatchedLane.test_landing_on_a_verification_older_than_an_invalidation_fails) ... ok
+test_landing_out_of_queue_order_fails (bench.scale.test_lane.BatchedLane.test_landing_out_of_queue_order_fails) ... ok
+test_more_than_width_verifying_fails (bench.scale.test_lane.BatchedLane.test_more_than_width_verifying_fails) ... ok
+test_absent_means_the_serial_lane (bench.scale.test_lane.ConfiguredWidth.test_absent_means_the_serial_lane) ... ok
+test_it_is_read_from_the_fleet_config (bench.scale.test_lane.ConfiguredWidth.test_it_is_read_from_the_fleet_config) ... ok
+test_a_landing_that_is_not_on_trunk_fails (bench.scale.test_lane.SerialLane.test_a_landing_that_is_not_on_trunk_fails) ... ok
+test_a_serial_run_passes_at_width_one (bench.scale.test_lane.SerialLane.test_a_serial_run_passes_at_width_one) ... ok
+test_width_one_still_fails_the_interleaved_run_it_always_failed (bench.scale.test_lane.SerialLane.test_width_one_still_fails_the_interleaved_run_it_always_failed) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.003s
+
+OK
+
+$ scripts/proof/small-fixes-scale-width.sh 2   # driver prepare/run (N=20, 90 s, kill -9 at 45 s), config verify_width=2, then:
+$ python3 bench/scale/check.py --work $XDG_RUNTIME_DIR/fleet-small-scale-w2 --out .work/proof-small/scale-w2
+PASS  event_ids_contiguous: 442 events, max id 442
+PASS  lane_in_flight_at_most_width: width 2: width 2; peak in flight 2
+PASS  landing_chain_cas: width 2: 24 landings; old != trunk at job_landed: []
+PASS  speculation_lands_on_its_head_or_is_reverified: width 2: 4 of 24 landings were verified behind the head; 4 invalidations; stale []; wrong base []
+PASS  landings_in_queue_order: width 2: landed order [1, 3, 4, 6, 7, 10, 11, 15, 16, 17, 18, 19]
+PASS  epoch_monotone: max epoch 40; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 32 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 24 landings; bad: []
+PASS  no_two_landings_share_a_candidate: 24 landings, 24 distinct candidates, 24 distinct commits, 24 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 24 commits after init, log has 24 landings; trailer mismatches []
+PASS  work_happened: 24 landings on trunk
+FAIL  duplicate_keys_deduped: 0 duplicate requests (0 concurrent submits, 0 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 35 submit keys
+FAIL  dead_holder_lease_expires: 0 agents died holding a lease; 0 expired before the run ended; missing: []
+FAIL  zombie_submit_refused: 0 zombie submits on lapsed leases; refused: 0; statuses Counter()
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0
+PASS  false_out_of_lease_explained_by_landing_window: 0/0 matched to a job_landed of those paths within 30 s after the refusal
+INVARIANTS FAILED: duplicate_keys_deduped, dead_holder_lease_expires, zombie_submit_refused
+
+$ scripts/proof/small-fixes-scale-width.sh 1   # same, config has no verify_width, then:
+$ python3 bench/scale/check.py --work $XDG_RUNTIME_DIR/fleet-small-scale-w1 --out .work/proof-small/scale-w1
+PASS  event_ids_contiguous: 412 events, max id 412
+PASS  lane_serial: 33 jobs worked; interleaved: []
+PASS  landing_chain_cas: bad: []
+PASS  epoch_monotone: max epoch 38; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 30 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 24 landings; bad: []
+PASS  no_two_landings_share_a_candidate: 24 landings, 24 distinct candidates, 24 distinct commits, 24 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 24 commits after init, log has 24 landings; trailer mismatches []
+PASS  work_happened: 24 landings on trunk
+FAIL  duplicate_keys_deduped: 0 duplicate requests (0 concurrent submits, 0 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 33 submit keys
+FAIL  dead_holder_lease_expires: 0 agents died holding a lease; 0 expired before the run ended; missing: []
+FAIL  zombie_submit_refused: 0 zombie submits on lapsed leases; refused: 0; statuses Counter()
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0
+PASS  false_out_of_lease_explained_by_landing_window: 0/0 matched to a job_landed of those paths within 30 s after the refusal
+INVARIANTS FAILED: duplicate_keys_deduped, dead_holder_lease_expires, zombie_submit_refused
+
+$ jq .verify_width of each run's config
+w1: "absent"
+w2: 2
+
+# the script that made the two runs:
+#!/usr/bin/env bash
+# usage: scale-width.sh WIDTH  -- a short stub-verifier scale run (N=20, 90 s, kill -9 at 45 s), then bench/scale/check.py on it
+set -euo pipefail
+echo 500 > /proc/self/oom_score_adj 2>/dev/null || true
+ROOT=$(pwd); WIDTH=$1
+W=${XDG_RUNTIME_DIR:-/tmp}/fleet-small-scale-w$WIDTH; O=$ROOT/.work/proof-small/scale-w$WIDTH
+rm -rf "$W" "$O"; mkdir -p "$O"
+python3 bench/scale/driver.py prepare --work "$W" --compression 10 --verify-compression 1000 >/dev/null
+fdir=$W/seed/.fleet
+jq --argjson w "$WIDTH" 'if $w > 1 then .verify_width=$w else . end' "$fdir/config.json" >"$W/cfg.json" && cp "$W/cfg.json" "$fdir/config.json"
+(
+	while [ ! -f "$W/stop" ]; do
+		"$ROOT/bin/fleetd" --dir "$fdir" >>"$W/fleetd.log" 2>&1 &
+		echo $! >"$W/fleetd.pid"
+		wait $! || true
+	done
+) &
+sup=$!
+python3 bench/scale/driver.py run --work "$W" --out "$O" --pidfile "$W/fleetd.pid" --agents 20 --duration 90 --kill-at 45 >/dev/null
+touch "$W/stop"; kill -TERM "$(cat "$W/fleetd.pid")" 2>/dev/null || true; wait "$sup" || true
+echo "== verify_width in the run's config: $(jq -r '.verify_width // "absent (serial)"' "$fdir/config.json")"
+python3 bench/scale/check.py --work "$W" --out "$O" || echo "check.py exit $?"

@@ -178,7 +178,7 @@ setup_agent() { # setup_agent NAME [--ttl D]
 	shift
 	(cd "$RICH" && hfleet workspace create "$name" --agent "$name" --json >"$S/ws-$name.json")
 	WS[$name]=$(jq -r .path "$S/ws-$name.json")
-	(cd "$RICH" && hfleet agent setup "$name" --json "$@" >"$S/setup-$name.json")
+	(cd "$RICH" && hfleet agent setup "$name" --json --print-token "$@" >"$S/setup-$name.json")
 	TOK[$name]=$(jq -r .token "$S/setup-$name.json")
 	rm -f "$S/setup-$name.json"
 	[ "${#TOK[$name]}" -ge 32 ] || fail "no token for $name"

@@ -124,6 +124,18 @@ func (l *Log) ByIdempotencyKey(ctx context.Context, request string) ([]Event, er
 	return l.query(ctx, `WHERE idempotency_key >= ? AND idempotency_key < ? ORDER BY id`, request+"#", request+"$")
 }
 
+// FirstKeyOutside returns the first event whose key starts with prefix but not with keep: a request key that was
+// already used with a different tag after it. ok is false when there is none.
+func (l *Log) FirstKeyOutside(ctx context.Context, prefix, keep string) (ev Event, ok bool, err error) {
+	// prefix ends in an ASCII byte below 0x7f, so [prefix, prefix+0x7f) is the keys that start with it.
+	evs, err := l.query(ctx, `WHERE idempotency_key >= ? AND idempotency_key < ? AND substr(idempotency_key, 1, ?) <> ? ORDER BY id LIMIT 1`,
+		prefix, prefix+"\x7f", len(keep), keep)
+	if err != nil || len(evs) == 0 {
+		return Event{}, false, err
+	}
+	return evs[0], true, nil
+}
+
 func (l *Log) query(ctx context.Context, where string, args ...any) (evs []Event, err error) {
 	rows, err := l.db.QueryContext(ctx,
 		`SELECT id, type, schema_version, idempotency_key, actor, payload, created_at FROM events `+where, args...)

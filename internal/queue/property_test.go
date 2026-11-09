@@ -107,7 +107,7 @@ func genCommand(t *rapid.T, s *engine.State, agents, paths []string) lease.Comma
 	attempt := s.Queue.Jobs[jobID].Attempt + rapid.IntRange(-1, 1).Draw(t, "attemptSkew")
 	verdict := genVerdict(t)
 	sha := func(label string) string { return fmt.Sprintf("s%d", rapid.IntRange(0, 5).Draw(t, label)) }
-	switch rapid.IntRange(0, 13).Draw(t, "kind") {
+	switch rapid.IntRange(0, 14).Draw(t, "kind") {
 	case 0:
 		return lease.Acquire{Agent: agent, Goal: "g", Paths: rapid.SliceOfN(rapid.SampledFrom(paths), 1, 2).Draw(t, "paths")}
 	case 1:
@@ -133,6 +133,12 @@ func genCommand(t *rapid.T, s *engine.State, agents, paths []string) lease.Comma
 		return queue.HumanReject{Job: jobID}
 	case 12:
 		return queue.Restart{Job: jobID}
+	case 13:
+		step := rapid.SampledFrom([]string{"landing", "checked", "verifying"}).Draw(t, "step")
+		if rapid.Bool().Draw(t, "recovered") {
+			return queue.StepRecovered{Job: jobID, Step: step}
+		}
+		return queue.StepFailed{Job: jobID, Step: step, Error: "e"}
 	default:
 		switch rapid.IntRange(0, 2).Draw(t, "control") {
 		case 0:
@@ -252,7 +258,8 @@ func checkInvariants(t *rapid.T, s *engine.State, before map[string]queue.Job, c
 			}
 		case queue.TrunkInitialized, queue.TrunkMovedEvent, queue.QueuePaused, queue.QueueResumed, queue.JobSubmitted, queue.JobResubmitted,
 			queue.JobChecked, queue.JobRebased, queue.JobVerifyStarted, queue.JobVerifyResult, queue.JobParked, queue.JobLanding, queue.JobRestarted, queue.JobVerifyInvalidated,
-			queue.QueueDrainStarted, queue.QueueDrainEnded:
+			queue.QueueDrainStarted, queue.QueueDrainEnded,
+			queue.JobStepFailing, queue.JobStepRecovered:
 		}
 	}
 }

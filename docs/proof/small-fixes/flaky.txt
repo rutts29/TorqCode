@@ -1,0 +1,44 @@
+Item 1: TestTwoCommitCandidateLandsAsOneVerifiedCommit (internal/lander) -- NOT REPRODUCED; no code or test changed for it.
+
+Brief: reproduce first, write down the cause, make it deterministic, show 500 clean runs. I could not reproduce the failure
+in the 30 minutes allowed (about 40 minutes of wall clock, most of it the runs themselves), so there is no confirmed cause
+and I changed nothing for this item. The CI log of the failing run turned out to be readable with `gh` (read-only); see the next section. Everything below was run on this box (4 cores, ~2 other builders active) with -race.
+
+Run                                                                                              Result
+-race -count=50 on the tree at 3de49e6                                                           50 pass (39 s)
+test binary, taskset -c 0, -cpu 1,2,8, -count=150 (= 450 runs)                                   450 pass (3m33)
+the tree at 8931ee7 (the failing CI commit; git archive, unmodified), -race -count=200            200 pass (2m31)
+8931ee7 binary, 8 processes in parallel on 4 cores, GOMAXPROCS=2, -count=40 each (+8 of 3de49e6) 320 + 8 pass
+3de49e6 binary, GOMAXPROCS=1, taskset -c 0 with two busy-loop hogs pinned to the same core, -count=100   100 pass (2m20)
+CI-like: go test -race -count=1 ./... (all packages in parallel, as `make check` runs them) x 8  8 x pass, lander included
+final tree (with items 2-7), -race -count=500 -run TestTwoCommit... ./internal/lander           500 pass (6m08)   <- below
+
+THE FAILURE, from the CI log (gh run view 42631369388 --log-failed, commit 8931ee7, 2026-11-09 14:07:05Z):
+
+    --- FAIL: TestTwoCommitCandidateLandsAsOneVerifiedCommit (1.17s)
+        testing.go:1619: TempDir RemoveAll cleanup: unlinkat /tmp/TestTwoCommitCandidateLandsAsOneVerifiedCommit3418098888/001/.fleet/trunk.git/objects: directory not empty
+
+It is not one of the test's assertions. Every assertion passed (1.17 s); the failure is t.TempDir()'s cleanup finding
+trunk.git/objects non-empty at the moment it removed it: something was still creating files in trunk.git/objects after the
+test body and the lander's cleanup were done. (The four other red CI runs in the last 40 are the review-B evidence-tests vet
+failure, 83a84eb 991b167 34d9331 d4a7644, not this.)
+
+Candidates for the writer, none confirmed: (a) a detached `git gc --auto` / `git maintenance run --auto` started by one of the
+lander's `git fetch` calls into trunk.git (git 2.43+ on ubuntu-latest runs maintenance after fetch); (b) a git child of a killed
+or cancelled command that outlived its parent. Tried to provoke (a) here by setting gc.auto=1 and gc.autoPackLimit=1 in the test's
+trunk.git (git 2.53.0): 60 runs, 0 failures; the hack was reverted, nothing of it is in the tree.
+If you want to try the hardening without proof of cause: in newEnv, after the clone, `git --git-dir trunk.git config gc.auto 0` and
+`maintenance.auto false`. That would be a guess; I did not apply it.
+
+Ruled out, by reading the code and by the runs above:
+- The 5 s retry in Lander.Run: a transient git failure would delay a step by 5 s, well inside the test's 60 s await; a failure that
+  lasted would fail the await with "did not settle", which is not how CI reported the failure (it was the cleanup, above).
+- Commit timestamps and hash collisions: squashCommit takes the first commit's author date at second resolution and the committer
+  date from the clock, but the two landings have different trees and parents, so their hashes cannot collide.
+- A race between the landing and the assertions: job_landed is appended after `git update-ref`; the test waits on Settled() (state
+  landed), reads the ref afterwards, and the verifier fake records its call before the verdict is returned.
+- Test-order or shared state: the package-level runs (CI-like x 8) pass with the whole suite in one process.
+- CPU starvation (GOMAXPROCS=1, one core with hogs, 8 parallel processes on 4 cores): clean.
+
+If it recurs, `ps -ef --forest` or `fuser -v trunk.git` at the moment of the failure (or a t.Cleanup that lists the open
+processes under the temp dir) would name the writer. No sleep was lengthened and no retry was added.

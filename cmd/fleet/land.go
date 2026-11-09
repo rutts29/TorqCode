@@ -97,6 +97,9 @@ func (c *cli) landStatus(args []string) error {
 	if c.fs.NArg() == 0 {
 		var list api.JobList
 		return c.call("GET", "/v1/land", nil, &list, func(p *printer) {
+			if len(list.Jobs) == 0 {
+				p.printf("no landings yet\n")
+			}
 			for _, j := range list.Jobs {
 				p.job(j)
 			}
@@ -172,6 +175,9 @@ func (p *printer) job(j queue.Job) {
 	}
 	if len(j.Flaky) > 0 {
 		p.printf("  flaky: %s\n", strings.Join(j.Flaky, " "))
+	}
+	if f := j.Failing; f != nil {
+		p.printf("  step %s failed and is being retried (since %s): %s\n", f.Step, f.Since.Format(time.RFC3339), f.Error)
 	}
 	if j.State == queue.NeedsHuman && j.Verdict != nil {
 		p.printf("  needs a human: %s\n", j.Verdict.Summary)
