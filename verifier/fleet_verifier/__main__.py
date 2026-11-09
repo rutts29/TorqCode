@@ -99,38 +99,19 @@ def trunk_baseline(a, spec, deadline, work):
         a.iso.rm(dst, trees.rm)
 
 
-def await_handoff(path, limit):
-    """A speculative check (fleetd verifying behind an unlanded job N, docs/design/0.1.0-batched-verification.md) runs its
-    suite before trunk's baseline exists: that is N's next_baseline, which fleetd writes to path when N's check ends, or
-    {"unavailable": why}. Returns (baseline or None, seconds waited); the wait is not charged to this check's own limit."""
-    t = time.monotonic()
-    while time.monotonic() - t < limit:
-        if os.path.exists(path):
-            with open(path) as f:
-                doc = json.load(f)
-            if "unavailable" in doc:
-                log("no hand-off baseline:", doc["unavailable"])
-                doc = None
-            return doc, time.monotonic() - t
-        time.sleep(0.5)
-    log("hand-off baseline did not arrive")
-    return None, time.monotonic() - t
-
-
 def check(a, spec, deadline, work, out):
     t0, timings, versions = time.monotonic(), {}, {}
     analysis = testdiff.analyse(a.trunk, a.cand, spec["test_paths"], spec.get("harness_patterns"))
-    base, handoff = spec.get("baseline"), spec.get("baseline_file")
-
-    def inline_baseline():
+    base = spec.get("baseline")
+    if base is None:
         log("computing baseline on trunk")
         run = trunk_baseline(a, spec, deadline, work)
-        out["baseline"], timings["baseline_seconds"] = baseline_doc(run), run.seconds
-        versions.update(python=run.python, pytest=run.pytest)
-        return out["baseline"]
-
-    if base is None and not handoff:
-        base = inline_baseline()
+        base = baseline_doc(run)
+        out["baseline"], timings["baseline_seconds"] = base, run.seconds
+        versions = {"python": run.python, "pytest": run.pytest}
+    if not base.get("outcomes") or not base.get("finished", True):
+        out.update(verdict="error", reasons=[{"code": "baseline_unusable", "message": "trunk produced no complete test results"}])
+        return
     log("tree A: candidate source + trunk tests")
     dst = trees.tree_a(a.trunk, a.cand, os.path.join(work, "A"), spec["test_paths"])
     try:
@@ -159,13 +140,6 @@ def check(a, spec, deadline, work, out):
                 on_trunk = r
             else:
                 on_cand = r
-    if base is None:  # the comparison waits for the hand-off; the runs above did not
-        base, waited = await_handoff(handoff, float(spec.get("baseline_wait_seconds", spec["timeout_seconds"])))
-        timings["baseline_wait_seconds"], deadline = round(waited, 2), deadline + waited
-        base = base or inline_baseline()
-    if not base.get("outcomes") or not base.get("finished", True):
-        out.update(verdict="error", reasons=[{"code": "baseline_unusable", "message": "trunk produced no complete test results"}])
-        return
     p2p = verdict.pass_to_pass(base["outcomes"], a_run)
     f2p = verdict.fail_to_pass(keys, status, on_trunk, on_cand)
     declared = verdict.declared(spec.get("declared_checks") or [], base["outcomes"], a_run, f2p)

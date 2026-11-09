@@ -1,7 +1,6 @@
 package verify
 
 import (
-	"encoding/json"
 	"sort"
 	"strings"
 
@@ -17,9 +16,8 @@ const (
 
 // result is the part of the checker's JSON (schema_version 1) fleetd reads.
 type result struct {
-	Verdict  string          `json:"verdict"`
-	Baseline json.RawMessage `json:"baseline"` // check echoes one it computed itself
-	Reasons  []struct {
+	Verdict string `json:"verdict"`
+	Reasons []struct {
 		Code    string   `json:"code"`
 		Message string   `json:"message"`
 		Tests   []string `json:"tests"`

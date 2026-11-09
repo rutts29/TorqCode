@@ -12,13 +12,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/gitx"
+	"github.com/rutts29/fleet/internal/lease"
 	"github.com/rutts29/fleet/internal/queue"
 	"github.com/rutts29/fleet/internal/verify"
 )
@@ -50,13 +49,7 @@ type Lander struct {
 	// PauseBeforeCAS, when set, runs after the landing event is in the log and
 	// before the ref moves. It exists so a proof can kill -9 exactly there.
 	PauseBeforeCAS func(ctx context.Context)
-	// Width is how many verifications run at once (config verify_width): the head's,
-	// and up to Width-1 jobs behind it, each verified on the commit of the job ahead
-	// (docs/design/0.1.0-batched-verification.md). 0 or 1 is the serial lane.
-	Width int
 }
-
-func (l *Lander) width() int { return max(l.Width, 1) }
 
 // New returns a lander for the .fleet directory dir.
 func New(eng *engine.Engine, v Verifier, dir string, hot []HotFile, log *slog.Logger) *Lander {
@@ -71,9 +64,7 @@ func TrunkTip(ctx context.Context, trunk gitx.Repo) (string, error) {
 	return trunk.Run(ctx, "rev-parse", "--verify", mainRef)
 }
 
-// Run recovers, then works the lane until ctx ends. Git steps run here, one at a
-// time, oldest job first; each verification runs in its own goroutine, at most
-// Width at once, and ends in an event like any other step. A step that fails for an
+// Run recovers, then works the lane until ctx ends. A step that fails for an
 // outside reason (disk, a git lock) is retried: nothing it did is on record.
 func (l *Lander) Run(ctx context.Context) error {
 	if err := l.Recover(ctx); err != nil {
@@ -82,118 +73,28 @@ func (l *Lander) Run(ctx context.Context) error {
 		}
 		return fmt.Errorf("lander recovery: %w", err)
 	}
-	type attempt struct {
-		n      int
-		cancel context.CancelFunc
-	}
-	type ended struct {
-		job string
-		err error
-	}
-	running := map[string]attempt{} // job -> its verification in flight
-	deferred := map[string]string{} // job -> the commit ahead its speculative rebase could not use
-	finished := make(chan ended, l.width())
-	kick := make(chan struct{}, 1)
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	for {
-		for drained := false; !drained; {
-			select {
-			case e := <-finished:
-				delete(running, e.job)
-				if errors.Is(e.err, engine.ErrBroken) {
-					return e.err
-				}
-				if e.err != nil && ctx.Err() == nil && !errors.Is(e.err, context.Canceled) { // canceled: invalidated
-					l.log.Error("verification step failed; will retry", "job", e.job, "err", e.err)
-				}
-			default:
-				drained = true
-			}
-		}
-		var work []queue.Job
-		var heads map[string]string // job -> the commit it builds on: the job ahead's, or "" at the head
-		waitCtx, stop := context.WithCancel(ctx)
-		go func() {
-			select {
-			case <-kick:
-				stop()
-			case <-waitCtx.Done():
-			}
-		}()
-		err := l.eng.Await(waitCtx, "queue", func(s *engine.State, _ time.Time) bool {
-			work, heads = nil, map[string]string{}
-			for id, a := range running { // invalidated, rebased or ended under it: stop the container
-				if j := s.Queue.Jobs[id]; j.State != queue.Verifying || j.Attempt != a.n {
-					a.cancel()
-				}
-			}
-			for _, j := range s.Queue.Ready(l.width()) {
-				if pos := slices.Index(s.Queue.Lane, j.ID); pos > 0 {
-					heads[j.ID] = s.Queue.Jobs[s.Queue.Lane[pos-1]].Rebased
-				}
-				_, busy := running[j.ID]
-				switch {
-				case j.State == queue.Verifying && (busy || len(running) >= l.width()): // a slot frees with a kick
-				case j.State == queue.Checked && heads[j.ID] != "" && deferred[j.ID] == heads[j.ID]:
-				default:
-					work = append(work, j)
-				}
-			}
-			return len(work) > 0
+		var j queue.Job
+		err := l.eng.Await(ctx, "queue", func(s *engine.State, _ time.Time) (ok bool) {
+			j, ok = s.Queue.Next()
+			return ok
 		})
-		stop()
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil // ctx ended: every job is exactly where the log says, for recover to pick up
-			}
-			continue // a verification ended: look again
+			return nil // ctx ended: every job is exactly where the log says, for recover to pick up
 		}
-		for _, j := range work {
-			var err error
-			if j.State == queue.Verifying {
-				if len(running) >= l.width() {
-					continue
-				}
-				moved := false
-				if heads[j.ID] == "" { // the head: trunk may have moved under it
-					moved, err = l.headMoved(ctx, j)
-				}
-				if err == nil && !moved {
-					actx, cancel := context.WithCancel(ctx)
-					running[j.ID] = attempt{j.Attempt, cancel}
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
-						defer cancel()
-						finished <- ended{j.ID, l.attempt(actx, j, heads[j.ID] != "")}
-						select {
-						case kick <- struct{}{}:
-						default:
-						}
-					}()
-					continue
-				}
-			} else {
-				err = l.step(ctx, j)
-			}
-			switch {
-			case err == nil:
-			case ctx.Err() != nil:
+		if err := l.step(ctx, j); err != nil {
+			if ctx.Err() != nil {
 				return nil
-			case errors.Is(err, engine.ErrBroken):
-				return err
-			case errors.Is(err, queue.ErrNotYet):
-				deferred[j.ID] = heads[j.ID] // tried on this commit ahead; again once it lands or changes
-			default:
-				l.log.Error("landing step failed; will retry", "job", j.ID, "state", j.State, "err", err)
-				select {
-				case <-time.After(l.retry):
-				case <-ctx.Done():
-					return nil
-				}
 			}
-			break // the state moved: look again before the next step
+			if errors.Is(err, engine.ErrBroken) {
+				return err
+			}
+			l.log.Error("landing step failed; will retry", "job", j.ID, "state", j.State, "err", err)
+			select {
+			case <-time.After(l.retry):
+			case <-ctx.Done():
+				return nil
+			}
 		}
 	}
 }
@@ -229,27 +130,12 @@ func (l *Lander) Recover(ctx context.Context) error {
 			err = l.recoverLanding(ctx, j)
 		case queue.Verifying: // the old attempt's result can no longer be accepted
 			err = l.do(ctx, queue.StartVerify{Job: j.ID})
-		case queue.Checked, queue.Rebased: // a restart invalidates whatever was built behind it
+		case queue.Checked, queue.Rebased:
 			err = l.do(ctx, queue.Restart{Job: j.ID})
 		case queue.Submitted, queue.NeedsHuman, queue.Landed, queue.Rejected:
 		}
 		if err != nil {
 			return fmt.Errorf("recover %s: %w", j.ID, err)
-		}
-	}
-	// A speculative verification in flight at the crash is lost: it runs again as a
-	// new attempt. Behind the head nothing has moved trunk, so nothing else is redone.
-	var behind []queue.StartVerify
-	l.eng.View(func(s *engine.State, _ time.Time, _ int64) {
-		for pos, id := range s.Queue.Lane {
-			if pos > 0 && s.Queue.Jobs[id].State == queue.Verifying {
-				behind = append(behind, queue.StartVerify{Job: id, Width: pos + 1})
-			}
-		}
-	})
-	for _, c := range behind {
-		if err := l.do(ctx, c); err != nil {
-			return fmt.Errorf("recover %s: %w", c.Job, err)
 		}
 	}
 	// After landing is settled, or a crash between the ref and landed would
@@ -285,7 +171,7 @@ func (l *Lander) step(ctx context.Context, j queue.Job) error {
 	case queue.Checked:
 		return l.rebase(ctx, j, false)
 	case queue.Rebased:
-		return l.do(ctx, queue.StartVerify{Job: j.ID, Width: l.width()})
+		return l.do(ctx, queue.StartVerify{Job: j.ID})
 	case queue.Verifying:
 		return l.verify(ctx, j)
 	case queue.Landing:
@@ -314,8 +200,8 @@ func (l *Lander) check(ctx context.Context, j queue.Job) error {
 	if moved {
 		return nil
 	}
-	reject := func(r queue.RejectReason, msg string) error { // what check finds holds on any trunk, so behind the head too
-		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: r, Message: msg}, Width: l.width()})
+	reject := func(r queue.RejectReason, msg string) error {
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: r, Message: msg}})
 	}
 	ref := "refs/fleet/cand/" + j.ID
 	// A recovered job may be redoing this after its agent and workspace are gone; the ref is enough.
@@ -360,7 +246,7 @@ func (l *Lander) check(ctx context.Context, j queue.Job) error {
 		}
 		paths = append(paths, c.Path)
 	}
-	return l.do(ctx, queue.CheckDone{Job: j.ID, MergeBase: base, Paths: paths, Width: l.width()})
+	return l.do(ctx, queue.CheckDone{Job: j.ID, MergeBase: base, Paths: paths})
 }
 
 // rebase builds the one commit a job lands: the candidate's whole change, merged
@@ -370,33 +256,15 @@ func (l *Lander) check(ctx context.Context, j queue.Job) error {
 // human's checkout, never the agent's workspace) that shares trunk's objects and
 // supplies the merge rules for hot files through info/attributes, which outranks
 // anything in the tree. Nothing a candidate carries can pick its own merge rule.
-//
-// Behind the head (speculative) the commit goes onto the rebased commit of the job
-// ahead instead, and every outcome that holds only on that commit (a conflict, the
-// fence, nothing left to land) is ErrNotYet: decided again once the job is the head.
 func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	tip, err := TrunkTip(ctx, l.trunk)
 	if err != nil {
 		return err
 	}
-	var logged, ahead string
-	l.eng.View(func(s *engine.State, _ time.Time, _ int64) {
-		logged = s.Queue.Trunk
-		if pos := slices.Index(s.Queue.Lane, j.ID); pos > 0 {
-			ahead = s.Queue.Jobs[s.Queue.Lane[pos-1]].Rebased
-		}
-	})
-	switch {
-	case ahead != "":
-		tip = ahead
-	case tip != logged && !moved: // pushed since check observed it (review B1): on record, and the lane pauses
+	var logged string
+	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { logged = s.Queue.Trunk })
+	if tip != logged && !moved { // pushed since check observed it (review B1): on record, and the lane pauses
 		return l.movedUnder(ctx, j)
-	}
-	reject := func(r queue.Rejection) error {
-		if ahead != "" {
-			return fmt.Errorf("%w: on %s: %s %s", queue.ErrNotYet, ahead, r.Reason, r.Message)
-		}
-		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: r})
 	}
 	scratch, err := l.freshScratch(ctx)
 	if err != nil {
@@ -414,10 +282,10 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 			return ctx.Err()
 		}
 		msg := fmt.Sprintf("cannot apply candidate %s: %v", j.Candidate, err)
-		return reject(queue.Rejection{Reason: queue.BadCandidate, Message: msg})
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.BadCandidate, Message: msg}})
 	}
 	if len(list) == 0 {
-		return reject(queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"})
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"}})
 	}
 	tree, conflicts, err := scratch.MergeTree(ctx, j.MergeBase, tip, j.Candidate)
 	if err != nil {
@@ -425,14 +293,14 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	}
 	if len(conflicts) > 0 {
 		msg := fmt.Sprintf("candidate %s does not apply on trunk %s; fetch trunk, rebase and resubmit", j.Candidate, tip)
-		return reject(queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts})
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts}})
 	}
 	tipTree, err := scratch.Run(ctx, "rev-parse", tip+"^{tree}")
 	if err != nil {
 		return err
 	}
 	if tree == tipTree { // already on trunk, as git rebase would drop it
-		return reject(queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"})
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"}})
 	}
 	landed, err := scratch.Changes(ctx, tip, tree) // what lands: the queue fences these, not only the candidate's diff
 	if err != nil {
@@ -459,7 +327,7 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if _, err := l.trunk.Run(ctx, "fetch", "--quiet", "--no-tags", "--force", scratch.Dir, ref+":"+ref); err != nil {
 		return err
 	}
-	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved, Paths: paths, Width: l.width()})
+	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved, Paths: paths})
 }
 
 // freshScratch makes an empty bare repo that borrows trunk's objects.
@@ -532,49 +400,18 @@ func landingMessage(j queue.Job, msgs, goal string) string {
 
 // verify runs the job's current attempt on the exact rebased commit.
 func (l *Lander) verify(ctx context.Context, j queue.Job) error {
-	var speculative bool
-	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { speculative = s.Queue.Lane[0] != j.ID })
-	if !speculative {
-		if moved, err := l.headMoved(ctx, j); err != nil || moved {
-			return err
-		}
-	}
-	return l.attempt(ctx, j, speculative)
-}
-
-// headMoved checks trunk before the head's verification. If it moved, verifying this
-// commit can no longer land it: the move goes on record and the job is rebased.
-func (l *Lander) headMoved(ctx context.Context, j queue.Job) (bool, error) {
 	tip, err := TrunkTip(ctx, l.trunk)
-	if err != nil || tip == j.Base {
-		return false, err
+	if err != nil {
+		return err
 	}
-	return true, l.movedUnder(ctx, j)
-}
-
-// attempt runs one verification and reports it. It touches no git state, so the lane
-// runs several at once. A speculative one (behind the head) has the job ahead's
-// commit as its trunk, and that job's own full-suite result as its baseline.
-func (l *Lander) attempt(ctx context.Context, j queue.Job, speculative bool) error {
-	q := verify.Request{Job: j.ID, Attempt: j.Attempt, Trunk: j.Base, Candidate: j.Rebased, Speculative: speculative}
-	var ahead string
-	l.eng.View(func(s *engine.State, _ time.Time, _ int64) {
-		q.Checks = s.Lease.Leases[j.LeaseID].Checks
-		if pos := slices.Index(s.Queue.Lane, j.ID); speculative && pos > 0 {
-			ahead = s.Queue.Lane[pos-1]
-		}
-	})
-	if ahead != "" { // its pass on record: from then on its result is the one trunk gets if it lands
-		q.HandOff = func(ctx context.Context) error {
-			return l.eng.Await(ctx, "job:"+ahead, func(s *engine.State, _ time.Time) bool {
-				st := s.Queue.Jobs[ahead].State
-				return st == queue.Landing || st == queue.Landed || st == queue.NeedsHuman
-			})
-		}
+	if tip != j.Base { // verifying this commit can no longer land it
+		return l.movedUnder(ctx, j)
 	}
-	v, err := l.verifier.Verify(ctx, q)
+	var checks []lease.Check
+	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { checks = s.Lease.Leases[j.LeaseID].Checks })
+	v, err := l.verifier.Verify(ctx, verify.Request{Job: j.ID, Attempt: j.Attempt, Trunk: j.Base, Candidate: j.Rebased, Checks: checks})
 	if ctx.Err() != nil {
-		return ctx.Err() // stopping, or invalidated: this attempt is void and a later one replaces it
+		return ctx.Err() // the daemon is stopping: this attempt is void and recovery starts the next
 	}
 	if err != nil {
 		v = queue.Verdict{Verdict: queue.VerdictError, Summary: err.Error()}

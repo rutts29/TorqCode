@@ -18,10 +18,10 @@ type JobState string
 const (
 	Submitted  JobState = "submitted"   // accepted; its lease is frozen
 	Checked    JobState = "checked"     // inside its lease, not a merge, not empty
-	Rebased    JobState = "rebased"     // squashed onto a trunk tip, or onto the job ahead's commit; that exact commit gets verified
+	Rebased    JobState = "rebased"     // squashed onto a trunk tip; that exact commit gets verified
 	Verifying  JobState = "verifying"   // attempt n is running, or must run again
 	NeedsHuman JobState = "needs_human" // parked: it holds the lane until a person decides
-	Landing    JobState = "landing"     // old and new are on record; the ref may or may not have moved (behind the head: it cannot yet)
+	Landing    JobState = "landing"     // old and new are on record; the ref may or may not have moved
 	Landed     JobState = "landed"      // terminal
 	Rejected   JobState = "rejected"    // terminal
 )
@@ -34,8 +34,6 @@ const (
 //	verifying -> needs_human -> landing
 //	verifying, landing -> rebased   trunk moved under the job
 //	checked, rebased -> submitted   crash recovery: redo from check
-//	rebased, verifying, needs_human, landing -> checked
-//	                                invalidated: the job it was built on will not land as verified
 func canMove(from, to JobState) bool {
 	switch from {
 	case Submitted:
@@ -43,13 +41,13 @@ func canMove(from, to JobState) bool {
 	case Checked:
 		return to == Rebased || to == Submitted || to == Rejected
 	case Rebased:
-		return to == Verifying || to == Submitted || to == Rejected || to == Checked
+		return to == Verifying || to == Submitted || to == Rejected
 	case Verifying:
-		return to == Verifying || to == Landing || to == NeedsHuman || to == Rebased || to == Rejected || to == Checked
+		return to == Verifying || to == Landing || to == NeedsHuman || to == Rebased || to == Rejected
 	case NeedsHuman:
-		return to == Landing || to == Rejected || to == Checked
+		return to == Landing || to == Rejected
 	case Landing:
-		return to == Landed || to == Rebased || to == Rejected || to == Checked
+		return to == Landed || to == Rebased || to == Rejected
 	case Landed, Rejected:
 		return false
 	}
@@ -58,11 +56,6 @@ func canMove(from, to JobState) bool {
 
 // Terminal reports whether no event can move a job in this state.
 func (s JobState) Terminal() bool { return s == Landed || s == Rejected }
-
-// Built reports whether the job has a rebased commit that a job behind it may build on.
-func (s JobState) Built() bool {
-	return s == Rebased || s == Verifying || s == NeedsHuman || s == Landing
-}
 
 // RejectReason is a fixed vocabulary, because agents act on it.
 type RejectReason string
@@ -130,22 +123,18 @@ type Job struct {
 	State     JobState `json:"state"`
 
 	MergeBase string   `json:"merge_base,omitempty"`
-	Paths     []string `json:"paths,omitempty"` // every path it touches, both sides of a rename
-	Base      string   `json:"base,omitempty"`  // the trunk tip it was rebased onto, or the rebased commit of the job ahead
-	// SpeculativeOn lists the jobs ahead, unlanded when it was rebased, whose commits
-	// Base holds: it lands only after they do, and is verified again if one does not.
-	SpeculativeOn []string `json:"speculative_on,omitempty"`
-	Rebased       string   `json:"rebased,omitempty"` // the exact commit under verification
-	Commits       int      `json:"commits,omitempty"` // how many candidate commits it squashes
-	Old           string   `json:"old,omitempty"`     // landing: the tip the CAS expects
-	New           string   `json:"new,omitempty"`     // landing: the verified SHA
+	Paths     []string `json:"paths,omitempty"`   // every path it touches, both sides of a rename
+	Base      string   `json:"base,omitempty"`    // the trunk tip it was rebased onto
+	Rebased   string   `json:"rebased,omitempty"` // the exact commit under verification
+	Commits   int      `json:"commits,omitempty"` // how many candidate commits it squashes
+	Old       string   `json:"old,omitempty"`     // landing: the tip the CAS expects
+	New       string   `json:"new,omitempty"`     // landing: the verified SHA
 
-	Attempt  int      `json:"attempt,omitempty"`        // never resets, so a result from an older run can never match (A16)
-	Spent    float64  `json:"verify_seconds,omitempty"` // finished attempts on the current Rebased, in seconds
-	Failures int      `json:"failures,omitempty"`       // failed verifications of the current Rebased
-	Approved bool     `json:"approved,omitempty"`       // a human accepted its flags; a re-verify does not park it again
-	Flaky    []string `json:"flaky,omitempty"`          // failed once, then passed (C2)
-	Verdict  *Verdict `json:"verdict,omitempty"`        // the latest
+	Attempt  int      `json:"attempt,omitempty"`  // never resets, so a result from an older run can never match (A16)
+	Failures int      `json:"failures,omitempty"` // failed verifications of the current Rebased
+	Approved bool     `json:"approved,omitempty"` // a human accepted its flags; a re-verify does not park it again
+	Flaky    []string `json:"flaky,omitempty"`    // failed once, then passed (C2)
+	Verdict  *Verdict `json:"verdict,omitempty"`  // the latest
 
 	Rejection *Rejection `json:"rejection,omitempty"`
 	Times     Times      `json:"times"`
@@ -153,13 +142,12 @@ type Job struct {
 
 // Times are when a job reached each stage: the benchmark's queue-wait numbers.
 type Times struct {
-	Submitted    time.Time `json:"submitted,omitzero"`
-	Checked      time.Time `json:"checked,omitzero"`
-	Rebased      time.Time `json:"rebased,omitzero"`
-	VerifyStart  time.Time `json:"verify_start,omitzero"`
-	AttemptStart time.Time `json:"attempt_start,omitzero"` // the current attempt's start
-	Landing      time.Time `json:"landing,omitzero"`
-	Done         time.Time `json:"done,omitzero"`
+	Submitted   time.Time `json:"submitted,omitzero"`
+	Checked     time.Time `json:"checked,omitzero"`
+	Rebased     time.Time `json:"rebased,omitzero"`
+	VerifyStart time.Time `json:"verify_start,omitzero"`
+	Landing     time.Time `json:"landing,omitzero"`
+	Done        time.Time `json:"done,omitzero"`
 }
 
 // Settled reports whether land_wait should return: nothing more happens
@@ -212,31 +200,6 @@ func (s *State) Next() (Job, bool) {
 	return j, j.State == Landing || (!s.Paused && s.TrunkMoved == nil)
 }
 
-// Ready lists the jobs the lander should work on with up to w verifications at once:
-// the head as Next says, then, if the lane runs, each job inside the window that can
-// move without the ones ahead landing. A job behind the head that is parked or has
-// passed (landing) waits for them; one that is checked rebases once the job ahead has
-// a commit to build on. It is a function of (state, w) only: the scheduling choice is
-// as replayable as everything else here.
-func (s *State) Ready(w int) []Job {
-	var out []Job
-	if j, ok := s.Next(); ok {
-		out = append(out, j)
-	}
-	for i := 1; i < min(w, len(s.Lane)) && !s.Paused && s.TrunkMoved == nil; i++ {
-		switch j := s.Jobs[s.Lane[i]]; j.State {
-		case Submitted, Rebased, Verifying:
-			out = append(out, j)
-		case Checked:
-			if s.Jobs[s.Lane[i-1]].State.Built() {
-				out = append(out, j)
-			}
-		case NeedsHuman, Landing, Landed, Rejected:
-		}
-	}
-	return out
-}
-
 // ErrCorrupt means an event cannot follow the state it is applied to.
 var ErrCorrupt = errors.New("queue event does not apply to state")
 
@@ -277,7 +240,7 @@ func (s *State) Apply(ev Event) error {
 		if !known || from != Verifying || j.Attempt != ev.Attempt || ev.Verdict == nil {
 			return fmt.Errorf("%w: result for %s attempt %d", ErrCorrupt, ev.Job, ev.Attempt)
 		}
-		j.Verdict, j.Flaky, j.Spent = ev.Verdict, append(j.Flaky, ev.Flaky...), j.Spent+ev.At.Sub(j.Times.AttemptStart).Seconds()
+		j.Verdict, j.Flaky = ev.Verdict, append(j.Flaky, ev.Flaky...)
 		if ev.Verdict.Verdict == VerdictFail {
 			j.Failures++
 		}
@@ -287,11 +250,8 @@ func (s *State) Apply(ev Event) error {
 		j.State, j.MergeBase, j.Paths, j.Times.Checked = Checked, ev.MergeBase, ev.Paths, ev.At
 	case JobRebased: // a new commit to verify: earlier failures say nothing about it
 		j.State, j.Base, j.Rebased, j.Commits, j.Failures, j.Old, j.New, j.Times.Rebased = Rebased, ev.Base, ev.Rebased, ev.Commits, 0, "", "", ev.At
-		j.SpeculativeOn, j.Spent = ev.SpeculativeOn, 0
-	case JobVerifyInvalidated: // built on a commit that will not land: check again from the new tip
-		j.State, j.Base, j.Rebased, j.SpeculativeOn, j.Old, j.New, j.Spent = Checked, "", "", nil, "", "", 0
 	case JobVerifyStarted:
-		j.State, j.Attempt, j.Times.AttemptStart = Verifying, ev.Attempt, ev.At
+		j.State, j.Attempt = Verifying, ev.Attempt
 		if j.Times.VerifyStart.IsZero() {
 			j.Times.VerifyStart = ev.At
 		}

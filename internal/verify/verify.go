@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -46,7 +45,6 @@ type Config struct {
 	TestPaths   []string
 	VerifierDir string // holds build-deps.sh
 	SlotLock    string // a file to flock around the test runs; "" means no lock
-	Width       int    // test slots: SlotLock, SlotLock.1, ... SlotLock.<Width-1>; 0 or 1 is one
 }
 
 // Request names exactly what to verify.
@@ -56,11 +54,6 @@ type Request struct {
 	Trunk     string // the trunk commit Candidate was rebased onto
 	Candidate string // the exact commit that will land
 	Checks    []lease.Check
-	// Speculative: Trunk is the rebased commit of the job ahead, not yet landed. Its
-	// baseline is that job's own full-suite result, which exists once its verification
-	// passes: HandOff blocks until that pass is on record. The suite runs meanwhile.
-	Speculative bool
-	HandOff     func(ctx context.Context) error
 }
 
 // Runner verifies commits from a trunk repo in containers, one at a time.
@@ -70,13 +63,12 @@ type Runner struct {
 	trunk gitx.Repo
 	log   *slog.Logger
 	label string // scopes containers to this .fleet, so two fleets never kill each other's
-	deps  *sync.Mutex
 }
 
 // New returns a runner for the fleet in dir.
 func New(cfg Config, dir string, trunk gitx.Repo, log *slog.Logger) *Runner {
 	sum := sha256.Sum256([]byte(dir))
-	return &Runner{cfg: cfg, dir: dir, trunk: trunk, log: log, label: hex.EncodeToString(sum[:])[:12], deps: &sync.Mutex{}}
+	return &Runner{cfg: cfg, dir: dir, trunk: trunk, log: log, label: hex.EncodeToString(sum[:])[:12]}
 }
 
 // Label is the value of the fleet.dir container label and part of container names.
@@ -115,15 +107,11 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	if err := os.RemoveAll(work); err != nil {
 		return queue.Verdict{}, err
 	}
-	// Whatever is pending for this commit belongs to an earlier attempt, whose pass is
-	// not on record (or this one would not run), so only the attempt whose pass lands
-	// can leave a baseline behind. Other commits' results stay: a job verifying behind
-	// this one may be waiting for one (speculative), and the oldest are pruned.
-	for _, clear := range []func() error{func() error { return os.Remove(filepath.Join(r.pendingDir(), q.Candidate+".json")) },
-		func() error { return prune(r.pendingDir()) }} {
-		if err := clear(); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return queue.Verdict{}, err
-		}
+	// The lane is serial: whatever is pending belongs to an earlier attempt, which
+	// either landed (and was promoted) or did not and never will under that result.
+	// So only the attempt whose pass lands can leave a baseline behind.
+	if err := os.RemoveAll(r.pendingDir()); err != nil {
+		return queue.Verdict{}, err
 	}
 	defer func() {
 		if err := os.RemoveAll(work); err != nil {
@@ -155,27 +143,16 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 		run.EndedAt = unixSeconds(time.Now())
 		r.recordSlot(run)
 	}()
-	mounts := []string{"-v", trunkTree + ":/trunk:ro", "-v", candTree + ":/cand:ro", "-v", deps + ":/deps:ro"}
-	var baseline json.RawMessage
-	handoff := ""
-	if _, err := os.Stat(filepath.Join(r.baselineDir(), q.Trunk+".json")); q.Speculative && err != nil {
-		handoff, run.Baseline = filepath.Join(work, "handoff"), "handoff"
-		if err := os.MkdirAll(handoff, 0o755); err != nil {
-			return queue.Verdict{}, err
-		}
-		mounts = append(mounts, "-v", handoff+":/handoff:ro")
-		hctx, stop := context.WithCancel(ctx)
-		defer stop()
-		go r.handOff(hctx, q, filepath.Join(handoff, "baseline.json"))
-	} else if baseline, err = r.ensureBaseline(ctx, q, trunkTree, deps, work, &run); err != nil {
+	baseline, err := r.ensureBaseline(ctx, q, trunkTree, deps, work, &run)
+	if err != nil {
 		return queue.Verdict{}, err
 	}
 	specPath := filepath.Join(work, "spec.json")
-	if err := r.writeSpec(specPath, q.Checks, baseline, handoff != ""); err != nil {
+	if err := r.writeSpec(specPath, q.Checks, baseline); err != nil {
 		return queue.Verdict{}, err
 	}
 	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-verify-%s-%s-%d", r.label, q.Job, q.Attempt), q, "check", &run,
-		append(mounts, "-v", specPath+":/spec.json:ro")...)
+		"-v", trunkTree+":/trunk:ro", "-v", candTree+":/cand:ro", "-v", deps+":/deps:ro", "-v", specPath+":/spec.json:ro")
 	if ctx.Err() != nil {
 		return queue.Verdict{}, ctx.Err()
 	}
@@ -188,32 +165,8 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	}
 	r.keep(q, raw)
 	run.Verdict = res.Verdict
-	if handoff != "" && res.Baseline != nil {
-		run.Baseline = "handoff unavailable: computed" // the job ahead left no result: the suite ran twice
-	}
 	run.NextBaseline = r.offerNext(q, raw, trunkTree, candTree)
 	return res.summary(), nil
-}
-
-// handOff writes the baseline of q.Trunk, a commit verifying ahead of q, into dest
-// once that verification's pass is on record: its result, pending or promoted by a
-// landing in the meantime, or a note that it left none (the checker then runs the
-// baseline itself). Reading only after the pass is logged means the result handed
-// off is the very one that becomes trunk's baseline if both land.
-func (r *Runner) handOff(ctx context.Context, q Request, dest string) {
-	if q.HandOff == nil || q.HandOff(ctx) != nil {
-		return // invalidated or stopping: the container is being removed
-	}
-	doc := []byte(`{"unavailable": "the verification of ` + q.Trunk + ` left no full-suite result"}`)
-	for _, src := range []string{filepath.Join(r.pendingDir(), q.Trunk+".json"), filepath.Join(r.baselineDir(), q.Trunk+".json")} {
-		if b, err := os.ReadFile(src); err == nil {
-			doc = b
-			break
-		}
-	}
-	if err := writeAtomic(dest, doc); err != nil {
-		r.log.Warn("hand off baseline", "job", q.Job, "err", err)
-	}
 }
 
 // The baseline cache holds one full-suite result per trunk SHA, as the checker's
@@ -287,11 +240,8 @@ func (r *Runner) PromoteBaseline(sha string) error {
 
 // pruneBaselines keeps the newest maxBaselines entries. Only trunk's tip is ever
 // looked up, so an old one is dead weight unless a human moves trunk back.
-func (r *Runner) pruneBaselines() error { return prune(r.baselineDir()) }
-
-// prune keeps the newest maxBaselines entries of dir.
-func prune(dir string) error {
-	entries, err := os.ReadDir(dir)
+func (r *Runner) pruneBaselines() error {
+	entries, err := os.ReadDir(r.baselineDir())
 	if err != nil {
 		return err
 	}
@@ -308,7 +258,7 @@ func prune(dir string) error {
 	slices.SortFunc(all, func(a, b kept) int { return b.mod.Compare(a.mod) })
 	var errs []error
 	for _, k := range all[min(len(all), maxBaselines):] {
-		errs = append(errs, os.Remove(filepath.Join(dir, k.name)))
+		errs = append(errs, os.Remove(filepath.Join(r.baselineDir(), k.name)))
 	}
 	return errors.Join(errs...)
 }
@@ -348,49 +298,30 @@ type slotRun struct {
 
 func unixSeconds(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }
 
-// takeSlot flocks one of the Width test slots, polling so that a stopping daemon
-// can give up; a blocking flock could not be cancelled. The kernel drops the lock
-// when the file closes, however fleetd ends, and Go opens files close-on-exec, so a
-// container client that outlives us cannot keep it. The first slot is SlotLock
-// itself, so width 1 is the one lock it always was.
+// takeSlot flocks the test slot, polling so that a stopping daemon can give up;
+// a blocking flock could not be cancelled. The kernel drops the lock when the
+// file closes, however fleetd ends, and Go opens files close-on-exec, so a
+// container client that outlives us cannot keep it.
 func (r *Runner) takeSlot(ctx context.Context) (release func(), err error) {
 	if r.cfg.SlotLock == "" {
 		return func() {}, nil
 	}
-	var files []*os.File
-	closeAll := func() {
-		for _, f := range files {
-			_ = f.Close()
-		}
-	}
-	for i := range max(r.cfg.Width, 1) {
-		name := r.cfg.SlotLock
-		if i > 0 {
-			name = fmt.Sprintf("%s.%d", name, i)
-		}
-		f, err := os.OpenFile(name, os.O_RDONLY|os.O_CREATE, 0o644)
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("test slot: %w", err)
-		}
-		files = append(files, f)
+	f, err := os.OpenFile(r.cfg.SlotLock, os.O_RDONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("test slot: %w", err)
 	}
 	for {
-		for i, f := range files {
-			err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			if err == nil {
-				files = slices.Delete(files, i, i+1)
-				closeAll()
-				return func() { _ = f.Close() }, nil
-			}
-			if !errors.Is(err, syscall.EWOULDBLOCK) {
-				closeAll()
-				return nil, fmt.Errorf("test slot: %w", err)
-			}
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, fmt.Errorf("test slot: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			closeAll()
+			_ = f.Close()
 			return nil, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
@@ -463,8 +394,6 @@ func readable(root string) error {
 // ensureDeps builds /deps once per trunk lockfile. Only this step has network;
 // candidate code never runs here and only trunk's files are read.
 func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, error) {
-	r.deps.Lock() // two verifications on a cold cache build it once
-	defer r.deps.Unlock()
 	key, err := depsKey(trunkTree)
 	if err != nil {
 		return "", err
@@ -526,7 +455,7 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	}
 	run.Baseline = "computed"
 	spec := filepath.Join(work, "baseline-spec.json")
-	if err := r.writeSpec(spec, nil, nil, false); err != nil {
+	if err := r.writeSpec(spec, nil, nil); err != nil {
 		return nil, err
 	}
 	raw, err := r.runContainer(ctx, fmt.Sprintf("fleet-baseline-%s-%s-%d", r.label, q.Job, q.Attempt), q, "baseline", run,
@@ -553,7 +482,7 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	return res.Baseline, r.pruneBaselines()
 }
 
-func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawMessage, handoff bool) error {
+func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawMessage) error {
 	type declared struct {
 		NodeID string `json:"node_id"`
 		Kind   string `json:"kind"`
@@ -562,16 +491,12 @@ func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawM
 	for _, c := range checks {
 		declaredChecks = append(declaredChecks, declared{NodeID: c.Node, Kind: string(c.Mode)})
 	}
-	spec := map[string]any{
+	b, err := json.Marshal(map[string]any{
 		"test_paths":      r.cfg.TestPaths,
 		"declared_checks": declaredChecks,
 		"timeout_seconds": int(r.cfg.Timeout.Seconds()),
 		"baseline":        baseline,
-	}
-	if handoff { // speculative: the checker runs its suites, then waits for the baseline (handOff)
-		spec["baseline_file"], spec["baseline_wait_seconds"] = "/handoff/baseline.json", int(r.cfg.Timeout.Seconds())
-	}
-	b, err := json.Marshal(spec)
+	})
 	if err != nil {
 		return err
 	}
@@ -594,11 +519,7 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 	}
 	// The checker enforces Timeout itself and reports it as a verdict; this
 	// outer limit only catches a checker that stopped responding.
-	limit := r.cfg.Timeout + time.Minute
-	if q.Speculative { // the wait for the job ahead is not this check's time (verifier/README.md)
-		limit += r.cfg.Timeout
-	}
-	runCtx, cancel := context.WithTimeout(ctx, limit)
+	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout+time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "docker", r.containerArgs(name, q, mode, mounts)...)
 	// The values reach the container through the docker client's environment

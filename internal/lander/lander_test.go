@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -87,7 +86,6 @@ type env struct {
 	fake  *fakeVerifier
 	stop  func()
 	pause func(ctx context.Context)
-	width int // verify_width; FLEET_LANDER_TEST_WIDTH runs the whole suite at another width
 }
 
 var gitIdent = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=agent", "GIT_AUTHOR_EMAIL=agent@x",
@@ -134,7 +132,6 @@ func newEnv(t *testing.T) *env {
 	ctx := context.Background()
 	root := t.TempDir()
 	e := &env{t: t, root: root, dir: filepath.Join(root, ".fleet"), fake: &fakeVerifier{}}
-	e.width, _ = strconv.Atoi(os.Getenv("FLEET_LANDER_TEST_WIDTH"))
 	seed := filepath.Join(root, "seed")
 	git(t, root, "init", "--quiet", "--initial-branch=main", seed)
 	writeFile(t, seed, "rich/a.py", "class A:\n    def f(self):\n        return 1\n")
@@ -193,7 +190,7 @@ func (e *env) openEngine() {
 
 func (e *env) lander() *Lander {
 	l := New(e.eng, e.fake, e.dir, []HotFile{{Path: "CHANGELOG.md", Rule: "union"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	l.PauseBeforeCAS, l.Width = e.pause, e.width
+	l.PauseBeforeCAS = e.pause
 	return l
 }
 

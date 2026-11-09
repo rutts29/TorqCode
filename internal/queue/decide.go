@@ -30,9 +30,6 @@ const (
 	JobLanded        EventType = "job_landed"
 	JobRejected      EventType = "job_rejected"
 	JobRestarted     EventType = "job_restarted"
-	// JobVerifyInvalidated sends a job built on an unlanded job back to checked, because
-	// that job will not land as the commit this one was verified on.
-	JobVerifyInvalidated EventType = "job_verify_invalidated"
 )
 
 // IsEvent reports whether a logged event type belongs to the queue.
@@ -42,36 +39,29 @@ func IsEvent(t string) bool {
 
 // Event is one fact. Job events carry the job's identity, so one row explains itself.
 type Event struct {
-	Type      EventType `json:"-"`
-	At        time.Time `json:"at,omitzero"`
-	Job       string    `json:"job,omitempty"`
-	Agent     string    `json:"agent,omitempty"`
-	LeaseID   string    `json:"lease_id,omitempty"`
-	Epoch     uint64    `json:"epoch,omitempty"`
-	Workspace string    `json:"workspace,omitempty"`
-	Candidate string    `json:"candidate,omitempty"`
-	MergeBase string    `json:"merge_base,omitempty"` // checked
-	Paths     []string  `json:"paths,omitempty"`      // checked: the candidate's diff; rebased: what lands (trunk to merged tree)
-	Base      string    `json:"base,omitempty"`       // rebased
-	// SpeculativeOn (rebased) lists the unlanded jobs ahead that Base holds. BuiltOn,
-	// Reason and Seconds (invalidated) name the job that broke the chain, why, and the
-	// verification time this job spent on it: the price of speculating.
-	SpeculativeOn []string   `json:"speculative_on,omitempty"`
-	BuiltOn       string     `json:"built_on,omitempty"`
-	Reason        string     `json:"reason,omitempty"`
-	Seconds       float64    `json:"seconds,omitempty"`
-	Rebased       string     `json:"rebased,omitempty"`     // rebased
-	Commits       int        `json:"commits,omitempty"`     // rebased: candidate commits it squashes
-	Moved         bool       `json:"trunk_moved,omitempty"` // rebased: because trunk moved under the job
-	Attempt       int        `json:"attempt,omitempty"`     // verify started, verify result
-	Verdict       *Verdict   `json:"verdict,omitempty"`     // verify result
-	Flaky         []string   `json:"flaky,omitempty"`       // verify result: failed earlier, passed now
-	Old           string     `json:"old,omitempty"`         // landing
-	New           string     `json:"new,omitempty"`         // landing
-	Approved      bool       `json:"approved,omitempty"`    // landing: a human said so
-	Digest        *Digest    `json:"digest,omitempty"`      // landed
-	Rejection     *Rejection `json:"rejection,omitempty"`   // rejected
-	Tip           string     `json:"tip,omitempty"`         // trunk events; resumed with an accepted move
+	Type      EventType  `json:"-"`
+	At        time.Time  `json:"at,omitzero"`
+	Job       string     `json:"job,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	LeaseID   string     `json:"lease_id,omitempty"`
+	Epoch     uint64     `json:"epoch,omitempty"`
+	Workspace string     `json:"workspace,omitempty"`
+	Candidate string     `json:"candidate,omitempty"`
+	MergeBase string     `json:"merge_base,omitempty"`  // checked
+	Paths     []string   `json:"paths,omitempty"`       // checked: the candidate's diff; rebased: what lands (trunk to merged tree)
+	Base      string     `json:"base,omitempty"`        // rebased
+	Rebased   string     `json:"rebased,omitempty"`     // rebased
+	Commits   int        `json:"commits,omitempty"`     // rebased: candidate commits it squashes
+	Moved     bool       `json:"trunk_moved,omitempty"` // rebased: because trunk moved under the job
+	Attempt   int        `json:"attempt,omitempty"`     // verify started, verify result
+	Verdict   *Verdict   `json:"verdict,omitempty"`     // verify result
+	Flaky     []string   `json:"flaky,omitempty"`       // verify result: failed earlier, passed now
+	Old       string     `json:"old,omitempty"`         // landing
+	New       string     `json:"new,omitempty"`         // landing
+	Approved  bool       `json:"approved,omitempty"`    // landing: a human said so
+	Digest    *Digest    `json:"digest,omitempty"`      // landed
+	Rejection *Rejection `json:"rejection,omitempty"`   // rejected
+	Tip       string     `json:"tip,omitempty"`         // trunk events; resumed with an accepted move
 }
 
 // FileChange is one file in a landed diff.
@@ -132,8 +122,6 @@ type byHuman struct{}
 func (byHuman) Actor() string { return "human" }
 func (byHuman) queueCommand() {}
 
-// Width, on the lander's commands, is how many jobs from the head of the lane it
-// works at once (config verify_width). 0 or 1 is the serial lane: only the head.
 type (
 	// Submit asks to land Candidate from Workspace under a lease.
 	Submit struct{ Agent, LeaseID, Workspace, Candidate string }
@@ -142,24 +130,20 @@ type (
 		byLander
 		Job, MergeBase string
 		Paths          []string
-		Width          int
 	}
 	// RebaseDone reports the one commit squashed onto Base, and Paths, what it changes
 	// on Base: the diff that lands. Moved: trunk moved under a job past this point.
-	// Behind the head, Base is the rebased commit of the job ahead.
 	RebaseDone struct {
 		byLander
 		Job, Base, Rebased string
 		Commits            int
 		Moved              bool
 		Paths              []string
-		Width              int
 	}
 	// StartVerify begins a new attempt, from rebased or (after a crash) from verifying.
 	StartVerify struct {
 		byLander
-		Job   string
-		Width int
+		Job string
 	}
 	// VerifyDone reports one attempt's verdict.
 	VerifyDone struct {
@@ -179,7 +163,6 @@ type (
 		byLander
 		Job       string
 		Rejection Rejection
-		Width     int
 	}
 	// Restart sends a job back to check after a crash.
 	Restart struct {
@@ -218,9 +201,6 @@ var (
 	ErrWrongState = errors.New("command does not apply to the job's state")
 	ErrNotHead    = errors.New("job is not at the head of the lane")
 	ErrTrunkMoved = errors.New("trunk moved outside fleetd; resume with --accept-trunk")
-	// ErrNotYet: behind the head, a rebase that does not build on the job ahead, or
-	// whose outcome holds only on that job's commit, waits until the job is the head.
-	ErrNotYet = errors.New("job waits for the jobs ahead of it")
 )
 
 // Decide returns the events a command produces against state at time now.
@@ -228,27 +208,19 @@ var (
 // unfreeze when a job ends are added by the engine, in the same batch.
 func (s *State) Decide(cmd Command, leases *lease.State, now time.Time) ([]Event, error) {
 	at := now.UTC().Truncate(time.Millisecond) // what survives a JSON round trip, so replay equals live
-	evs, err := s.decide(cmd, leases, at)
-	if err != nil {
-		return nil, err
-	}
-	return s.invalidateBehind(evs, at), nil
-}
-
-func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event, error) {
 	var j Job
 	var err error
-	switch c := cmd.(type) { // the oldest job moves, and up to Width-1 behind it, speculatively; one lane, FIFO
+	switch c := cmd.(type) { // only the oldest job moves: one lane, FIFO
 	case CheckDone:
-		j, err = s.window(c.Job, c.Width, Submitted)
+		j, err = s.head(c.Job, Submitted)
 	case RebaseDone:
-		j, err = s.window(c.Job, c.Width, Checked, Verifying, Landing)
+		j, err = s.head(c.Job, Checked, Verifying, Landing)
 	case StartVerify:
-		j, err = s.window(c.Job, c.Width, Rebased, Verifying)
+		j, err = s.head(c.Job, Rebased, Verifying)
 	case LandDone:
 		j, err = s.head(c.Job, Landing)
 	case Reject:
-		j, err = s.window(c.Job, c.Width, Submitted, Checked, Rebased, Verifying, NeedsHuman, Landing)
+		j, err = s.head(c.Job, Submitted, Checked, Rebased, Verifying, NeedsHuman, Landing)
 	case Restart:
 		j, err = s.head(c.Job, Checked, Rebased)
 	case Approve:
@@ -268,30 +240,18 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 	case CheckDone:
 		return checkDone(j, c, leases, at), nil
 	case RebaseDone:
-		pos := slices.Index(s.Lane, j.ID)
-		var on []string
-		switch {
-		case pos > 0: // speculative: on the commit of the job ahead, which lands first (or this is invalidated)
-			ahead := s.Jobs[s.Lane[pos-1]]
-			if c.Moved || j.State != Checked || !ahead.State.Built() || c.Base != ahead.Rebased {
-				return nil, fmt.Errorf("%w: %s builds on %s's commit %q, not %q", ErrNotYet, j.ID, ahead.ID, ahead.Rebased, c.Base)
-			}
-			on = slices.Clone(s.Lane[:pos])
-		case !c.Moved && c.Base != s.Trunk:
-			// The landed chain is the log's (review B1): a job builds on the trunk the log
-			// records, unless trunk moved outside fleetd, which pauses the lane (A17).
+		// The landed chain is the log's (review B1): a job builds on the trunk the log
+		// records, unless trunk moved outside fleetd, which pauses the lane (A17).
+		if !c.Moved && c.Base != s.Trunk {
 			return nil, fmt.Errorf("%w: rebased onto %s, the log's trunk is %s", ErrTrunkMoved, c.Base, s.Trunk)
 		}
 		// The fence runs on what lands, not only on the candidate's own diff: merging
 		// follows renames, so an edit made on an old base can land in another file (review A, F4).
 		if outside := leases.Policy.Outside(c.Paths, leases.Leases[j.LeaseID]); len(outside) > 0 {
-			if pos > 0 { // what lands is decided on trunk, once the jobs ahead have landed
-				return nil, fmt.Errorf("%w: on %s it touches %v outside its lease", ErrNotYet, c.Base, outside)
-			}
 			msg := fmt.Sprintf("on trunk %s this change lands on %d path(s) outside lease %s (trunk moved those files since your base): fetch trunk, rebase, extend the lease if needed, and resubmit", c.Base, len(outside), j.LeaseID)
 			return []Event{rejected(j, Rejection{Reason: OutOfLease, Message: msg, Paths: outside}, at)}, nil
 		}
-		e.Type, e.Base, e.Rebased, e.Commits, e.Moved, e.Paths, e.SpeculativeOn = JobRebased, c.Base, c.Rebased, c.Commits, c.Moved, c.Paths, on
+		e.Type, e.Base, e.Rebased, e.Commits, e.Moved, e.Paths = JobRebased, c.Base, c.Rebased, c.Commits, c.Moved, c.Paths
 	case StartVerify:
 		e.Type, e.Attempt = JobVerifyStarted, j.Attempt+1
 	case LandDone:
@@ -340,54 +300,17 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 }
 
 // head returns the job if it is the lane's oldest and in an allowed state.
-func (s *State) head(id string, allowed ...JobState) (Job, error) { return s.window(id, 1, allowed...) }
-
-// window returns the job if it is among the lane's w oldest (at least the head) and in an allowed state.
-func (s *State) window(id string, w int, allowed ...JobState) (Job, error) {
+func (s *State) head(id string, allowed ...JobState) (Job, error) {
 	j, ok := s.Jobs[id]
 	switch {
 	case !ok:
 		return j, fmt.Errorf("%w: %s", ErrUnknownJob, id)
 	case !slices.Contains(allowed, j.State):
 		return j, fmt.Errorf("%w: job %s is %s", ErrWrongState, id, j.State)
-	case !slices.Contains(s.Lane[:min(max(w, 1), len(s.Lane))], id): // the state check above means it is in the lane
+	case s.Lane[0] != id: // the state check above means it is in the lane
 		return j, fmt.Errorf("%w: %s", ErrNotHead, id)
 	}
 	return j, nil
-}
-
-// invalidateBehind keeps speculation honest. When a batch ends a job without landing
-// it, sends it back to check, or gives it a new commit, every job built behind it
-// was verified on a tree that will not be trunk: each gets job_verify_invalidated in
-// the same batch, so no later command can land it on that verification.
-func (s *State) invalidateBehind(evs []Event, at time.Time) []Event {
-	for _, ev := range evs {
-		var why string
-		switch ev.Type {
-		case JobRejected:
-			why = fmt.Sprintf("%s was rejected (%s)", ev.Job, ev.Rejection.Reason)
-		case JobRestarted:
-			why = ev.Job + " restarted from check after a crash"
-		case JobRebased:
-			why = fmt.Sprintf("%s was rebased onto %s", ev.Job, ev.Base)
-		case TrunkInitialized, TrunkMovedEvent, QueuePaused, QueueResumed, JobSubmitted, JobResubmitted, JobChecked,
-			JobVerifyStarted, JobVerifyResult, JobParked, JobLanding, JobLanded, JobVerifyInvalidated:
-			continue
-		}
-		pos := slices.Index(s.Lane, ev.Job) // every job these events name is in the lane
-		for _, id := range s.Lane[pos+1:] {
-			if d := s.Jobs[id]; d.State.Built() {
-				inv := job(JobVerifyInvalidated, d, at)
-				inv.BuiltOn, inv.Reason, inv.Attempt, inv.Seconds = ev.Job, why, d.Attempt, d.Spent
-				if d.State == Verifying {
-					inv.Seconds += at.Sub(d.Times.AttemptStart).Seconds()
-				}
-				evs = append(evs, inv)
-			}
-		}
-		return evs
-	}
-	return evs
 }
 
 // submit dedupes first: the same commit under the same lease returns the job
