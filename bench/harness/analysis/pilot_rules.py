@@ -201,8 +201,8 @@ def gate_lines(b: dict, wait_s: float | None = None) -> list[tuple[str, str, str
     # The first landing after `fleet init` needs one computed baseline whatever the reuse does, so the
     # attainable minimum is (attempts + 1) / attempts; the line allows that plus the 0.1 slack.
     first = (1.0 / vf["attempts"]) if vf.get("attempts") else 0.0
-    add(None if spa is None else spa <= MAX_SUITES_PER_ATTEMPT + first, f"full-suite runs per verification attempt <= {MAX_SUITES_PER_ATTEMPT} (+ the one first baseline, {first:.3f})",
-        f"{spa if spa is not None else 'not recorded'} ({vf['full_suite_runs'] if vf['full_suite_runs'] is not None else '-'} runs over {vf['attempts']} attempts; "
+    add(None if spa is None else spa <= MAX_SUITES_PER_ATTEMPT + first, f"full-suite runs per verification attempt <= {MAX_SUITES_PER_ATTEMPT}",
+        f"{spa if spa is not None else 'not recorded'} (limit {MAX_SUITES_PER_ATTEMPT + first:.3f} with the one first baseline; {vf['full_suite_runs'] if vf['full_suite_runs'] is not None else '-'} runs over {vf['attempts']} attempts; "
         f"{vf['baseline_runs'] if vf['baseline_runs'] is not None else '-'} baselines; {vf['landings']} landings, {vf['attempts_per_landing']} attempts per landing)")
     mean = pt["per_task_mean"]
     add(None if mean is None else mean <= MAX_TURNS_PER_TASK, f"protocol turns per task <= {MAX_TURNS_PER_TASK}",
