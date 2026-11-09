@@ -1,0 +1,534 @@
+diff --git a/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py b/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
+index eb93cd7..4ec02b2 100644
+--- a/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
++++ b/fastmcp_slim/fastmcp/server/providers/openapi/__init__.py
+@@ -5,7 +5,7 @@ This module provides OpenAPI integration for FastMCP through the Provider patter
+ Example:
+     ```python
+     from fastmcp import FastMCP
+-    from fastmcp.server.providers.openapi import OpenAPIProvider
++    from fastmcp.server.providers.openapi import OpenAPIProvider, SpecChanges
+     import httpx2
+ 
+     client = httpx2.AsyncClient(base_url="https://api.example.com")
+@@ -20,7 +20,7 @@ from fastmcp.server.providers.openapi.components import (
+     OpenAPITool,
+     ClientFactory,
+ )
+-from fastmcp.server.providers.openapi.provider import OpenAPIProvider
++from fastmcp.server.providers.openapi.provider import OpenAPIProvider, SpecChanges
+ from fastmcp.server.providers.openapi.routing import (
+     ComponentFn,
+     MCPType,
+@@ -38,4 +38,5 @@ __all__ = [
+     "OpenAPITool",
+     "RouteMap",
+     "RouteMapFn",
++    "SpecChanges",
+ ]
+diff --git a/fastmcp_slim/fastmcp/server/providers/openapi/provider.py b/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
+index 1e14a8d..f0d5541 100644
+--- a/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/openapi/provider.py
+@@ -2,13 +2,16 @@
+ 
+ from __future__ import annotations
+ 
++import json
+ import warnings
+ from collections import Counter
+ from collections.abc import AsyncGenerator, Sequence
+ from contextlib import asynccontextmanager
++from dataclasses import dataclass, field
+ from typing import Any, Literal, cast
+ 
+ import httpx2
++import mcp_types
+ from jsonschema_path import SchemaPath
+ 
+ from fastmcp._warnings import FastMCPDeprecationWarning
+@@ -44,6 +47,7 @@ from fastmcp.utilities.versions import VersionSpec, version_sort_key
+ 
+ __all__ = [
+     "OpenAPIProvider",
++    "SpecChanges",
+ ]
+ 
+ logger = get_logger(__name__)
+@@ -59,6 +63,70 @@ def _is_legacy_httpx_client(client: object) -> bool:
+     )
+ 
+ 
++@dataclass
++class _BuiltComponents:
++    """Components parsed from one spec, built off to the side."""
++
++    spec: SchemaPath
++    director: RequestDirector
++    tools: dict[str, OpenAPITool] = field(default_factory=dict)
++    resources: dict[str, OpenAPIResource] = field(default_factory=dict)
++    templates: dict[str, OpenAPIResourceTemplate] = field(default_factory=dict)
++    used_names: dict[str, Counter[str]] = field(
++        default_factory=lambda: {
++            "tool": Counter(),
++            "resource": Counter(),
++            "resource_template": Counter(),
++            "prompt": Counter(),
++        }
++    )
++
++
++@dataclass(frozen=True)
++class SpecChanges:
++    """Component identities that differ between two specs.
++
++    Identities look like `tool:<name>`, `resource:<uri>` and
++    `template:<uri template>`.
++    """
++
++    added: list[str]
++    removed: list[str]
++    changed: list[str]
++
++    @property
++    def has_changes(self) -> bool:
++        return bool(self.added or self.removed or self.changed)
++
++
++def _fingerprint(component: OpenAPITool | OpenAPIResource | OpenAPIResourceTemplate):
++    """Everything about a component a client or the HTTP call depends on."""
++    route = component._route
++    parts: list[Any] = [
++        route.method,
++        route.path,
++        component.description,
++        component.mime_type if not isinstance(component, OpenAPITool) else None,
++        sorted(component.tags),
++    ]
++    if isinstance(component, OpenAPITool):
++        parts += [component.parameters, component.output_schema]
++    elif isinstance(component, OpenAPIResourceTemplate):
++        parts.append(component.parameters)
++    return json.dumps(parts, sort_keys=True, default=str)
++
++
++def _identities(
++    tools: dict[str, OpenAPITool],
++    resources: dict[str, OpenAPIResource],
++    templates: dict[str, OpenAPIResourceTemplate],
++) -> dict[str, str]:
++    identities = {f"tool:{k}": _fingerprint(v) for k, v in tools.items()}
++    identities.update({f"resource:{k}": _fingerprint(v) for k, v in resources.items()})
++    identities.update({f"template:{k}": _fingerprint(v) for k, v in templates.items()})
++    return identities
++
++
+ class OpenAPIProvider(Provider):
+     """Provider that creates MCP components from an OpenAPI specification.
+ 
+@@ -138,38 +206,42 @@ class OpenAPIProvider(Provider):
+         self._mcp_component_fn = mcp_component_fn
+         self._validate_output = validate_output
+ 
+-        # Keep track of names to detect collisions
+-        self._used_names: dict[str, Counter[str]] = {
+-            "tool": Counter(),
+-            "resource": Counter(),
+-            "resource_template": Counter(),
+-            "prompt": Counter(),
+-        }
++        self._route_maps = route_maps
++        self._route_map_fn = route_map_fn
++        self._mcp_names = mcp_names
++        self._tags = tags
++
++        built = self._build(openapi_spec)
++        self._spec = built.spec
++        self._director = built.director
++        self._tools: dict[str, OpenAPITool] = built.tools
++        self._resources: dict[str, OpenAPIResource] = built.resources
++        self._templates: dict[str, OpenAPIResourceTemplate] = built.templates
+ 
+-        # Pre-created component storage
+-        self._tools: dict[str, OpenAPITool] = {}
+-        self._resources: dict[str, OpenAPIResource] = {}
+-        self._templates: dict[str, OpenAPIResourceTemplate] = {}
++    def _build(self, openapi_spec: dict[str, Any]) -> _BuiltComponents:
++        """Parse a spec into a complete, independent set of components.
+ 
+-        # Create openapi-core Spec and RequestDirector
++        Nothing on the provider is touched, so a failure leaves it unchanged.
++        """
+         try:
+-            self._spec = SchemaPath.from_dict(cast(Any, openapi_spec))
+-            self._director = RequestDirector(self._spec)
++            spec = SchemaPath.from_dict(cast(Any, openapi_spec))
++            director = RequestDirector(spec)
+         except Exception as e:
+             logger.exception("Failed to initialize RequestDirector")
+             raise ValueError(f"Invalid OpenAPI specification: {e}") from e
+ 
++        built = _BuiltComponents(spec=spec, director=director)
+         http_routes = parse_openapi_to_http_routes(openapi_spec)
+ 
+         # Process routes
+-        route_maps = (route_maps or []) + DEFAULT_ROUTE_MAPPINGS
++        route_maps = (self._route_maps or []) + DEFAULT_ROUTE_MAPPINGS
+         for route in http_routes:
+             route_map = _determine_route_type(route, route_maps)
+             route_type = route_map.mcp_type
+ 
+-            if route_map_fn is not None:
++            if self._route_map_fn is not None:
+                 try:
+-                    result = route_map_fn(route, route_type)
++                    result = self._route_map_fn(route, route_type)
+                     if result is not None:
+                         route_type = result
+                         logger.debug(
+@@ -182,19 +254,85 @@ class OpenAPIProvider(Provider):
+                         f"Using default values."
+                     )
+ 
+-            component_name = self._generate_default_name(route, mcp_names)
+-            route_tags = set(route.tags) | route_map.mcp_tags | (tags or set())
++            component_name = self._generate_default_name(route, self._mcp_names)
++            route_tags = set(route.tags) | route_map.mcp_tags | (self._tags or set())
+ 
+             if route_type == MCPType.TOOL:
+-                self._create_openapi_tool(route, component_name, tags=route_tags)
++                self._create_openapi_tool(built, route, component_name, tags=route_tags)
+             elif route_type == MCPType.RESOURCE:
+-                self._create_openapi_resource(route, component_name, tags=route_tags)
++                self._create_openapi_resource(
++                    built, route, component_name, tags=route_tags
++                )
+             elif route_type == MCPType.RESOURCE_TEMPLATE:
+-                self._create_openapi_template(route, component_name, tags=route_tags)
++                self._create_openapi_template(
++                    built, route, component_name, tags=route_tags
++                )
+             elif route_type == MCPType.EXCLUDE:
+                 logger.debug(f"Excluding route: {route.method} {route.path}")
+ 
+-        logger.debug(f"Created OpenAPIProvider with {len(http_routes)} routes")
++        logger.debug(f"Built OpenAPIProvider components from {len(http_routes)} routes")
++        return built
++
++    async def refresh(self, openapi_spec: dict[str, Any]) -> SpecChanges:
++        """Replace the provider's components with ones built from a new spec.
++
++        The new spec is parsed with the options given to the constructor. The
++        HTTP client is unchanged. If the spec cannot be loaded, `ValueError` is
++        raised and the previous components keep being served. Otherwise all
++        components switch together, and calls already running finish against
++        the component they started with.
++
++        If called inside an MCP request, the session is notified that the tool
++        and/or resource lists changed.
++
++        Returns:
++            The component identities added, removed and changed.
++        """
++        built = self._build(openapi_spec)
++
++        before = _identities(self._tools, self._resources, self._templates)
++        after = _identities(built.tools, built.resources, built.templates)
++
++        # No await between here and the end of the swap, so readers never see a mix.
++        self._spec = built.spec
++        self._director = built.director
++        self._tools = built.tools
++        self._resources = built.resources
++        self._templates = built.templates
++
++        changes = SpecChanges(
++            added=sorted(after.keys() - before.keys()),
++            removed=sorted(before.keys() - after.keys()),
++            changed=sorted(
++                k for k in before.keys() & after.keys() if before[k] != after[k]
++            ),
++        )
++        await self._notify(changes)
++        return changes
++
++    async def _notify(self, changes: SpecChanges) -> None:
++        """Tell the current session, if any, which lists changed."""
++        affected = changes.added + changes.removed + changes.changed
++        tools_changed = any(i.startswith("tool:") for i in affected)
++        resources_changed = any(not i.startswith("tool:") for i in affected)
++        if not (tools_changed or resources_changed):
++            return
++
++        from fastmcp.server.context import _current_context
++
++        context = _current_context.get()
++        if context is None:
++            return
++        try:
++            context.session  # noqa: B018 - raises when there is no session
++            if tools_changed:
++                await context.send_notification(mcp_types.ToolListChangedNotification())
++            if resources_changed:
++                await context.send_notification(
++                    mcp_types.ResourceListChangedNotification()
++                )
++        except RuntimeError:
++            logger.debug("No session available; skipping list-changed notifications")
+ 
+     @classmethod
+     def _create_default_client(cls, openapi_spec: dict[str, Any]) -> httpx2.AsyncClient:
+@@ -247,11 +385,12 @@ class OpenAPIProvider(Provider):
+ 
+     def _get_unique_name(
+         self,
++        built: _BuiltComponents,
+         name: str,
+         component_type: Literal["tool", "resource", "resource_template", "prompt"],
+     ) -> str:
+         """Ensure the name is unique by appending numbers if needed."""
+-        used_names = self._used_names[component_type]
++        used_names = built.used_names[component_type]
+         used_names[name] += 1
+         if used_names[name] == 1:
+             return name
+@@ -270,6 +409,7 @@ class OpenAPIProvider(Provider):
+ 
+     def _create_openapi_tool(
+         self,
++        built: _BuiltComponents,
+         route: HTTPRoute,
+         name: str,
+         tags: set[str],
+@@ -293,7 +433,7 @@ class OpenAPIProvider(Provider):
+                 permissive["x-fastmcp-wrap-result"] = True
+             output_schema = permissive
+ 
+-        tool_name = self._get_unique_name(name, "tool")
++        tool_name = self._get_unique_name(built, name, "tool")
+         base_description = (
+             route.description
+             or route.summary
+@@ -304,7 +444,7 @@ class OpenAPIProvider(Provider):
+             client=self._client,
+             client_factory=self._client_factory,
+             route=route,
+-            director=self._director,
++            director=built.director,
+             name=tool_name,
+             description=base_description,
+             parameters=combined_schema,
+@@ -319,16 +459,17 @@ class OpenAPIProvider(Provider):
+             except Exception as e:
+                 logger.warning(f"Error in component_fn for tool {tool_name}: {e}")
+ 
+-        self._tools[tool.name] = tool
++        built.tools[tool.name] = tool
+ 
+     def _create_openapi_resource(
+         self,
++        built: _BuiltComponents,
+         route: HTTPRoute,
+         name: str,
+         tags: set[str],
+     ) -> None:
+         """Create and register an OpenAPIResource."""
+-        resource_name = self._get_unique_name(name, "resource")
++        resource_name = self._get_unique_name(built, name, "resource")
+         resource_uri = f"resource://{resource_name}"
+         base_description = (
+             route.description or route.summary or f"Represents {route.path}"
+@@ -338,7 +479,7 @@ class OpenAPIProvider(Provider):
+             client=self._client,
+             client_factory=self._client_factory,
+             route=route,
+-            director=self._director,
++            director=built.director,
+             uri=resource_uri,
+             name=resource_name,
+             description=base_description,
+@@ -355,16 +496,17 @@ class OpenAPIProvider(Provider):
+                     f"Error in component_fn for resource {resource_uri}: {e}"
+                 )
+ 
+-        self._resources[str(resource.uri)] = resource
++        built.resources[str(resource.uri)] = resource
+ 
+     def _create_openapi_template(
+         self,
++        built: _BuiltComponents,
+         route: HTTPRoute,
+         name: str,
+         tags: set[str],
+     ) -> None:
+         """Create and register an OpenAPIResourceTemplate."""
+-        template_name = self._get_unique_name(name, "resource_template")
++        template_name = self._get_unique_name(built, name, "resource_template")
+ 
+         path_params = sorted(p.name for p in route.parameters if p.location == "path")
+         uri_template_str = f"resource://{template_name}"
+@@ -401,7 +543,7 @@ class OpenAPIProvider(Provider):
+             client=self._client,
+             client_factory=self._client_factory,
+             route=route,
+-            director=self._director,
++            director=built.director,
+             uri_template=uri_template_str,
+             name=template_name,
+             description=base_description,
+@@ -419,7 +561,7 @@ class OpenAPIProvider(Provider):
+                     f"Error in component_fn for template {uri_template_str}: {e}"
+                 )
+ 
+-        self._templates[template.uri_template] = template
++        built.templates[template.uri_template] = template
+ 
+     # -------------------------------------------------------------------------
+     # Provider interface
+diff --git a/tests/server/providers/openapi/test_refresh.py b/tests/server/providers/openapi/test_refresh.py
+new file mode 100644
+index 0000000..5b79038
+--- /dev/null
++++ b/tests/server/providers/openapi/test_refresh.py
+@@ -0,0 +1,141 @@
++"""Tests for OpenAPIProvider.refresh."""
++
++import copy
++from typing import Any
++
++import httpx2
++import mcp_types
++import pytest
++
++from fastmcp import Client, Context, FastMCP
++from fastmcp.server.providers.openapi import (
++    MCPType,
++    OpenAPIProvider,
++    RouteMap,
++    SpecChanges,
++)
++
++
++def _op(op_id: str, description: str = "d", **extra: Any) -> dict[str, Any]:
++    return {
++        "operationId": op_id,
++        "description": description,
++        "responses": {"200": {"description": "ok"}},
++        **extra,
++    }
++
++
++def _spec(paths: dict[str, Any]) -> dict[str, Any]:
++    return {
++        "openapi": "3.0.0",
++        "info": {"title": "t", "version": "1"},
++        "servers": [{"url": "https://api.example.com"}],
++        "paths": paths,
++    }
++
++
++SPEC_V1 = _spec(
++    {
++        "/users": {"get": _op("list_users"), "post": _op("create_user")},
++        "/status": {"get": _op("status")},
++    }
++)
++MAPS = [RouteMap(pattern=r"^/status$", mcp_type=MCPType.RESOURCE)]
++
++
++def make() -> OpenAPIProvider:
++    client = httpx2.AsyncClient(base_url="https://api.example.com")
++    return OpenAPIProvider(SPEC_V1, client=client, route_maps=MAPS)
++
++
++async def test_same_spec_no_changes():
++    provider = make()
++    changes = await provider.refresh(copy.deepcopy(SPEC_V1))
++    assert changes == SpecChanges([], [], [])
++    assert not changes.has_changes
++    assert set(provider._tools) == {"list_users", "create_user"}
++
++
++async def test_added_removed_changed_sorted():
++    provider = make()
++    v2 = copy.deepcopy(SPEC_V1)
++    del v2["paths"]["/users"]["post"]
++    v2["paths"]["/users"]["get"]["description"] = "new"
++    v2["paths"]["/zeta"] = {"get": _op("zeta")}
++    v2["paths"]["/alpha"] = {"get": _op("alpha")}
++    v2["paths"]["/status"]["get"]["responses"]["200"]["content"] = {
++        "text/plain": {"schema": {"type": "string"}}
++    }
++    changes = await provider.refresh(v2)
++    assert changes.added == ["tool:alpha", "tool:zeta"]
++    assert changes.removed == ["tool:create_user"]
++    assert changes.changed == ["resource:resource://status", "tool:list_users"]
++    assert changes.has_changes
++    assert set(provider._tools) == {"list_users", "alpha", "zeta"}
++
++
++async def test_no_suffixed_duplicates_and_path_change():
++    provider = make()
++    await provider.refresh(copy.deepcopy(SPEC_V1))
++    await provider.refresh(copy.deepcopy(SPEC_V1))
++    assert "list_users_2" not in provider._tools
++    v2 = copy.deepcopy(SPEC_V1)
++    v2["paths"]["/people"] = v2["paths"].pop("/users")
++    changes = await provider.refresh(v2)
++    assert changes.changed == ["tool:create_user", "tool:list_users"]
++
++
++async def test_options_reused_and_servers_not_required():
++    client = httpx2.AsyncClient(base_url="https://api.example.com")
++    provider = OpenAPIProvider(
++        SPEC_V1, client=client, route_maps=MAPS, tags={"x"}, mcp_names={"status": "st"}
++    )
++    v2 = copy.deepcopy(SPEC_V1)
++    del v2["servers"]
++    await provider.refresh(v2)
++    assert "resource://st" in provider._resources
++    assert provider._tools["list_users"].tags >= {"x"}
++    assert provider._tools["list_users"]._client is client
++
++
++async def test_invalid_spec_keeps_previous():
++    provider = make()
++    before = dict(provider._tools)
++    with pytest.raises(ValueError):
++        await provider.refresh({"openapi": "3.0.0", "paths": 5})  # type: ignore[dict-item]
++    assert provider._tools == before
++
++
++async def test_notifications_in_request():
++    provider = make()
++    mcp = FastMCP("m")
++    mcp.add_provider(provider)
++    v2 = copy.deepcopy(SPEC_V1)
++    v2["paths"]["/new"] = {"get": _op("new_tool")}
++    seen: list[Any] = []
++
++    @mcp.tool
++    async def reload(ctx: Context) -> list[str]:
++        sent = ctx.send_notification
++
++        async def spy(n):
++            seen.append(type(n))
++            await sent(n)
++
++        ctx.send_notification = spy  # type: ignore[method-assign]
++        changes = await provider.refresh(v2)
++        return changes.added
++
++    async with Client(mcp) as client:
++        result = await client.call_tool("reload", {})
++        assert result.data == ["tool:new_tool"]
++        names = {t.name for t in await client.list_tools()}
++        assert "new_tool" in names
++    assert seen == [mcp_types.ToolListChangedNotification]
++
++
++async def test_no_notification_outside_request():
++    provider = make()
++    v2 = copy.deepcopy(SPEC_V1)
++    v2["paths"]["/new"] = {"get": _op("new_tool")}
++    assert (await provider.refresh(v2)).added == ["tool:new_tool"]

@@ -1,4 +1,4 @@
-pooled tasks: 16 over ['langchain_v1', 'dspy']; 10,000 paired bootstrap resamples, 95% percentile interval
+pooled tasks: 24 over ['langchain_v1', 'dspy', 'fastmcp-v2']; 10,000 paired bootstrap resamples, 95% percentile interval
 
 R1 primary: list-price cost per task, S3 - S2 (supports if < 0)
   langchain_v1  fork-agent               S3=   0.254 S2=   0.219 diff=  +0.035
@@ -17,7 +17,15 @@ R1 primary: list-price cost per task, S3 - S2 (supports if < 0)
   dspy          tool-approval            S3=   0.184 S2=   0.169 diff=  +0.016
   dspy          fs-tools                 S3=   0.180 S2=   0.227 diff=  -0.047
   dspy          settings-json            S3=   0.209 S2=   0.145 diff=  +0.065
-  mean paired difference +0.0383; 95% interval [-0.0005, +0.0962]: straddles 0
+  fastmcp-v2    provider-cache           S3=   0.437 S2=   0.564 diff=  -0.127
+  fastmcp-v2    mount-no-middleware      S3=   0.249 S2=   0.414 diff=  -0.165
+  fastmcp-v2    openapi-client-factory   S3=   0.311 S2=   0.239 diff=  +0.072
+  fastmcp-v2    sync-tool-cancel         S3=   0.458 S2=   0.362 diff=  +0.096
+  fastmcp-v2    template-transform       S3=   0.458 S2=   0.479 diff=  -0.021
+  fastmcp-v2    tool-tree                S3=   0.237 S2=   0.219 diff=  +0.018
+  fastmcp-v2    openapi-refresh          S3=   0.279 S2=   0.280 diff=  -0.000
+  fastmcp-v2    task-by-id               S3=   0.256 S2=   0.259 diff=  -0.003
+  mean paired difference +0.0201; 95% interval [-0.0170, +0.0648]: straddles 0
 
 R2 guard: hidden pass, S3 - S0 (falsified if S3 passes 2+ fewer and interval excludes 0)
   langchain_v1  fork-agent               S3=   0.000 S0=   1.000 diff=  -1.000
@@ -36,7 +44,15 @@ R2 guard: hidden pass, S3 - S0 (falsified if S3 passes 2+ fewer and interval exc
   dspy          tool-approval            S3=   1.000 S0=   1.000 diff=  +0.000
   dspy          fs-tools                 S3=   1.000 S0=   1.000 diff=  +0.000
   dspy          settings-json            S3=   1.000 S0=   1.000 diff=  +0.000
-  mean paired difference -0.1875; 95% interval [-0.3750, +0.0000]: straddles 0
+  fastmcp-v2    provider-cache           S3=   0.000 S0=   1.000 diff=  -1.000
+  fastmcp-v2    mount-no-middleware      S3=   0.000 S0=   1.000 diff=  -1.000
+  fastmcp-v2    openapi-client-factory   S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    sync-tool-cancel         S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    template-transform       S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    tool-tree                S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    openapi-refresh          S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    task-by-id               S3=   1.000 S0=   1.000 diff=  +0.000
+  mean paired difference -0.2083; 95% interval [-0.3750, -0.0417]: entirely below 0
 
 R4 secondary: list-price cost per task, S3 - S4 (reported either way)
   langchain_v1  fork-agent               S3=   0.254 S4=   0.204 diff=  +0.050
@@ -55,7 +71,15 @@ R4 secondary: list-price cost per task, S3 - S4 (reported either way)
   dspy          tool-approval            S3=   0.184 S4=   0.210 diff=  -0.025
   dspy          fs-tools                 S3=   0.180 S4=   0.198 diff=  -0.018
   dspy          settings-json            S3=   0.209 S4=   0.154 diff=  +0.055
-  mean paired difference +0.0281; 95% interval [-0.0053, +0.0731]: straddles 0
+  fastmcp-v2    provider-cache           S3=   0.437 S4=   0.567 diff=  -0.130
+  fastmcp-v2    mount-no-middleware      S3=   0.249 S4=   0.529 diff=  -0.280
+  fastmcp-v2    openapi-client-factory   S3=   0.311 S4=   0.228 diff=  +0.083
+  fastmcp-v2    sync-tool-cancel         S3=   0.458 S4=   0.399 diff=  +0.058
+  fastmcp-v2    template-transform       S3=   0.458 S4=   0.530 diff=  -0.071
+  fastmcp-v2    tool-tree                S3=   0.237 S4=   0.199 diff=  +0.038
+  fastmcp-v2    openapi-refresh          S3=   0.279 S4=   0.254 diff=  +0.026
+  fastmcp-v2    task-by-id               S3=   0.256 S4=   0.177 diff=  +0.079
+  mean paired difference +0.0105; 95% interval [-0.0304, +0.0503]: straddles 0
 
 R1 descriptive: tokens per task, S3 - S2
   langchain_v1  fork-agent               S3=410865.000 S2=275336.000 diff=+135529.000
@@ -74,12 +98,22 @@ R1 descriptive: tokens per task, S3 - S2
   dspy          tool-approval            S3=238270.000 S2=148525.000 diff=+89745.000
   dspy          fs-tools                 S3=160163.000 S2=224741.000 diff=-64578.000
   dspy          settings-json            S3=295929.000 S2=105984.000 diff=+189945.000
-  mean paired difference +232068.1875; 95% interval [+15820.0000, +595009.9375]: entirely above 0
+  fastmcp-v2    provider-cache           S3=1202394.000 S2=1332492.000 diff=-130098.000
+  fastmcp-v2    mount-no-middleware      S3=559755.000 S2=989054.000 diff=-429299.000
+  fastmcp-v2    openapi-client-factory   S3=583994.000 S2=314451.000 diff=+269543.000
+  fastmcp-v2    sync-tool-cancel         S3=1044061.000 S2=650733.000 diff=+393328.000
+  fastmcp-v2    template-transform       S3=937248.000 S2=818733.000 diff=+118515.000
+  fastmcp-v2    tool-tree                S3=325874.000 S2=249965.000 diff=+75909.000
+  fastmcp-v2    openapi-refresh          S3=482361.000 S2=450623.000 diff=+31738.000
+  fastmcp-v2    task-by-id               S3=524681.000 S2=490841.000 diff=+33840.000
+  mean paired difference +169856.9583; 95% interval [+1908.5000, +430510.2500]: entirely above 0
 
 R3: wall-clock to the last landing, S3 against S0, per workload (run-level, no interval at one run per setup)
   langchain_v1  S0=  26.7 min  S2=  12.4 min  S4=  12.9 min  S3=  25.2 min   S3-S0=-1.5 min
   dspy          S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3=  33.7 min   S3-S0=-5.9 min
+  fastmcp-v2    S0=  56.1 min  S2=  37.8 min  S4=  40.5 min  S3=  80.9 min   S3-S0=+24.8 min
 
 cost per landed, hidden-passing change (run-level, the protocol's primary measure as a ratio)
   langchain_v1  S0=$0.259  S2=$0.297  S4=$0.266  S3=$0.381
   dspy          S0=$0.228  S2=$0.294  S4=$0.311  S3=$0.352
+  fastmcp-v2    S0=$0.329  S2=$0.352  S4=$0.360  S3=$0.447

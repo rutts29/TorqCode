@@ -1,0 +1,69 @@
+run  workload    setup  agents  pass  land  wall s  throttle s  cpu s   input  cache w  cache r  output  tok/landed  wasted  explore  cost   reported  cw share  confl  red  broken  flaky  regr  blocked  5h % 
+---  ----------  -----  ------  ----  ----  ------  ----------  ------  -----  -------  -------  ------  ----------  ------  -------  -----  --------  --------  -----  ---  ------  -----  ----  -------  -----
+S0   fastmcp-v2  S0     1       8/8   8/8   3364.9  0.0         4528.2  208    339.3k   3.77M    89.7k   525.0k      0       1.27M    $2.63  $2.63     8%        0      0    0       0      0     66       5.0  
+S2   fastmcp-v2  S2     4       8/8   8/8   2267.4  0.0         4944.1  248    352.9k   4.85M    91.8k   662.1k      0       1.31M    $2.82  $2.82     7%        1      0    0       0      0     53       8.0  
+S4   fastmcp-v2  S4     4       8/8   8/8   2430.7  0.0         6317.5  262    352.2k   5.47M    92.6k   739.1k      0       1.21M    $2.88  $2.88     6%        1      0    0       1      0     88       5.0  
+S3   fastmcp-v2  S3     4       6/8   6/8   4852.9  0.0         9113.5  256    385.0k   5.21M    62.3k   943.4k      1.76M   1.25M    $2.68  $2.00     7%        0      2    0       0      0     53       -14.0
+* = fake agent, synthetic tokens
+
+Workload fastmcp-v2: 4 run(s), {'S0': 1, 'S2': 1, 'S4': 1, 'S3': 1}; load at start [0.9, 1.14, 2.44, 1.81], similar; dates ['2026-11-09'], same day; models ['claude-sonnet-5-5']
+
+Paired per-task differences against S0, mean over each setup's runs (B - S0):
+
+S2 - S0: 1 vs 1 run(s), 8 common task(s)
+task                    hidden_pass S0  hidden_pass S2  hidden_pass diff  tokens S0  tokens S2  tokens diff  cost S0  cost S2  cost diff  rejections S0  rejections S2  rejections diff
+mount-no-middleware     1.00            1.00            +0.00             876.5k     989.1k     +112.5k      0.39     0.41     +0.02      0.00           0.00           +0.00          
+openapi-client-factory  1.00            1.00            +0.00             304.9k     314.5k     +9.6k        0.24     0.24     -0.00      0.00           0.00           +0.00          
+openapi-refresh         1.00            1.00            +0.00             440.5k     450.6k     +10.1k       0.27     0.28     +0.01      0.00           0.00           +0.00          
+provider-cache          1.00            1.00            +0.00             798.9k     1.33M      +533.6k      0.48     0.56     +0.08      0.00           1.00           +1.00          
+sync-tool-cancel        1.00            1.00            +0.00             553.3k     650.7k     +97.4k       0.33     0.36     +0.03      0.00           0.00           +0.00          
+task-by-id              1.00            1.00            +0.00             276.8k     490.8k     +214.0k      0.22     0.26     +0.04      0.00           0.00           +0.00          
+template-transform      1.00            1.00            +0.00             765.7k     818.7k     +53.1k       0.50     0.48     -0.02      0.00           0.00           +0.00          
+tool-tree               1.00            1.00            +0.00             183.3k     250.0k     +66.6k       0.20     0.22     +0.02      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +137112.125; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.023; one run per setup, so no interval
+  rejections: mean paired difference +0.125; one run per setup, so no interval
+
+S4 - S0: 1 vs 1 run(s), 8 common task(s)
+task                    hidden_pass S0  hidden_pass S4  hidden_pass diff  tokens S0  tokens S4  tokens diff  cost S0  cost S4  cost diff  rejections S0  rejections S4  rejections diff
+mount-no-middleware     1.00            1.00            +0.00             876.5k     1.61M      +737.5k      0.39     0.53     +0.14      0.00           0.00           +0.00          
+openapi-client-factory  1.00            1.00            +0.00             304.9k     301.0k     -3.9k        0.24     0.23     -0.01      0.00           0.00           +0.00          
+openapi-refresh         1.00            1.00            +0.00             440.5k     422.9k     -17.5k       0.27     0.25     -0.01      0.00           0.00           +0.00          
+provider-cache          1.00            1.00            +0.00             798.9k     1.29M      +493.4k      0.48     0.57     +0.08      0.00           1.00           +1.00          
+sync-tool-cancel        1.00            1.00            +0.00             553.3k     874.0k     +320.7k      0.33     0.40     +0.07      0.00           0.00           +0.00          
+task-by-id              1.00            1.00            +0.00             276.8k     237.2k     -39.6k       0.22     0.18     -0.04      0.00           0.00           +0.00          
+template-transform      1.00            1.00            +0.00             765.7k     991.0k     +225.4k      0.50     0.53     +0.03      0.00           0.00           +0.00          
+tool-tree               1.00            1.00            +0.00             183.3k     180.5k     -2.9k        0.20     0.20     +0.00      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference +0.000; one run per setup, so no interval
+  tokens: mean paired difference +214132.125; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.031; one run per setup, so no interval
+  rejections: mean paired difference +0.125; one run per setup, so no interval
+
+S3 - S0: 1 vs 1 run(s), 8 common task(s)
+task                    hidden_pass S0  hidden_pass S3  hidden_pass diff  tokens S0  tokens S3  tokens diff  cost S0  cost S3  cost diff  rejections S0  rejections S3  rejections diff
+mount-no-middleware     1.00            0.00            -1.00             876.5k     559.8k     -316.8k      0.39     0.25     -0.14      0.00           0.00           +0.00          
+openapi-client-factory  1.00            1.00            +0.00             304.9k     584.0k     +279.1k      0.24     0.31     +0.07      0.00           1.00           +1.00          
+openapi-refresh         1.00            1.00            +0.00             440.5k     482.4k     +41.9k       0.27     0.28     +0.01      0.00           0.00           +0.00          
+provider-cache          1.00            0.00            -1.00             798.9k     1.20M      +403.5k      0.48     0.44     -0.05      0.00           1.00           +1.00          
+sync-tool-cancel        1.00            1.00            +0.00             553.3k     1.04M      +490.7k      0.33     0.46     +0.13      0.00           0.00           +0.00          
+task-by-id              1.00            1.00            +0.00             276.8k     524.7k     +247.9k      0.22     0.26     +0.04      0.00           0.00           +0.00          
+template-transform      1.00            1.00            +0.00             765.7k     937.2k     +171.6k      0.50     0.46     -0.04      0.00           0.00           +0.00          
+tool-tree               1.00            1.00            +0.00             183.3k     325.9k     +142.5k      0.20     0.24     +0.04      0.00           0.00           +0.00          
+  hidden tests pass (1/0): mean paired difference -0.250; one run per setup, so no interval
+  tokens: mean paired difference +182546.625; one run per setup, so no interval
+  computed cost, $: mean paired difference +0.007; one run per setup, so no interval
+  rejections: mean paired difference +0.250; one run per setup, so no interval
+
+Task order per setup: [('S0', 'fixed'), ('S2', 'fixed'), ('S3', 'fixed'), ('S4', 'fixed')]
+
+Similarity of landed diffs (difflib ratio over changed lines), per task, by pair of setups:
+  S0 vs S2: mean 0.53 over 8 tasks: mount-no-middleware 0.50, openapi-client-factory 0.60, openapi-refresh 0.43, provider-cache 0.51, sync-tool-cancel 0.55, task-by-id 0.82, template-transform 0.30, tool-tree 0.52
+  S0 vs S3: mean 0.51 over 6 tasks: openapi-client-factory 0.56, openapi-refresh 0.42, sync-tool-cancel 0.48, task-by-id 0.67, template-transform 0.38, tool-tree 0.56
+  S0 vs S4: mean 0.50 over 8 tasks: mount-no-middleware 0.53, openapi-client-factory 0.57, openapi-refresh 0.41, provider-cache 0.30, sync-tool-cancel 0.54, task-by-id 0.69, template-transform 0.42, tool-tree 0.54
+  S2 vs S3: mean 0.49 over 6 tasks: openapi-client-factory 0.59, openapi-refresh 0.36, sync-tool-cancel 0.47, task-by-id 0.75, template-transform 0.33, tool-tree 0.44
+  S2 vs S4: mean 0.49 over 8 tasks: mount-no-middleware 0.65, openapi-client-factory 0.59, openapi-refresh 0.37, provider-cache 0.33, sync-tool-cancel 0.43, task-by-id 0.76, template-transform 0.30, tool-tree 0.46
+  S3 vs S4: mean 0.51 over 6 tasks: openapi-client-factory 0.52, openapi-refresh 0.42, sync-tool-cancel 0.49, task-by-id 0.79, template-transform 0.34, tool-tree 0.52
+
+Tool calls per run (workload/setup): {"fastmcp-v2/S0": {"Bash": 97, "Read": 1}, "fastmcp-v2/S2": {"Bash": 117}, "fastmcp-v2/S4": {"Bash": 120, "Read": 3, "Write": 2, "bash": 1}, "fastmcp-v2/S3": {"Bash": 91, "mcp__fleet__lease_acquire": 14, "mcp__fleet__land_wait": 14, "mcp__fleet__board_intents": 8, "mcp__fleet__land_submit": 8, "mcp__fleet__trunk_digest": 7, "Read": 4, "Write": 2, "mcp__fleet__lease_extend": 1, "mcp__fleet__workspace_sync": 1, "bash": 1}}
+

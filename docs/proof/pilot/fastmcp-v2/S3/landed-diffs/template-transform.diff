@@ -1,0 +1,507 @@
+diff --git a/fastmcp_slim/fastmcp/resources/template_transform.py b/fastmcp_slim/fastmcp/resources/template_transform.py
+new file mode 100644
+index 0000000..4c501bd
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/resources/template_transform.py
+@@ -0,0 +1,264 @@
++"""Transform resource templates: rename, hide and default URI template parameters."""
++
++from __future__ import annotations
++
++import copy
++import re
++from dataclasses import dataclass
++from typing import Any
++
++from pydantic import Field, PrivateAttr
++from pydantic.json_schema import SkipJsonSchema
++
++from fastmcp.resources.base import ResourceResult
++from fastmcp.resources.template import (
++    ResourceTemplate,
++    expand_uri_template,
++    extract_query_params,
++)
++from fastmcp.utilities.types import FastMCPBaseModel, NotSet
++
++_PATH_PARAM = re.compile(r"\{([\w-]+)(\*?)\}")
++_QUERY_EXPR = re.compile(r"\{\?([^}]+)\}")
++
++
++def _norm(name: str) -> str:
++    return name.replace("-", "_")
++
++
++def _template_params(uri_template: str) -> tuple[set[str], set[str]]:
++    """Normalized (path, query) parameter names of a URI template."""
++    path = {_norm(m.group(1)) for m in _PATH_PARAM.finditer(uri_template)}
++    query = {_norm(p) for p in extract_query_params(uri_template)}
++    return path, query
++
++
++@dataclass
++class TemplateArgTransform:
++    """How to transform one parameter of a resource template.
++
++    Attributes:
++        name: New parameter name.
++        description: New description in the parameters schema.
++        default: Default value. `NotSet` means no default.
++        hide: Remove the parameter from what clients see; requires a default.
++    """
++
++    name: str | None = None
++    description: str | None = None
++    default: Any = NotSet
++    hide: bool = False
++
++
++class TransformedResourceTemplate(ResourceTemplate):
++    """A resource template derived from another one with reshaped parameters.
++
++    Reads are mapped back onto the parent template, so this works for any
++    parent, including templates from mounted servers.
++    """
++
++    parent: SkipJsonSchema[ResourceTemplate] = Field(exclude=True)
++
++    # visible parameter name -> parent parameter name (normalized)
++    _to_parent: dict[str, str] = PrivateAttr(default_factory=dict)
++    # parent parameter name -> value passed on every read
++    _hidden: dict[str, Any] = PrivateAttr(default_factory=dict)
++    # visible query parameter name -> value used when a URI omits it
++    _query_defaults: dict[str, Any] = PrivateAttr(default_factory=dict)
++
++    @classmethod
++    def from_template(
++        cls,
++        template: ResourceTemplate,
++        *,
++        uri_template: str | None = None,
++        name: str | None = None,
++        title: str | None = None,
++        description: str | None = None,
++        mime_type: str | None = None,
++        tags: set[str] | None = None,
++        meta: dict[str, Any] | None = None,
++        arguments: dict[str, TemplateArgTransform] | None = None,
++    ) -> TransformedResourceTemplate:
++        """Create a transformed template from `template`."""
++        parent_template = template.uri_template
++        path_params, query_params = _template_params(parent_template)
++        all_params = path_params | query_params
++
++        args = {_norm(k): v for k, v in (arguments or {}).items()}
++        unknown = set(args) - all_params
++        if unknown:
++            raise ValueError(
++                f"Unknown template parameters {sorted(unknown)}; "
++                f"the template has {sorted(all_params)}"
++            )
++
++        to_parent: dict[str, str] = {}
++        hidden: dict[str, Any] = {}
++        query_defaults: dict[str, Any] = {}
++        renames: dict[str, str] = {}  # parent name -> visible name
++        for param in sorted(all_params):
++            arg = args.get(param, TemplateArgTransform())
++            if arg.hide:
++                if arg.default is NotSet:
++                    raise ValueError(f"Hidden parameter {param!r} requires a default")
++                if param in path_params and uri_template is None:
++                    raise ValueError(
++                        f"Cannot hide path parameter {param!r} without an "
++                        "explicit uri_template"
++                    )
++                hidden[param] = arg.default
++                continue
++            if arg.default is not NotSet:
++                if param in path_params:
++                    raise ValueError(f"Path parameter {param!r} cannot have a default")
++                query_defaults[param] = arg.default
++            new_name = _norm(arg.name) if arg.name else param
++            if new_name in to_parent:
++                raise ValueError(
++                    f"Parameters {to_parent[new_name]!r} and {param!r} both map "
++                    f"to {new_name!r}"
++                )
++            to_parent[new_name] = param
++            renames[param] = new_name
++
++        if uri_template is None:
++            new_uri = cls._rewrite_uri(parent_template, renames, set(hidden))
++        else:
++            new_uri = uri_template
++            given_path, given_query = _template_params(new_uri)
++            if (given_path | given_query) != set(to_parent):
++                raise ValueError(
++                    f"uri_template parameters {sorted(given_path | given_query)} "
++                    f"must be exactly the visible parameters {sorted(to_parent)}"
++                )
++
++        query_defaults = {renames[p]: v for p, v in query_defaults.items()}
++
++        parameters = copy.deepcopy(template.parameters)
++        props = parameters.get("properties", {})
++        new_props: dict[str, Any] = {}
++        for key, schema in props.items():
++            p = _norm(key)
++            if p in hidden:
++                continue
++            new_key = renames.get(p, key)
++            arg = args.get(p)
++            if arg is not None and arg.description is not None:
++                schema["description"] = arg.description
++            if renames.get(p) in query_defaults:
++                schema["default"] = query_defaults[renames[p]]
++            new_props[new_key] = schema
++        if "properties" in parameters:
++            parameters["properties"] = new_props
++        if "required" in parameters:
++            required = [
++                renames.get(_norm(r), r)
++                for r in parameters["required"]
++                if _norm(r) not in hidden
++            ]
++            if required:
++                parameters["required"] = required
++            else:
++                del parameters["required"]
++
++        transformed = cls(
++            parent=template,
++            uri_template=new_uri,
++            name=name if name is not None else template.name,
++            title=title if title is not None else template.title,
++            description=description
++            if description is not None
++            else template.description,
++            mime_type=mime_type if mime_type is not None else template.mime_type,
++            tags=tags if tags is not None else template.tags,
++            meta=meta if meta is not None else template.meta,
++            version=template.version,
++            annotations=template.annotations,
++            icons=template.icons,
++            auth=template.auth,
++            security=template.security,
++            task_config=template.task_config,
++            parameters=parameters,
++        )
++        transformed._to_parent = to_parent
++        transformed._hidden = hidden
++        transformed._query_defaults = query_defaults
++        transformed._list_query_params = frozenset(
++            renames.get(_norm(p), p)
++            for p in template._list_query_params
++            if _norm(p) not in hidden
++        )
++        return transformed
++
++    @staticmethod
++    def _rewrite_uri(
++        uri_template: str, renames: dict[str, str], hidden: set[str]
++    ) -> str:
++        def path(match: re.Match[str]) -> str:
++            new = renames.get(_norm(match.group(1)), match.group(1))
++            return f"{{{new}{match.group(2)}}}"
++
++        def query(match: re.Match[str]) -> str:
++            names = []
++            for raw in match.group(1).split(","):
++                raw = raw.strip()
++                bare = raw.removesuffix("*")
++                if _norm(bare) in hidden:
++                    continue
++                names.append(renames.get(_norm(bare), bare) + raw[len(bare) :])
++            return "{?" + ",".join(names) + "}" if names else ""
++
++        uri_template = _QUERY_EXPR.sub(query, uri_template)
++        return _PATH_PARAM.sub(path, uri_template)
++
++    def _parent_params(self, params: dict[str, Any]) -> dict[str, Any]:
++        parent_params: dict[str, Any] = {}
++        for key, value in self._query_defaults.items():
++            if key not in params:
++                parent_params[self._to_parent[key]] = value
++        for key, value in params.items():
++            parent_params[self._to_parent.get(_norm(key), key)] = value
++        parent_params.update(self._hidden)
++        return parent_params
++
++    async def _read(self, uri: str, params: dict[str, Any]) -> ResourceResult:
++        parent_params = self._parent_params(params)
++        parent_uri = expand_uri_template(self.parent.uri_template, parent_params)
++        return await self.parent._read(parent_uri, parent_params)
++
++    async def read(self, arguments: dict[str, Any]) -> Any:
++        parent_params = self._parent_params(arguments)
++        return await self.parent.read(parent_params)
++
++    async def create_resource(self, uri: str, params: dict[str, Any]) -> Any:
++        parent_params = self._parent_params(params)
++        parent_uri = expand_uri_template(self.parent.uri_template, parent_params)
++        return await self.parent.create_resource(parent_uri, parent_params)
++
++
++class ResourceTemplateTransformConfig(FastMCPBaseModel):
++    """Configuration for transforming a resource template."""
++
++    uri_template: str | None = None
++    name: str | None = None
++    title: str | None = None
++    description: str | None = None
++    mime_type: str | None = None
++    tags: set[str] | None = None
++    meta: dict[str, Any] | None = None
++    arguments: dict[str, TemplateArgTransform] = Field(default_factory=dict)
++
++    def apply(self, template: ResourceTemplate) -> TransformedResourceTemplate:
++        """Apply this configuration to `template`."""
++        return TransformedResourceTemplate.from_template(
++            template,
++            uri_template=self.uri_template,
++            name=self.name,
++            title=self.title,
++            description=self.description,
++            mime_type=self.mime_type,
++            tags=self.tags,
++            meta=self.meta,
++            arguments=self.arguments,
++        )
+diff --git a/fastmcp_slim/fastmcp/server/transforms/template_transform.py b/fastmcp_slim/fastmcp/server/transforms/template_transform.py
+new file mode 100644
+index 0000000..e14eecc
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/server/transforms/template_transform.py
+@@ -0,0 +1,79 @@
++"""Transform for applying resource template transformations."""
++
++from __future__ import annotations
++
++from collections.abc import Sequence
++
++from fastmcp.resources.template import ResourceTemplate, expand_uri_template
++from fastmcp.resources.template_transform import (
++    ResourceTemplateTransformConfig,
++    TransformedResourceTemplate,
++)
++from fastmcp.server.transforms import GetResourceTemplateNext, Transform
++from fastmcp.utilities.versions import VersionSpec
++
++
++class ResourceTemplateTransform(Transform):
++    """Applies resource template transformations, keyed by original `uri_template`."""
++
++    def __init__(self, transforms: dict[str, ResourceTemplateTransformConfig]) -> None:
++        """Initialize the transform.
++
++        Args:
++            transforms: Map of original `uri_template` -> transform config.
++        """
++        self._transforms = transforms
++
++        # A template's shape depends only on its URI template and the config,
++        # so a stand-in is enough to resolve URIs and detect collisions.
++        self._stand_ins: dict[str, ResourceTemplate] = {}
++        seen: dict[str, str] = {}
++        for original, config in transforms.items():
++            stand_in = config.apply(
++                ResourceTemplate(uri_template=original, name="stand-in", parameters={})
++            )
++            if stand_in.uri_template in seen:
++                raise ValueError(
++                    "ResourceTemplateTransform has duplicate target "
++                    f"uri_template {stand_in.uri_template!r}: both "
++                    f"{seen[stand_in.uri_template]!r} and {original!r} map to it"
++                )
++            seen[stand_in.uri_template] = original
++            self._stand_ins[original] = stand_in
++
++    def __repr__(self) -> str:
++        return f"ResourceTemplateTransform({list(self._transforms)!r})"
++
++    async def list_resource_templates(
++        self, templates: Sequence[ResourceTemplate]
++    ) -> Sequence[ResourceTemplate]:
++        return [
++            self._transforms[t.uri_template].apply(t)
++            if t.uri_template in self._transforms
++            else t
++            for t in templates
++        ]
++
++    async def get_resource_template(
++        self,
++        uri: str,
++        call_next: GetResourceTemplateNext,
++        *,
++        version: VersionSpec | None = None,
++    ) -> ResourceTemplate | None:
++        for original, stand_in in self._stand_ins.items():
++            params = stand_in.matches(uri)
++            if params is None:
++                continue
++            assert isinstance(stand_in, TransformedResourceTemplate)
++            parent_params = stand_in._parent_params(params)
++            parent_uri = expand_uri_template(original, parent_params)
++            template = await call_next(parent_uri, version=version)
++            if template is None or template.uri_template != original:
++                continue
++            return self._transforms[original].apply(template)
++
++        template = await call_next(uri, version=version)
++        if template is not None and template.uri_template in self._transforms:
++            return None  # only the transformed form resolves
++        return template
+diff --git a/tests/server/transforms/test_template_transform.py b/tests/server/transforms/test_template_transform.py
+new file mode 100644
+index 0000000..8c5d507
+--- /dev/null
++++ b/tests/server/transforms/test_template_transform.py
+@@ -0,0 +1,146 @@
++import pytest
++from mcp_types import TextResourceContents
++
++from fastmcp import Client, FastMCP
++from fastmcp.resources.template_transform import (
++    ResourceTemplateTransformConfig,
++    TemplateArgTransform,
++    TransformedResourceTemplate,
++)
++from fastmcp.server.transforms.template_transform import ResourceTemplateTransform
++
++SEARCH = "search://{query}{?limit,lang}"
++
++
++def make_server() -> FastMCP:
++    mcp = FastMCP("s")
++
++    @mcp.resource(SEARCH)
++    def search(query: str, limit: int = 10, lang: str = "en") -> str:
++        return f"{query}|{limit}|{lang}"
++
++    mcp.add_transform(
++        ResourceTemplateTransform(
++            {
++                SEARCH: ResourceTemplateTransformConfig(
++                    name="search_docs",
++                    arguments={
++                        "query": TemplateArgTransform(name="q", description="Terms"),
++                        "lang": TemplateArgTransform(hide=True, default="de"),
++                    },
++                )
++            }
++        )
++    )
++    return mcp
++
++
++async def read(mcp: FastMCP, uri: str) -> str:
++    async with Client(mcp) as c:
++        (content,) = await c.read_resource(uri)
++        assert isinstance(content, TextResourceContents)
++        assert str(content.uri) == uri
++        return content.text
++
++
++async def test_listing_and_read():
++    mcp = make_server()
++    async with Client(mcp) as c:
++        templates = await c.list_resource_templates()
++    assert [t.uri_template for t in templates] == ["search://{q}{?limit}"]
++    assert templates[0].name == "search_docs"
++    assert await read(mcp, "search://hello") == "hello|10|de"
++    assert await read(mcp, "search://hello?limit=3") == "hello|3|de"
++
++
++async def test_original_form_no_longer_resolves():
++    mcp = FastMCP("s")
++
++    @mcp.resource("old://{x}")
++    def old(x: str) -> str:
++        return x
++
++    mcp.add_transform(
++        ResourceTemplateTransform(
++            {
++                "old://{x}": ResourceTemplateTransformConfig(
++                    uri_template="new://{y}",
++                    arguments={"x": TemplateArgTransform(name="y")},
++                )
++            }
++        )
++    )
++    assert await read(mcp, "new://1") == "1"
++    async with Client(mcp) as c:
++        with pytest.raises(Exception):
++            await c.read_resource("old://1")
++
++
++async def test_mounted_template():
++    child = FastMCP("child")
++
++    @child.resource("thing://{id}{?mode}")
++    def thing(id: str, mode: str = "a") -> str:
++        return f"{id}-{mode}"
++
++    parent = FastMCP("parent")
++    parent.mount(child)
++    parent.add_transform(
++        ResourceTemplateTransform(
++            {
++                "thing://{id}{?mode}": ResourceTemplateTransformConfig(
++                    arguments={
++                        "id": TemplateArgTransform(name="key"),
++                        "mode": TemplateArgTransform(default="z"),
++                    }
++                )
++            }
++        )
++    )
++    assert await read(parent, "thing://5") == "5-z"
++    assert await read(parent, "thing://5?mode=b") == "5-b"
++
++
++def test_duplicate_targets():
++    cfg = ResourceTemplateTransformConfig(uri_template="x://{a}")
++    with pytest.raises(ValueError):
++        ResourceTemplateTransform({"a://{a}": cfg, "b://{a}": cfg})
++
++
++def test_from_template_rules():
++    mcp = FastMCP("s")
++
++    @mcp.resource("w://{city}/x{?units,days}")
++    def w(city: str, units: str = "c", days: int = 1) -> str:
++        return city
++
++    import asyncio
++
++    (parent,) = asyncio.run(mcp.list_resource_templates())
++    T = TransformedResourceTemplate.from_template
++    with pytest.raises(ValueError):
++        T(parent, arguments={"nope": TemplateArgTransform(name="a")})
++    with pytest.raises(ValueError):
++        T(parent, arguments={"units": TemplateArgTransform(hide=True)})
++    with pytest.raises(ValueError):
++        T(parent, arguments={"city": TemplateArgTransform(default="x")})
++    with pytest.raises(ValueError):
++        T(parent, arguments={"city": TemplateArgTransform(hide=True, default="x")})
++    with pytest.raises(ValueError):
++        T(parent, arguments={"units": TemplateArgTransform(name="city")})
++    with pytest.raises(ValueError):
++        T(parent, uri_template="w://{city}/x")
++    t = T(
++        parent,
++        arguments={
++            "city": TemplateArgTransform(name="town", description="d"),
++            "units": TemplateArgTransform(hide=True, default="f"),
++            "days": TemplateArgTransform(hide=True, default=2),
++        },
++    )
++    assert t.uri_template == "w://{town}/x"
++    assert list(t.parameters["properties"]) == ["town"]
++    assert t.parameters["properties"]["town"]["description"] == "d"
++    assert t.parameters["required"] == ["town"]
++    assert "city" in parent.parameters["properties"]
++    assert t.parent is parent

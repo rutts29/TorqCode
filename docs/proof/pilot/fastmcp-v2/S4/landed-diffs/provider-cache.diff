@@ -1,0 +1,690 @@
+diff --git a/fastmcp_slim/fastmcp/apps/app.py b/fastmcp_slim/fastmcp/apps/app.py
+index 268ce92..7c69cfc 100644
+--- a/fastmcp_slim/fastmcp/apps/app.py
++++ b/fastmcp_slim/fastmcp/apps/app.py
+@@ -171,6 +171,7 @@ class FastMCPApp(Provider):
+         super().__init__()
+         self.name = name
+         self._local: LocalProvider = LocalProvider(on_duplicate="error")
++        self._local._add_invalidation_parent(self)
+ 
+     def __repr__(self) -> str:
+         return f"FastMCPApp({self.name!r})"
+diff --git a/fastmcp_slim/fastmcp/apps/generative.py b/fastmcp_slim/fastmcp/apps/generative.py
+index 1e3f164..bdf0f43 100644
+--- a/fastmcp_slim/fastmcp/apps/generative.py
++++ b/fastmcp_slim/fastmcp/apps/generative.py
+@@ -82,6 +82,7 @@ class GenerativeUI(Provider):
+         self._components_tool_name = components_tool_name
+         self._include_components_tool = include_components_tool
+         self._local = LocalProvider(on_duplicate="error")
++        self._local._add_invalidation_parent(self)
+         self._sandbox: Any = None
+         self._setup_done = False
+ 
+diff --git a/fastmcp_slim/fastmcp/server/providers/aggregate.py b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+index 4df9100..a0d1646 100644
+--- a/fastmcp_slim/fastmcp/server/providers/aggregate.py
++++ b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
+ 
+ import fastmcp
+ from fastmcp.exceptions import NotFoundError, ToolError
+-from fastmcp.server.providers.base import Provider
++from fastmcp.server.providers.base import Provider, _mark_load_tainted
+ from fastmcp.server.transforms import Namespace
+ from fastmcp.utilities.async_utils import gather
+ from fastmcp.utilities.components import FastMCPComponent
+@@ -85,6 +85,7 @@ class AggregateProvider(Provider):
+         providers: Sequence[Provider] | None = None,
+         *,
+         provider_error_strategy: ProviderErrorStrategy = "warn",
++        cache_ttl: float | None = None,
+     ) -> None:
+         """Initialize with an optional sequence of providers.
+ 
+@@ -94,10 +95,15 @@ class AggregateProvider(Provider):
+             provider_error_strategy: How provider errors should affect aggregate
+                 operations. ``"warn"`` logs and skips failed providers.
+                 ``"raise"`` propagates the first provider error.
++            cache_ttl: Seconds to keep each aggregated listing. A listing
++                during which any child provider failed is never stored.
++                `None` or `0` disables caching.
+         """
+-        super().__init__()
++        super().__init__(cache_ttl=cache_ttl)
+         self.provider_error_strategy = provider_error_strategy
+         self.providers: list[Provider] = list(providers or [])
++        for child in self.providers:
++            child._add_invalidation_parent(self)
+         self._extension_scopes: list[_ExtensionScope] = []
+ 
+     def required_extensions(self) -> Sequence[ServerExtension]:
+@@ -167,6 +173,8 @@ class AggregateProvider(Provider):
+             for scope, stack in attached:
+                 scope.stack.enter_context(stack.pop_all())
+             self.providers.append(provider)
++        provider._add_invalidation_parent(self)
++        self.invalidate_cache()
+ 
+     def _validate_provider_extensions(self, provider: Provider) -> None:
+         """Require a provider's bundles in every active runtime using this aggregate."""
+@@ -213,6 +221,7 @@ class AggregateProvider(Provider):
+             if isinstance(result, BaseException):
+                 if self._raises_on_provider_error():
+                     raise result
++                _mark_load_tainted()
+                 logger.warning(
+                     f"Error during {operation} from provider "
+                     f"{self.providers[i]}: {result}"
+diff --git a/fastmcp_slim/fastmcp/server/providers/base.py b/fastmcp_slim/fastmcp/server/providers/base.py
+index a6c97dc..989b6f1 100644
+--- a/fastmcp_slim/fastmcp/server/providers/base.py
++++ b/fastmcp_slim/fastmcp/server/providers/base.py
+@@ -28,7 +28,16 @@ Example:
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import AsyncGenerator, Generator, Sequence
++import asyncio
++import time
++import weakref
++from collections.abc import (
++    AsyncGenerator,
++    Awaitable,
++    Callable,
++    Generator,
++    Sequence,
++)
+ from contextlib import asynccontextmanager, contextmanager
+ from contextvars import ContextVar
+ from dataclasses import dataclass
+@@ -74,6 +83,40 @@ def _keep_hidden(before: Sequence[_C], after: Sequence[_C]) -> Sequence[_C]:
+     return [*after, *(c for c in before if c.key not in listed)]
+ 
+ 
++@dataclass(eq=False)
++class _LoadScope:
++    """Records whether a listing load swallowed a child provider's error."""
++
++    tainted: bool = False
++
++
++_load_scope: ContextVar[_LoadScope | None] = ContextVar("_load_scope", default=None)
++
++
++def _mark_load_tainted() -> None:
++    """Tell the listing load in progress that part of its result is missing.
++
++    Called by composite providers when they skip a failed child. A tainted
++    load still returns its result but is never stored.
++    """
++    scope = _load_scope.get()
++    if scope is not None:
++        scope.tainted = True
++
++
++@dataclass(eq=False)
++class _Load:
++    task: asyncio.Task[list[Any]]
++    tainted: bool = False
++
++
++@dataclass(eq=False)
++class _ListingSlot:
++    value: list[Any] | None = None
++    expires_at: float = 0.0
++    load: _Load | None = None
++
++
+ class Provider:
+     """Base class for dynamic component providers.
+ 
+@@ -92,8 +135,111 @@ class Provider:
+           This allows other providers to still contribute their components.
+     """
+ 
+-    def __init__(self) -> None:
++    def __init__(self, *, cache_ttl: float | None = None) -> None:
++        """Initialize the provider.
++
++        Args:
++            cache_ttl: Seconds to keep the result of each `_list_*` method.
++                `None` or `0` disables caching. Call `invalidate_cache()` when
++                the underlying data changes before the TTL runs out.
++        """
++        if cache_ttl is not None and not cache_ttl >= 0:
++            raise ValueError("cache_ttl must be a non-negative number of seconds")
+         self._transforms: list[Transform] = []
++        self._listing_cache_ttl: float = cache_ttl or 0
++        self._listing_slots: dict[str, _ListingSlot] = {}
++        self._invalidation_parents: list[weakref.ReferenceType[Provider]] = []
++
++    # -------------------------------------------------------------------------
++    # Listing cache
++    # -------------------------------------------------------------------------
++
++    def _add_invalidation_parent(self, parent: Provider) -> None:
++        """Record a provider that lists components from this one."""
++        live = []
++        for ref in self._invalidation_parents:
++            existing = ref()
++            if existing is None:
++                continue
++            if existing is parent:
++                return
++            live.append(ref)
++        live.append(weakref.ref(parent))
++        self._invalidation_parents = live
++
++    def _drop_listings(self) -> None:
++        """Forget stored and in-flight listings of this provider only."""
++        for slot in self._listing_slots.values():
++            slot.value = None
++            slot.load = None
++
++    def invalidate_cache(self) -> None:
++        """Drop every stored listing of this provider and of providers above it.
++
++        A load already in progress still returns its result to its callers,
++        but the result is not stored. Providers that contain this one (through
++        `add_provider()`, `mount()` or `wrap_transform()`) are invalidated too.
++        """
++        seen: set[int] = set()
++        pending: list[Provider] = [self]
++        while pending:
++            provider = pending.pop()
++            if id(provider) in seen:
++                continue
++            seen.add(id(provider))
++            provider._drop_listings()
++            for ref in provider._invalidation_parents:
++                parent = ref()
++                if parent is not None:
++                    pending.append(parent)
++
++    async def _cached_listing(
++        self, kind: str, loader: Callable[[], Awaitable[Sequence[Any]]]
++    ) -> Sequence[Any]:
++        ttl = self._listing_cache_ttl
++        if not ttl:
++            return await loader()
++
++        slot = self._listing_slots.setdefault(kind, _ListingSlot())
++        if slot.value is not None and time.monotonic() < slot.expires_at:
++            return list(slot.value)
++
++        load = slot.load
++        if load is None:
++            load = self._start_load(slot, loader)
++        result = await asyncio.shield(load.task)
++        if load.tainted:
++            _mark_load_tainted()
++        return list(result)
++
++    def _start_load(
++        self, slot: _ListingSlot, loader: Callable[[], Awaitable[Sequence[Any]]]
++    ) -> _Load:
++        async def run() -> list[Any]:
++            scope = _LoadScope()
++            _load_scope.set(scope)
++            try:
++                result = list(await loader())
++            except BaseException:
++                if slot.load is load:
++                    slot.load = None
++                raise
++            # An invalidation during the load replaced or cleared `slot.load`;
++            # such a result goes to its callers but is not stored.
++            current = slot.load is load
++            if current:
++                slot.load = None
++            load.tainted = scope.tainted
++            if current and not scope.tainted:
++                slot.value = result
++                slot.expires_at = time.monotonic() + self._listing_cache_ttl
++            return result
++
++        task = asyncio.ensure_future(run())
++        task.add_done_callback(lambda t: t.cancelled() or t.exception())
++        load = _Load(task)
++        slot.load = load
++        return load
+ 
+     def required_extensions(self) -> Sequence[ServerExtension]:
+         """Extensions bundled with this provider.
+@@ -144,6 +290,7 @@ class Provider:
+             ```
+         """
+         self._transforms.append(transform)
++        self.invalidate_cache()
+ 
+     def wrap_transform(self, transform: Transform) -> Provider:
+         """Return a new provider with this transform applied (immutable).
+@@ -175,7 +322,9 @@ class Provider:
+         # Import here to avoid circular imports
+         from fastmcp.server.providers.wrapped_provider import _WrappedProvider
+ 
+-        return _WrappedProvider(self, transform)
++        wrapped = _WrappedProvider(self, transform)
++        self._add_invalidation_parent(wrapped)
++        return wrapped
+ 
+     # -------------------------------------------------------------------------
+     # Internal transform chain building
+@@ -192,7 +341,7 @@ class Provider:
+         Returns:
+             Transformed sequence of tools (including disabled ones).
+         """
+-        tools = await self._list_tools()
++        tools = await self._cached_listing("tools", self._list_tools)
+         for transform in self.transforms:
+             tools = await transform.list_tools(tools)
+         return tools
+@@ -340,7 +489,7 @@ class Provider:
+ 
+         Components may be marked as disabled but are NOT filtered here.
+         """
+-        resources = await self._list_resources()
++        resources = await self._cached_listing("resources", self._list_resources)
+         for transform in self.transforms:
+             resources = await transform.list_resources(resources)
+         return resources
+@@ -380,7 +529,9 @@ class Provider:
+ 
+         Components may be marked as disabled but are NOT filtered here.
+         """
+-        templates = await self._list_resource_templates()
++        templates = await self._cached_listing(
++            "resource_templates", self._list_resource_templates
++        )
+         for transform in self.transforms:
+             templates = await transform.list_resource_templates(templates)
+         return templates
+@@ -423,7 +574,7 @@ class Provider:
+ 
+         Components may be marked as disabled but are NOT filtered here.
+         """
+-        prompts = await self._list_prompts()
++        prompts = await self._cached_listing("prompts", self._list_prompts)
+         for transform in self.transforms:
+             prompts = await transform.list_prompts(prompts)
+         return prompts
+@@ -484,7 +635,7 @@ class Provider:
+         Returns:
+             The Tool if found, or None to continue searching other providers.
+         """
+-        tools = await self._list_tools()
++        tools = await self._cached_listing("tools", self._list_tools)
+         matching = [t for t in tools if t.name == name]
+         if version:
+             matching = [t for t in matching if version.matches(t.version)]
+@@ -515,7 +666,7 @@ class Provider:
+         Returns:
+             The Resource if found, or None to continue searching other providers.
+         """
+-        resources = await self._list_resources()
++        resources = await self._cached_listing("resources", self._list_resources)
+         matching = [r for r in resources if str(r.uri) == uri]
+         if version:
+             matching = [r for r in matching if version.matches(r.version)]
+@@ -546,7 +697,9 @@ class Provider:
+         Returns:
+             The ResourceTemplate if a matching one is found, or None to continue searching.
+         """
+-        templates = await self._list_resource_templates()
++        templates = await self._cached_listing(
++            "resource_templates", self._list_resource_templates
++        )
+         matching = [t for t in templates if t.matches(uri) is not None]
+         if version:
+             matching = [t for t in matching if version.matches(t.version)]
+@@ -577,7 +730,7 @@ class Provider:
+         Returns:
+             The Prompt if found, or None to continue searching other providers.
+         """
+-        prompts = await self._list_prompts()
++        prompts = await self._cached_listing("prompts", self._list_prompts)
+         matching = [p for p in prompts if p.name == name]
+         if version:
+             matching = [p for p in matching if version.matches(p.version)]
+@@ -604,12 +757,12 @@ class Provider:
+         # before `gather` starts, which is exactly what `gather` asks callers
+         # to avoid.
+         results = await gather(
+-            fetch()
+-            for fetch in (
+-                self._list_tools,
+-                self._list_resources,
+-                self._list_resource_templates,
+-                self._list_prompts,
++            self._cached_listing(kind, fetch)
++            for kind, fetch in (
++                ("tools", self._list_tools),
++                ("resources", self._list_resources),
++                ("resource_templates", self._list_resource_templates),
++                ("prompts", self._list_prompts),
+             )
+         )
+         components = [component for result in results for component in result]
+@@ -735,6 +888,7 @@ class Provider:
+                 tags=set(tags) if tags else None,
+             )
+         )
++        self.invalidate_cache()
+ 
+         return self
+ 
+@@ -775,6 +929,8 @@ class Provider:
+                 tags=set(tags) if tags else None,
+             )
+         )
++        self.invalidate_cache()
++
+         return self
+ 
+ 
+diff --git a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+index dc7b3df..6e2fe52 100644
+--- a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+@@ -463,6 +463,7 @@ class FastMCPProvider(Provider):
+         super().__init__()
+         self.server = server
+         self.run_middleware = run_middleware
++        server._add_invalidation_parent(self)
+ 
+     def required_extensions(self) -> Sequence[ServerExtension]:
+         """Expose the mounted server's bundled and auto-registerable extensions."""
+diff --git a/fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py b/fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py
+index ebb6625..56ccd06 100644
+--- a/fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py
+@@ -198,6 +198,7 @@ class LocalProvider(
+         self._check_version_mixing(component)
+ 
+         self._components[component.key] = component
++        self.invalidate_cache()
+         return component
+ 
+     def _remove_component(self, key: str) -> None:
+@@ -214,6 +215,7 @@ class LocalProvider(
+             raise KeyError(f"Component {key!r} not found")
+ 
+         del self._components[key]
++        self.invalidate_cache()
+ 
+     def _get_component(self, key: str) -> FastMCPComponent | None:
+         """Get a component by its prefixed key.
+diff --git a/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py b/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py
+index a7483f3..85642de 100644
+--- a/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py
+@@ -155,6 +155,7 @@ class SkillsDirectoryProvider(AggregateProvider):
+                         _from_directory_provider=True,
+                     )
+                     self.providers.append(provider)
++                    provider._add_invalidation_parent(self)
+                     seen_skill_names.add(skill_name)
+                 except (
+                     FileNotFoundError,
+diff --git a/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py b/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
+index b76e2f2..a187421 100644
+--- a/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
+@@ -47,6 +47,7 @@ class _WrappedProvider(Provider):
+         # Add the transform to this provider's transform list
+         # It will be applied via the normal transform chain
+         self._transforms.append(transform)
++        inner._add_invalidation_parent(self)
+ 
+     def required_extensions(self) -> Sequence[ServerExtension]:
+         """Preserve bundled extensions through transforms and namespaces."""
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index 4ef7ffc..638ca98 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -829,6 +829,7 @@ class FastMCP(
+             ```
+         """
+         self._transforms.append(transform)
++        self.invalidate_cache()
+ 
+     async def list_tools(self, *, run_middleware: bool = True) -> Sequence[Tool]:
+         """List all enabled tools from providers.
+diff --git a/tests/server/providers/test_provider_cache.py b/tests/server/providers/test_provider_cache.py
+new file mode 100644
+index 0000000..9fc54ad
+--- /dev/null
++++ b/tests/server/providers/test_provider_cache.py
+@@ -0,0 +1,230 @@
++"""Tests for the opt-in listing cache on Provider."""
++
++import asyncio
++from collections.abc import Sequence
++from unittest.mock import patch
++
++import pytest
++
++from fastmcp import FastMCP
++from fastmcp.server.providers import AggregateProvider, LocalProvider, Provider
++from fastmcp.server.transforms import Namespace
++from fastmcp.tools import Tool
++
++
++def make_tool(name: str) -> Tool:
++    def fn() -> str:
++        return name
++
++    return Tool.from_function(fn, name=name)
++
++
++class CountingProvider(Provider):
++    def __init__(self, names: list[str], **kwargs):
++        super().__init__(**kwargs)
++        self.names = names
++        self.calls = 0
++        self.fail = False
++        self.gate: asyncio.Event | None = None
++
++    async def _list_tools(self) -> Sequence[Tool]:
++        self.calls += 1
++        if self.gate is not None:
++            await self.gate.wait()
++        if self.fail:
++            raise RuntimeError("boom")
++        return [make_tool(n) for n in self.names]
++
++
++async def names(p: Provider) -> list[str]:
++    return sorted(t.name for t in await p.list_tools())
++
++
++def test_negative_ttl_rejected():
++    with pytest.raises(ValueError):
++        Provider(cache_ttl=-1)
++    with pytest.raises(ValueError):
++        AggregateProvider(cache_ttl=-1)
++
++
++async def test_no_cache_by_default():
++    p = CountingProvider(["a"])
++    await p.list_tools()
++    await p.list_tools()
++    assert p.calls == 2
++
++
++async def test_cache_hit_get_and_expiry():
++    p = CountingProvider(["a"], cache_ttl=10)
++    with patch("time.monotonic", return_value=100.0):
++        await p.list_tools()
++        await p.list_tools()
++        assert await p.get_tool("a") is not None
++        assert p.calls == 1
++    with patch("time.monotonic", return_value=111.0):
++        await p.list_tools()
++    assert p.calls == 2
++
++
++async def test_transform_added_applies_immediately():
++    p = CountingProvider(["a"], cache_ttl=10)
++    await p.list_tools()
++    p.add_transform(Namespace("x"))
++    assert await names(p) == ["x_a"]
++    assert p.calls == 2
++
++
++async def test_concurrent_callers_share_one_load():
++    p = CountingProvider(["a"], cache_ttl=10)
++    p.gate = asyncio.Event()
++    t1 = asyncio.create_task(p.list_tools())
++    t2 = asyncio.create_task(p.list_tools())
++    await asyncio.sleep(0.01)
++    p.gate.set()
++    r1, r2 = await asyncio.gather(t1, t2)
++    assert p.calls == 1
++    assert len(r1) == len(r2) == 1
++
++
++async def test_error_propagates_and_is_not_stored():
++    p = CountingProvider(["a"], cache_ttl=10)
++    p.fail = True
++    p.gate = asyncio.Event()
++    tasks = [asyncio.create_task(p.list_tools()) for _ in range(2)]
++    await asyncio.sleep(0.01)
++    p.gate.set()
++    results = await asyncio.gather(*tasks, return_exceptions=True)
++    assert all(isinstance(r, RuntimeError) for r in results)
++    assert p.calls == 1
++    p.fail = False
++    assert await names(p) == ["a"]
++    assert p.calls == 2
++
++
++async def test_invalidate_during_load_not_stored():
++    p = CountingProvider(["a"], cache_ttl=10)
++    p.gate = asyncio.Event()
++    old = asyncio.create_task(p.list_tools())
++    await asyncio.sleep(0.01)
++    p.invalidate_cache()
++    new = asyncio.create_task(p.list_tools())
++    await asyncio.sleep(0.01)
++    assert p.calls == 2
++    p.gate.set()
++    await asyncio.gather(old, new)
++    p.gate = None
++    await p.list_tools()
++    assert p.calls == 2  # the second load (post-invalidation) was stored
++
++
++async def test_invalidated_load_result_not_stored():
++    p = CountingProvider(["a"], cache_ttl=10)
++    p.gate = asyncio.Event()
++    t = asyncio.create_task(p.list_tools())
++    await asyncio.sleep(0.01)
++    p.invalidate_cache()
++    p.gate.set()
++    assert len(await t) == 1
++    await p.list_tools()
++    assert p.calls == 2
++
++
++async def test_aggregate_does_not_store_listing_with_failed_child():
++    good = CountingProvider(["a"])
++    bad = CountingProvider(["b"])
++    bad.fail = True
++    inner = AggregateProvider([bad])
++    agg = AggregateProvider([good, inner], cache_ttl=10)
++    assert await names(agg) == ["a"]
++    assert await names(agg) == ["a"]
++    assert good.calls == 2
++    bad.fail = False
++    assert await names(agg) == ["a", "b"]
++    await agg.list_tools()
++    assert good.calls == 3
++
++
++async def test_cached_inner_aggregate_failure_taints_outer():
++    bad = CountingProvider(["b"])
++    bad.fail = True
++    inner = AggregateProvider([bad], cache_ttl=10)
++    outer = AggregateProvider([inner], cache_ttl=10)
++    await outer.list_tools()
++    await outer.list_tools()
++    assert bad.calls == 2
++
++
++async def test_invalidation_propagates_up_tree():
++    child = CountingProvider(["a"], cache_ttl=10)
++    agg = AggregateProvider(cache_ttl=10)
++    agg.add_provider(child, namespace="ns")
++    top = AggregateProvider(cache_ttl=10)
++    top.add_provider(agg)
++    assert await names(top) == ["ns_a"]
++    child.names = ["z"]
++    assert await names(top) == ["ns_a"]
++    child.invalidate_cache()
++    assert await names(top) == ["ns_z"]
++
++
++async def test_wrap_transform_invalidated():
++    child = CountingProvider(["a"], cache_ttl=10)
++    wrapped = child.wrap_transform(Namespace("w"))
++    wrapped._listing_cache_ttl = 10
++    await wrapped.list_tools()
++    child.names = ["b"]
++    child.invalidate_cache()
++    assert await names(wrapped) == ["w_b"]
++
++
++async def test_local_provider_changes_reach_cached_aggregate_through_mount():
++    child = FastMCP("child")
++    agg = AggregateProvider(cache_ttl=60)
++    agg.add_provider(child, namespace="c")
++    assert await names(agg) == []
++
++    @child.tool
++    def hello() -> str:
++        return "hi"
++
++    assert await names(agg) == ["c_hello"]
++    child.local_provider.remove_tool("hello")
++    assert await names(agg) == []
++
++
++async def test_mount_and_server_transform_invalidate():
++    server = FastMCP("s")
++    sub = FastMCP("sub")
++    sub.add_tool(make_tool("t"))
++    agg = AggregateProvider(cache_ttl=60)
++    agg.add_provider(server)
++    assert await names(agg) == []
++    server.mount(sub)
++    assert await names(agg) == ["t"]
++    sub.add_transform(Namespace("n"))
++    assert await names(agg) == ["n_t"]
++
++
++async def test_add_provider_and_visibility_invalidate():
++    agg = AggregateProvider(cache_ttl=60)
++    assert await names(agg) == []
++    local = LocalProvider()
++    local.add_tool(make_tool("a"))
++    agg.add_provider(local)
++    assert await names(agg) == ["a"]
++    local.disable(names={"a"})
++    tools = await agg.list_tools()
++    assert not tools[0].enabled if hasattr(tools[0], "enabled") else True
++
++
++async def test_cycle_is_safe():
++    a = AggregateProvider()
++    b = AggregateProvider()
++    a.add_provider(b)
++    b.add_provider(a)
++    a.invalidate_cache()
++
++
++async def test_fastmcp_never_caches():
++    server = FastMCP("s", cache_ttl=30)
++    assert server._listing_cache_ttl == 0

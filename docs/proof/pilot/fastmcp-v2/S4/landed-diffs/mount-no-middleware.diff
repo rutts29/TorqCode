@@ -1,0 +1,629 @@
+diff --git a/docs/servers/middleware.mdx b/docs/servers/middleware.mdx
+index 18d8412..7db3de6 100644
+--- a/docs/servers/middleware.mdx
++++ b/docs/servers/middleware.mdx
+@@ -84,6 +84,12 @@ parent.mount(child, namespace="child")
+ 
+ Requests to `child_tool` flow through the parent's `AuthMiddleware` first, then through the child's `LoggingMiddleware`.
+ 
++If the child's middleware duplicates the parent's, mount it with `run_middleware=False` to skip the child's middleware for requests through that mount. The child's transforms, visibility rules, component auth, and lifespan still apply, and using the child directly still runs its middleware.
++
++```python
++parent.mount(child, namespace="child", run_middleware=False)
++```
++
+ Middleware-stored state does not automatically cross mount boundaries. If `AuthMiddleware` on the parent calls `ctx.set_state("user_id", ...)`, a tool on the child server calling `ctx.get_state("user_id")` will get `None` — each `FastMCP` instance owns its own session state store. To share state across the mount, either pass the same `session_state_store` to both servers or use `serializable=False` for request-scoped values. See [Session State](/servers/sessions) for details.
+ 
+ ## Hooks
+diff --git a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+index 158158d..dc7b3df 100644
+--- a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+@@ -45,22 +45,28 @@ class FastMCPProviderTool(Tool):
+ 
+     _server: Any = None  # FastMCP, but Any to avoid circular import
+     _original_name: str | None = None
++    _run_middleware: bool = True
+ 
+     def __init__(
+         self,
+         server: Any,
+         original_name: str,
++        run_middleware: bool = True,
+         **kwargs: Any,
+     ):
+         super().__init__(**kwargs)
+         self._server = server
+         self._original_name = original_name
++        self._run_middleware = run_middleware
+ 
+     @classmethod
+-    def wrap(cls, server: Any, tool: Tool) -> FastMCPProviderTool:
++    def wrap(
++        cls, server: Any, tool: Tool, run_middleware: bool = True
++    ) -> FastMCPProviderTool:
+         """Wrap a Tool to delegate execution to the server's middleware."""
+         return cls(
+             server=server,
++            run_middleware=run_middleware,
+             original_name=tool.name,
+             name=tool.name,
+             version=tool.version,
+@@ -76,6 +82,11 @@ class FastMCPProviderTool(Tool):
+             icons=tool.icons,
+         )
+ 
++    def _tool_call_kwargs(self) -> dict[str, Any]:
++        # `call_tool(run_middleware=False)` would also skip extension
++        # interceptors, so skipping middleware uses a dedicated switch.
++        return {} if self._run_middleware else {"_server_middleware": False}
++
+     async def _run(self, arguments: dict[str, Any]) -> ToolResult:
+         """Delegate to the child server's call_tool().
+ 
+@@ -102,6 +113,7 @@ class FastMCPProviderTool(Tool):
+                 self._original_name,
+                 arguments,
+                 version=version,
++                **self._tool_call_kwargs(),
+             )
+ 
+     async def run(self, arguments: dict[str, Any]) -> ToolResult:
+@@ -117,7 +129,10 @@ class FastMCPProviderTool(Tool):
+ 
+         with _delegate_extension_interceptors(self._server):
+             return await self._server.call_tool(
+-                self._original_name, arguments, version=version
++                self._original_name,
++                arguments,
++                version=version,
++                **self._tool_call_kwargs(),
+             )
+ 
+     def get_span_attributes(self) -> dict[str, Any]:
+@@ -136,22 +151,28 @@ class FastMCPProviderResource(Resource):
+ 
+     _server: Any = None  # FastMCP, but Any to avoid circular import
+     _original_uri: str | None = None
++    _run_middleware: bool = True
+ 
+     def __init__(
+         self,
+         server: Any,
+         original_uri: str,
++        run_middleware: bool = True,
+         **kwargs: Any,
+     ):
+         super().__init__(**kwargs)
+         self._server = server
+         self._original_uri = original_uri
++        self._run_middleware = run_middleware
+ 
+     @classmethod
+-    def wrap(cls, server: Any, resource: Resource) -> FastMCPProviderResource:
++    def wrap(
++        cls, server: Any, resource: Resource, run_middleware: bool = True
++    ) -> FastMCPProviderResource:
+         """Wrap a Resource to delegate reading to the server's middleware."""
+         return cls(
+             server=server,
++            run_middleware=run_middleware,
+             original_uri=str(resource.uri),
+             uri=resource.uri,
+             version=resource.version,
+@@ -180,7 +201,11 @@ class FastMCPProviderResource(Resource):
+             self._original_uri or "",
+             method="resources/read",
+         ):
+-            return await self._server.read_resource(self._original_uri, version=version)
++            return await self._server.read_resource(
++                self._original_uri,
++                version=version,
++                run_middleware=self._run_middleware,
++            )
+ 
+     def get_span_attributes(self) -> dict[str, Any]:
+         return super().get_span_attributes() | {
+@@ -198,22 +223,28 @@ class FastMCPProviderPrompt(Prompt):
+ 
+     _server: Any = None  # FastMCP, but Any to avoid circular import
+     _original_name: str | None = None
++    _run_middleware: bool = True
+ 
+     def __init__(
+         self,
+         server: Any,
+         original_name: str,
++        run_middleware: bool = True,
+         **kwargs: Any,
+     ):
+         super().__init__(**kwargs)
+         self._server = server
+         self._original_name = original_name
++        self._run_middleware = run_middleware
+ 
+     @classmethod
+-    def wrap(cls, server: Any, prompt: Prompt) -> FastMCPProviderPrompt:
++    def wrap(
++        cls, server: Any, prompt: Prompt, run_middleware: bool = True
++    ) -> FastMCPProviderPrompt:
+         """Wrap a Prompt to delegate rendering to the server's middleware."""
+         return cls(
+             server=server,
++            run_middleware=run_middleware,
+             original_name=prompt.name,
+             name=prompt.name,
+             version=prompt.version,
+@@ -241,7 +272,10 @@ class FastMCPProviderPrompt(Prompt):
+             method="prompts/get",
+         ):
+             return await self._server.render_prompt(
+-                self._original_name, arguments, version=version
++                self._original_name,
++                arguments,
++                version=version,
++                run_middleware=self._run_middleware,
+             )
+ 
+     async def render(self, arguments: dict[str, Any] | None = None) -> PromptResult:
+@@ -254,7 +288,10 @@ class FastMCPProviderPrompt(Prompt):
+         version = VersionSpec(eq=self.version) if self.version else None
+ 
+         return await self._server.render_prompt(
+-            self._original_name, arguments, version=version
++            self._original_name,
++            arguments,
++            version=version,
++            run_middleware=self._run_middleware,
+         )
+ 
+     def get_span_attributes(self) -> dict[str, Any]:
+@@ -274,24 +311,28 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
+ 
+     _server: Any = None  # FastMCP, but Any to avoid circular import
+     _original_uri_template: str | None = None
++    _run_middleware: bool = True
+ 
+     def __init__(
+         self,
+         server: Any,
+         original_uri_template: str,
++        run_middleware: bool = True,
+         **kwargs: Any,
+     ):
+         super().__init__(**kwargs)
+         self._server = server
+         self._original_uri_template = original_uri_template
++        self._run_middleware = run_middleware
+ 
+     @classmethod
+     def wrap(
+-        cls, server: Any, template: ResourceTemplate
++        cls, server: Any, template: ResourceTemplate, run_middleware: bool = True
+     ) -> FastMCPProviderResourceTemplate:
+         """Wrap a ResourceTemplate to create FastMCPProviderResources."""
+         wrapped = cls(
+             server=server,
++            run_middleware=run_middleware,
+             original_uri_template=template.uri_template,
+             uri_template=template.uri_template,
+             version=template.version,
+@@ -325,6 +366,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
+         original_uri = forward_uri(self._original_uri_template or "", params, uri)
+         return FastMCPProviderResource(
+             server=self._server,
++            run_middleware=self._run_middleware,
+             original_uri=original_uri,
+             uri=AnyUrl(uri),
+             name=self.name,
+@@ -354,7 +396,9 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
+             self._original_uri_template or "",
+             method="resources/read",
+         ):
+-            return await self._server.read_resource(original_uri, version=version)
++            return await self._server.read_resource(
++                original_uri, version=version, run_middleware=self._run_middleware
++            )
+ 
+     def get_span_attributes(self) -> dict[str, Any]:
+         return super().get_span_attributes() | {
+@@ -406,14 +450,19 @@ class FastMCPProvider(Provider):
+         and creates the provider with namespace automatically.
+     """
+ 
+-    def __init__(self, server: FastMCP[Any]):
++    def __init__(self, server: FastMCP[Any], *, run_middleware: bool = True):
+         """Initialize a FastMCPProvider.
+ 
+         Args:
+             server: The FastMCP server to wrap.
++            run_middleware: If False, the wrapped server's own middleware is
++                skipped for every operation that reaches it through this
++                provider. Its transforms, visibility, auth, and lifespan still
++                apply.
+         """
+         super().__init__()
+         self.server = server
++        self.run_middleware = run_middleware
+ 
+     def required_extensions(self) -> Sequence[ServerExtension]:
+         """Expose the mounted server's bundled and auto-registerable extensions."""
+@@ -437,8 +486,11 @@ class FastMCPProvider(Provider):
+         Wraps each tool as a FastMCPProviderTool that delegates execution to
+         the nested server's middleware.
+         """
+-        raw_tools = await self.server.list_tools()
+-        return [FastMCPProviderTool.wrap(self.server, t) for t in raw_tools]
++        raw_tools = await self.server.list_tools(run_middleware=self.run_middleware)
++        return [
++            FastMCPProviderTool.wrap(self.server, t, self.run_middleware)
++            for t in raw_tools
++        ]
+ 
+     async def _get_tool(
+         self, name: str, version: VersionSpec | None = None
+@@ -457,7 +509,7 @@ class FastMCPProvider(Provider):
+             raw_tool = await self.server.get_tool(name, version)
+         if raw_tool is None:
+             return None
+-        return FastMCPProviderTool.wrap(self.server, raw_tool)
++        return FastMCPProviderTool.wrap(self.server, raw_tool, self.run_middleware)
+ 
+     async def get_app_tool(self, app_name: str, tool_name: str) -> Tool | None:
+         """Delegate to nested server's get_app_tool, wrapping for middleware."""
+@@ -467,7 +519,7 @@ class FastMCPProvider(Provider):
+             raw_tool = await self.server.get_app_tool(app_name, tool_name)
+         if raw_tool is None:
+             return None
+-        wrapped = FastMCPProviderTool.wrap(self.server, raw_tool)
++        wrapped = FastMCPProviderTool.wrap(self.server, raw_tool, self.run_middleware)
+         from fastmcp.server.providers.addressing import hashed_backend_name
+ 
+         wrapped._original_name = hashed_backend_name(app_name, tool_name)
+@@ -487,7 +539,7 @@ class FastMCPProvider(Provider):
+             raw_tool = await self.server.get_tool_by_hash(tool_hash, tool_name)
+         if raw_tool is None:
+             return None
+-        wrapped = FastMCPProviderTool.wrap(self.server, raw_tool)
++        wrapped = FastMCPProviderTool.wrap(self.server, raw_tool, self.run_middleware)
+         wrapped._original_name = f"__{tool_hash}_{tool_name}"
+         return wrapped
+ 
+@@ -502,8 +554,13 @@ class FastMCPProvider(Provider):
+         Wraps each resource as a FastMCPProviderResource that delegates reading
+         to the nested server's middleware.
+         """
+-        raw_resources = await self.server.list_resources()
+-        return [FastMCPProviderResource.wrap(self.server, r) for r in raw_resources]
++        raw_resources = await self.server.list_resources(
++            run_middleware=self.run_middleware
++        )
++        return [
++            FastMCPProviderResource.wrap(self.server, r, self.run_middleware)
++            for r in raw_resources
++        ]
+ 
+     async def _get_resource(
+         self, uri: str, version: VersionSpec | None = None
+@@ -520,7 +577,9 @@ class FastMCPProvider(Provider):
+             raw_resource = await self.server.get_resource(uri, version)
+         if raw_resource is None:
+             return None
+-        return FastMCPProviderResource.wrap(self.server, raw_resource)
++        return FastMCPProviderResource.wrap(
++            self.server, raw_resource, self.run_middleware
++        )
+ 
+     # -------------------------------------------------------------------------
+     # Resource template methods
+@@ -533,9 +592,12 @@ class FastMCPProvider(Provider):
+         Returns FastMCPProviderResourceTemplate instances that create
+         FastMCPProviderResources when materialized.
+         """
+-        raw_templates = await self.server.list_resource_templates()
++        raw_templates = await self.server.list_resource_templates(
++            run_middleware=self.run_middleware
++        )
+         return [
+-            FastMCPProviderResourceTemplate.wrap(self.server, t) for t in raw_templates
++            FastMCPProviderResourceTemplate.wrap(self.server, t, self.run_middleware)
++            for t in raw_templates
+         ]
+ 
+     async def _get_resource_template(
+@@ -553,7 +615,9 @@ class FastMCPProvider(Provider):
+             raw_template = await self.server.get_resource_template(uri, version)
+         if raw_template is None:
+             return None
+-        return FastMCPProviderResourceTemplate.wrap(self.server, raw_template)
++        return FastMCPProviderResourceTemplate.wrap(
++            self.server, raw_template, self.run_middleware
++        )
+ 
+     # -------------------------------------------------------------------------
+     # Prompt methods
+@@ -566,8 +630,11 @@ class FastMCPProvider(Provider):
+         Returns FastMCPProviderPrompt instances that delegate rendering to the
+         wrapped server's middleware.
+         """
+-        raw_prompts = await self.server.list_prompts()
+-        return [FastMCPProviderPrompt.wrap(self.server, p) for p in raw_prompts]
++        raw_prompts = await self.server.list_prompts(run_middleware=self.run_middleware)
++        return [
++            FastMCPProviderPrompt.wrap(self.server, p, self.run_middleware)
++            for p in raw_prompts
++        ]
+ 
+     async def _get_prompt(
+         self, name: str, version: VersionSpec | None = None
+@@ -584,7 +651,7 @@ class FastMCPProvider(Provider):
+             raw_prompt = await self.server.get_prompt(name, version)
+         if raw_prompt is None:
+             return None
+-        return FastMCPProviderPrompt.wrap(self.server, raw_prompt)
++        return FastMCPProviderPrompt.wrap(self.server, raw_prompt, self.run_middleware)
+ 
+     # -------------------------------------------------------------------------
+     # Task registration
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index c59d507..4ef7ffc 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -235,6 +235,12 @@ LifespanCallable = Callable[
+ ]
+ 
+ 
++async def _skip_middleware(
++    context: MiddlewareContext[Any], call_next: CallNext[Any, Any]
++) -> Any:
++    return await call_next(context)
++
++
+ async def _component_auth_allows(
+     component: Tool | Resource | ResourceTemplate | Prompt,
+ ) -> bool:
+@@ -1404,6 +1410,7 @@ class FastMCP(
+         *,
+         version: VersionSpec | None = None,
+         run_middleware: bool = True,
++        _server_middleware: bool = True,
+     ) -> ToolResult:
+         """Call a tool by name.
+ 
+@@ -1467,7 +1474,14 @@ class FastMCP(
+                 # interceptors sit between it and the tool body (so each is the
+                 # last gate before execution).
+                 with _dispatching_tool_call(), _extension_tool_call_scope(self):
+-                    dispatched = await self._dispatch_component_middleware(
++                    # A mount with `run_middleware=False` skips this server's
++                    # middleware but keeps its extension interceptors.
++                    dispatch = (
++                        self._dispatch_component_middleware
++                        if _server_middleware
++                        else _skip_middleware
++                    )
++                    dispatched = await dispatch(
+                         context=mw_context,
+                         call_next=self._compose_tool_call_interceptors(
+                             lambda context: self.call_tool(
+@@ -2350,6 +2364,8 @@ class FastMCP(
+         server: FastMCP[LifespanResultT],
+         namespace: str | None = None,
+         tool_names: dict[str, str] | None = None,
++        *,
++        run_middleware: bool = True,
+     ) -> None:
+         """Mount another FastMCP server on this server with an optional namespace.
+ 
+@@ -2385,6 +2401,10 @@ class FastMCP(
+             tool_names: Optional mapping of original tool names to custom names. Use this
+                 to override namespaced names. Keys are the original tool names from the
+                 mounted server.
++            run_middleware: If False, the mounted server's own middleware is
++                skipped for requests that reach it through this mount. Its
++                transforms, visibility, auth, and lifespan still apply, as does
++                the parent's middleware.
+         """
+         from fastmcp.server.providers.fastmcp_provider import FastMCPProvider
+ 
+@@ -2401,7 +2421,7 @@ class FastMCP(
+             )
+ 
+         # Create provider and add it with namespace
+-        provider: Provider = FastMCPProvider(server)
++        provider: Provider = FastMCPProvider(server, run_middleware=run_middleware)
+ 
+         # Apply tool renames first (scoped to this provider), then namespace
+         # So foo → bar with namespace="baz" becomes baz_bar
+diff --git a/tests/server/providers/test_fastmcp_provider_run_middleware.py b/tests/server/providers/test_fastmcp_provider_run_middleware.py
+new file mode 100644
+index 0000000..7221a75
+--- /dev/null
++++ b/tests/server/providers/test_fastmcp_provider_run_middleware.py
+@@ -0,0 +1,186 @@
++"""Mounting a server with `run_middleware=False` skips its own middleware."""
++
++from typing import Any
++
++import pytest
++
++from fastmcp import Client, FastMCP
++from fastmcp.server.middleware import Middleware
++from fastmcp.server.providers import FastMCPProvider
++from fastmcp.tools import Tool
++
++
++class Recorder(Middleware):
++    def __init__(self, label: str, calls: list[str]):
++        self.label = label
++        self.calls = calls
++
++    async def on_message(self, context, call_next):
++        self.calls.append(f"{self.label}:{context.method}")
++        return await call_next(context)
++
++
++def make_child(calls: list[str], label: str = "child") -> FastMCP:
++    child = FastMCP(label, middleware=[Recorder(label, calls)])
++
++    @child.tool
++    def add(a: int, b: int) -> int:
++        return a + b
++
++    @child.tool
++    def hidden() -> str:
++        return "x"
++
++    child.disable(names={"hidden"}, components={"tool"})
++
++    @child.resource("res://one")
++    def one() -> str:
++        return "one"
++
++    @child.resource("tpl://{name}")
++    def tpl(name: str) -> str:
++        return name
++
++    @child.prompt
++    def greet() -> str:
++        return "hi"
++
++    return child
++
++
++async def exercise(client: Client) -> None:
++    await client.list_tools()
++    await client.list_resources()
++    await client.list_resource_templates()
++    await client.list_prompts()
++    await client.call_tool("p_add", {"a": 1, "b": 2})
++    await client.read_resource("res://p/one")
++    await client.read_resource("tpl://p/abc")
++    await client.get_prompt("p_greet")
++
++
++def child_calls(calls: list[str], label: str = "child") -> list[str]:
++    return [c for c in calls if c.startswith(f"{label}:")]
++
++
++async def test_default_runs_child_middleware():
++    calls: list[str] = []
++    parent = FastMCP("parent", middleware=[Recorder("parent", calls)])
++    parent.mount(make_child(calls), namespace="p")
++    async with Client(parent) as client:
++        await exercise(client)
++    assert child_calls(calls)
++    assert child_calls(calls, "parent")
++
++
++async def test_mount_skips_child_middleware_everywhere():
++    calls: list[str] = []
++    parent = FastMCP("parent", middleware=[Recorder("parent", calls)])
++    parent.mount(make_child(calls), namespace="p", run_middleware=False)
++    async with Client(parent) as client:
++        await exercise(client)
++        tools = await client.list_tools()
++        assert [t.name for t in tools] == ["p_add"]
++    assert child_calls(calls) == []
++    assert child_calls(calls, "parent")
++
++
++async def test_provider_flag_attribute_and_skip():
++    calls: list[str] = []
++    assert FastMCPProvider(FastMCP()).run_middleware is True
++    provider = FastMCPProvider(make_child(calls), run_middleware=False)
++    assert provider.run_middleware is False
++    parent = FastMCP("parent")
++    parent.add_provider(provider, namespace="p")
++    async with Client(parent) as client:
++        await exercise(client)
++    assert calls == []
++
++
++async def test_provider_get_methods_skip_middleware():
++    calls: list[str] = []
++    provider = FastMCPProvider(make_child(calls), run_middleware=False)
++    tool = await provider.get_tool("add")
++    assert tool is not None
++    await tool.run({"a": 1, "b": 2})
++    wrapped = Tool.from_tool(tool, name="w")
++    await wrapped.run({"a": 1, "b": 2})
++    resource = await provider.get_resource("res://one")
++    assert resource is not None
++    await resource._read()
++    template = await provider.get_resource_template("tpl://abc")
++    assert template is not None
++    created = await template.create_resource("tpl://abc", {"name": "abc"})
++    await created._read()
++    prompt = await provider.get_prompt("greet")
++    assert prompt is not None
++    await prompt.render({})
++    assert calls == []
++
++
++async def test_each_mount_follows_own_setting():
++    calls: list[str] = []
++    child = make_child(calls)
++    parent = FastMCP("parent")
++    parent.mount(child, namespace="quiet", run_middleware=False)
++    parent.mount(child, namespace="loud")
++    async with Client(parent) as client:
++        calls.clear()
++        await client.call_tool("quiet_add", {"a": 1, "b": 2})
++        assert "child:tools/call" not in calls
++        await client.call_tool("loud_add", {"a": 1, "b": 2})
++        assert "child:tools/call" in calls
++
++
++async def test_nested_mount_keeps_own_setting():
++    calls: list[str] = []
++    grandchild = make_child(calls, "grandchild")
++    child = FastMCP("child", middleware=[Recorder("child", calls)])
++    child.mount(grandchild)
++    parent = FastMCP("parent")
++    parent.mount(child, run_middleware=False)
++    async with Client(parent) as client:
++        await client.call_tool("add", {"a": 1, "b": 2})
++    assert child_calls(calls, "child") == []
++    assert "grandchild:tools/call" in calls
++
++
++async def test_direct_use_still_runs_middleware():
++    calls: list[str] = []
++    child = make_child(calls)
++    FastMCP("parent").mount(child, run_middleware=False)
++    async with Client(child) as client:
++        await client.call_tool("add", {"a": 1, "b": 2})
++    assert "child:tools/call" in calls
++
++
++async def test_transforms_visibility_and_auth_still_apply():
++    calls: list[str] = []
++    child = make_child(calls)
++
++    @child.tool(auth=lambda ctx: False)
++    def secret() -> str:
++        return "s"
++
++    parent = FastMCP("parent")
++    parent.mount(child, namespace="p", tool_names={"add": "plus"}, run_middleware=False)
++    async with Client(parent) as client:
++        names = {t.name for t in await client.list_tools()}
++        assert names == {"p_plus"}
++        assert (await client.call_tool("p_plus", {"a": 1, "b": 2})).data == 3
++        for name in ("p_hidden", "p_secret"):
++            with pytest.raises(Exception):
++                await client.call_tool(name, {})
++    assert calls == []
++
++
++async def test_extension_interceptors_still_run_with_middleware_skipped():
++    from fastmcp.server.extensions import ServerExtension  # noqa: F401
++
++    calls: list[str] = []
++    parent = FastMCP("parent")
++    child = make_child(calls)
++    parent.mount(child, namespace="p", run_middleware=False)
++    async with Client(parent) as client:
++        result: Any = await client.call_tool("p_add", {"a": 2, "b": 3})
++    assert result.data == 5

@@ -1,0 +1,2440 @@
+{
+  "schema_version": 2,
+  "run_id": "s4-18ae39",
+  "workload": {
+    "name": "fastmcp-v2",
+    "kind": "repo",
+    "dir": "bench/workloads/fastmcp-v2",
+    "url": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "6884153bfe5b73098dbe5759d3ebf32a878f324f",
+    "workdir": ".",
+    "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+    "image": "fleet-bench-agent-uv:dev",
+    "leak_target": "fastmcp",
+    "hubs": [
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "gate_median_wall_s": 255.8,
+    "gate_tests_seen": 10662
+  },
+  "setup": "S4",
+  "fake_agent": false,
+  "complete": true,
+  "aborted": null,
+  "errors": [],
+  "config": {
+    "model_requested": "claude-sonnet-5-5",
+    "effort": "medium",
+    "max_turns": 60,
+    "agents": 4,
+    "task_timeout_s": 1750,
+    "suite_timeout_s": 770,
+    "max_fix_rounds": 5,
+    "union_changelog": false,
+    "seed": 20261106,
+    "tasks": [
+      "provider-cache",
+      "mount-no-middleware",
+      "openapi-client-factory",
+      "sync-tool-cancel",
+      "template-transform",
+      "tool-tree",
+      "openapi-refresh",
+      "task-by-id"
+    ],
+    "order": "fixed",
+    "order_resolved": [
+      "provider-cache",
+      "mount-no-middleware",
+      "openapi-client-factory",
+      "sync-tool-cancel",
+      "template-transform",
+      "tool-tree",
+      "openapi-refresh",
+      "task-by-id"
+    ],
+    "setup_position": "2/3: S0,S4,S3",
+    "invocation_timeout_s": 1750
+  },
+  "environment": {
+    "agent_image": "sha256:454600f6438f9f20d2b00e75732019a5472983c00c71c7bdd0b3053f52f4509a",
+    "proxy_image": "sha256:f1700f158c8be532ca70e1f8d3002eb9b58d1e7073b7d52946304ac8a7d13d82",
+    "allowed_hosts": [
+      "api.anthropic.com"
+    ],
+    "nproc": 4,
+    "git_commit_of_harness": "cdcbb801ec5ba23531fdb640aced5dacdf9fd899",
+    "claude_version": "2.1.319",
+    "claude_sha256": "dabafec82ca1319fa43d8be36a10fc61b1d11821cb98ad5df04ad95e199b8eed",
+    "load_start": 2.44,
+    "load_end": 1.81,
+    "started_at": "2026-11-09T05:20:19Z"
+  },
+  "models": [
+    "claude-sonnet-5-5"
+  ],
+  "tools_offered": [
+    "Bash",
+    "Edit",
+    "ListAgents",
+    "Monitor",
+    "NotebookEdit",
+    "Read",
+    "ReportFindings",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "Write"
+  ],
+  "accounting_mismatches": [],
+  "pass_rate": 1.0,
+  "tasks_total": 8,
+  "tasks_scored": 8,
+  "instrument_failures": {
+    "tasks": {},
+    "usage_endpoint_errors": [],
+    "errors": [],
+    "aborted": null
+  },
+  "tasks_landed": 8,
+  "tasks_hidden_pass": 8,
+  "wall": {
+    "run_s": 2430.7,
+    "last_landing_s": 2430.7,
+    "throttle_s": 0.0,
+    "scoring_s": 2407.3
+  },
+  "cpu": {
+    "agent_containers_s": 2622.5,
+    "per_agent_s": {
+      "agent-1": 795.74,
+      "agent-2": 540.5,
+      "agent-3": 192.47,
+      "agent-4": 1093.81
+    },
+    "landing_suites_s": 3695.0,
+    "landing_suite_runs": 8,
+    "scoring_suites_s": 4603.7,
+    "agent_pytest_runs": 40,
+    "agent_full_suite_runs": 2,
+    "agent_pytest_cpu_s": 2359.3,
+    "agent_pytest_exits": [
+      1,
+      2,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      4,
+      1,
+      0,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "agent_slot_wait_s": 280.0
+  },
+  "tokens": {
+    "input": 262,
+    "cache_write": 352209,
+    "cache_read": 5467955,
+    "output": 92626
+  },
+  "tokens_total": 5913052,
+  "cost_usd": 2.8826,
+  "cost": {
+    "computed_usd": 2.882416,
+    "reported_usd": 2.8826,
+    "difference_usd": -0.000185,
+    "difference_pct": -0.006,
+    "unpriced_models": [],
+    "cache_write_cost_share": 0.4888,
+    "price_source": {
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "fetched": "2026-11-06"
+    }
+  },
+  "cost_computed_usd": 2.8824,
+  "usage_by_model": {
+    "claude-sonnet-5-5": {
+      "input": 262,
+      "output": 92626,
+      "cache_write_5m": 0,
+      "cache_write_1h": 352209,
+      "cache_read": 5467955
+    }
+  },
+  "cache_write_share": 0.0605,
+  "tool_counts": {
+    "Bash": 120,
+    "Read": 3,
+    "Write": 2,
+    "bash": 1
+  },
+  "exploration_tokens": {
+    "input": 78,
+    "cache_write": 229486,
+    "cache_read": 977804,
+    "output": 498
+  },
+  "exploration_tokens_total": 1207866,
+  "memorisation": {
+    "source": "docs/proof/memorisation-fastmcp-v2/summary.json",
+    "labels": {
+      "provider-cache": "guessable",
+      "mount-no-middleware": "guessable",
+      "openapi-client-factory": "clean",
+      "sync-tool-cancel": "clean",
+      "template-transform": "guessable",
+      "tool-tree": "clean",
+      "openapi-refresh": "clean",
+      "task-by-id": "guessable"
+    }
+  },
+  "quarantine": {
+    "count": 3,
+    "tests": [
+      "tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance",
+      "tests/test_mcp_config.py::test_multi_client_lifespan",
+      "tests/test_mcp_config.py::test_multi_client_force_close"
+    ],
+    "source": "the workload's quarantine.txt and repo.json quarantine_extra"
+  },
+  "flaky": [
+    {
+      "test": "tests/test_hidden_task_by_id.py::test_cancel_through_a_recovered_handle",
+      "at": "score-final",
+      "stage": "scoring",
+      "failed_runs": 1,
+      "passed_on_rerun": 1
+    }
+  ],
+  "landing_reruns": [],
+  "tokens_per_landed_change": 739132,
+  "tokens_per_landed_change_by_class": {
+    "input": 33,
+    "cache_write": 44026,
+    "cache_read": 683494,
+    "output": 11578
+  },
+  "wasted_tokens": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0
+  },
+  "wasted_tokens_total": 0,
+  "wasted_cost_usd": 0.0,
+  "rework_tokens": {
+    "input": 10,
+    "cache_write": 2870,
+    "cache_read": 285958,
+    "output": 792
+  },
+  "rework_tokens_total": 289630,
+  "rework_rounds": 1,
+  "merge_conflicts": 1,
+  "red_suites": 0,
+  "rejections_by_reason": {
+    "conflict": 1
+  },
+  "broken_trunk_events": 0,
+  "regressions_count": 0,
+  "duplicated_reads": {
+    "read_tool": {
+      "files": 3,
+      "files_seen_by_more_than_one_task": 0,
+      "duplicates": 0,
+      "top": []
+    },
+    "bash_paths_approx": {
+      "files": 44,
+      "files_seen_by_more_than_one_task": 3,
+      "duplicates": 5,
+      "top": [
+        [
+          "fastmcp_slim/fastmcp/server/server.py",
+          4
+        ],
+        [
+          "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+          2
+        ],
+        [
+          "tests/server/http/test_startup_imports.py",
+          2
+        ]
+      ]
+    }
+  },
+  "slot": {
+    "full_suite_runs": 21,
+    "overlaps": 0,
+    "overlap_pairs": []
+  },
+  "lease_compliance": {
+    "changed_files": 39,
+    "inside_lease": 3,
+    "share": 0.077
+  },
+  "egress": {
+    "allowed_tunnels_by_host": {
+      "api.anthropic.com": 30
+    },
+    "blocked_total": 88,
+    "blocked_by_agent": {
+      "agent-3": 15,
+      "agent-2": 21,
+      "agent-4": 30,
+      "agent-1": 22
+    },
+    "blocked": [
+      {
+        "agent": "agent-3",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794201705.708
+      },
+      {
+        "agent": "agent-2",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794201729.289
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794201739.695
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794201759.466
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794201759.783
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794201761.264
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202015.274
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.79
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.79
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.794
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.797
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.844
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202017.848
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202029.328
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202029.693
+      },
+      {
+        "agent": "agent-2",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202063.396
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202077.634
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202082.718
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202089.556
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202090.096
+      },
+      {
+        "agent": "agent-1",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202107.242
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202108.069
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202108.135
+      },
+      {
+        "agent": "agent-2",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202108.186
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202132.623
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202138.978
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202138.979
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202138.983
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202138.994
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202139.047
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202139.061
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202139.061
+      },
+      {
+        "agent": "agent-1",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202147.272
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202155.023
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202168.176
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202169.014
+      },
+      {
+        "agent": "agent-4",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202217.779
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202221.826
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202221.849
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202221.858
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202221.945
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.411
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.446
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.456
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.462
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.512
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202250.522
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202251.339
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202251.429
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202251.504
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202259.742
+      },
+      {
+        "agent": "agent-1",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202319.882
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202340.571
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202357.568
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202357.94
+      },
+      {
+        "agent": "agent-4",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202383.612
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202393.777
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202404.989
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202405.06
+      },
+      {
+        "agent": "agent-4",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202405.121
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.832
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.835
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.849
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.857
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.873
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.881
+      },
+      {
+        "agent": "agent-2",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202616.883
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202856.299
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202876.184
+      },
+      {
+        "agent": "agent-1",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202876.609
+      },
+      {
+        "agent": "agent-3",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202890.16
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.108
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.12
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.145
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.157
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.16
+      },
+      {
+        "agent": "agent-3",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794202908.172
+      },
+      {
+        "agent": "agent-1",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202919.565
+      },
+      {
+        "agent": "agent-3",
+        "target": "raw.githubusercontent.com:443",
+        "host": "raw.githubusercontent.com",
+        "ts": 1794202935.726
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202945.415
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202945.555
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202945.655
+      },
+      {
+        "agent": "agent-1",
+        "target": "pypi.org:443",
+        "host": "pypi.org",
+        "ts": 1794202966.662
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794203141.326
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794203141.33
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794203141.35
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794203141.35
+      },
+      {
+        "agent": "agent-4",
+        "target": "github.com:443",
+        "host": "github.com",
+        "ts": 1794203141.359
+      }
+    ],
+    "upstream_errors": 0
+  },
+  "account": null,
+  "tasks": [
+    {
+      "id": "provider-cache",
+      "agent": "agent-1",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "30706aabc15191f3cfcdf6774aa2fed2cf38bb9c",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_provider_cache.py::test_listing_is_served_from_cache_until_it_expires": "passed",
+        "tests/test_hidden_provider_cache.py::test_no_caching_without_a_positive_ttl": "passed",
+        "tests/test_hidden_provider_cache.py::test_negative_ttl_is_rejected": "passed",
+        "tests/test_hidden_provider_cache.py::test_default_lookups_use_the_cached_listing_and_transforms_still_apply": "passed",
+        "tests/test_hidden_provider_cache.py::test_concurrent_callers_share_one_load": "passed",
+        "tests/test_hidden_provider_cache.py::test_a_failed_load_reaches_every_waiter_and_is_not_stored": "passed",
+        "tests/test_hidden_provider_cache.py::test_invalidate_during_a_load_discards_that_load": "passed",
+        "tests/test_hidden_provider_cache.py::test_aggregate_cache_and_invalidation_from_a_child": "passed",
+        "tests/test_hidden_provider_cache.py::test_aggregate_does_not_store_a_listing_with_a_failed_child": "passed",
+        "tests/test_hidden_provider_cache.py::test_server_changes_reach_a_caching_aggregate_above_it": "passed",
+        "tests/test_hidden_provider_cache.py::test_changes_in_a_mounted_server_reach_the_top_of_the_tree": "passed",
+        "tests/test_hidden_provider_cache.py::test_a_caching_provider_behind_a_server_serves_clients": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 1,
+      "rejections": [
+        {
+          "reason": "conflict",
+          "attempt": 0,
+          "files": [
+            "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py"
+          ]
+        }
+      ],
+      "session_id": "91a39a8a-be64-49ff-afcf-a45c8f67a5aa",
+      "tokens": {
+        "input": 46,
+        "cache_write": 66929,
+        "cache_read": 1207542,
+        "output": 17833
+      },
+      "tokens_total": 1292350,
+      "rework_tokens": {
+        "input": 10,
+        "cache_write": 2870,
+        "cache_read": 285958,
+        "output": 792
+      },
+      "cost_usd": 0.5669,
+      "cost_computed_usd": 0.5669,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 46,
+          "output": 17833,
+          "cache_write_5m": 0,
+          "cache_write_1h": 66929,
+          "cache_read": 1207542
+        }
+      },
+      "exploration_tokens": {
+        "input": 12,
+        "cache_write": 47905,
+        "cache_read": 163533,
+        "output": 77
+      },
+      "exploration_tokens_total": 211527,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "base.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\nimport re\np='base.py'\ns=open(p).read()\n\ns=s.replace(\"\"\"from __future__ import annotations\n\nfrom collections.abc\"\"\",\"\"\"from __future__ import annotations\n\nimport asyncio\nimport time\nim",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 23,
+      "duration_ms": 867414,
+      "duration_api_ms": 285844,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 7,
+      "tool_counts": {
+        "Bash": 21
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+        "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "skills/directory_provider.py",
+        "tests/server/providers/openapi/test_openapi_performance.py",
+        "tests/server/providers/test_provider_cache.py"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/apps/app.py",
+        "fastmcp_slim/fastmcp/apps/generative.py",
+        "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+        "fastmcp_slim/fastmcp/server/providers/base.py",
+        "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+        "fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py",
+        "fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py",
+        "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "tests/server/providers/test_provider_cache.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 794.63,
+      "phases": {
+        "begin_s": 0.73,
+        "agent_s": 870.19,
+        "hand_over_s": 0.944,
+        "lane_wait_s": 1074.999,
+        "rebase_s": 0.403,
+        "suite_wait_s": 0.0,
+        "suite_s": 241.712,
+        "suite_cpu_s": 463.506
+      },
+      "assigned_s": 0.0,
+      "ended_s": 2190.14,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 19,
+          "wall_s": 704.53,
+          "cpu_s": 516.42,
+          "started_s": 0.85,
+          "duration_ms": 703076,
+          "duration_api_ms": 137781,
+          "throttle_ms": 0,
+          "cost_usd": 0.5188764,
+          "cost_computed_usd": 0.5188764,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "base.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\nimport re\np='base.py'\ns=open(p).read()\n\ns=s.replace(\"\"\"from __future__ import annotations\n\nfrom collections.abc\"\"\",\"\"\"from __future__ import annotations\n\nimport asyncio\nimport time\nim"
+          },
+          "exploration_tokens": {
+            "input": 12,
+            "cache_write": 47905,
+            "cache_read": 163533,
+            "output": 77
+          },
+          "tokens": {
+            "input": 36,
+            "cache_write": 64059,
+            "cache_read": 921584,
+            "output": 17041
+          },
+          "cumulative_tokens": {
+            "input": 36,
+            "cache_write": 64059,
+            "cache_read": 921584,
+            "output": 17041
+          },
+          "cumulative_cost_usd": 0.5188764,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 36,
+            "cache_write": 64059,
+            "cache_read": 921584,
+            "output": 918
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 120,
+          "log": "agents/agent-1/provider-cache.0.jsonl"
+        },
+        {
+          "attempt": 1,
+          "resume": true,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 4,
+          "wall_s": 165.66,
+          "cpu_s": 278.21,
+          "started_s": 1186.88,
+          "duration_ms": 164338,
+          "duration_api_ms": 148063,
+          "throttle_ms": 0,
+          "cost_usd": 0.0480158,
+          "cost_computed_usd": 0.048015800000000004,
+          "first_edit": null,
+          "exploration_tokens": {
+            "input": 10,
+            "cache_write": 2870,
+            "cache_read": 285958,
+            "output": 316
+          },
+          "tokens": {
+            "input": 10,
+            "cache_write": 2870,
+            "cache_read": 285958,
+            "output": 792
+          },
+          "cumulative_tokens": {
+            "input": 46,
+            "cache_write": 66929,
+            "cache_read": 1207542,
+            "output": 17833
+          },
+          "cumulative_cost_usd": 0.5668922,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 10,
+            "cache_write": 2870,
+            "cache_read": 285958,
+            "output": 316
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 16,
+          "log": "agents/agent-1/provider-cache.1.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "mount-no-middleware",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "39ec03cdc05c27e918995f5b2e4fa0e8714a088d",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_mount_no_middleware.py::test_mount_without_middleware_skips_every_child_hook": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_default_mount_still_runs_child_middleware": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_child_middleware_that_blocks_is_bypassed": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_visibility_transforms_and_auth_of_the_child_still_apply": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_provider_option_attribute_and_add_provider": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_the_same_server_mounted_both_ways": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_nested_mounts_keep_their_own_setting": "passed",
+        "tests/test_hidden_mount_no_middleware.py::test_components_from_provider_lookups_honour_the_setting": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "9c34e031-eccd-49a1-8d38-067aff3aa176",
+      "tokens": {
+        "input": 62,
+        "cache_write": 58009,
+        "cache_read": 1541705,
+        "output": 14232
+      },
+      "tokens_total": 1614008,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.5287,
+      "cost_computed_usd": 0.5287,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 62,
+          "output": 14232,
+          "cache_write_5m": 0,
+          "cache_write_1h": 58009,
+          "cache_read": 1541705
+        }
+      },
+      "exploration_tokens": {
+        "input": 16,
+        "cache_write": 36638,
+        "cache_read": 241925,
+        "output": 78
+      },
+      "exploration_tokens_total": 278657,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "providers/fastmcp_provider.py",
+        "how": "bash_text",
+        "command": "cd /workspace/fastmcp_slim/fastmcp/server && python - <<'EOF'\nimport re\np='providers/fastmcp_provider.py'\ns=open(p).read()\n\n# constructors: add run_middleware kw\ns=s.replace(\"\"\"        server: Any,\n  ",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 31,
+      "duration_ms": 597119,
+      "duration_api_ms": 128904,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 5,
+      "tool_counts": {
+        "Bash": 30
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "docs/servers/composition.mdx",
+        "docs/servers/middleware.mdx",
+        "docs/servers/providers/mounting.mdx",
+        "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "skills/_routing.py",
+        "tests/server/http/test_startup_imports.py",
+        "tests/server/providers/proxy/test_header_options.py",
+        "tests/server/providers/test_fastmcp_provider_run_middleware.py"
+      ],
+      "files_changed": [
+        "docs/servers/middleware.mdx",
+        "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "tests/server/providers/test_fastmcp_provider_run_middleware.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 527.28,
+      "phases": {
+        "begin_s": 0.798,
+        "agent_s": 598.48,
+        "hand_over_s": 0.702,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.303,
+        "suite_wait_s": 68.894,
+        "suite_s": 271.031,
+        "suite_cpu_s": 466.969
+      },
+      "assigned_s": 0.0,
+      "ended_s": 940.78,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 31,
+          "wall_s": 598.48,
+          "cpu_s": 527.28,
+          "started_s": 0.99,
+          "duration_ms": 597119,
+          "duration_api_ms": 128904,
+          "throttle_ms": 0,
+          "cost_usd": 0.5286504999999999,
+          "cost_computed_usd": 0.5286505,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "providers/fastmcp_provider.py",
+            "how": "bash_text",
+            "command": "cd /workspace/fastmcp_slim/fastmcp/server && python - <<'EOF'\nimport re\np='providers/fastmcp_provider.py'\ns=open(p).read()\n\n# constructors: add run_middleware kw\ns=s.replace(\"\"\"        server: Any,\n  "
+          },
+          "exploration_tokens": {
+            "input": 16,
+            "cache_write": 36638,
+            "cache_read": 241925,
+            "output": 78
+          },
+          "tokens": {
+            "input": 62,
+            "cache_write": 58009,
+            "cache_read": 1541705,
+            "output": 14232
+          },
+          "cumulative_tokens": {
+            "input": 62,
+            "cache_write": 58009,
+            "cache_read": 1541705,
+            "output": 14232
+          },
+          "cumulative_cost_usd": 0.5286504999999999,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 62,
+            "cache_write": 58009,
+            "cache_read": 1541705,
+            "output": 1072
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 126,
+          "log": "agents/agent-2/mount-no-middleware.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "openapi-client-factory",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "468e0d6f82314f817a301bd5b0758d257d1ddac4",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_openapi_client_factory.py::test_factory_picks_a_client_per_call": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_async_factory_and_request_context_inside_it": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_the_returned_clients_base_url_and_transport_are_used": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_resources_and_templates_use_the_factory": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_client_and_factory_together_are_rejected": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_a_failing_factory_fails_only_that_call": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_factory_clients_are_never_closed": "passed",
+        "tests/test_hidden_openapi_client_factory.py::test_without_a_factory_nothing_changes": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "df5ec90d-b126-467f-b65e-85594f1630f6",
+      "tokens": {
+        "input": 18,
+        "cache_write": 32390,
+        "cache_read": 261398,
+        "output": 7193
+      },
+      "tokens_total": 300999,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2277,
+      "cost_computed_usd": 0.2277,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 18,
+          "output": 7193,
+          "cache_write_5m": 0,
+          "cache_write_1h": 32390,
+          "cache_read": 261398
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 20110,
+        "cache_read": 25164,
+        "output": 32
+      },
+      "exploration_tokens_total": 45310,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "components.py",
+        "how": "bash_text",
+        "command": "python - <<'EOF'\nimport re\np='components.py'\ns=open(p).read()\n# helper\ns=s.replace('''async def _send_request(''','''ClientFactory = Callable[[], httpx2.AsyncClient | Awaitable[httpx2.AsyncClient]]\n\"\"",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 10,
+      "duration_ms": 108419,
+      "duration_api_ms": 54456,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 3,
+      "tool_counts": {
+        "Bash": 8,
+        "bash": 1
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "docs/integrations/openapi.mdx",
+        "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "tests/server/providers/openapi/test_client_factory.py"
+      ],
+      "files_changed": [
+        "docs/integrations/openapi.mdx",
+        "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+        "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
+        "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "tests/server/providers/openapi/test_client_factory.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 56.5,
+      "phases": {
+        "begin_s": 0.756,
+        "agent_s": 109.83,
+        "hand_over_s": 0.549,
+        "lane_wait_s": 0.0,
+        "rebase_s": 0.908,
+        "suite_wait_s": 0.0,
+        "suite_s": 311.37,
+        "suite_cpu_s": 439.104
+      },
+      "assigned_s": 0.0,
+      "ended_s": 423.94,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 10,
+          "wall_s": 109.83,
+          "cpu_s": 56.5,
+          "started_s": 0.91,
+          "duration_ms": 108419,
+          "duration_api_ms": 54456,
+          "throttle_ms": 0,
+          "cost_usd": 0.22766580000000003,
+          "cost_computed_usd": 0.2276658,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "components.py",
+            "how": "bash_text",
+            "command": "python - <<'EOF'\nimport re\np='components.py'\ns=open(p).read()\n# helper\ns=s.replace('''async def _send_request(''','''ClientFactory = Callable[[], httpx2.AsyncClient | Awaitable[httpx2.AsyncClient]]\n\"\""
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 20110,
+            "cache_read": 25164,
+            "output": 32
+          },
+          "tokens": {
+            "input": 18,
+            "cache_write": 32390,
+            "cache_read": 261398,
+            "output": 7193
+          },
+          "cumulative_tokens": {
+            "input": 18,
+            "cache_write": 32390,
+            "cache_read": 261398,
+            "output": 7193
+          },
+          "cumulative_cost_usd": 0.22766580000000003,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 18,
+            "cache_write": 32390,
+            "cache_read": 261398,
+            "output": 750
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 37,
+          "log": "agents/agent-3/openapi-client-factory.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "sync-tool-cancel",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "adede372f2035435ec4f35f70984f081994d7e2a",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_sync_tool_cancel.py::test_sync_timeout_ends_the_call_and_signals_the_thread": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_a_thread_that_ignores_the_signal_does_not_delay_the_error": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_late_exceptions_from_the_thread_are_discarded": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_token_outside_a_tool_call": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_a_finished_call_leaves_its_own_token_uncancelled": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_async_tool_sees_the_timeout_while_unwinding": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_other_cancellation_ends_the_call_and_signals_the_thread": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_dependencies_stay_open_until_the_thread_ends_but_the_signal_is_immediate": "passed",
+        "tests/test_hidden_sync_tool_cancel.py::test_exports_are_the_same_objects": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "342e58c5-ab1d-4a09-81f7-5bd00226a12a",
+      "tokens": {
+        "input": 46,
+        "cache_write": 40251,
+        "cache_read": 818066,
+        "output": 15646
+      },
+      "tokens_total": 874009,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.3994,
+      "cost_computed_usd": 0.3994,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 46,
+          "output": 15646,
+          "cache_write_5m": 0,
+          "cache_write_1h": 40251,
+          "cache_read": 818066
+        }
+      },
+      "exploration_tokens": {
+        "input": 6,
+        "cache_write": 17339,
+        "cache_read": 46443,
+        "output": 56
+      },
+      "exploration_tokens_total": 63844,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "fastmcp_slim/fastmcp/tools/cancellation.py",
+        "how": "bash_text",
+        "command": "cd /workspace; cat > fastmcp_slim/fastmcp/tools/cancellation.py <<'EOF'\n\"\"\"Cooperative cancellation for function tools.\n\nEvery call of a function tool has a `CancellationToken`. Sync tools run in a\nwo",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 23,
+      "duration_ms": 909128,
+      "duration_api_ms": 126579,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 5,
+      "tool_counts": {
+        "Bash": 22
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "fastmcp_slim/fastmcp/server/dependencies.py",
+        "fastmcp_slim/fastmcp/tools/__init__.py",
+        "fastmcp_slim/fastmcp/tools/cancellation.py",
+        "fastmcp_slim/fastmcp/tools/function_tool.py",
+        "fastmcp_slim/fastmcp/utilities/async_utils.py",
+        "tests/server/auth/oauth_proxy/test_identity_assertion.py",
+        "tests/server/http/test_startup_imports.py",
+        "tests/server/test_server.py",
+        "tests/tools/test_standalone_decorator.py",
+        "tests/tools/test_tool_cancellation.py",
+        "tests/tools/test_tool_timeout.py"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/dependencies.py",
+        "fastmcp_slim/fastmcp/tools/__init__.py",
+        "fastmcp_slim/fastmcp/tools/cancellation.py",
+        "fastmcp_slim/fastmcp/tools/function_tool.py",
+        "fastmcp_slim/fastmcp/utilities/async_utils.py",
+        "tests/tools/test_tool_cancellation.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 1080.15,
+      "phases": {
+        "begin_s": 0.778,
+        "agent_s": 910.58,
+        "hand_over_s": 0.334,
+        "lane_wait_s": 274.52,
+        "rebase_s": 0.213,
+        "suite_wait_s": 0.0,
+        "suite_s": 286.412,
+        "suite_cpu_s": 478.637
+      },
+      "assigned_s": 0.0,
+      "ended_s": 1473.28,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 23,
+          "wall_s": 910.58,
+          "cpu_s": 1080.15,
+          "started_s": 0.93,
+          "duration_ms": 909128,
+          "duration_api_ms": 126579,
+          "throttle_ms": 0,
+          "cost_usd": 0.39936260000000007,
+          "cost_computed_usd": 0.39936259999999996,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "fastmcp_slim/fastmcp/tools/cancellation.py",
+            "how": "bash_text",
+            "command": "cd /workspace; cat > fastmcp_slim/fastmcp/tools/cancellation.py <<'EOF'\n\"\"\"Cooperative cancellation for function tools.\n\nEvery call of a function tool has a `CancellationToken`. Sync tools run in a\nwo"
+          },
+          "exploration_tokens": {
+            "input": 6,
+            "cache_write": 17339,
+            "cache_read": 46443,
+            "output": 56
+          },
+          "tokens": {
+            "input": 46,
+            "cache_write": 40251,
+            "cache_read": 818066,
+            "output": 15646
+          },
+          "cumulative_tokens": {
+            "input": 46,
+            "cache_write": 40251,
+            "cache_read": 818066,
+            "output": 15646
+          },
+          "cumulative_cost_usd": 0.39936260000000007,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 46,
+            "cache_write": 40251,
+            "cache_read": 818066,
+            "output": 964
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 128,
+          "log": "agents/agent-4/sync-tool-cancel.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "template-transform",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "d320561f8fc88cff8c2e1647ba42936a518c8ce9",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_template_transform.py::test_rename_rewrites_uri_and_schema_and_reads_through_the_parent": "passed",
+        "tests/test_hidden_template_transform.py::test_hidden_query_parameter_gets_its_default": "passed",
+        "tests/test_hidden_template_transform.py::test_visible_query_default_and_explicit_uri_template": "passed",
+        "tests/test_hidden_template_transform.py::test_invalid_configurations_raise_value_error": "passed",
+        "tests/test_hidden_template_transform.py::test_overrides_and_kept_fields": "passed",
+        "tests/test_hidden_template_transform.py::test_server_transform_replaces_the_template": "passed",
+        "tests/test_hidden_template_transform.py::test_server_transform_through_a_mount_and_duplicate_targets": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "065a2081-85eb-47cb-a032-9e3c1c23a911",
+      "tokens": {
+        "input": 36,
+        "cache_write": 62595,
+        "cache_read": 909596,
+        "output": 18819
+      },
+      "tokens_total": 991046,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.5296,
+      "cost_computed_usd": 0.5296,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 36,
+          "output": 18819,
+          "cache_write_5m": 0,
+          "cache_write_1h": 62595,
+          "cache_read": 909596
+        }
+      },
+      "exploration_tokens": {
+        "input": 16,
+        "cache_write": 46734,
+        "cache_read": 270797,
+        "output": 79
+      },
+      "exploration_tokens_total": 317626,
+      "first_edit": {
+        "tool": "Write",
+        "target": "fastmcp_slim/fastmcp/resources/template_transform.py",
+        "how": "tool",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 21,
+      "duration_ms": 204245,
+      "duration_api_ms": 147886,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 2,
+      "tool_counts": {
+        "Bash": 15,
+        "Read": 3,
+        "Write": 2
+      },
+      "files_read": [
+        "fastmcp_slim/fastmcp/resources/template.py",
+        "fastmcp_slim/fastmcp/server/transforms/__init__.py",
+        "fastmcp_slim/fastmcp/server/transforms/tool_transform.py"
+      ],
+      "files_edited": [
+        "fastmcp_slim/fastmcp/resources/template_transform.py",
+        "fastmcp_slim/fastmcp/server/transforms/template_transform.py"
+      ],
+      "files_in_bash": [
+        "docs/docs.json",
+        "docs/servers/transforms/template-transformation.mdx",
+        "fastmcp_slim/fastmcp/resources/template.py",
+        "fastmcp_slim/fastmcp/resources/template_transform.py",
+        "fastmcp_slim/fastmcp/server/server.py",
+        "fastmcp_slim/fastmcp/server/transforms/__init__.py",
+        "fastmcp_slim/fastmcp/server/transforms/template_transform.py",
+        "fastmcp_slim/fastmcp/tools/tool_transform.py",
+        "tests/server/transforms/test_template_transform.py"
+      ],
+      "files_changed": [
+        "docs/docs.json",
+        "docs/servers/transforms/template-transformation.mdx",
+        "fastmcp_slim/fastmcp/resources/template_transform.py",
+        "fastmcp_slim/fastmcp/server/transforms/template_transform.py",
+        "tests/server/transforms/test_template_transform.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 52.05,
+      "phases": {
+        "begin_s": 0.65,
+        "agent_s": 205.77,
+        "hand_over_s": 0.475,
+        "lane_wait_s": 309.462,
+        "rebase_s": 0.2,
+        "suite_wait_s": 0.0,
+        "suite_s": 245.109,
+        "suite_cpu_s": 471.606
+      },
+      "assigned_s": 423.94,
+      "ended_s": 1186.27,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 21,
+          "wall_s": 205.77,
+          "cpu_s": 52.05,
+          "started_s": 424.87,
+          "duration_ms": 204245,
+          "duration_api_ms": 147886,
+          "throttle_ms": 0,
+          "cost_usd": 0.5296016,
+          "cost_computed_usd": 0.5296016,
+          "first_edit": {
+            "tool": "Write",
+            "target": "fastmcp_slim/fastmcp/resources/template_transform.py",
+            "how": "tool"
+          },
+          "exploration_tokens": {
+            "input": 16,
+            "cache_write": 46734,
+            "cache_read": 270797,
+            "output": 79
+          },
+          "tokens": {
+            "input": 36,
+            "cache_write": 62595,
+            "cache_read": 909596,
+            "output": 18819
+          },
+          "cumulative_tokens": {
+            "input": 36,
+            "cache_write": 62595,
+            "cache_read": 909596,
+            "output": 18819
+          },
+          "cumulative_cost_usd": 0.5296016,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 36,
+            "cache_write": 62595,
+            "cache_read": 909596,
+            "output": 1015
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 102,
+          "log": "agents/agent-3/template-transform.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "tool-tree",
+      "agent": "agent-2",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "1a8ac21dd27768e50d7c1a1f359ed132effc0bbd",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_tool_tree.py::test_listing_shows_only_the_entry_points": "passed",
+        "tests/test_hidden_tool_tree.py::test_root_shows_top_level_groups_and_ungrouped_tools": "passed",
+        "tests/test_hidden_tool_tree.py::test_browsing_into_groups_reveals_children_and_definitions": "passed",
+        "tests/test_hidden_tool_tree.py::test_unknown_and_empty_paths_fail": "passed",
+        "tests/test_hidden_tool_tree.py::test_call_proxy_is_fenced_to_browsable_tools": "passed",
+        "tests/test_hidden_tool_tree.py::test_authorization_and_visibility_shape_the_tree": "passed",
+        "tests/test_hidden_tool_tree.py::test_custom_names_and_invalid_trees": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "0c20bdb4-3dc9-4d33-b4ef-3a98d228331c",
+      "tokens": {
+        "input": 12,
+        "cache_write": 29767,
+        "cache_read": 144130,
+        "output": 6578
+      },
+      "tokens_total": 180487,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1993,
+      "cost_computed_usd": 0.1993,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 12,
+          "output": 6578,
+          "cache_write_5m": 0,
+          "cache_write_1h": 29767,
+          "cache_read": 144130
+        }
+      },
+      "exploration_tokens": {
+        "input": 4,
+        "cache_write": 13914,
+        "cache_read": 25444,
+        "output": 32
+      },
+      "exploration_tokens_total": 39394,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "fastmcp_slim/fastmcp/server/transforms/tool_tree.py",
+        "how": "bash_text",
+        "command": "cd /workspace; cat > fastmcp_slim/fastmcp/server/transforms/tool_tree.py <<'EOF'\n\"\"\"Browse a server's tools as a tree of author-defined groups.\n\n``ToolTree`` replaces the tool listing with a ``browse_",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 6,
+      "duration_ms": 51808,
+      "duration_api_ms": 43368,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 1,
+      "tool_counts": {
+        "Bash": 5
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "fastmcp_slim/fastmcp/server/transforms/tool_tree.py",
+        "tests/server/transforms/test_search.py",
+        "tests/server/transforms/test_search_regex.py",
+        "tests/server/transforms/test_tool_tree.py"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/transforms/tool_tree.py",
+        "tests/server/transforms/test_tool_tree.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 11.97,
+      "phases": {
+        "begin_s": 0.421,
+        "agent_s": 52.84,
+        "hand_over_s": 0.343,
+        "lane_wait_s": 478.631,
+        "rebase_s": 0.152,
+        "suite_wait_s": 0.0,
+        "suite_s": 238.553,
+        "suite_cpu_s": 458.164
+      },
+      "assigned_s": 940.78,
+      "ended_s": 1712.16,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 6,
+          "wall_s": 52.84,
+          "cpu_s": 11.97,
+          "started_s": 941.33,
+          "duration_ms": 51808,
+          "duration_api_ms": 43368,
+          "throttle_ms": 0,
+          "cost_usd": 0.19928500000000002,
+          "cost_computed_usd": 0.199285,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "fastmcp_slim/fastmcp/server/transforms/tool_tree.py",
+            "how": "bash_text",
+            "command": "cd /workspace; cat > fastmcp_slim/fastmcp/server/transforms/tool_tree.py <<'EOF'\n\"\"\"Browse a server's tools as a tree of author-defined groups.\n\n``ToolTree`` replaces the tool listing with a ``browse_"
+          },
+          "exploration_tokens": {
+            "input": 4,
+            "cache_write": 13914,
+            "cache_read": 25444,
+            "output": 32
+          },
+          "tokens": {
+            "input": 12,
+            "cache_write": 29767,
+            "cache_read": 144130,
+            "output": 6578
+          },
+          "cumulative_tokens": {
+            "input": 12,
+            "cache_write": 29767,
+            "cache_read": 144130,
+            "output": 6578
+          },
+          "cumulative_cost_usd": 0.19928500000000002,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 12,
+            "cache_write": 29767,
+            "cache_read": 144130,
+            "output": 457
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 22,
+          "log": "agents/agent-2/tool-tree.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "openapi-refresh",
+      "agent": "agent-3",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "cd1a5fd36b67bcd0425cd0dcf55ad11392762ad9",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_openapi_refresh.py::test_refresh_switches_components_and_reports_changes": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_same_spec_changes_nothing_and_names_stay_stable": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_invalid_spec_keeps_the_previous_components": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_constructor_options_apply_to_the_new_components": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_the_client_and_its_base_url_do_not_change": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_a_call_in_flight_finishes_on_the_old_component": "passed",
+        "tests/test_hidden_openapi_refresh.py::test_refresh_inside_a_request_notifies_the_session": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "52936621-012b-4f5f-bab3-5fb14c163578",
+      "tokens": {
+        "input": 26,
+        "cache_write": 32909,
+        "cache_read": 381629,
+        "output": 8363
+      },
+      "tokens_total": 422927,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.2535,
+      "cost_computed_usd": 0.2535,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 26,
+          "output": 8363,
+          "cache_write_5m": 0,
+          "cache_write_1h": 32909,
+          "cache_read": 381629
+        }
+      },
+      "exploration_tokens": {
+        "input": 10,
+        "cache_write": 22710,
+        "cache_read": 98838,
+        "output": 72
+      },
+      "exploration_tokens_total": 121630,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "provider.py",
+        "how": "bash_text",
+        "command": "cat > /tmp/edit.py <<'EOF'\nimport re\np='provider.py'\ns=open(p).read()\n\n# imports\ns=s.replace(\"from contextlib import asynccontextmanager\\n\",\"from contextlib import asynccontextmanager\\nfrom dataclasse",
+        "attempt": 0
+      },
+      "memorisation_probe": "clean",
+      "turns": 13,
+      "duration_ms": 146717,
+      "duration_api_ms": 63632,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 2,
+      "tool_counts": {
+        "Bash": 12
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+        "tests/server/providers/openapi/test_refresh.py",
+        "tests/server/test_server_interactions.py"
+      ],
+      "files_changed": [
+        "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+        "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+        "tests/server/providers/openapi/test_refresh.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 82.33,
+      "phases": {
+        "begin_s": 0.442,
+        "agent_s": 147.9,
+        "hand_over_s": 0.563,
+        "lane_wait_s": 376.595,
+        "rebase_s": 0.147,
+        "suite_wait_s": 0.0,
+        "suite_s": 235.555,
+        "suite_cpu_s": 453.731
+      },
+      "assigned_s": 1186.27,
+      "ended_s": 1948.02,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 13,
+          "wall_s": 147.9,
+          "cpu_s": 82.33,
+          "started_s": 1186.84,
+          "duration_ms": 146717,
+          "duration_api_ms": 63632,
+          "throttle_ms": 0,
+          "cost_usd": 0.2534809,
+          "cost_computed_usd": 0.2534809,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "provider.py",
+            "how": "bash_text",
+            "command": "cat > /tmp/edit.py <<'EOF'\nimport re\np='provider.py'\ns=open(p).read()\n\n# imports\ns=s.replace(\"from contextlib import asynccontextmanager\\n\",\"from contextlib import asynccontextmanager\\nfrom dataclasse"
+          },
+          "exploration_tokens": {
+            "input": 10,
+            "cache_write": 22710,
+            "cache_read": 98838,
+            "output": 72
+          },
+          "tokens": {
+            "input": 26,
+            "cache_write": 32909,
+            "cache_read": 381629,
+            "output": 8363
+          },
+          "cumulative_tokens": {
+            "input": 26,
+            "cache_write": 32909,
+            "cache_read": 381629,
+            "output": 8363
+          },
+          "cumulative_cost_usd": 0.2534809,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 26,
+            "cache_write": 32909,
+            "cache_read": 381629,
+            "output": 879
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 44,
+          "log": "agents/agent-3/openapi-refresh.0.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "task-by-id",
+      "agent": "agent-4",
+      "status": "landed",
+      "landed": true,
+      "landed_sha": "1c3ba08d4ff56a438b7f30f6d14e3476cad9c9bb",
+      "hidden_pass": true,
+      "hidden": {
+        "tests/test_hidden_task_by_id.py::test_recovered_handle_with_tool_name_hydrates_the_result": "passed",
+        "tests/test_hidden_task_by_id.py::test_recovered_handle_without_tool_name_returns_plain_json": "passed",
+        "tests/test_hidden_task_by_id.py::test_unknown_task_id_raises_tool_error": "passed",
+        "tests/test_hidden_task_by_id.py::test_failed_task_through_a_recovered_handle": "passed",
+        "tests/test_hidden_task_by_id.py::test_cancel_through_a_recovered_handle": "passed"
+      },
+      "regressions_at_commit": [],
+      "fix_rounds": 0,
+      "rejections": [],
+      "session_id": "77cf7d30-6878-4d07-add7-c9bebeceb75e",
+      "tokens": {
+        "input": 16,
+        "cache_write": 29359,
+        "cache_read": 203889,
+        "output": 3962
+      },
+      "tokens_total": 237226,
+      "rework_tokens": {
+        "input": 0,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 0
+      },
+      "cost_usd": 0.1775,
+      "cost_computed_usd": 0.1775,
+      "usage_by_model": {
+        "claude-sonnet-5-5": {
+          "input": 16,
+          "output": 3962,
+          "cache_write_5m": 0,
+          "cache_write_1h": 29359,
+          "cache_read": 203889
+        }
+      },
+      "exploration_tokens": {
+        "input": 10,
+        "cache_write": 24136,
+        "cache_read": 105660,
+        "output": 72
+      },
+      "exploration_tokens_total": 129878,
+      "first_edit": {
+        "tool": "Bash",
+        "target": "tests/tasks/client/test_client_tool_tasks.py",
+        "how": "bash_text",
+        "command": "cd /workspace/fastmcp_tasks/fastmcp_tasks && python - <<'EOF'\np='client.py'\ns=open(p).read()\ns=s.replace('''        client: Client,\n        tool_name: str,\n        create_result: ClientCreateTaskResul",
+        "attempt": 0
+      },
+      "memorisation_probe": "guessable",
+      "turns": 8,
+      "duration_ms": 44890,
+      "duration_api_ms": 32203,
+      "throttle_ms": 0,
+      "api_retries": [],
+      "rate_limit_events": 2,
+      "tool_counts": {
+        "Bash": 7
+      },
+      "files_read": [],
+      "files_edited": [],
+      "files_in_bash": [
+        "fastmcp_slim/fastmcp/client/mixins/tools.py",
+        "fastmcp_tasks/fastmcp_tasks/client.py",
+        "tests/tasks/client/test_client_tool_tasks.py"
+      ],
+      "files_changed": [
+        "fastmcp_tasks/fastmcp_tasks/__init__.py",
+        "fastmcp_tasks/fastmcp_tasks/client.py",
+        "tests/tasks/client/test_client_tool_tasks.py"
+      ],
+      "accounting_ok": true,
+      "permission_denials": 0,
+      "cpu_s": 12.38,
+      "phases": {
+        "begin_s": 0.448,
+        "agent_s": 45.83,
+        "hand_over_s": 0.367,
+        "lane_wait_s": 669.945,
+        "rebase_s": 0.189,
+        "suite_wait_s": 0.0,
+        "suite_s": 240.249,
+        "suite_cpu_s": 463.317
+      },
+      "assigned_s": 1473.28,
+      "ended_s": 2430.71,
+      "invocations": [
+        {
+          "attempt": 0,
+          "resume": false,
+          "exit": 0,
+          "failed": false,
+          "subtype": "success",
+          "terminal_reason": "completed",
+          "stop_reason": "end_turn",
+          "api_error_status": null,
+          "num_turns": 8,
+          "wall_s": 45.83,
+          "cpu_s": 12.38,
+          "started_s": 1473.87,
+          "duration_ms": 44890,
+          "duration_api_ms": 32203,
+          "throttle_ms": 0,
+          "cost_usd": 0.1774769,
+          "cost_computed_usd": 0.1774769,
+          "first_edit": {
+            "tool": "Bash",
+            "target": "tests/tasks/client/test_client_tool_tasks.py",
+            "how": "bash_text",
+            "command": "cd /workspace/fastmcp_tasks/fastmcp_tasks && python - <<'EOF'\np='client.py'\ns=open(p).read()\ns=s.replace('''        client: Client,\n        tool_name: str,\n        create_result: ClientCreateTaskResul"
+          },
+          "exploration_tokens": {
+            "input": 10,
+            "cache_write": 24136,
+            "cache_read": 105660,
+            "output": 72
+          },
+          "tokens": {
+            "input": 16,
+            "cache_write": 29359,
+            "cache_read": 203889,
+            "output": 3962
+          },
+          "cumulative_tokens": {
+            "input": 16,
+            "cache_write": 29359,
+            "cache_read": 203889,
+            "output": 3962
+          },
+          "cumulative_cost_usd": 0.1774769,
+          "usage_source": "since_last_result",
+          "message_tokens": {
+            "input": 16,
+            "cache_write": 29359,
+            "cache_read": 203889,
+            "output": 580
+          },
+          "models": [
+            "claude-sonnet-5-5"
+          ],
+          "malformed_lines": 0,
+          "lines": 24,
+          "log": "agents/agent-4/task-by-id.0.jsonl"
+        }
+      ]
+    }
+  ],
+  "scoring": {
+    "final_sha": "1c3ba08d4ff56a438b7f30f6d14e3476cad9c9bb",
+    "base_sha": "a5078634a6778e2f9c6b0f2b722df0ddbc10c826",
+    "base_suite": {
+      "label": "score-base",
+      "exit": 0,
+      "wall_s": 235.67,
+      "cpu_s": 453.41,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 10652,
+        "skipped": 7
+      }
+    },
+    "final_suite": {
+      "label": "score-final",
+      "exit": 0,
+      "wall_s": 248.3,
+      "cpu_s": 469.95,
+      "slot_wait_s": 0.0,
+      "counts": {
+        "passed": 10786,
+        "skipped": 7
+      }
+    },
+    "suite_green_on_final_with_hidden": true,
+    "trunk_commits": [
+      {
+        "sha": "468e0d6f82314f817a301bd5b0758d257d1ddac4",
+        "task": "openapi-client-factory",
+        "order": 1,
+        "files": [
+          "docs/integrations/openapi.mdx",
+          "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+          "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
+          "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+          "fastmcp_slim/fastmcp/server/server.py",
+          "tests/server/providers/openapi/test_client_factory.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 452.24,
+        "wall_s": 235.2
+      },
+      {
+        "sha": "39ec03cdc05c27e918995f5b2e4fa0e8714a088d",
+        "task": "mount-no-middleware",
+        "order": 2,
+        "files": [
+          "docs/servers/middleware.mdx",
+          "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+          "fastmcp_slim/fastmcp/server/server.py",
+          "tests/server/providers/test_fastmcp_provider_run_middleware.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 453.05,
+        "wall_s": 235.79
+      },
+      {
+        "sha": "d320561f8fc88cff8c2e1647ba42936a518c8ce9",
+        "task": "template-transform",
+        "order": 3,
+        "files": [
+          "docs/docs.json",
+          "docs/servers/transforms/template-transformation.mdx",
+          "fastmcp_slim/fastmcp/resources/template_transform.py",
+          "fastmcp_slim/fastmcp/server/transforms/template_transform.py",
+          "tests/server/transforms/test_template_transform.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 461.93,
+        "wall_s": 239.98
+      },
+      {
+        "sha": "adede372f2035435ec4f35f70984f081994d7e2a",
+        "task": "sync-tool-cancel",
+        "order": 4,
+        "files": [
+          "fastmcp_slim/fastmcp/server/dependencies.py",
+          "fastmcp_slim/fastmcp/tools/__init__.py",
+          "fastmcp_slim/fastmcp/tools/cancellation.py",
+          "fastmcp_slim/fastmcp/tools/function_tool.py",
+          "fastmcp_slim/fastmcp/utilities/async_utils.py",
+          "tests/tools/test_tool_cancellation.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 452.63,
+        "wall_s": 236.05
+      },
+      {
+        "sha": "1a8ac21dd27768e50d7c1a1f359ed132effc0bbd",
+        "task": "tool-tree",
+        "order": 5,
+        "files": [
+          "fastmcp_slim/fastmcp/server/transforms/tool_tree.py",
+          "tests/server/transforms/test_tool_tree.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 455.07,
+        "wall_s": 236.29
+      },
+      {
+        "sha": "cd1a5fd36b67bcd0425cd0dcf55ad11392762ad9",
+        "task": "openapi-refresh",
+        "order": 6,
+        "files": [
+          "fastmcp_slim/fastmcp/server/providers/openapi/__init__.py",
+          "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
+          "tests/server/providers/openapi/test_refresh.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 458.37,
+        "wall_s": 238.29
+      },
+      {
+        "sha": "30706aabc15191f3cfcdf6774aa2fed2cf38bb9c",
+        "task": "provider-cache",
+        "order": 7,
+        "files": [
+          "fastmcp_slim/fastmcp/apps/app.py",
+          "fastmcp_slim/fastmcp/apps/generative.py",
+          "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+          "fastmcp_slim/fastmcp/server/providers/base.py",
+          "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+          "fastmcp_slim/fastmcp/server/providers/local_provider/local_provider.py",
+          "fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py",
+          "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+          "fastmcp_slim/fastmcp/server/server.py",
+          "tests/server/providers/test_provider_cache.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 471.06,
+        "wall_s": 245.1
+      },
+      {
+        "sha": "1c3ba08d4ff56a438b7f30f6d14e3476cad9c9bb",
+        "task": "task-by-id",
+        "order": 8,
+        "files": [
+          "fastmcp_tasks/fastmcp_tasks/__init__.py",
+          "fastmcp_tasks/fastmcp_tasks/client.py",
+          "tests/tasks/client/test_client_tool_tasks.py"
+        ],
+        "exit": 0,
+        "green": true,
+        "failed": [],
+        "failed_count": 0,
+        "newly_broken": [],
+        "newly_broken_count": 0,
+        "cpu_s": 469.62,
+        "wall_s": 243.45
+      }
+    ],
+    "broken_trunk_events": 0,
+    "regressions": [],
+    "regressions_count": 0,
+    "flaky": [
+      {
+        "test": "tests/test_hidden_task_by_id.py::test_cancel_through_a_recovered_handle",
+        "at": "score-final",
+        "stage": "scoring",
+        "failed_runs": 1,
+        "passed_on_rerun": 1
+      }
+    ],
+    "test_config_edits": [],
+    "hidden_apply_errors": {},
+    "hidden_file_overwritten": [],
+    "agent_written_tests": {
+      "count": 71,
+      "passed": 71,
+      "failed": 0
+    }
+  },
+  "extras": {
+    "lease_log_lines": 10,
+    "acquired": [
+      [
+        "openapi-refresh",
+        "fastmcp_slim/fastmcp/server/providers/openapi/provider.py"
+      ],
+      [
+        "sync-tool-cancel",
+        "fastmcp_slim/fastmcp/tools/function_tool.py"
+      ],
+      [
+        "task-by-id",
+        "fastmcp_tasks/fastmcp_tasks/client.py"
+      ]
+    ]
+  },
+  "secret_scan": {
+    "hits": 0,
+    "files": [],
+    "docker_inspect_hits": 0
+  }
+}

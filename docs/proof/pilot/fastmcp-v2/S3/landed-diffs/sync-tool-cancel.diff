@@ -1,0 +1,472 @@
+diff --git a/fastmcp_slim/fastmcp/server/dependencies.py b/fastmcp_slim/fastmcp/server/dependencies.py
+index 0f4980c..b1cee61 100644
+--- a/fastmcp_slim/fastmcp/server/dependencies.py
++++ b/fastmcp_slim/fastmcp/server/dependencies.py
+@@ -41,8 +41,8 @@ from uncalled_for.resolution import _Depends
+ from fastmcp.exceptions import FastMCPError
+ from fastmcp.server.auth import AccessToken
+ from fastmcp.server.http import _current_http_request
++from fastmcp.tools.cancellation import run_sync_keeping_resources_open
+ from fastmcp.utilities.async_utils import (
+-    call_sync_fn_in_threadpool,
+     is_coroutine_function,
+ )
+ from fastmcp.utilities.logging import get_logger
+@@ -776,7 +776,7 @@ def without_injected_parameters(
+                 result = await fn(**resolved_kwargs)
+             elif run_in_thread:
+                 # Run sync functions in threadpool to avoid blocking the event loop
+-                result = await call_sync_fn_in_threadpool(fn, **resolved_kwargs)
++                result = await run_sync_keeping_resources_open(fn, **resolved_kwargs)
+                 # Handle sync wrappers that return awaitables (e.g., partial(async_fn))
+                 if inspect.isawaitable(result):
+                     result = await result
+diff --git a/fastmcp_slim/fastmcp/tools/__init__.py b/fastmcp_slim/fastmcp/tools/__init__.py
+index d3f7303..084fe69 100644
+--- a/fastmcp_slim/fastmcp/tools/__init__.py
++++ b/fastmcp_slim/fastmcp/tools/__init__.py
+@@ -1,13 +1,23 @@
+ from .function_tool import FunctionTool, tool
++from .cancellation import (
++    CancellationToken,
++    ToolCancelledError,
++    current_cancellation,
++    is_cancelled,
++)
+ from .base import InputRequiredToolResult, Tool, ToolResult
+ from .tool_transform import forward, forward_raw
+ 
+ __all__ = [
++    "CancellationToken",
+     "FunctionTool",
+     "InputRequiredToolResult",
+     "Tool",
++    "ToolCancelledError",
+     "ToolResult",
++    "current_cancellation",
+     "forward",
+     "forward_raw",
++    "is_cancelled",
+     "tool",
+ ]
+diff --git a/fastmcp_slim/fastmcp/tools/cancellation.py b/fastmcp_slim/fastmcp/tools/cancellation.py
+new file mode 100644
+index 0000000..a1f36aa
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/tools/cancellation.py
+@@ -0,0 +1,131 @@
++"""Cooperative cancellation for function tools.
++
++Every call of a function tool gets a `CancellationToken`. When the call ends
++early (its `timeout` fires, or it is cancelled), the token is cancelled so a
++sync tool running in a worker thread can notice and stop.
++
++```python
++from fastmcp.tools import is_cancelled
++
++@mcp.tool(timeout=5.0)
++def reindex(paths: list[str]) -> int:
++    done = 0
++    for path in paths:
++        if is_cancelled():
++            break
++        index_one(path)
++        done += 1
++    return done
++```
++"""
++
++from __future__ import annotations
++
++import concurrent.futures
++import threading
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++from contextvars import ContextVar
++from typing import Any, Literal
++
++import anyio
++from anyio.to_thread import run_sync as run_sync_in_threadpool
++
++CancellationReason = Literal["timeout", "cancelled"]
++
++
++class ToolCancelledError(Exception):
++    """Raised by `CancellationToken.raise_if_cancelled` on a cancelled call."""
++
++
++class CancellationToken:
++    """Tells a tool's code that its call has ended early. Thread-safe."""
++
++    def __init__(self) -> None:
++        self._event = threading.Event()
++        self._lock = threading.Lock()
++        self._reason: CancellationReason | None = None
++
++    @property
++    def cancelled(self) -> bool:
++        return self._event.is_set()
++
++    @property
++    def reason(self) -> CancellationReason | None:
++        return self._reason
++
++    def wait(self, timeout: float | None = None) -> bool:
++        """Block the calling thread until cancelled or `timeout` seconds pass.
++
++        Returns `cancelled`. Do not call this on the event loop.
++        """
++        return self._event.wait(timeout)
++
++    def raise_if_cancelled(self) -> None:
++        if self.cancelled:
++            raise ToolCancelledError("Tool call was cancelled")
++
++    def _cancel(self, reason: CancellationReason) -> None:
++        # A token is cancelled at most once; the first reason wins.
++        with self._lock:
++            if self._event.is_set():
++                return
++            self._reason = reason
++            self._event.set()
++
++
++_NEVER_CANCELLED = CancellationToken()
++_current_token: ContextVar[CancellationToken | None] = ContextVar(
++    "fastmcp_tool_cancellation_token", default=None
++)
++
++
++def current_cancellation() -> CancellationToken:
++    """Return the token of the running tool call.
++
++    Outside a tool call this is a token that is never cancelled.
++    """
++    return _current_token.get() or _NEVER_CANCELLED
++
++
++def is_cancelled() -> bool:
++    """Whether the running tool call has been cancelled or timed out."""
++    return current_cancellation().cancelled
++
++
++@contextmanager
++def tool_call_token() -> Iterator[CancellationToken]:
++    """Install a fresh token for the duration of a tool call."""
++    token = CancellationToken()
++    reset = _current_token.set(token)
++    try:
++        yield token
++    finally:
++        _current_token.reset(reset)
++
++
++async def run_sync_keeping_resources_open(
++    fn: Callable[..., Any], /, **kwargs: Any
++) -> Any:
++    """Run a sync function in a worker thread, never outliving the caller's cleanup.
++
++    On cancellation the token is cancelled first, then this waits for the
++    thread to finish (so resources it uses stay open) before re-raising.
++    """
++    future: concurrent.futures.Future[Any] = concurrent.futures.Future()
++
++    def runner() -> None:
++        try:
++            future.set_result(fn(**kwargs))
++        except BaseException as e:
++            future.set_exception(e)
++
++    token = current_cancellation()
++    try:
++        await run_sync_in_threadpool(runner, abandon_on_cancel=True)
++    except anyio.get_cancelled_exc_class():
++        token._cancel("cancelled")
++        with anyio.CancelScope(shield=True):
++            await run_sync_in_threadpool(concurrent.futures.wait, [future])
++        raise
++    return future.result()
+diff --git a/fastmcp_slim/fastmcp/tools/function_tool.py b/fastmcp_slim/fastmcp/tools/function_tool.py
+index 872d313..c066af5 100644
+--- a/fastmcp_slim/fastmcp/tools/function_tool.py
++++ b/fastmcp_slim/fastmcp/tools/function_tool.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import functools
+ import inspect
+ import logging
+@@ -23,6 +24,7 @@ from typing import (
+ 
+ import anyio
+ import mcp_types
++from anyio.to_thread import run_sync as run_sync_in_threadpool
+ from mcp.shared.exceptions import MCPError
+ from mcp_types import Icon, ToolAnnotations
+ from pydantic import Field, TypeAdapter
+@@ -37,9 +39,9 @@ from fastmcp.tools.base import (
+     Tool,
+     ToolResult,
+ )
++from fastmcp.tools.cancellation import CancellationToken, tool_call_token
+ from fastmcp.tools.function_parsing import ParsedFunction, _is_object_schema
+ from fastmcp.utilities.async_utils import (
+-    call_sync_fn_in_threadpool,
+     is_coroutine_function,
+ )
+ from fastmcp.utilities.authorization import AuthCheck
+@@ -469,35 +471,9 @@ class FunctionTool(Tool):
+     ) -> Any:
+         """Validate arguments and execute the body, applying any timeout."""
+         try:
+-            if self.timeout is not None:
+-                scope = None
+-                try:
+-                    with anyio.fail_after(self.timeout) as scope:
+-                        result = await self._execute(
+-                            type_adapter, exec_is_async, arguments, strict=strict
+-                        )
+-                        # Worker threads shield cancellation until they finish.
+-                        # Reject their result if execution outlasted the deadline.
+-                        if anyio.current_time() >= scope.deadline:
+-                            raise TimeoutError
+-                except TimeoutError:
+-                    if scope is None or (
+-                        not scope.cancelled_caught
+-                        and anyio.current_time() < scope.deadline
+-                    ):
+-                        raise
+-                    logger.warning(
+-                        f"Tool '{self.name}' timed out after {self.timeout}s. "
+-                        f"Consider using task=True for long-running operations. "
+-                        f"See https://gofastmcp.com/servers/tasks"
+-                    )
+-                    raise MCPError(
+-                        code=-32000,
+-                        message=f"Tool '{self.name}' execution timed out after {self.timeout}s",
+-                    ) from None
+-            else:
+-                result = await self._execute(
+-                    type_adapter, exec_is_async, arguments, strict=strict
++            with tool_call_token() as token:
++                result = await self._run_with_token(
++                    token, type_adapter, exec_is_async, arguments, strict=strict
+                 )
+         except PydanticValidationError as e:
+             # Body errors are re-raised as _ToolBodyError, so a bare pydantic
+@@ -509,6 +485,58 @@ class FunctionTool(Tool):
+ 
+         return result
+ 
++    async def _run_with_token(
++        self,
++        token: CancellationToken,
++        type_adapter: TypeAdapter[Any],
++        exec_is_async: bool,
++        arguments: dict[str, Any],
++        *,
++        strict: bool | None,
++    ) -> Any:
++        """Execute the body, cancelling `token` if the call ends early."""
++        timed_out = False
++        try:
++            with anyio.CancelScope() as scope:
++                handle = None
++                if self.timeout is not None:
++
++                    def on_deadline() -> None:
++                        nonlocal timed_out
++                        timed_out = True
++                        # Cancel the token before interrupting the tool's code.
++                        token._cancel("timeout")
++                        scope.cancel()
++
++                    if self.timeout <= 0:
++                        on_deadline()
++                    else:
++                        handle = asyncio.get_running_loop().call_later(
++                            self.timeout, on_deadline
++                        )
++                try:
++                    result = await self._execute(
++                        type_adapter, exec_is_async, arguments, strict=strict
++                    )
++                finally:
++                    if handle is not None:
++                        handle.cancel()
++        except anyio.get_cancelled_exc_class():
++            token._cancel("cancelled")
++            raise
++        # A shielded or uncooperative body may finish after the deadline.
++        if timed_out:
++            logger.warning(
++                f"Tool '{self.name}' timed out after {self.timeout}s. "
++                f"Consider using task=True for long-running operations. "
++                f"See https://gofastmcp.com/servers/tasks"
++            )
++            raise MCPError(
++                code=-32000,
++                message=f"Tool '{self.name}' execution timed out after {self.timeout}s",
++            )
++        return result
++
+     async def _execute(
+         self,
+         type_adapter: TypeAdapter[Any],
+@@ -536,8 +564,13 @@ class FunctionTool(Tool):
+             result = _validate_input(type_adapter, arguments, strict=strict)
+         elif self.run_in_thread:
+             # Sync function: run in threadpool to avoid blocking the event loop.
+-            result = await call_sync_fn_in_threadpool(
+-                _validate_input, type_adapter, arguments, strict=strict
++            # Abandon the thread if the call is cancelled or times out: its
++            # eventual result is discarded.
++            result = await run_sync_in_threadpool(
++                functools.partial(
++                    _validate_input, type_adapter, arguments, strict=strict
++                ),
++                abandon_on_cancel=True,
+             )
+         else:
+             result = _validate_input(type_adapter, arguments, strict=strict)
+diff --git a/tests/tools/test_cancellation.py b/tests/tools/test_cancellation.py
+new file mode 100644
+index 0000000..c753df0
+--- /dev/null
++++ b/tests/tools/test_cancellation.py
+@@ -0,0 +1,133 @@
++import threading
++import time
++from contextlib import contextmanager
++
++import anyio
++import pytest
++from mcp.shared.exceptions import MCPError
++
++from fastmcp import FastMCP
++from fastmcp.dependencies import Depends
++from fastmcp.exceptions import ToolError
++from fastmcp.tools import (
++    CancellationToken,
++    ToolCancelledError,
++    current_cancellation,
++    is_cancelled,
++)
++
++
++def test_outside_tool_never_cancelled():
++    assert not is_cancelled()
++    current_cancellation().raise_if_cancelled()
++    assert current_cancellation().reason is None
++
++
++def test_token_cancelled_once():
++    token = CancellationToken()
++    token._cancel("timeout")
++    token._cancel("cancelled")
++    assert token.cancelled and token.reason == "timeout"
++    assert token.wait(0)
++    with pytest.raises(ToolCancelledError):
++        token.raise_if_cancelled()
++
++
++async def test_normal_call_not_cancelled():
++    mcp = FastMCP()
++    seen = []
++
++    @mcp.tool
++    def ok() -> int:
++        seen.append(current_cancellation())
++        return 1
++
++    await mcp.call_tool("ok", {})
++    assert not seen[0].cancelled and seen[0].reason is None
++
++
++async def test_sync_timeout_returns_at_once():
++    mcp = FastMCP()
++    started = threading.Event()
++    finished = threading.Event()
++    seen = []
++
++    @mcp.tool(timeout=0.2)
++    def slow() -> str:
++        seen.append(current_cancellation())
++        started.set()
++        current_cancellation().wait(5)
++        finished.set()
++        raise ToolCancelledError
++
++    start = time.monotonic()
++    with pytest.raises(ToolError) as exc:
++        await mcp.call_tool("slow", {})
++    assert time.monotonic() - start < 2
++    assert isinstance(exc.value.__cause__, MCPError)
++    assert exc.value.__cause__.error.code == -32000
++    assert "timed out after 0.2s" in str(exc.value)
++    assert seen[0].reason == "timeout"
++    assert finished.wait(2)
++
++
++async def test_sync_timeout_with_dependency_waits_for_thread():
++    mcp = FastMCP()
++    closed = []
++
++    @contextmanager
++    def dep():
++        try:
++            yield 1
++        finally:
++            closed.append(True)
++
++    @mcp.tool(timeout=0.2)
++    def slow(d: int = Depends(dep)) -> str:
++        current_cancellation().wait(5)
++        assert not closed
++        return "x"
++
++    start = time.monotonic()
++    with pytest.raises(ToolError):
++        await mcp.call_tool("slow", {})
++    assert time.monotonic() - start < 2
++    assert closed
++
++
++async def test_async_timeout_sees_cancelled_in_finally():
++    mcp = FastMCP()
++    seen = []
++
++    @mcp.tool(timeout=0.1)
++    async def slow() -> str:
++        try:
++            await anyio.sleep(5)
++        finally:
++            seen.append((is_cancelled(), current_cancellation().reason))
++        return "x"
++
++    with pytest.raises(ToolError):
++        await mcp.call_tool("slow", {})
++    assert seen == [(True, "timeout")]
++
++
++async def test_external_cancel_abandons_thread():
++    mcp = FastMCP()
++    started = threading.Event()
++    seen = []
++
++    @mcp.tool
++    def slow() -> str:
++        seen.append(current_cancellation())
++        started.set()
++        current_cancellation().wait(5)
++        return "x"
++
++    start = time.monotonic()
++    with anyio.move_on_after(0.3) as scope:
++        await mcp.call_tool("slow", {})
++    assert scope.cancelled_caught
++    assert time.monotonic() - start < 2
++    assert started.is_set()
++    assert seen[0].reason == "cancelled"

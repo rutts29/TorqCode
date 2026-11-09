@@ -1,0 +1,20 @@
+# Working in this repository
+
+You have one task. It is in your first message. This file says how to work here.
+
+- This is a local fork with no upstream. Nothing here ever reaches an upstream project: there is nothing to open, no issue, no pull request, no comment.
+- The environment is ready: Python 3.13 and this project's locked dependencies are in `/opt/venv`, already on `PATH` and read-only. `uv` is on `PATH` and offline, so `uv run --no-sync <command>` uses that environment. There is no network and no package installer, so do not try to download, install or upgrade anything.
+- Run tests from `the repository root` with `uv run --no-sync pytest <test files>`, and run the tests near your change. When you hand in, the full suite runs for you: `uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream`. It takes minutes, so you do not need to run all of it yourself.
+- If this repository has its own instruction files (`CLAUDE.md`, `AGENTS.md`), follow their code conventions. Where they describe CI, pull requests, releases or services this environment does not have, this file wins.
+- Work only inside this repository. Keep the change to what the task asks for.
+- There is no remote to fetch from or push to. Do not try `git fetch`, `git pull` or `git push`.
+
+<!-- BEGIN SETUP-SPECIFIC: how to hand in work -->
+## How to hand in work
+
+Other engineers are working on other tasks at the same time, each on their own branch in their own clone.
+
+You work on your own branch, created from trunk (`origin/main`). When your task is finished, commit everything on your branch and end your turn. Ending your turn opens your pull request. The repository's branch protection does the rest, in the order pull requests are opened: your branch is rebased onto the latest trunk, the full test suite is run on the rebased commit, and if it is green the pull request is merged.
+
+If the rebase conflicts or the suite is red, you will be told what happened and asked to fix it. `origin/main` will have been updated for you by then: rebase onto it, resolve any conflicts, make sure the tests pass, commit, and end your turn again.
+<!-- END SETUP-SPECIFIC -->
