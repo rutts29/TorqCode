@@ -25,7 +25,7 @@ Workloads and pins (`docs/benchmark/tasks.md`), the four setups and what is iden
 |---|---|---|---|---|
 | langchain_v1 | development box: 4 vCPU, 7.7 GB, Linux 7.0, Docker, `docs/proof/gate-idle-devbox-20261107.txt` | 44.7 s | `docs/proof/calibration-langchain_v1/` | `docs/proof/pilot/langchain_v1/`, seed 39477, order S3 S4 S0 S2 |
 | dspy | same box | 138.1 s | `docs/proof/calibration-dspy/` | `docs/proof/pilot/dspy/`, seed 50352, order S0 S4 S3 S2 (S3 and S2 rerun after instrument aborts) |
-| fastmcp | held (A3): its v1 set tripped the too-easy gate; a harder set `bench/workloads/fastmcp-v2/` is authored, not yet validated | 255.8 s | `docs/proof/calibration-fastmcp/` (v1 set) | none |
+| fastmcp (v2 set, A5) | same box | 255.8 s | `docs/proof/calibration-fastmcp-v2/` (and `calibration-fastmcp/` for the first set) | `docs/proof/pilot/fastmcp-v2/`, tag `pilot-freeze-v1` |
 
 Freeze tag `pilot-freeze-v0` at 45bdfba. Model `claude-sonnet-5-5`, effort medium, Claude Code 2.1.319, `bypassPermissions`, default tool set.
 

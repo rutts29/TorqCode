@@ -1,0 +1,355 @@
+diff --git a/fastmcp_slim/fastmcp/server/transforms/tool_tree.py b/fastmcp_slim/fastmcp/server/transforms/tool_tree.py
+new file mode 100644
+index 0000000..f1b4a73
+--- /dev/null
++++ b/fastmcp_slim/fastmcp/server/transforms/tool_tree.py
+@@ -0,0 +1,213 @@
++"""Browse a server's tools as a tree.
++
++``ToolTree`` hides the tool catalog behind a ``browse_tools`` tool that
++reveals one branch of a server-author-defined hierarchy at a time, plus a
++``call_tool`` proxy to run the tools it shows.
++
++Example::
++
++    from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
++
++    mcp.add_transform(
++        ToolTree(
++            [
++                ToolGroup(
++                    "communication",
++                    "Sending and reading messages",
++                    children=[ToolGroup("email", "Email", tools=["send_email"])],
++                ),
++            ]
++        )
++    )
++"""
++
++from __future__ import annotations
++
++from collections.abc import Sequence
++from dataclasses import dataclass
++from typing import Annotated, Any
++
++from fastmcp.exceptions import NotFoundError, ToolError
++from fastmcp.server.context import Context
++from fastmcp.server.transforms import GetToolNext
++from fastmcp.server.transforms.catalog import CatalogTransform
++from fastmcp.server.transforms.search.base import serialize_tools_for_output_json
++from fastmcp.tools.base import Tool, ToolResult
++from fastmcp.utilities.versions import VersionSpec
++
++
++@dataclass
++class ToolGroup:
++    """A named branch of the tool tree.
++
++    Args:
++        name: Path segment for this group; non-empty and without `/`.
++        description: What the group contains, shown when browsing.
++        children: Sub-groups, in the order they are shown.
++        tools: Names of member tools.
++        tags: A tool with any of these tags is a member too.
++    """
++
++    name: str
++    description: str
++    children: Sequence[ToolGroup] = ()
++    tools: Sequence[str] = ()
++    tags: set[str] | None = None
++
++    def _matches(self, tool: Tool) -> bool:
++        return tool.name in self.tools or bool(self.tags and self.tags & tool.tags)
++
++
++def _validate(groups: Sequence[ToolGroup], parent: str) -> None:
++    seen: set[str] = set()
++    for group in groups:
++        if not group.name or "/" in group.name:
++            raise ValueError(
++                f"Invalid group name {group.name!r} under {parent or 'root'!r}: "
++                "names must be non-empty and must not contain '/'"
++            )
++        if group.name in seen:
++            raise ValueError(f"Duplicate group name {group.name!r} under {parent!r}")
++        seen.add(group.name)
++        _validate(group.children, f"{parent}/{group.name}".strip("/"))
++
++
++def _subtree_names(group: ToolGroup, tools: Sequence[Tool]) -> set[str]:
++    names = {t.name for t in tools if group._matches(t)}
++    for child in group.children:
++        names |= _subtree_names(child, tools)
++    return names
++
++
++class ToolTree(CatalogTransform):
++    """Replace the tool listing with a browsable tree of tool groups.
++
++    ``tools/list`` returns the ``always_visible`` tools, a browse tool and a
++    call tool. Every other tool stays callable by its own name.
++
++    Args:
++        groups: Top-level groups.
++        always_visible: Tool names that stay in the listing.
++        browse_tool_name: Name of the generated browse tool.
++        call_tool_name: Name of the generated call-tool proxy.
++    """
++
++    def __init__(
++        self,
++        groups: Sequence[ToolGroup],
++        *,
++        always_visible: list[str] | None = None,
++        browse_tool_name: str = "browse_tools",
++        call_tool_name: str = "call_tool",
++    ) -> None:
++        super().__init__()
++        if browse_tool_name == call_tool_name:
++            raise ValueError("browse_tool_name and call_tool_name must differ")
++        _validate(groups, "")
++        self._groups = list(groups)
++        self._always_visible = set(always_visible or [])
++        self._browse_tool_name = browse_tool_name
++        self._call_tool_name = call_tool_name
++
++    async def transform_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
++        pinned = [t for t in tools if t.name in self._always_visible]
++        return [*pinned, self._make_browse_tool(), self._make_call_tool()]
++
++    async def get_tool(
++        self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
++    ) -> Tool | None:
++        if name == self._browse_tool_name:
++            return self._make_browse_tool()
++        if name == self._call_tool_name:
++            return self._make_call_tool()
++        return await call_next(name, version=version)
++
++    async def _get_browsable_tools(self, ctx: Context) -> Sequence[Tool]:
++        tools = await self.get_tool_catalog(ctx)
++        return [t for t in tools if t.name not in self._always_visible]
++
++    def _make_browse_tool(self) -> Tool:
++        transform = self
++
++        async def browse_tools(
++            path: Annotated[
++                str,
++                "Group names joined with '/', e.g. 'communication/email'. "
++                "Empty for the top level.",
++            ] = "",
++            ctx: Context = None,  # type: ignore[assignment]  # ty:ignore[invalid-parameter-default]
++        ) -> dict[str, Any]:
++            """Browse the tool tree.
++
++            Returns the sub-groups and tool definitions at a path. Run tools
++            with call_tool.
++            """
++            tools = await transform._get_browsable_tools(ctx)
++            return transform._browse(tools, path)
++
++        return Tool.from_function(fn=browse_tools, name=self._browse_tool_name)
++
++    def _browse(self, tools: Sequence[Tool], path: str) -> dict[str, Any]:
++        normalized = path.strip("/")
++        group: ToolGroup | None = None
++        children: Sequence[ToolGroup] = self._groups
++        if normalized:
++            for segment in normalized.split("/"):
++                group = next((g for g in children if g.name == segment), None)
++                if group is None or not _subtree_names(group, tools):
++                    raise ToolError(f"Unknown tool group: {path!r}")
++                children = group.children
++
++        shown = [
++            (child, count)
++            for child in children
++            if (count := len(_subtree_names(child, tools)))
++        ]
++        if group is None:
++            grouped: set[str] = set()
++            for top in self._groups:
++                grouped |= _subtree_names(top, tools)
++            members = [t for t in tools if t.name not in grouped]
++        else:
++            members = [t for t in tools if group._matches(t)]
++
++        prefix = f"{normalized}/" if normalized else ""
++        return {
++            "path": normalized,
++            "description": group.description if group else None,
++            "groups": [
++                {
++                    "name": child.name,
++                    "path": f"{prefix}{child.name}",
++                    "description": child.description,
++                    "tool_count": count,
++                }
++                for child, count in shown
++            ],
++            "tools": serialize_tools_for_output_json(members),
++        }
++
++    def _make_call_tool(self) -> Tool:
++        transform = self
++
++        async def call_tool(
++            name: Annotated[str, "The name of the tool to call"],
++            arguments: Annotated[
++                dict[str, Any] | None, "Arguments to pass to the tool"
++            ] = None,
++            ctx: Context = None,  # type: ignore[assignment]  # ty:ignore[invalid-parameter-default]
++        ) -> ToolResult:
++            """Call a tool by name with the given arguments.
++
++            Use this to execute tools discovered via browse_tools.
++            """
++            if name in {transform._call_tool_name, transform._browse_tool_name}:
++                raise ToolError(
++                    f"'{name}' is a synthetic tool and cannot be called via the call_tool proxy"
++                )
++            browsable = await transform._get_browsable_tools(ctx)
++            if not any(tool.name == name for tool in browsable):
++                raise NotFoundError(f"Unknown tool: {name!r}")
++            return await ctx.fastmcp.call_tool(name, arguments)
++
++        return Tool.from_function(fn=call_tool, name=self._call_tool_name)
+diff --git a/tests/server/transforms/test_tool_tree.py b/tests/server/transforms/test_tool_tree.py
+new file mode 100644
+index 0000000..7e41321
+--- /dev/null
++++ b/tests/server/transforms/test_tool_tree.py
+@@ -0,0 +1,130 @@
++"""Tests for the ToolTree transform."""
++
++import pytest
++
++from fastmcp import Client, FastMCP
++from fastmcp.exceptions import ToolError
++from fastmcp.server.transforms.tool_tree import ToolGroup, ToolTree
++
++
++def make_server(**kwargs) -> FastMCP:
++    server = FastMCP("tree")
++
++    @server.tool
++    def send_email() -> str:
++        return "sent"
++
++    @server.tool
++    def read_inbox() -> str:
++        return "inbox"
++
++    @server.tool(tags={"chat"})
++    def post_message() -> str:
++        return "posted"
++
++    @server.tool
++    def book_meeting() -> str:
++        return "booked"
++
++    @server.tool
++    def ungrouped() -> str:
++        return "u"
++
++    @server.tool
++    def pinned() -> str:
++        return "p"
++
++    server.add_transform(
++        ToolTree(
++            [
++                ToolGroup(
++                    "communication",
++                    "Messages",
++                    children=[
++                        ToolGroup("email", "Email", tools=["send_email", "read_inbox"]),
++                        ToolGroup("chat", "Chat", tags={"chat"}),
++                        ToolGroup("empty", "Nothing", tools=["missing"]),
++                    ],
++                ),
++                ToolGroup(
++                    "scheduling", "Calendars", tools=["book_meeting", "send_email"]
++                ),
++            ],
++            always_visible=["pinned"],
++            **kwargs,
++        )
++    )
++    return server
++
++
++async def browse(client: Client, path: str | None = None):
++    args = {} if path is None else {"path": path}
++    return (await client.call_tool("browse_tools", args)).structured_content
++
++
++async def test_listing() -> None:
++    async with Client(make_server()) as client:
++        names = [t.name for t in await client.list_tools()]
++    assert names == ["pinned", "browse_tools", "call_tool"]
++
++
++async def test_root() -> None:
++    async with Client(make_server()) as client:
++        root = await browse(client)
++    assert root is not None
++    assert root["path"] == ""
++    assert root["description"] is None
++    assert [(g["name"], g["tool_count"]) for g in root["groups"]] == [
++        ("communication", 3),
++        ("scheduling", 2),
++    ]
++    assert [t["name"] for t in root["tools"]] == ["ungrouped"]
++
++
++async def test_nested_and_normalized() -> None:
++    async with Client(make_server()) as client:
++        comm = await browse(client, "/communication/")
++        email = await browse(client, "communication/email")
++    assert comm is not None and email is not None
++    assert comm["path"] == "communication"
++    assert comm["description"] == "Messages"
++    assert [g["path"] for g in comm["groups"]] == [
++        "communication/email",
++        "communication/chat",
++    ]
++    assert comm["tools"] == []
++    assert [t["name"] for t in email["tools"]] == ["send_email", "read_inbox"]
++
++
++async def test_empty_and_unknown_paths_error() -> None:
++    async with Client(make_server()) as client:
++        for path in ["communication/empty", "nope"]:
++            with pytest.raises(ToolError, match=path):
++                await client.call_tool("browse_tools", {"path": path})
++
++
++async def test_call_tool() -> None:
++    async with Client(make_server()) as client:
++        result = await client.call_tool(
++            "call_tool", {"name": "send_email", "arguments": {}}
++        )
++        assert result.data == "sent"
++        for name in ["pinned", "browse_tools", "call_tool", "nope"]:
++            with pytest.raises(ToolError):
++                await client.call_tool("call_tool", {"name": name})
++        # hidden tools remain directly callable
++        assert (await client.call_tool("send_email")).data == "sent"
++
++
++def test_validation() -> None:
++    for bad in [
++        [ToolGroup("", "x")],
++        [ToolGroup("a/b", "x")],
++        [ToolGroup("a", "x"), ToolGroup("a", "y")],
++        [ToolGroup("p", "x", children=[ToolGroup("a", "x"), ToolGroup("a", "y")])],
++    ]:
++        with pytest.raises(ValueError):
++            ToolTree(bad)
++    with pytest.raises(ValueError):
++        ToolTree([], browse_tool_name="x", call_tool_name="x")
++    ToolTree([ToolGroup("a", "x", children=[ToolGroup("a", "y")])])
