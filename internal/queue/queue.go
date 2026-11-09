@@ -165,13 +165,21 @@ type State struct {
 	Trunk      string         // what trunk's tip should be: the init SHA, the last landing, or an accepted move
 	Paused     bool           // a human asked
 	TrunkMoved *TrunkMove     // set until a human accepts it
-	Jobs       map[string]Job // every job ever submitted
+	Jobs       map[string]Job // every job ever submitted: a history looked up by id, never scanned per command
 	Lane       []string       // non-terminal jobs, oldest first; only Lane[0] is ever worked on
 	NextJob    int
+
+	byLease map[string][]string          // lease -> its jobs, for submit's dedupe
+	landed  map[string]map[string]string // agent -> workspace -> candidate of its latest landing
 }
 
 // NewState returns the empty state a replay starts from.
-func NewState() *State { return &State{Jobs: map[string]Job{}, NextJob: 1} }
+func NewState() *State {
+	return &State{Jobs: map[string]Job{}, NextJob: 1, byLease: map[string][]string{}, landed: map[string]map[string]string{}}
+}
+
+// LastLanded is, per workspace, the candidate of the agent's latest landing.
+func (s *State) LastLanded(agent string) map[string]string { return s.landed[agent] }
 
 // Head returns the oldest non-terminal job.
 func (s *State) Head() (Job, bool) {
@@ -225,6 +233,7 @@ func (s *State) Apply(ev Event) error {
 		s.Jobs[ev.Job] = Job{ID: ev.Job, Agent: ev.Agent, LeaseID: ev.LeaseID, Epoch: ev.Epoch, Workspace: ev.Workspace,
 			Candidate: ev.Candidate, State: Submitted, Times: Times{Submitted: ev.At}}
 		s.Lane = append(s.Lane, ev.Job)
+		s.byLease[ev.LeaseID] = append(s.byLease[ev.LeaseID], ev.Job)
 		s.NextJob++
 		return nil
 	case JobVerifyResult:
@@ -253,6 +262,10 @@ func (s *State) Apply(ev Event) error {
 	case JobLanded:
 		j.State, j.Times.Done = Landed, ev.At
 		s.Trunk = j.New
+		if s.landed[j.Agent] == nil {
+			s.landed[j.Agent] = map[string]string{}
+		}
+		s.landed[j.Agent][j.Workspace] = j.Candidate
 	case JobRejected:
 		j.State, j.Rejection, j.Times.Done = Rejected, ev.Rejection, ev.At
 	case JobRestarted:

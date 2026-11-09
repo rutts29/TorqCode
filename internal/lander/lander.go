@@ -29,6 +29,9 @@ const mainRef = "refs/heads/main"
 type Verifier interface {
 	Verify(ctx context.Context, q verify.Request) (queue.Verdict, error)
 	KillOrphans(ctx context.Context) error
+	// PromoteBaseline tells the verifier sha is trunk now, so the full-suite
+	// result of the verification that passed it can serve as trunk's baseline.
+	PromoteBaseline(sha string) error
 }
 
 // HotFile is a file merged by rule instead of leased. Rule is "union" in v0.
@@ -72,7 +75,7 @@ func (l *Lander) Run(ctx context.Context) error {
 	}
 	for {
 		var j queue.Job
-		err := l.eng.Await(ctx, func(s *engine.State, _ time.Time) (ok bool) {
+		err := l.eng.Await(ctx, "queue", func(s *engine.State, _ time.Time) (ok bool) {
 			j, ok = s.Queue.Next()
 			return ok
 		})
@@ -150,6 +153,12 @@ func (l *Lander) recoverLanding(ctx context.Context, j queue.Job) error {
 		return l.finish(ctx, j)
 	case j.Old:
 		return l.land(ctx, j)
+	}
+	// Someone pushed on top after the CAS: the job's commit is in trunk's history, so
+	// it landed (review B2). Record it; the observe that follows Recover puts the push
+	// on record and pauses the lane.
+	if _, err := l.trunk.Run(ctx, "merge-base", "--is-ancestor", j.New, tip); err == nil {
+		return l.finish(ctx, j)
 	}
 	msg := fmt.Sprintf("trunk is at %s, neither %s nor %s", tip, j.Old, j.New)
 	return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.TrunkMovedExternally, Message: msg}})
@@ -252,6 +261,11 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if err != nil {
 		return err
 	}
+	var logged string
+	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { logged = s.Queue.Trunk })
+	if tip != logged && !moved { // pushed since check observed it (review B1): on record, and the lane pauses
+		return l.movedUnder(ctx, j)
+	}
 	scratch, err := l.freshScratch(ctx)
 	if err != nil {
 		return err
@@ -288,6 +302,17 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if tree == tipTree { // already on trunk, as git rebase would drop it
 		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.EmptyDiff, Message: "every change is already on trunk"}})
 	}
+	landed, err := scratch.Changes(ctx, tip, tree) // what lands: the queue fences these, not only the candidate's diff
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, c := range landed {
+		if c.OldPath != "" {
+			paths = append(paths, c.OldPath)
+		}
+		paths = append(paths, c.Path)
+	}
 	var goal string
 	l.eng.View(func(s *engine.State, _ time.Time, _ int64) { goal = s.Lease.Leases[j.LeaseID].Goal })
 	cur, err := squashCommit(ctx, scratch, j, list[0], tip, tree, goal)
@@ -302,7 +327,7 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 	if _, err := l.trunk.Run(ctx, "fetch", "--quiet", "--no-tags", "--force", scratch.Dir, ref+":"+ref); err != nil {
 		return err
 	}
-	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved})
+	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved, Paths: paths})
 }
 
 // freshScratch makes an empty bare repo that borrows trunk's objects.
@@ -326,8 +351,8 @@ func (l *Lander) freshScratch(ctx context.Context) (gitx.Repo, error) {
 		return gitx.Repo{}, err
 	}
 	var attrs strings.Builder
-	for _, h := range l.hot {
-		fmt.Fprintf(&attrs, "%s merge=%s\n", h.Path, h.Rule)
+	for _, h := range l.hot { // anchored: hot files are root-relative, as the lease policy reads them (review B8)
+		fmt.Fprintf(&attrs, "/%s merge=%s\n", strings.TrimPrefix(h.Path, "/"), h.Rule)
 	}
 	return repo, os.WriteFile(filepath.Join(dir, "info", "attributes"), []byte(attrs.String()), 0o644)
 }
@@ -436,6 +461,11 @@ func (l *Lander) movedUnder(ctx context.Context, j queue.Job) error {
 // finish appends landed with the digest built from the landed diff. Nothing
 // here comes from agent text except the goal, which the queue marks as such.
 func (l *Lander) finish(ctx context.Context, j queue.Job) error {
+	// Before landed: the next job starts verifying once landed is in the log, and
+	// should find its baseline. A failure costs that job one extra suite run, no more.
+	if err := l.verifier.PromoteBaseline(j.New); err != nil {
+		l.log.Warn("could not keep the landed commit's results as trunk's baseline", "job", j.ID, "err", err)
+	}
 	changes, err := l.trunk.Changes(ctx, j.Old, j.New)
 	if err != nil {
 		return err

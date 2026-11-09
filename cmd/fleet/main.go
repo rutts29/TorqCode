@@ -55,6 +55,8 @@ const usage = `usage: fleet <command> [flags]
   land approve|reject JOB [--message M]   settle a parked job (a human: no FLEET_TOKEN)
   queue pause|resume [--accept-trunk]|status   hold or release the lane (a human); accept a trunk that moved outside fleetd
   digest [--since N]                      what landed after event N, built from the diffs
+  export BRANCH [--remote R] [--force]    push trunk's main to refs/heads/BRANCH on your remote for a pull request (a human, on the host;
+                                          never the remote's default branch: pushing to GitHub's main stays your decision, --force-default)
 
 Common flags: --dir (or FLEET_DIR, or found by walking up), --json.
 Agent calls read their token from FLEET_TOKEN, or from the file FLEET_TOKEN_FILE names.`
@@ -128,6 +130,8 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.queueStatus(rest)
 	case "digest":
 		err = c.digest(rest)
+	case "export":
+		err = c.export(rest)
 	case "workspace", "sync":
 		err = c.workspaceCmd(cmd, rest)
 	case "help", "-h", "--help":
@@ -161,11 +165,12 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 }
 
 type cli struct {
-	ctx  context.Context
-	out  io.Writer
-	fs   *flag.FlagSet
-	dir  string
-	json bool
+	ctx      context.Context
+	out      io.Writer
+	fs       *flag.FlagSet
+	dir      string
+	json     bool
+	approved bool // --human-approved, confirmed at the terminal: send the human's token along
 }
 
 type deniedError struct{ reason lease.Reason }
@@ -214,7 +219,21 @@ func (c *cli) client() (*api.Client, error) {
 			}
 		}
 	}
-	return api.NewClient(api.SocketPath(c.dir), agentToken()), nil
+	// Without an agent token, the caller is the human on this host: the human's token
+	// is in .fleet, which only the host can read (review A, F2).
+	human, herr := api.HumanToken(c.dir, false)
+	token := agentToken()
+	if token == "" {
+		token = human
+	}
+	cl := api.NewClient(api.SocketPath(c.dir), token)
+	if c.approved {
+		if herr != nil || human == "" {
+			return nil, fmt.Errorf("--human-approved needs the human's token in %s: %w", filepath.Join(c.dir, api.HumanTokenFile), herr)
+		}
+		cl = cl.ApprovedBy(human)
+	}
+	return cl, nil
 }
 
 // agentToken is the caller's identity. A token file lets an agent's tools have it
@@ -291,6 +310,7 @@ func (c *cli) acquireOrExtend(extend bool, args []string) error {
 		if err := confirmOnTTY(fmt.Sprintf("approve %s for %v", strings.Join(paths, " "), req.Goal)); err != nil {
 			return err
 		}
+		c.approved, req.HumanApproved = true, false // fleetd reads the approval from the human's token, not the body
 	}
 	req.Paths, req.NewPaths = paths, newPaths
 	if wait > 0 {
@@ -498,4 +518,14 @@ func confirmOnTTY(what string) error {
 		return errors.New("--human-approved: not confirmed")
 	}
 	return nil
+}
+
+// humanTokenOrEmpty is the host's human token for the human-only routes (register an
+// agent, record a workspace); empty when .fleet has none, so the server's 401 says why.
+func humanTokenOrEmpty(dir string) string {
+	tok, err := api.HumanToken(dir, false)
+	if err != nil {
+		return ""
+	}
+	return tok
 }

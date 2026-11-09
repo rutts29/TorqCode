@@ -1,0 +1,59 @@
+
+== 0. build; the Rich smoke trunk from the untouched upstream clone; a bare remote on disk with main as its default branch
+go build -o bin/ ./cmd/...
+   ok: benchmark trunk builds to the pinned SHA (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+   ok: the remote's main is the human's commit (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+
+== 1. fleet init; two real landings through fleetd
+   ok: fleetd is up (pid 2637680)
+   ok: print-empty-end landed
+   ok: proxy-isatty landed
+   ok: trunk's main is two landings past the human's commit (2)
+
+== 2. fleet export review/fleet-1 --remote file://...: the remote branch equals trunk's main
+{
+  "sha": "c5a81e8ed187f1e523645c72fce3431017b670fe",
+  "branch": "review/fleet-1",
+  "remote": "file:///home/dev/fleet/.work/proof-export/remote.git",
+  "pushed": true,
+  "pr_command": "gh pr create --head review/fleet-1",
+  "recorded": true
+}
+   ok: remote refs/heads/review/fleet-1 is trunk's main (c5a81e8ed187f1e523645c72fce3431017b670fe)
+   ok: the result names the SHA, branch and remote, and a gh command
+   ok: the remote's default branch was not touched (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+   ok: trunk did not move (c5a81e8ed187f1e523645c72fce3431017b670fe)
+   | review/fleet-1 on file:///home/dev/fleet/.work/proof-export/remote.git is already at c5a81e8ed187: nothing to push
+   |   sha c5a81e8ed187f1e523645c72fce3431017b670fe
+   |   or: gh pr create --head review/fleet-1
+   ok: fleetd logged an exported event (actor human, sha/branch/remote)
+
+== 3. exporting the same SHA again is a no-op
+   ok: pushed is false
+   ok: the remote branch is unchanged (c5a81e8ed187f1e523645c72fce3431017b670fe)
+
+== 4. the remote's default branch is refused without --force-default
+   | fleet: "main" is the remote's default branch: fleet export never moves it by default. Export to a review branch and open a pull request; pushing to main is your decision (--force-default main)
+   ok: remote main unchanged (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+   | fleet: "main" is the remote's default branch: fleet export never moves it by default. Export to a review branch and open a pull request; pushing to main is your decision (--force-default main)
+   ok: --force alone does not unlock the default branch (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
+
+== 5. a non-fast-forward is refused without --force
+   | fleet: review/fleet-1 on the remote is at 2125c618a803, which is not an ancestor of trunk's c5a81e8ed187: it has history trunk does not. Pass --force to replace it
+   ok: the remote branch still has the other commit (2125c618a803068a60cd7b0f109210eb941fe51c)
+   ok: --force replaces it with trunk's main (c5a81e8ed187f1e523645c72fce3431017b670fe)
+
+== 6. an agent's environment is refused; so is a repo with no origin and no --remote
+   | fleet: fleet export is for a human on the host: this looks like an agent's session (FLEET_TOKEN is set). Getting trunk into the pull-request flow is not an agent's call
+   ok: nothing was pushed from an agent's environment ()
+   | fleet: the repository /home/dev/fleet/.work/proof-export/rich has no origin remote: pass --remote <name|url>
+
+== 7. the remote defaults to the origin of the repo fleet init ran in; fleetd need not be running
+   ok: review/fleet-2 on origin equals trunk's main, with fleetd down (c5a81e8ed187f1e523645c72fce3431017b670fe)
+   ok: the result says it was not logged
+
+== 8. --force-default is the one way onto the default branch, and only for that name
+   ok: remote main now equals trunk's main (a human fast-forward of the human's own commit) (c5a81e8ed187f1e523645c72fce3431017b670fe)
+   ok: the upstream clone got no branch from this proof (0)
+
+PASS: fleet export proof

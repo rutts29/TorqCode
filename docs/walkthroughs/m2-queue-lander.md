@@ -80,6 +80,15 @@ This is "leases enforced at landing". The edit hook can be bypassed with a shell
 
 ---
 
+### 2b. Changes in 0.0.2 (reviews A and B)
+
+- **The landed chain is the log's** (decide.go:243, :257; review B1). `RebaseDone` is refused unless the base equals the log's trunk (or trunk moved outside fleetd, which records `trunk_moved_externally` and pauses the lane), and `LandDone` is refused unless `Old` equals the log's trunk. Before this, only git's compare-and-swap enforced the chain; a push between check and rebase was absorbed silently.
+- **The fence runs on what lands** (decide.go:249; review A, F4). After `merge-tree`, the lander computes the paths of trunk..merged-tree and the queue checks those against the lease, not only the candidate's own diff: a rename on trunk can no longer move an edit into another agent's file. Rejection names the paths and says to sync, rebase and extend.
+- **No flaky rerun on a static code** (`MayBeFlaky`, decide.go:400; review B7): one static reason fails the rerun whatever the other reasons are.
+- **Recovery and a landed commit** (lander.go:160; review B2): after a crash between `update-ref` and `job_landed` followed by a human push, recovery runs `merge-base --is-ancestor` before rejecting; a job whose commit is already on trunk finishes as landed, then the push is recorded and the lane pauses.
+- **Hot files** (lander.go:355; review B8): the union-merge attribute is anchored at the root, `/CHANGELOG.md`, so nested changelogs are leased like any file.
+- **Baseline from the landed candidate** (`internal/verify`, `PromoteBaseline`; pilot finding): a landed candidate's full-suite result is stored as the next trunk's baseline, so a verification runs the suite once; fail and error verdicts keep nothing, flaky reruns keep the passing attempt's result, dependency-file changes fall back to a computed baseline, 16 entries kept.
+
 ## 3. `internal/engine/state.go`: where the two halves meet (118 lines)
 
 The engine's state is now `{Lease, Queue}`. `Decide` (lines 56–101) routes by command type, and for three queue events it adds the lease change **in the same batch**:

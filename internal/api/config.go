@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/lander"
 	"github.com/rutts29/fleet/internal/lease"
 	"github.com/rutts29/fleet/internal/verify"
@@ -15,8 +18,12 @@ import (
 
 // Config is .fleet/config.json, written by `fleet init` and read by fleetd.
 type Config struct {
-	LeaseTTL    string   `json:"lease_ttl"`
-	LeaseWait   string   `json:"lease_wait"` // how long a tool call blocks on a held path by default
+	LeaseTTL string `json:"lease_ttl"`
+	// LeaseWait is how long lease_acquire blocks on a held path when the call gives no
+	// wait_seconds: "1m" by default. A denial after it names the blockers, their goals and
+	// when each frees, so the agent works on another file or task instead of waiting.
+	// A config written before 0.0.2 says "10m0s" and keeps it until edited.
+	LeaseWait   string   `json:"lease_wait"`
 	MaxPatterns int      `json:"max_patterns"`
 	HotFiles    []string `json:"hot_files"`
 	// HotFileRules says how a hot file merges at landing; a hot file not
@@ -139,4 +146,25 @@ func SocketPath(dir string) string {
 		return c.Socket
 	}
 	return filepath.Join(dir, "fleetd.sock")
+}
+
+// HumanTokenFile holds the human's token, in .fleet with mode 0600. It is never in
+// the socket's own directory, which agent containers are given.
+const HumanTokenFile = "human.token"
+
+// HumanToken reads the human's token from dir, making it first if create is set and
+// there is none (fleetd does that on start; the CLI only reads it).
+func HumanToken(dir string, create bool) (string, error) {
+	p := filepath.Join(dir, HumanTokenFile)
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) && create {
+		tok := engine.NewKey() + engine.NewKey()
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.WriteString(tok + "\n")
+		return tok, errors.Join(werr, f.Close())
+	}
+	return strings.TrimSpace(string(b)), err
 }

@@ -1,6 +1,7 @@
 package lease
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -34,6 +35,8 @@ const (
 	// the one ordered record, and the benchmark reads workspaces from it.
 	WorkspaceCreated   EventType = "workspace_created"
 	WorkspaceDestroyed EventType = "workspace_destroyed"
+	// A human pushed trunk to a branch of their remote (`fleet export`). The record is the point.
+	Exported EventType = "exported"
 )
 
 // Event is one fact. Type says which fields are set; the rest stay empty.
@@ -45,14 +48,19 @@ type Event struct {
 	Dropped     []string  `json:"dropped,omitempty"`      // granted, extended: hot files left to union-merge
 	LeaseID     string    `json:"lease_id,omitempty"`     // released, frozen, unfrozen, expired
 	LeaseIDs    []string  `json:"lease_ids,omitempty"`    // renewed
-	ExpiresAt   time.Time `json:"expires_at,omitzero"`    // renewed, unfrozen
+	ExpiresAt   time.Time `json:"expires_at,omitzero"`    // renewed, unfrozen; wait_started: when the ticket lapses
+	Ticket      uint64    `json:"ticket,omitempty"`       // wait_started: the request's place; granted, extended: served from it; renewed: renewed too
 	Denial      *Denial   `json:"denial,omitempty"`       // denied
 	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
-	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, timeout, cancelled, deadlock
+	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, expired, dropped, deadlock, not_active, too_many_patterns
 	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
 	Warned      *Warned   `json:"warned,omitempty"`       // edit_warned, edit_warn_cleared
 
 	Workspace *WorkspaceNote `json:"workspace,omitempty"` // workspace_created, workspace_destroyed
+
+	SHA    string `json:"sha,omitempty"`    // exported: the trunk commit pushed
+	Branch string `json:"branch,omitempty"` // exported: the remote branch it went to
+	Remote string `json:"remote,omitempty"` // exported: the remote
 }
 
 // WorkspaceNote names a workspace in the log.
@@ -74,6 +82,11 @@ const (
 	RootGlob        Reason = "root_glob_needs_human" // a pattern with no literal prefix (review A6)
 	OutOfLease      Reason = "out_of_lease"          // land_submit: the candidate touches files outside the lease it names
 	TooManyPatterns Reason = "too_many_patterns"
+	// A ticket's life: queued until granted, or it ends another way.
+	Queued  Reason = "queued"  // not granted yet; the ticket keeps the request's place
+	Granted Reason = "granted" // a ticket's end: served as a lease
+	Lapsed  Reason = "expired" // a ticket's end: a lease TTL passed with no grant
+	Dropped Reason = "dropped" // a ticket's end: its agent gave up its place
 )
 
 // Denial is data: who holds what, for which goal, and until when.
@@ -83,6 +96,9 @@ type Denial struct {
 	LeaseID  string    `json:"lease_id,omitempty"`
 	Paths    []string  `json:"paths,omitempty"`
 	Blockers []Blocker `json:"blockers,omitempty"`
+	Ahead    []Ticket  `json:"ahead,omitempty"`    // older tickets of others on these paths, oldest first
+	Position int       `json:"position,omitempty"` // the request's place for these paths: len(Ahead)+1
+	Ticket   uint64    `json:"ticket,omitempty"`   // queued: the ticket to wait on
 }
 
 // Blocker is a live lease standing in the way. FreeAt is its expiry; zero
@@ -100,10 +116,8 @@ type Blocker struct {
 type WaitMode int
 
 const (
-	NoWait       WaitMode = iota // a fresh request that will not wait: deny now
-	StartWait                    // record a wait unless it closes a cycle
-	KeepWaiting                  // a retry inside a wait: stay quiet unless chosen as a victim
-	FinalAttempt                 // the wait's time ran out: one last try, then deny as a timeout
+	NoWait    WaitMode = iota // deny now, naming the holders and the tickets ahead
+	StartWait                 // take a ticket, unless that closes a wait-for cycle
 )
 
 // EditWhy says how an edit-time check came out.
@@ -176,13 +190,15 @@ type (
 		Via   WarnVia
 		Paths []string
 	}
-	Reap  struct{} // expire active leases past their TTL (audit; correctness never waits for it)
+	Reap  struct{} // expire active leases past their TTL and drop lapsed tickets (audit; correctness never waits for it)
+	Serve struct{} // grant the tickets whose turn it is: run after anything that frees paths
 	Start struct{} // the daemon started
 
 	RecordWorkspace struct { // the CLI made or removed a workspace; the agent may not be registered yet
 		Note      WorkspaceNote
 		Destroyed bool
 	}
+	RecordExport struct{ SHA, Branch, Remote string } // the human exported trunk
 )
 
 func (c Register) Actor() string  { return c.Agent }
@@ -196,23 +212,25 @@ func (c EndWait) Actor() string   { return c.Agent }
 func (c EditCheck) Actor() string { return c.Agent }
 func (c WarnEdits) Actor() string { return c.Agent }
 func (Reap) Actor() string        { return "fleetd" }
+func (Serve) Actor() string       { return "fleetd" }
 func (Start) Actor() string       { return "fleetd" }
 
 func (RecordWorkspace) Actor() string { return "fleetd" }
+func (RecordExport) Actor() string    { return "human" }
 
 var (
 	ErrUnknownAgent   = errors.New("unknown agent")
 	ErrAgentExists    = errors.New("agent already registered")
 	ErrUnknownLease   = errors.New("unknown lease")
 	ErrNoPaths        = errors.New("no paths left to lease")
-	ErrAlreadyWaiting = errors.New("this agent already has a blocked lease request; wait for it to return, then try again")
+	ErrAlreadyWaiting = errors.New("this agent already holds a ticket; wait on it or drop it before queueing again")
 )
 
 // Decide returns the events a command produces against state at time now.
 // Policy refusals are lease_denied events, not errors: errors are only for
 // requests that make no sense (unknown agent or lease, bad pattern).
 func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
-	if a := cmd.Actor(); a != "fleetd" {
+	if a := cmd.Actor(); a != "fleetd" && a != "human" {
 		if _, ok := s.Agents[a]; !ok {
 			if _, reg := cmd.(Register); !reg {
 				return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, a)
@@ -233,16 +251,21 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 			typ = WorkspaceDestroyed
 		}
 		return []Event{{Type: typ, Workspace: &c.Note}}, nil
+	case RecordExport:
+		return []Event{{Type: Exported, SHA: c.SHA, Branch: c.Branch, Remote: c.Remote}}, nil
 	case Touch:
 		return s.renewals(c.Agent, now), nil
 	case Reap:
 		var evs []Event
-		for _, id := range sortedIDs(s.Leases) {
-			if l := s.Leases[id]; l.Status == Active && !l.Live(now) {
-				evs = append(evs, Event{Type: LeaseExpired, LeaseID: id})
-			}
+		for _, l := range s.openWhere("", func(l Lease) bool { return l.Status == Active && !l.Live(now) }) {
+			evs = append(evs, Event{Type: LeaseExpired, LeaseID: l.ID})
+		}
+		for _, t := range s.tickets(func(w Wait) bool { return !w.Live(now) }) {
+			evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(Lapsed)})
 		}
 		return evs, nil
+	case Serve:
+		return s.serve(now), nil
 	case EndWait:
 		if _, ok := s.Waits[c.Agent]; !ok {
 			return nil, nil
@@ -281,15 +304,10 @@ func (s *State) extend(c Extend, now time.Time) ([]Event, error) {
 
 // grow adds patterns to a lease: a new one (acquire) or a held one
 // (extend). Both pass the same caps and overlap rule, and both take a new
-// fencing epoch.
+// fencing epoch. A request that cannot be granted now is denied, or queued
+// with a ticket if its caller asked to wait. It never touches the agent's own
+// ticket: an agent in the queue for one file may still take free ones.
 func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []string, human bool, wait WaitMode, now time.Time) ([]Event, error) {
-	// One blocked request per agent: one set of wait-for edges. Only the
-	// request that owns the wait (KeepWaiting, FinalAttempt) may end it, so a
-	// parallel tool call is refused here instead of ending its sibling's wait.
-	// Reads, edit checks, releases and land_submit never touch the wait.
-	if _, ok := s.Waits[agent]; ok && (wait == StartWait || wait == NoWait) {
-		return nil, ErrAlreadyWaiting
-	}
 	paths, newPaths, dropped, err := s.clean(paths, newPaths)
 	if err != nil {
 		return nil, err
@@ -311,15 +329,27 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 		d.Reason = s.Policy.refuse(add, len(merged)+len(mergedNew), human)
 	}
 	if d.Reason != "" {
-		return append(append(evs, s.endWait(agent, "denied")...), deny(d)), nil
+		return append(evs, deny(d)), nil
 	}
 	d.Blockers, evs = s.conflicts(agent, add, now, evs)
-	if len(d.Blockers) > 0 {
-		return append(evs, s.blocked(agent, wait, add, d, now)...), nil
+	d.Ahead = s.ahead(agent, add, 0, now) // a new request is behind every live ticket
+	if len(d.Blockers) > 0 || len(d.Ahead) > 0 {
+		d.Position = len(d.Ahead) + 1
+		if wait == NoWait {
+			d.Reason = Conflict
+			return append(evs, deny(d)), nil
+		}
+		if w, ok := s.Waits[agent]; ok && w.Live(now) {
+			return nil, ErrAlreadyWaiting // one ticket per agent: one set of wait-for edges
+		}
+		req := Lease{Agent: agent, Goal: l.Goal, Paths: paths, NewPaths: nilIfEmpty(newPaths), Checks: l.Checks}
+		if typ == LeaseExtended {
+			req.ID = l.ID
+		}
+		return append(evs, s.enqueue(req, dropped, d, now)...), nil
 	}
 	l.Paths, l.NewPaths, l.Status = merged, mergedNew, Active
 	l.Epoch, l.ExpiresAt = s.Epoch+1, stamp(now.Add(s.Policy.TTL))
-	evs = append(evs, s.endWait(agent, "granted")...)
 	return append(evs, Event{Type: typ, Agent: agent, Lease: &l, Dropped: dropped}), nil
 }
 
@@ -333,10 +363,8 @@ func (s *State) checkEdit(c EditCheck, now time.Time) *Edit {
 		return e
 	}
 	var newest uint64
-	for _, id := range sortedIDs(s.Leases) {
-		l := s.Leases[id]
+	for _, l := range s.LiveLeases(now) {
 		switch {
-		case !l.Live(now):
 		case l.Agent != c.Agent:
 			if l.Covers(c.Path) {
 				e.Blockers = append(e.Blockers, blockerOf(l))
@@ -447,29 +475,12 @@ func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event,
 	return nil, fmt.Errorf("no command moves a lease to %s", to)
 }
 
-// blocked decides what a conflicting request turns into: a denial, a new
-// wait, or nothing (a retry that is still waiting).
-func (s *State) blocked(agent string, mode WaitMode, want []string, d Denial, now time.Time) []Event {
-	w, waiting := s.Waits[agent]
-	if waiting && w.Victim {
-		d.Reason = Deadlock
-		return append(s.endWait(agent, "deadlock"), deny(d))
-	}
-	switch mode {
-	case NoWait, FinalAttempt:
-		d.Reason = Conflict
-		if waiting {
-			d.Reason = Timeout
-		}
-		return append(s.endWait(agent, "timeout"), deny(d))
-	case KeepWaiting, StartWait:
-		if waiting {
-			return nil // still blocked; the wait is already on record
-		}
-	}
-	// Adding agent's edges can close cycles, and every such cycle runs
-	// through agent. Break each by its youngest member (highest epoch held),
-	// as review A5 proposes, until none is left or agent itself is chosen.
+// enqueue gives a blocked request a ticket. Taking a place adds the requester's
+// wait-for edges, which can close cycles, every one through the requester. Break
+// each by its youngest member (highest epoch held), as review A5 proposes: a victim
+// loses its ticket in this batch; if the requester is chosen, it is denied.
+func (s *State) enqueue(req Lease, dropped []string, d Denial, now time.Time) []Event {
+	agent, want := req.Agent, req.Patterns()
 	var victims []string
 	for {
 		cycle := s.cycle(agent, want, victims, now)
@@ -483,16 +494,124 @@ func (s *State) blocked(agent string, mode WaitMode, want []string, d Denial, no
 		}
 		victims = append(victims, v)
 	}
-	evs := make([]Event, 0, len(victims)+1)
+	var evs []Event
 	for _, v := range victims {
-		evs = append(evs, Event{Type: DeadlockVictim, Agent: v})
+		evs = append(evs, Event{Type: DeadlockVictim, Agent: v}, Event{Type: WaitEnded, Agent: v, Reason: string(Deadlock)})
 	}
-	return append(evs, Event{Type: WaitStarted, Agent: agent, Patterns: want})
+	until := stamp(now.Add(s.Policy.TTL)) // a place is held for one lease TTL
+	return append(evs, Event{Type: WaitStarted, Agent: agent, Patterns: want, Lease: &req, Dropped: dropped, Ticket: s.Tickets + 1, ExpiresAt: until})
+}
+
+// serve grants the live tickets whose turn it is, oldest first: each one that no
+// live lease of another agent overlaps, and no older ticket still waiting either.
+// The engine runs it after anything that frees paths, in its own batch, so a grant
+// lands whether or not the ticket's agent is on a call. A lease granted from a
+// ticket lives for a short grace (two renew steps) until its agent's next call
+// renews it to a full TTL: a waiter that went away holds the paths for minutes.
+func (s *State) serve(now time.Time) []Event {
+	type held struct{ pats []string }
+	var before []held // tickets left waiting, and leases granted, earlier in this pass
+	var evs []Event
+	epoch, expired := s.Epoch, map[string]bool{}
+	for _, t := range s.tickets(func(w Wait) bool { return w.Live(now) && w.Request != nil }) {
+		w := s.Waits[t.Agent]
+		if slices.ContainsFunc(before, func(h held) bool { return anyOverlap(h.pats, w.Patterns) }) || len(s.blockersOf(t.Agent, w.Patterns, now)) > 0 {
+			before = append(before, held{w.Patterns})
+			continue
+		}
+		l, typ := *w.Request, LeaseGranted
+		exp := stamp(now.Add(min(s.Policy.TTL, 2*s.Policy.RenewStep)))
+		if l.ID == "" {
+			l.ID = fmt.Sprintf("L%d", epoch+1)
+		} else { // an extend: grow the lease as it is now
+			cur := s.Leases[l.ID]
+			typ, l.Goal, l.Checks = LeaseExtended, cur.Goal, cur.Checks
+			l.Paths = union(cur.Paths, l.Paths)
+			l.NewPaths = nilIfEmpty(minus(union(cur.NewPaths, l.NewPaths), l.Paths))
+			var end Reason
+			switch {
+			case cur.Agent != t.Agent || cur.Status != Active || !cur.Live(now):
+				end = NotActive
+			case len(l.Paths)+len(l.NewPaths) > s.Policy.MaxPatterns:
+				end = TooManyPatterns
+			}
+			if end != "" {
+				evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(end)})
+				continue
+			}
+			if cur.ExpiresAt.After(exp) {
+				exp = cur.ExpiresAt
+			}
+		}
+		for _, x := range s.overlapping(w.Patterns, func(x Lease) bool { return x.Agent != t.Agent && x.Status == Active && !x.Live(now) }) {
+			if !expired[x.ID] {
+				expired[x.ID] = true
+				evs = append(evs, Event{Type: LeaseExpired, LeaseID: x.ID})
+			}
+		}
+		epoch++
+		l.Agent, l.Status, l.Epoch, l.ExpiresAt = t.Agent, Active, epoch, exp
+		evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(Granted)},
+			Event{Type: typ, Agent: t.Agent, Lease: &l, Dropped: w.Dropped, Ticket: t.Ticket})
+		before = append(before, held{l.Patterns()})
+	}
+	return evs
+}
+
+// tickets lists the tickets keep accepts, oldest first.
+func (s *State) tickets(keep func(Wait) bool) []Ticket {
+	var out []Ticket
+	for a, w := range s.Waits {
+		if keep(w) {
+			out = append(out, Ticket{Agent: a, Ticket: w.Ticket, Paths: w.Patterns})
+		}
+	}
+	slices.SortFunc(out, func(x, y Ticket) int { return cmp.Compare(x.Ticket, y.Ticket) })
+	return out
+}
+
+// TicketStatus is where a ticket stands now: granted (the lease as it is now),
+// ended (a denial naming why), or queued (a denial with its place, the holders and
+// the tickets ahead). An unknown ticket is neither.
+func (s *State) TicketStatus(ticket uint64, now time.Time) (*Lease, *Denial) {
+	for a, w := range s.Waits {
+		if w.Ticket != ticket {
+			continue
+		}
+		d := &Denial{Reason: Queued, Agent: a, Paths: w.Patterns, Ticket: ticket}
+		if w.Request != nil {
+			d.LeaseID = w.Request.ID
+		}
+		if w.Live(now) {
+			d.Blockers, d.Ahead = s.blockersOf(a, w.Patterns, now), s.ahead(a, w.Patterns, ticket, now)
+			d.Position = len(d.Ahead) + 1
+		} else {
+			d.Reason = Lapsed
+		}
+		return nil, d
+	}
+	end, ok := s.Ended[ticket]
+	switch {
+	case !ok:
+		return nil, nil
+	case end.LeaseID != "":
+		l := s.Leases[end.LeaseID]
+		return &l, nil
+	}
+	return nil, &Denial{Reason: end.Reason, Agent: end.Agent, Ticket: ticket}
+}
+
+// Frees says whether an event can let a ticket be served: a lease stopped being
+// live, or a ticket ahead left the queue.
+func Frees(ev Event) bool {
+	return ev.Type == LeaseReleased || ev.Type == LeaseExpired || (ev.Type == WaitEnded && ev.Reason != string(Granted))
 }
 
 // cycle returns a wait-for cycle through agent if it waited for want, or nil.
 // An edge runs from a waiter to each holder of a live lease overlapping what
-// it wants. Victims' edges no longer count: they are about to be denied.
+// it wants, and to each agent with an older live ticket on it (served first).
+// Ticket edges only point to older tickets, so tickets alone never close a
+// cycle. Victims' edges no longer count: they are about to be denied.
 func (s *State) cycle(agent string, want []string, victims []string, now time.Time) []string {
 	seen := map[string]bool{}
 	var walk func(n string, path []string) []string
@@ -501,31 +620,71 @@ func (s *State) cycle(agent string, want []string, victims []string, now time.Ti
 			return path
 		}
 		w, ok := s.Waits[n]
-		if seen[n] || !ok || w.Victim || slices.Contains(victims, n) {
+		if seen[n] || !ok || !w.Live(now) || w.Victim || slices.Contains(victims, n) {
 			return nil
 		}
 		seen[n] = true
-		for _, b := range s.blockersOf(n, w.Patterns, now) {
-			if c := walk(b.Agent, append(slices.Clone(path), n)); c != nil {
+		for _, next := range s.waitsFor(n, w.Patterns, w.Ticket, now) {
+			if c := walk(next, append(slices.Clone(path), n)); c != nil {
 				return c
 			}
 		}
 		return nil
 	}
-	for _, b := range s.blockersOf(agent, want, now) {
-		if c := walk(b.Agent, []string{agent}); c != nil {
+	var mine uint64 // a new request has no ticket yet: every live ticket is ahead of it
+	if w, ok := s.Waits[agent]; ok && w.Live(now) {
+		mine = w.Ticket
+	}
+	for _, next := range s.waitsFor(agent, want, mine, now) {
+		if c := walk(next, []string{agent}); c != nil {
 			return c
 		}
 	}
 	return nil
 }
 
+// waitsFor is who a request for want waits on: holders, then tickets ahead.
+func (s *State) waitsFor(agent string, want []string, ticket uint64, now time.Time) []string {
+	var out []string
+	for _, b := range s.blockersOf(agent, want, now) {
+		out = append(out, b.Agent)
+	}
+	for _, t := range s.ahead(agent, want, ticket, now) {
+		out = append(out, t.Agent)
+	}
+	return out
+}
+
+// ahead lists the live tickets on paths overlapping want that are older than
+// ticket, oldest first. A request with no ticket (ticket 0) is behind every one,
+// its own agent's included: an agent queued for a path waits on that ticket and
+// cannot take the path past it with a second request.
+func (s *State) ahead(agent string, want []string, ticket uint64, now time.Time) []Ticket {
+	var out []Ticket
+	for a, w := range s.Waits {
+		if (a != agent || ticket == 0) && w.Live(now) && !w.Victim && (ticket == 0 || w.Ticket < ticket) && anyOverlap(w.Patterns, want) {
+			out = append(out, Ticket{Agent: a, Ticket: w.Ticket, Paths: w.Patterns})
+		}
+	}
+	slices.SortFunc(out, func(x, y Ticket) int { return cmp.Compare(x.Ticket, y.Ticket) })
+	return out
+}
+
+// Ahead lists the tickets ahead of a waiting agent's own (for the board).
+func (s *State) Ahead(agent string, now time.Time) []Ticket {
+	w, ok := s.Waits[agent]
+	if !ok {
+		return nil
+	}
+	return s.ahead(agent, w.Patterns, w.Ticket, now)
+}
+
 // youngest is the cycle member holding the highest-epoch live lease.
 func (s *State) youngest(cycle []string, now time.Time) string {
 	best, bestEpoch := "", uint64(0)
 	for _, a := range cycle {
-		for _, l := range s.Leases {
-			if l.Agent == a && l.Live(now) && l.Epoch > bestEpoch { // epochs are unique, so no ties
+		for id := range s.open[a] {
+			if l := s.Leases[id]; l.Live(now) && l.Epoch > bestEpoch { // epochs are unique, so no ties
 				best, bestEpoch = a, l.Epoch
 			}
 		}
@@ -545,11 +704,7 @@ func (s *State) Blockers(agent string, now time.Time) []Blocker {
 
 func (s *State) blockersOf(agent string, want []string, now time.Time) []Blocker {
 	var out []Blocker
-	for _, id := range sortedIDs(s.Leases) {
-		l := s.Leases[id]
-		if l.Agent == agent || !l.Live(now) || !anyOverlap(l.Patterns(), want) {
-			continue
-		}
+	for _, l := range s.overlapping(want, func(l Lease) bool { return l.Agent != agent && l.Live(now) }) {
 		out = append(out, blockerOf(l))
 	}
 	return out
@@ -568,38 +723,32 @@ func blockerOf(l Lease) Blocker {
 // same batch as the grant makes the lapse permanent: a clock that steps back
 // can never revive them over the new holder.
 func (s *State) conflicts(agent string, want []string, now time.Time, evs []Event) ([]Blocker, []Event) {
-	for _, id := range sortedIDs(s.Leases) {
-		l := s.Leases[id]
-		if l.Agent != agent && l.Status == Active && !l.Live(now) && anyOverlap(l.Patterns(), want) {
-			evs = append(evs, Event{Type: LeaseExpired, LeaseID: id})
-		}
+	for _, l := range s.overlapping(want, func(l Lease) bool { return l.Agent != agent && l.Status == Active && !l.Live(now) }) {
+		evs = append(evs, Event{Type: LeaseExpired, LeaseID: l.ID})
 	}
 	return s.blockersOf(agent, want, now), evs
 }
 
-// renewals pushes the agent's live active leases to now+TTL, but only when
-// that moves them by at least RenewStep, so not every call writes an event.
-// A lapsed lease is never renewed: someone may hold its paths by now.
+// renewals pushes the agent's live active leases, and its live ticket, to
+// now+TTL, but only when that moves them by at least RenewStep, so not every
+// call writes an event. A ticket lives as long as its agent does. A lapsed lease
+// or ticket is never renewed: someone may hold the paths, or the place, by now.
 func (s *State) renewals(agent string, now time.Time) []Event {
 	exp := stamp(now.Add(s.Policy.TTL))
 	var ids []string
-	for _, id := range sortedIDs(s.Leases) {
-		l := s.Leases[id]
-		if l.Agent == agent && l.Status == Active && l.Live(now) && exp.Sub(l.ExpiresAt) >= s.Policy.RenewStep {
-			ids = append(ids, id)
-		}
+	for _, l := range s.openWhere(agent, func(l Lease) bool {
+		return l.Status == Active && l.Live(now) && exp.Sub(l.ExpiresAt) >= s.Policy.RenewStep
+	}) {
+		ids = append(ids, l.ID)
 	}
-	if len(ids) == 0 {
+	var ticket uint64
+	if w, ok := s.Waits[agent]; ok && w.Live(now) && !w.Until.IsZero() && exp.Sub(w.Until) >= s.Policy.RenewStep {
+		ticket = w.Ticket
+	}
+	if len(ids) == 0 && ticket == 0 {
 		return nil
 	}
-	return []Event{{Type: LeaseRenewed, Agent: agent, LeaseIDs: ids, ExpiresAt: exp}}
-}
-
-func (s *State) endWait(agent, reason string) []Event {
-	if _, ok := s.Waits[agent]; !ok {
-		return nil
-	}
-	return []Event{{Type: WaitEnded, Agent: agent, Reason: reason}}
+	return []Event{{Type: LeaseRenewed, Agent: agent, LeaseIDs: ids, ExpiresAt: exp, Ticket: ticket}}
 }
 
 // clean normalises requested patterns and drops hot files.
@@ -683,15 +832,6 @@ func nilIfEmpty[T any](s []T) []T {
 		return nil
 	}
 	return s
-}
-
-func sortedIDs(m map[string]Lease) []string {
-	ids := make([]string, 0, len(m))
-	for id := range m {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 // stamp normalises a time to what survives a JSON round trip (UTC, ms, no

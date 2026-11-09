@@ -48,7 +48,7 @@ type Event struct {
 	Workspace string     `json:"workspace,omitempty"`
 	Candidate string     `json:"candidate,omitempty"`
 	MergeBase string     `json:"merge_base,omitempty"`  // checked
-	Paths     []string   `json:"paths,omitempty"`       // checked
+	Paths     []string   `json:"paths,omitempty"`       // checked: the candidate's diff; rebased: what lands (trunk to merged tree)
 	Base      string     `json:"base,omitempty"`        // rebased
 	Rebased   string     `json:"rebased,omitempty"`     // rebased
 	Commits   int        `json:"commits,omitempty"`     // rebased: candidate commits it squashes
@@ -131,12 +131,14 @@ type (
 		Job, MergeBase string
 		Paths          []string
 	}
-	// RebaseDone reports the one commit squashed onto Base. Moved: trunk moved under a job past this point.
+	// RebaseDone reports the one commit squashed onto Base, and Paths, what it changes
+	// on Base: the diff that lands. Moved: trunk moved under a job past this point.
 	RebaseDone struct {
 		byLander
 		Job, Base, Rebased string
 		Commits            int
 		Moved              bool
+		Paths              []string
 	}
 	// StartVerify begins a new attempt, from rebased or (after a crash) from verifying.
 	StartVerify struct {
@@ -238,10 +240,24 @@ func (s *State) Decide(cmd Command, leases *lease.State, now time.Time) ([]Event
 	case CheckDone:
 		return checkDone(j, c, leases, at), nil
 	case RebaseDone:
-		e.Type, e.Base, e.Rebased, e.Commits, e.Moved = JobRebased, c.Base, c.Rebased, c.Commits, c.Moved
+		// The landed chain is the log's (review B1): a job builds on the trunk the log
+		// records, unless trunk moved outside fleetd, which pauses the lane (A17).
+		if !c.Moved && c.Base != s.Trunk {
+			return nil, fmt.Errorf("%w: rebased onto %s, the log's trunk is %s", ErrTrunkMoved, c.Base, s.Trunk)
+		}
+		// The fence runs on what lands, not only on the candidate's own diff: merging
+		// follows renames, so an edit made on an old base can land in another file (review A, F4).
+		if outside := leases.Policy.Outside(c.Paths, leases.Leases[j.LeaseID]); len(outside) > 0 {
+			msg := fmt.Sprintf("on trunk %s this change lands on %d path(s) outside lease %s (trunk moved those files since your base): fetch trunk, rebase, extend the lease if needed, and resubmit", c.Base, len(outside), j.LeaseID)
+			return []Event{rejected(j, Rejection{Reason: OutOfLease, Message: msg, Paths: outside}, at)}, nil
+		}
+		e.Type, e.Base, e.Rebased, e.Commits, e.Moved, e.Paths = JobRebased, c.Base, c.Rebased, c.Commits, c.Moved, c.Paths
 	case StartVerify:
 		e.Type, e.Attempt = JobVerifyStarted, j.Attempt+1
 	case LandDone:
+		if j.Old != s.Trunk { // each landing sits on the last one the log recorded (review B1)
+			return nil, fmt.Errorf("%w: job %s moved trunk from %s, the log's trunk is %s", ErrTrunkMoved, j.ID, j.Old, s.Trunk)
+		}
 		l := leases.Leases[j.LeaseID]
 		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Commits: j.Commits, Files: c.Files, Checks: l.Checks,
 			Goal: AgentText{AgentWritten: true, Text: truncate(l.Goal, MaxGoalRunes)}}
@@ -302,8 +318,8 @@ func (s *State) head(id string, allowed ...JobState) (Job, error) {
 // back so the agent can extend it or wait for trunk to move, and then the
 // identical commit is a real new attempt.
 func (s *State) submit(c Submit, leases *lease.State, at time.Time) ([]Event, error) {
-	for _, j := range s.Jobs {
-		if j.Agent == c.Agent && j.LeaseID == c.LeaseID && j.Candidate == c.Candidate && j.State != Rejected {
+	for _, id := range s.byLease[c.LeaseID] {
+		if j := s.Jobs[id]; j.Agent == c.Agent && j.Candidate == c.Candidate && j.State != Rejected {
 			return []Event{job(JobResubmitted, j, at)}, nil
 		}
 	}
@@ -376,16 +392,16 @@ func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
 	return nil, fmt.Errorf("unknown verdict %q", v.Verdict)
 }
 
-// MayBeFlaky is the retry rule: a failing verdict runs once more only if some
-// reason in it could come out differently on a rerun. Reasons that come from
-// reading the diff, or from a rule about it, cost a whole suite to repeat and
-// repeat identically. A code this build does not know, or a verdict with none,
+// MayBeFlaky is the retry rule: a failing verdict runs once more only if no
+// reason in it is static. Reasons that come from reading the diff, or from a rule
+// about it, repeat identically, and one of them fails the rerun whatever the other
+// reasons do (review B7). A code this build does not know, or a verdict with none,
 // gets the retry: wasting one run is the cheap side of being wrong.
 func MayBeFlaky(v Verdict) bool {
 	if len(v.Codes) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(v.Codes, func(c string) bool { return !staticCode(c) })
+	return !slices.ContainsFunc(v.Codes, staticCode) // one static reason fails the rerun whatever the others do (review B7)
 }
 
 // staticCode lists the checker's reasons a rerun cannot change (verifier/README.md).

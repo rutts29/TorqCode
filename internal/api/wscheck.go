@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +20,6 @@ import (
 	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/gitx"
 	"github.com/rutts29/fleet/internal/lease"
-	"github.com/rutts29/fleet/internal/queue"
 )
 
 // The early warning. The guarantee is isolation plus the lease check at landing;
@@ -418,15 +418,14 @@ func (s *server) lookAtWorkspace(ctx context.Context, agent string, via lease.Wa
 	}
 	var tip string
 	landed := map[string]string{}
-	var when = map[string]time.Time{}
 	s.e.View(func(st *engine.State, _ time.Time, _ int64) {
 		tip = st.Queue.Trunk
-		for _, j := range st.Queue.Jobs {
-			if j.Agent == agent && j.State == queue.Landed && j.Times.Done.After(when[j.Workspace]) {
-				landed[j.Workspace], when[j.Workspace] = j.Candidate, j.Times.Done
-			}
-		}
+		maps.Copy(landed, st.Queue.LastLanded(agent))
 	})
+	tip, ok := s.trunkTip(ctx, tip)
+	if !ok {
+		return nil
+	}
 	var paths []string
 	for _, ws := range workspaces {
 		got, err := s.check.changed(ctx, ws, tip, landed[ws])
@@ -503,6 +502,24 @@ func (s *server) workspaceCheck(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, http.StatusOK, WorkspaceCheck{Warning: s.lookAtWorkspace(r.Context(), agent, via)})
 }
 
+// trunkTip is where both checks measure from: trunk's ref, which the landing fence
+// reads. The log's trunk (logTip) lags the ref between the lander's update-ref and
+// its job_landed; measured from there, an agent that synced in that window was
+// handed another agent's just-landed paths. Not ok: it cannot tell, so no advice.
+func (s *server) trunkTip(ctx context.Context, logTip string) (string, bool) {
+	if s.opts.TrunkTip == nil {
+		return logTip, true
+	}
+	ref, err := s.opts.TrunkTip(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("read trunk", "err", err)
+		}
+		return "", false
+	}
+	return cmpOr(ref, logTip), true // a stub that knows no ref: the log's trunk, as before
+}
+
 // refuseOutOfLease is the check at land_submit, before a job exists. It answers with
 // the fence's own rule against the lease the agent named, so a refusal here is what
 // checkDone would have decided after the wait. It stays advice in the other
@@ -521,6 +538,10 @@ func (s *server) refuseOutOfLease(ctx context.Context, agent, leaseID, ws, candi
 		usable = l.Agent == agent && l.Status == lease.Active && l.Live(now)
 	})
 	if !usable || tip == "" {
+		return nil
+	}
+	tip, ok := s.trunkTip(ctx, tip)
+	if !ok {
 		return nil
 	}
 	paths, err := s.check.candidatePaths(ctx, ws, candidate, tip)

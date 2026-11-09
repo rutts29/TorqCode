@@ -83,8 +83,8 @@ func TestDenyReasonNamesTheNextStep(t *testing.T) {
 	}{
 		"no lease at all": {lease.Edit{Path: "a.py", Why: lease.EditNoLease}, []string{"a.py", "lease_acquire", "retry"}},
 		"has a lease":     {lease.Edit{Path: "a.py", Why: lease.EditNoLease, LeaseID: "L1"}, []string{"lease_extend", `"L1"`, `"a.py"`, "retry"}},
-		"held":            {lease.Edit{Path: "a.py", Why: lease.EditHeld, LeaseID: "L1", Blockers: []lease.Blocker{holder}}, []string{"a2 holds it", "L3", `"tty work"`, "written by that agent", "lease_extend", "blocks", "2026-11-06T12:00:00Z"}},
-		"held, no lease":  {lease.Edit{Path: "a.py", Why: lease.EditHeld, Blockers: []lease.Blocker{holder}}, []string{"a2 holds it", "lease_acquire", "blocks"}},
+		"held":            {lease.Edit{Path: "a.py", Why: lease.EditHeld, LeaseID: "L1", Blockers: []lease.Blocker{holder}}, []string{"a2 holds it", "L3", `"tty work"`, "written by that agent", "lease_extend", "waits briefly", "2026-11-06T12:00:00Z"}},
+		"held, no lease":  {lease.Edit{Path: "a.py", Why: lease.EditHeld, Blockers: []lease.Blocker{holder}}, []string{"a2 holds it", "lease_acquire", "waits briefly"}},
 		"frozen":          {lease.Edit{Path: "a.py", Why: lease.EditFrozen, LeaseID: "L1"}, []string{"frozen", "land_wait", "L1"}},
 	} {
 		got := DenyReason(c.edit)

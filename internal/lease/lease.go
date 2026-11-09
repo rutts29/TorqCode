@@ -5,9 +5,11 @@
 package lease
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,33 +107,72 @@ type Policy struct {
 }
 
 // DefaultPolicy is the brief's defaults: 30 minute TTL, 32 patterns, CHANGELOG.md hot.
-// A ten minute wait outlasts most of a holder's edit-and-verify cycle.
+// The wait is one minute: long enough to ride out a holder that is about to release,
+// short enough that the agent is told who holds the path and can work on something else.
+// Ten minutes (the first default) cost agents up to 5,121 s in one call in the pilot.
 func DefaultPolicy() Policy {
-	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}, DefaultWait: 10 * time.Minute}
+	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}, DefaultWait: time.Minute}
 }
 
-// Wait is an agent blocked on a request. The wait-for edges are computed
-// from Patterns against live leases, so they are never stale.
+// Wait is an agent's ticket: a blocked request kept in the queue for its paths
+// until fleetd can grant it. Tickets are served in the order of the events that
+// created them. Serve grants a ticket when no live lease of another agent and no
+// older live ticket overlaps it, whether or not its agent is on a call right then;
+// a ticket outlives the call that took it. The wait-for edges are computed from
+// Patterns against live leases and older tickets, so they are never stale.
 type Wait struct {
-	Patterns []string `json:"patterns"`
-	Victim   bool     `json:"victim,omitempty"` // chosen to break a deadlock; its next attempt is denied
+	Patterns []string  `json:"patterns"`
+	Victim   bool      `json:"victim,omitempty"`  // chosen to break a deadlock (dropped in the same batch)
+	Ticket   uint64    `json:"ticket"`            // its place: lower is older
+	Until    time.Time `json:"until,omitzero"`    // the ticket lapses here: one lease TTL after its agent's last call
+	Request  *Lease    `json:"request,omitempty"` // what to grant: no ID for an acquire, the lease's ID for an extend
+	Dropped  []string  `json:"dropped,omitempty"` // hot files left out of the request
+}
+
+// Live says whether the ticket still holds its place. A wait from before tickets had
+// an expiry lives until it ends or the daemon restarts, as waits always did.
+func (w Wait) Live(now time.Time) bool { return w.Until.IsZero() || w.Until.After(now) }
+
+// TicketEnd is how a ticket left the queue: granted as LeaseID, or Reason.
+type TicketEnd struct {
+	Agent   string `json:"agent"`
+	Reason  Reason `json:"reason"`
+	LeaseID string `json:"lease_id,omitempty"`
+}
+
+// Ticket is a place in the queue ahead of a request.
+type Ticket struct {
+	Agent  string   `json:"agent"`
+	Ticket uint64   `json:"ticket"`
+	Paths  []string `json:"paths"`
 }
 
 // State is the projection of the event log that lease decisions need.
 type State struct {
-	Policy Policy
-	Epoch  uint64            // highest fencing epoch handed out
-	Agents map[string]string // agent name -> hex SHA-256 of its token
-	Leases map[string]Lease  // every lease ever granted, by ID
-	Waits  map[string]Wait   // agent -> its blocked request
+	Policy  Policy
+	Epoch   uint64               // highest fencing epoch handed out
+	Tickets uint64               // highest ticket handed out
+	Agents  map[string]string    // agent name -> hex SHA-256 of its token
+	Leases  map[string]Lease     // every lease ever granted, by ID
+	Waits   map[string]Wait      // agent -> its ticket (one per agent)
+	Ended   map[uint64]TicketEnd // ticket -> how it left the queue
 	// Warned is what the early warning currently reports per agent, with when each
 	// path was first seen outside a lease. It is what makes "first detection" a fact.
 	Warned map[string]map[string]time.Time
+
+	// Indexes, kept by Apply from Status alone (never the clock), so a decision
+	// costs what is open now and not every lease ever granted.
+	byToken map[string]string              // hex SHA-256 of a token -> its agent
+	open    map[string]map[string]struct{} // agent -> its leases not yet released or expired
+	byLit   []litRef                       // the literal of each open lease's patterns, sorted
+	lits    map[string]int                 // how many byLit entries have each literal
 }
+
+type litRef struct{ lit, id string }
 
 // NewState returns the empty state a replay starts from.
 func NewState(p Policy) *State {
-	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Warned: map[string]map[string]time.Time{}}
+	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Ended: map[uint64]TicketEnd{}, Warned: map[string]map[string]time.Time{}, byToken: map[string]string{}, open: map[string]map[string]struct{}{}, lits: map[string]int{}}
 }
 
 // ErrCorrupt means an event cannot follow the state it is applied to.
@@ -145,9 +186,13 @@ func (s *State) Apply(ev Event) error {
 		if _, ok := s.Agents[ev.Agent]; ok || ev.TokenSHA256 == "" {
 			return fmt.Errorf("%w: register %q", ErrCorrupt, ev.Agent)
 		}
-		s.Agents[ev.Agent] = ev.TokenSHA256
+		s.Agents[ev.Agent], s.byToken[ev.TokenSHA256] = ev.TokenSHA256, ev.Agent
 	case DaemonStarted:
-		s.Waits = map[string]Wait{} // blocked connections do not survive a restart
+		for a, w := range s.Waits {
+			if w.Request == nil { // logged before tickets: a wait that was its connection's, gone with it
+				delete(s.Waits, a)
+			}
+		}
 	case LeaseGranted, LeaseExtended:
 		if ev.Lease == nil || ev.Lease.Epoch <= s.Epoch || ev.Lease.Status != Active {
 			return fmt.Errorf("%w: %s without a newer active lease", ErrCorrupt, ev.Type)
@@ -157,8 +202,20 @@ func (s *State) Apply(ev Event) error {
 			return fmt.Errorf("%w: %s %s", ErrCorrupt, ev.Type, ev.Lease.ID)
 		}
 		s.Epoch = ev.Lease.Epoch
+		if ev.Ticket != 0 {
+			s.Ended[ev.Ticket] = TicketEnd{Agent: ev.Lease.Agent, Reason: Granted, LeaseID: ev.Lease.ID}
+		}
+		s.track(old, false)
 		s.Leases[ev.Lease.ID] = *ev.Lease
+		s.track(*ev.Lease, true)
 	case LeaseRenewed:
+		if w, ok := s.Waits[ev.Agent]; ok && ev.Ticket != 0 {
+			if w.Ticket != ev.Ticket {
+				return fmt.Errorf("%w: renew ticket %d of %s", ErrCorrupt, ev.Ticket, ev.Agent)
+			}
+			w.Until = ev.ExpiresAt
+			s.Waits[ev.Agent] = w
+		}
 		for _, id := range ev.LeaseIDs {
 			l, ok := s.Leases[id]
 			if !ok || l.Status != Active {
@@ -175,7 +232,7 @@ func (s *State) Apply(ev Event) error {
 		return s.move(ev.LeaseID, Active, ev.ExpiresAt)
 	case LeaseExpired:
 		return s.move(ev.LeaseID, Expired, time.Time{})
-	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed:
+	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed, Exported:
 		// Nothing changes; the record is the point (the benchmark counts denials and edits).
 	case EditWarned, EditWarnCleared:
 		if ev.Warned == nil {
@@ -183,8 +240,19 @@ func (s *State) Apply(ev Event) error {
 		}
 		s.applyWarned(ev)
 	case WaitStarted:
-		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns}
+		t := ev.Ticket
+		if t == 0 { // logged before tickets: the next one, in log order
+			t = s.Tickets + 1
+		}
+		if t <= s.Tickets {
+			return fmt.Errorf("%w: ticket %d after %d", ErrCorrupt, t, s.Tickets)
+		}
+		s.Tickets = t
+		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns, Ticket: t, Until: ev.ExpiresAt, Request: ev.Lease, Dropped: ev.Dropped}
 	case WaitEnded:
+		if w, ok := s.Waits[ev.Agent]; ok {
+			s.Ended[w.Ticket] = TicketEnd{Agent: ev.Agent, Reason: Reason(ev.Reason)}
+		}
 		delete(s.Waits, ev.Agent)
 	case DeadlockVictim:
 		w, ok := s.Waits[ev.Agent]
@@ -240,13 +308,111 @@ func (p Policy) Outside(paths []string, leases ...Lease) []string {
 // LiveOf returns an agent's live leases, oldest first. A frozen lease counts: its
 // paths are still this agent's while the landing is in the lane.
 func (s *State) LiveOf(agent string, now time.Time) []Lease {
+	return s.openWhere(agent, func(l Lease) bool { return l.Live(now) })
+}
+
+// AgentByToken is the agent whose token hashes to sum, or "".
+func (s *State) AgentByToken(sum string) string { return s.byToken[sum] }
+
+// LiveLeases returns every live lease, by ID.
+func (s *State) LiveLeases(now time.Time) []Lease {
+	return s.openWhere("", func(l Lease) bool { return l.Live(now) })
+}
+
+// openWhere returns the open leases of agent ("": of everyone) that keep accepts,
+// by ID. Only the matches are sorted.
+func (s *State) openWhere(agent string, keep func(Lease) bool) []Lease {
 	var out []Lease
-	for _, id := range sortedIDs(s.Leases) {
-		if l := s.Leases[id]; l.Agent == agent && l.Live(now) {
-			out = append(out, l)
+	each := func(ids map[string]struct{}) {
+		for id := range ids {
+			if l := s.Leases[id]; keep(l) {
+				out = append(out, l)
+			}
 		}
 	}
-	return out
+	if agent != "" {
+		each(s.open[agent])
+		return byID(out)
+	}
+	for _, ids := range s.open {
+		each(ids)
+	}
+	return byID(out)
+}
+
+// overlapping returns the open leases that keep accepts and that may overlap want, by
+// ID. Overlap(p, q) implies one literal is a prefix of the other, so only index
+// entries whose literal is a prefix of literal(q), or has it as a prefix, are looked at.
+func (s *State) overlapping(want []string, keep func(Lease) bool) []Lease {
+	seen := map[string]bool{}
+	var out []Lease
+	add := func(id string) {
+		if l := s.Leases[id]; !seen[id] && keep(l) && anyOverlap(l.Patterns(), want) {
+			out = append(out, l)
+		}
+		seen[id] = true
+	}
+	for _, q := range want {
+		lq := literal(q)
+		for n := 0; n < len(lq); n++ { // proper prefixes of lq; most are no literal at all
+			if s.lits[lq[:n]] == 0 {
+				continue
+			}
+			for i := s.lowerBound(lq[:n]); i < len(s.byLit) && s.byLit[i].lit == lq[:n]; i++ {
+				add(s.byLit[i].id)
+			}
+		}
+		for i := s.lowerBound(lq); i < len(s.byLit) && strings.HasPrefix(s.byLit[i].lit, lq); i++ {
+			add(s.byLit[i].id)
+		}
+	}
+	return byID(out)
+}
+
+func (s *State) lowerBound(lit string) int {
+	i, _ := slices.BinarySearchFunc(s.byLit, litRef{lit, ""}, compareRef)
+	return i
+}
+
+// track adds a lease to the indexes or takes it out.
+func (s *State) track(l Lease, in bool) {
+	if l.ID == "" {
+		return
+	}
+	switch ids := s.open[l.Agent]; {
+	case in && ids == nil:
+		s.open[l.Agent] = map[string]struct{}{l.ID: {}}
+	case in:
+		ids[l.ID] = struct{}{}
+	default:
+		if delete(ids, l.ID); len(ids) == 0 {
+			delete(s.open, l.Agent)
+		}
+	}
+	for _, p := range l.Patterns() {
+		r := litRef{literal(p), l.ID}
+		i, found := slices.BinarySearchFunc(s.byLit, r, compareRef)
+		switch {
+		case in && !found:
+			s.byLit = slices.Insert(s.byLit, i, r)
+			s.lits[r.lit]++
+		case !in && found:
+			s.byLit = slices.Delete(s.byLit, i, i+1)
+			if s.lits[r.lit]--; s.lits[r.lit] == 0 {
+				delete(s.lits, r.lit)
+			}
+		}
+	}
+}
+
+func compareRef(a, b litRef) int {
+	return cmp.Or(strings.Compare(a.lit, b.lit), strings.Compare(a.id, b.id))
+}
+
+// byID orders leases by ID numerically, so L9 comes before L10: oldest first (review B, S3).
+func byID(ls []Lease) []Lease {
+	slices.SortFunc(ls, func(a, b Lease) int { return cmp.Or(cmp.Compare(len(a.ID), len(b.ID)), strings.Compare(a.ID, b.ID)) })
+	return ls
 }
 
 // OutOfLease is the early warning's decision: which of these changed paths are
@@ -259,6 +425,9 @@ func (s *State) move(id string, to Status, expires time.Time) error {
 	l, ok := s.Leases[id]
 	if !ok || !canMove(l.Status, to) {
 		return fmt.Errorf("%w: lease %s cannot move to %s", ErrCorrupt, id, to)
+	}
+	if to == Released || to == Expired {
+		s.track(l, false)
 	}
 	l.Status = to
 	if !expires.IsZero() {

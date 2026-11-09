@@ -7,6 +7,7 @@ package verify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -102,6 +104,12 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	if err := os.RemoveAll(work); err != nil {
 		return queue.Verdict{}, err
 	}
+	// The lane is serial: whatever is pending belongs to an earlier attempt, which
+	// either landed (and was promoted) or did not and never will under that result.
+	// So only the attempt whose pass lands can leave a baseline behind.
+	if err := os.RemoveAll(r.pendingDir()); err != nil {
+		return queue.Verdict{}, err
+	}
 	defer func() {
 		if err := os.RemoveAll(work); err != nil {
 			r.log.Warn("remove attempt dir", "err", err)
@@ -154,7 +162,114 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	}
 	r.keep(q, raw)
 	run.Verdict = res.Verdict
+	run.NextBaseline = r.offerNext(q, raw, trunkTree, candTree)
 	return res.summary(), nil
+}
+
+// The baseline cache holds one full-suite result per trunk SHA, as the checker's
+// `baseline` object. A landing adds one; the oldest beyond maxBaselines go.
+const maxBaselines = 16
+
+func (r *Runner) baselineDir() string { return filepath.Join(r.dir, "cache", "baseline") }
+func (r *Runner) pendingDir() string  { return filepath.Join(r.dir, "cache", "baseline-pending") }
+
+// offerNext keeps the candidate's own full-suite result aside, under the
+// candidate's SHA, for PromoteBaseline to install if and only if it lands. The
+// checker composes it from runs it already made (tree A plus the new tests on the
+// candidate, verifier/README.md) and leaves it out when it cannot. It is also left
+// out when the candidate changes what /deps is built from: the next trunk's
+// verification would run on other dependencies. It returns what it did, for the
+// slot record.
+func (r *Runner) offerNext(q Request, raw []byte, trunkTree, candTree string) string {
+	var res struct {
+		Verdict string          `json:"verdict"`
+		Next    json.RawMessage `json:"next_baseline"`
+		Skipped string          `json:"next_baseline_skipped"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "skipped: " + err.Error()
+	}
+	if res.Verdict != queue.VerdictPass && res.Verdict != queue.VerdictNeedsHuman {
+		return "skipped: verdict " + res.Verdict // cannot land
+	}
+	var doc struct {
+		Outcomes map[string]string `json:"outcomes"`
+		Finished bool              `json:"finished"`
+	}
+	if res.Skipped != "" || json.Unmarshal(res.Next, &doc) != nil || len(doc.Outcomes) == 0 || !doc.Finished {
+		return "skipped: " + cmp.Or(res.Skipped, "no complete result")
+	}
+	tk, err := depsKey(trunkTree)
+	ck, cerr := depsKey(candTree)
+	if err = errors.Join(err, cerr); err != nil {
+		return "skipped: " + err.Error()
+	}
+	if tk != ck {
+		return "skipped: the candidate changes the dependency build"
+	}
+	if err := writeAtomic(filepath.Join(r.pendingDir(), q.Candidate+".json"), res.Next); err != nil {
+		r.log.Warn("keep next baseline", "err", err)
+		return "skipped: " + err.Error()
+	}
+	return "pending"
+}
+
+// PromoteBaseline is called once sha is trunk (after the compare-and-swap). If the
+// verification that passed sha left its own full-suite result, that result becomes
+// the baseline of sha, so the next verification runs the suite once instead of
+// twice. That is safe only now: the code that produced it is trunk's own code, the
+// same a baseline container on sha would run. A result from a candidate that does
+// not land is never cached (see ensureBaseline). With nothing pending it does
+// nothing, so a recovered landing can call it again.
+func (r *Runner) PromoteBaseline(sha string) error {
+	src := filepath.Join(r.pendingDir(), sha+".json")
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.MkdirAll(r.baselineDir(), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(src, filepath.Join(r.baselineDir(), sha+".json")); err != nil {
+		return err
+	}
+	return r.pruneBaselines()
+}
+
+// pruneBaselines keeps the newest maxBaselines entries. Only trunk's tip is ever
+// looked up, so an old one is dead weight unless a human moves trunk back.
+func (r *Runner) pruneBaselines() error {
+	entries, err := os.ReadDir(r.baselineDir())
+	if err != nil {
+		return err
+	}
+	type kept struct {
+		name string
+		mod  time.Time
+	}
+	var all []kept
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".json") {
+			all = append(all, kept{e.Name(), info.ModTime()})
+		}
+	}
+	slices.SortFunc(all, func(a, b kept) int { return b.mod.Compare(a.mod) })
+	var errs []error
+	for _, k := range all[min(len(all), maxBaselines):] {
+		errs = append(errs, os.Remove(filepath.Join(r.baselineDir(), k.name)))
+	}
+	return errors.Join(errs...)
+}
+
+// writeAtomic writes b to path through a rename, so a crash never leaves half a file.
+func writeAtomic(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // slotRun is one verification as the test slot saw it: how long it waited, how
@@ -169,6 +284,13 @@ type slotRun struct {
 	CPUSeconds  float64 `json:"cpu_s"`
 	Containers  int     `json:"containers"`
 	Verdict     string  `json:"verdict,omitempty"`
+	// Baseline is where trunk's baseline came from: "cached" (a landing left it,
+	// or an earlier verification of the same trunk ran it) or "computed" (its own
+	// container ran the suite, so this verification ran it twice).
+	Baseline string `json:"baseline,omitempty"`
+	// NextBaseline is "pending" when this verification's full-suite result waits
+	// to become the baseline if its candidate lands, else why not.
+	NextBaseline string `json:"next_baseline,omitempty"`
 }
 
 func unixSeconds(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }
@@ -269,16 +391,12 @@ func readable(root string) error {
 // ensureDeps builds /deps once per trunk lockfile. Only this step has network;
 // candidate code never runs here and only trunk's files are read.
 func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, error) {
-	h := sha256.New()
-	for _, f := range []string{"poetry.lock", "pyproject.toml"} {
-		b, err := os.ReadFile(filepath.Join(trunkTree, f))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		h.Write(b)
+	key, err := depsKey(trunkTree)
+	if err != nil {
+		return "", err
 	}
 	cache := filepath.Join(r.dir, "cache", "deps")
-	dest := filepath.Join(cache, hex.EncodeToString(h.Sum(nil))[:16])
+	dest := filepath.Join(cache, key)
 	if _, err := os.Stat(dest); err == nil {
 		return dest, nil
 	}
@@ -305,17 +423,34 @@ func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, erro
 	return dest, nil
 }
 
-// ensureBaseline returns trunk's baseline, running it once per trunk SHA. It
-// always runs in its own container that has only trunk mounted. The inline
-// baseline a `check` can print comes from a container that also ran candidate
-// code, which can forge output (README, known gaps), so it is never cached:
-// that would let one candidate decide what later candidates must pass.
+// depsKey names the dependency build a tree needs: the files it is built from.
+func depsKey(tree string) (string, error) {
+	h := sha256.New()
+	for _, f := range []string{"poetry.lock", "pyproject.toml"} {
+		b, err := os.ReadFile(filepath.Join(tree, f))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// ensureBaseline returns trunk's baseline. Usually the landing that made this
+// trunk left it (PromoteBaseline); otherwise (the first landing after init, a
+// candidate whose test files or dependencies the checker could not compose, a
+// trunk moved by a human) it runs once per trunk SHA in its own container that
+// has only trunk mounted. A `check` container ran candidate code, which can forge
+// output (README, known gaps), so what it prints is cached only once that
+// candidate is trunk: before that it would let one candidate decide what later
+// candidates must pass.
 func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps, work string, run *slotRun) (json.RawMessage, error) {
-	cache := filepath.Join(r.dir, "cache", "baseline")
-	path := filepath.Join(cache, q.Trunk+".json")
+	path := filepath.Join(r.baselineDir(), q.Trunk+".json")
 	if b, err := os.ReadFile(path); err == nil {
+		run.Baseline = "cached"
 		return b, nil
 	}
+	run.Baseline = "computed"
 	spec := filepath.Join(work, "baseline-spec.json")
 	if err := r.writeSpec(spec, nil, nil); err != nil {
 		return nil, err
@@ -338,14 +473,10 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	if err := json.Unmarshal(res.Baseline, &done); err != nil || res.Verdict != queue.VerdictPass || !done.Finished {
 		return nil, fmt.Errorf("baseline of %s did not finish: %s", q.Trunk, tail(raw))
 	}
-	if err := os.MkdirAll(cache, 0o755); err != nil {
+	if err := writeAtomic(path, res.Baseline); err != nil {
 		return nil, err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, res.Baseline, 0o644); err != nil {
-		return nil, err
-	}
-	return res.Baseline, os.Rename(tmp, path) // a crash here must not leave half a baseline behind
+	return res.Baseline, r.pruneBaselines()
 }
 
 func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawMessage) error {

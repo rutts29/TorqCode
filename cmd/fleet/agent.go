@@ -112,7 +112,7 @@ func (c *cli) agentSetup(args []string) error {
 		return err
 	}
 	var reg api.RegisterResponse
-	if _, err := api.NewClient(api.SocketPath(dir), "").Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name}, &reg); err != nil {
+	if _, err := api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name}, &reg); err != nil {
 		return err
 	}
 	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath, config: *configSeen, tokenFile: *tokenFile}, dir, reg.Token)

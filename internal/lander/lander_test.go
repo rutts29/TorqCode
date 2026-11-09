@@ -27,6 +27,7 @@ type fakeVerifier struct {
 	mu      sync.Mutex
 	calls   []verify.Request
 	orphans int
+	landed  []string // PromoteBaseline calls, in order
 	answer  func(ctx context.Context, q verify.Request, call int) (queue.Verdict, error)
 }
 
@@ -47,6 +48,19 @@ func (f *fakeVerifier) KillOrphans(context.Context) error {
 	defer f.mu.Unlock()
 	f.orphans++
 	return nil
+}
+
+func (f *fakeVerifier) PromoteBaseline(sha string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.landed = append(f.landed, sha)
+	return nil
+}
+
+func (f *fakeVerifier) promoted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.landed)
 }
 
 func (f *fakeVerifier) orphanChecks() int {
@@ -249,7 +263,7 @@ func (e *env) await(id string, cond func(queue.Job) bool) queue.Job {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool { return cond(s.Queue.Jobs[id]) }); err != nil {
+	if err := e.eng.Await(ctx, "", func(s *engine.State, _ time.Time) bool { return cond(s.Queue.Jobs[id]) }); err != nil {
 		e.t.Fatalf("job %s: %v (state %+v)", id, err, e.job(id))
 	}
 	return e.job(id)
@@ -333,6 +347,10 @@ func TestLandsExactlyTheVerifiedCommit(t *testing.T) {
 	calls := e.fake.requests()
 	if len(calls) != 1 || calls[0].Candidate != e.tip() || calls[0].Trunk != base || calls[0].Attempt != 1 {
 		t.Fatalf("verified something else: %+v", calls)
+	}
+	// The verified commit is the landed one, so its results are keyed by trunk's new tip.
+	if got := e.fake.promoted(); !slices.Equal(got, []string{e.tip()}) {
+		t.Fatalf("baseline promoted for %v, trunk is %s", got, e.tip())
 	}
 	if st := e.lease(id).Status; st != lease.Released {
 		t.Fatalf("lease is %s", st)
@@ -660,7 +678,7 @@ func TestCASLostRacePausesThenRebasesAndVerifiesAgain(t *testing.T) {
 	// pauses with the job redone on the new tip, and a human accepts.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool {
+	if err := e.eng.Await(ctx, "", func(s *engine.State, _ time.Time) bool {
 		return s.Queue.TrunkMoved != nil && s.Queue.Jobs[jid].State == queue.Rebased
 	}); err != nil {
 		t.Fatalf("lane did not pause on the external move: %v (%+v)", err, e.job(jid))
@@ -807,6 +825,9 @@ func TestCrashRecoveryOfLanding(t *testing.T) {
 		if got.State != queue.Landed || e.tip() != j.New {
 			t.Fatalf("got %+v, tip %s", got, e.tip())
 		}
+		if p := e.fake.promoted(); len(p) == 0 || p[len(p)-1] != j.New {
+			t.Fatalf("recovered landing did not promote %s: %v", j.New, p)
+		}
 		assertNoExternalMove(t, e)
 	})
 	t.Run("trunk already at new: just record it", func(t *testing.T) {
@@ -821,6 +842,9 @@ func TestCrashRecoveryOfLanding(t *testing.T) {
 		got := e.settled(j.ID)
 		if got.State != queue.Landed || e.tip() != j.New {
 			t.Fatalf("got %+v, tip %s", got, e.tip())
+		}
+		if p := e.fake.promoted(); !slices.Contains(p, j.New) {
+			t.Fatalf("a crash between the ref and landed must still promote %s: %v", j.New, p)
 		}
 		assertNoExternalMove(t, e)
 	})
@@ -840,7 +864,7 @@ func TestCrashRecoveryOfLanding(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
+		if err := e.eng.Await(ctx, "", func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
 			t.Fatalf("the queue must also pause: %v", err)
 		}
 	})
@@ -930,7 +954,7 @@ func TestExternalMovePausesUntilAccepted(t *testing.T) {
 	job := e.submit("a1", id, ws, commitAll(t, ws, "a change"))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
+	if err := e.eng.Await(ctx, "", func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
 		t.Fatal(err)
 	}
 	if j := e.job(job); j.State != queue.Submitted {
@@ -954,7 +978,7 @@ func TestExternalMoveNoticedOnStart(t *testing.T) {
 	e.startDaemon()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := e.eng.Await(ctx, func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
+	if err := e.eng.Await(ctx, "", func(s *engine.State, _ time.Time) bool { return s.Queue.TrunkMoved != nil }); err != nil {
 		t.Fatal(err)
 	}
 }

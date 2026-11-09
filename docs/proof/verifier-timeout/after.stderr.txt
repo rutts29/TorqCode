@@ -1,0 +1,237 @@
+fleet-verifier: computing baseline on trunk
+bringing up nodes...
+bringing up nodes...
+
+............s..s..........s............................................. [ 31%]
+........................................................................ [ 62%]
+........................................................................ [ 93%]
+..............                                                           [100%]
+=============================== warnings summary ===============================
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+  /deps/_pytest/config/__init__.py:864: PytestAssertRewriteWarning: Module already imported so cannot be rewritten; asyncio
+    self.import_plugin(arg, consider_entry_points=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+227 passed, 3 skipped, 3 warnings in 10.35s
+fleet-verifier: tree A: candidate source + trunk tests
+bringing up nodes...
+bringing up nodes...
+
+..............s..s.........s............................................ [ 31%]
+........................................................................ [ 62%]
+........................................................................ [ 93%]
+..............                                                           [100%]
+=============================== warnings summary ===============================
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+  /deps/_pytest/config/__init__.py:864: PytestAssertRewriteWarning: Module already imported so cannot be rewritten; asyncio
+    self.import_plugin(arg, consider_entry_points=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+227 passed, 3 skipped, 3 warnings in 10.99s
+fleet-verifier: fail-to-pass: 7 new/changed test(s) in 1 file(s)
+bringing up nodes...
+bringing up nodes...
+
+FFFFFFF                                                                  [100%]
+=================================== FAILURES ===================================
+______________ test_cancel_mid_field_emits_cancelled_final_chunk _______________
+[gw0] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    @pytest.mark.anyio
+    async def test_cancel_mid_field_emits_cancelled_final_chunk():
+        program, _ = _make()
+        with _lm(), patch_streaming(side_effect=_source()):
+            stream = program(question="q")
+            seen = []
+            async for value in stream:
+                seen.append(value)
+                if len(seen) == 1:
+>                   assert stream.cancel() is True
+                           ^^^^^^^^^^^^^
+E                   AttributeError: 'async_generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:52: AttributeError
+____________________ test_cancel_after_finish_returns_false ____________________
+[gw1] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    @pytest.mark.anyio
+    async def test_cancel_after_finish_returns_false():
+        program, _ = _make()
+        with _lm(), patch_streaming(side_effect=_source()):
+            stream = program(question="q")
+            values = [v async for v in stream]
+        assert isinstance(values[-1], dspy.Prediction)
+>       assert stream.cancel() is False
+               ^^^^^^^^^^^^^
+E       AttributeError: 'async_generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:99: AttributeError
+_______________ test_cancel_from_other_task_closes_engine_stream _______________
+[gw0] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    @pytest.mark.anyio
+    async def test_cancel_from_other_task_closes_engine_stream():
+        gate, closed = asyncio.Event(), asyncio.Event()
+        program, _ = _make()
+        with _lm(), patch_streaming(side_effect=_source(gate, closed)):
+            stream = program(question="q")
+            seen = []
+    
+            async def consume():
+                async for value in stream:
+                    seen.append(value)
+    
+            task = asyncio.create_task(consume())
+            while not seen:
+                await asyncio.sleep(0.01)
+>           assert stream.cancel() is True
+                   ^^^^^^^^^^^^^
+E           AttributeError: 'async_generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:76: AttributeError
+_________________ test_cancel_before_iteration_never_calls_lm __________________
+[gw0] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    @pytest.mark.anyio
+    async def test_cancel_before_iteration_never_calls_lm():
+        program, _ = _make()
+        with _lm(), patch_streaming(side_effect=_source()) as recorded:
+            stream = program(question="q")
+>           assert stream.cancel() is True
+                   ^^^^^^^^^^^^^
+E           AttributeError: 'async_generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:87: AttributeError
+_____________________ test_sync_stream_cancel_from_thread ______________________
+[gw0] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    def test_sync_stream_cancel_from_thread():
+        program, _ = _make(async_streaming=False)
+        with _lm(), patch_streaming(side_effect=_source()):
+            stream = program(question="q")
+            first = next(stream)
+            assert isinstance(first, StreamResponse)
+>           t = threading.Thread(target=stream.cancel)
+                                        ^^^^^^^^^^^^^
+E           AttributeError: 'generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:161: AttributeError
+_______________ test_cancel_when_field_not_started_emits_nothing _______________
+[gw1] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+pyfuncitem = <Function test_cancel_when_field_not_started_emits_nothing>
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_pyfunc_call(pyfuncitem: Any) -> bool | None:
+        def run_with_hypothesis(**kwargs: Any) -> None:
+            with get_runner(backend_name, backend_options) as runner:
+                runner.run_test(original_func, kwargs)
+    
+        backend = pyfuncitem.funcargs.get("anyio_backend")
+        if backend:
+            backend_name, backend_options = extract_backend_and_options(backend)
+    
+            if hasattr(pyfuncitem.obj, "hypothesis"):
+                # Wrap the inner test function unless it's already wrapped
+                original_func = pyfuncitem.obj.hypothesis.inner_test
+                if original_func.__qualname__ != run_with_hypothesis.__qualname__:
+                    if iscoroutinefunction(original_func):
+                        pyfuncitem.obj.hypothesis.inner_test = run_with_hypothesis
+    
+                return None
+    
+            if iscoroutinefunction(pyfuncitem.obj):
+                funcargs = pyfuncitem.funcargs
+                testargs = {arg: funcargs[arg] for arg in pyfuncitem._fixtureinfo.argnames}
+                with get_runner(backend_name, backend_options) as runner:
+                    try:
+>                       runner.run_test(pyfuncitem.obj, testargs)
+
+/deps/anyio/pytest_plugin.py:263: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/deps/anyio/_backends/_asyncio.py:2406: in run_test
+    self.get_loop().run_until_complete(
+/usr/local/lib/python3.13/asyncio/base_events.py:713: in run_until_complete
+    self.run_forever()
+/usr/local/lib/python3.13/asyncio/base_events.py:684: in run_forever
+    self._run_once()
+/usr/local/lib/python3.13/asyncio/base_events.py:2023: in _run_once
+    event_list = self._selector.select(timeout)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/selectors.py:452: in select
+    fd_event_list = self._selector.poll(timeout, max_ev)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+signum = 10
+frame = <frame at 0x7bbedc9515a0, file '/usr/local/lib/python3.13/selectors.py', line 453, code select>
+
+    def handler(signum, frame):
+        if self.cur is tok:
+>           raise PerTestTimeout(f"fleet_verifier: test exceeded {self.limit:g}s")
+E           fleet_verifier.plugin.PerTestTimeout: fleet_verifier: test exceeded 120s
+
+/fleet/fleet_verifier/plugin.py:136: PerTestTimeout
+______ test_cancelled_async_program_runs_finally_and_wrapper_is_reusable _______
+[gw1] linux -- Python 3.13.16 /deps/.fleet-venv/bin/python
+
+    @pytest.mark.anyio
+    async def test_cancelled_async_program_runs_finally_and_wrapper_is_reusable():
+        cleaned = []
+    
+        class Prog(dspy.Module):
+            def __init__(self):
+                super().__init__()
+                self.p = dspy.Predict("question -> answer")
+    
+            async def aforward(self, question):
+                try:
+                    return await self.p.acall(question=question)
+                finally:
+                    cleaned.append(True)
+    
+        listener = StreamListener("answer", allow_reuse=False)
+        program = dspy.streamify(Prog(), stream_listeners=[listener], is_async_program=True)
+        gate = asyncio.Event()
+        with _lm(), patch_streaming(side_effect=_source(gate)):
+            stream = program(question="q")
+            async for _ in stream:
+>               stream.cancel()
+                ^^^^^^^^^^^^^
+E               AttributeError: 'async_generator' object has no attribute 'cancel'
+
+tests/streaming/test_cancel.py:147: AttributeError
+=============================== warnings summary ===============================
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+  /deps/_pytest/config/__init__.py:864: PytestAssertRewriteWarning: Module already imported so cannot be rewritten; asyncio
+    self.import_plugin(arg, consider_entry_points=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/streaming/test_cancel.py::test_cancel_mid_field_emits_cancelled_final_chunk
+FAILED tests/streaming/test_cancel.py::test_cancel_after_finish_returns_false
+FAILED tests/streaming/test_cancel.py::test_cancel_from_other_task_closes_engine_stream
+FAILED tests/streaming/test_cancel.py::test_cancel_before_iteration_never_calls_lm
+FAILED tests/streaming/test_cancel.py::test_sync_stream_cancel_from_thread - ...
+FAILED tests/streaming/test_cancel.py::test_cancel_when_field_not_started_emits_nothing
+FAILED tests/streaming/test_cancel.py::test_cancelled_async_program_runs_finally_and_wrapper_is_reusable
+7 failed, 3 warnings in 123.90s (0:02:03)
+bringing up nodes...
+bringing up nodes...
+
+.......                                                                  [100%]
+=============================== warnings summary ===============================
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+../../../deps/_pytest/config/__init__.py:864
+  /deps/_pytest/config/__init__.py:864: PytestAssertRewriteWarning: Module already imported so cannot be rewritten; asyncio
+    self.import_plugin(arg, consider_entry_points=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+7 passed, 3 warnings in 4.25s

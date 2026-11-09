@@ -100,6 +100,20 @@ Added with the 2026-11-06 product decision: the guarantee is isolation plus the 
 
 ---
 
+## 4b. The protocol after 0.0.2 (`internal/mcp/tools.go`, `setup.go`)
+
+What the pilot measured against the agent (write-up §3.6) changed the MCP surface, not the lease semantics:
+
+- **Ten tools.** `lease_acquire`, `lease_extend`, `lease_release`, `lease_wait`, `lease_drop`, `board_intents`, `trunk_digest`, `land_submit`, `land_wait`, `workspace_sync`.
+- **One call to start.** A `lease_acquire` grant carries `board` and `digest` (and `behind_trunk`), built by the same helpers the two standalone tools use; the session cursor moves with it.
+- **Waits are short and capped by the daemon.** The default wait is 60 s (`lease.DefaultPolicy`, `fleet init` writes `lease_wait: "1m0s"`); `wait_seconds` can shorten it, never lengthen it, and the reply says `wait_capped_to_seconds` when it was asked to. The cap is enforced in `internal/api` for `/v1/leases` and for ticket waits, so a client that skips the MCP layer is capped too.
+- **A denial is actionable.** It names each holder's agent and goal, whether it is frozen in a landing and which job, `ttl_left_seconds` and `free_by`, and, when the request took a ticket, `ticket`, `position` and the agents ahead. Its `next`: call `lease_wait` with the ticket (it blocks server-side and returns the grant, costing nothing) or work on another part of the task and call `lease_wait` later; `lease_drop` gives the place back. Never loop on `lease_acquire`.
+- **One call to land.** `land_submit` has `wait` (default true): it queues and blocks through verification, returning what `land_wait` returns; `land_wait` resumes a job whose wait ran out, and its reply says that calling it again is waiting, not polling.
+- **Rejections give a way out.** One hint per verifier code (`codeHints`): a test that passes on trunk is a regression guard and is kept, the change needs one new test that fails without it; a vacuous test needs a real assertion; a timeout or a crash names the running test and says the check did not complete. No text suggests removing a test.
+- **The instruction text** (`setup.go`, mirrored in `bench/harness/instructions/S3.md`, a test keeps them equal) is seven steps, says "work on another part of your task" rather than "another task" (an agent with one task cannot do otherwise), and forces no mode or tool set.
+
+Proof: `scripts/proof/mcp-turns.sh` on the real fleetd, MCP server and verifier, Rich trunk: a landing in 3 MCP calls against 6 before; the contending agent's denial at 60 s with the holder's job id; a 900 s wait capped at 60; its ticket granted at the instant of the holder's release, before it asked again (`docs/proof/mcp-turns/`).
+
 ## 5. Workspaces (`internal/workspace`, milestone 4)
 
 This section is an overview with pointers, not line by line.

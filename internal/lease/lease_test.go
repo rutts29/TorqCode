@@ -2,6 +2,8 @@ package lease
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -168,15 +170,11 @@ func TestDeadlockVictimIsYoungest(t *testing.T) {
 	}
 	// a2 closes the cycle; a1 holds the youngest lease, so a1 is the victim.
 	evs = decideApply(t, s, Acquire{Agent: "a2", Paths: []string{"rich/console.py"}, Wait: StartWait}, t0)
-	if evs[0].Type != DeadlockVictim || evs[0].Agent != "a1" || last(evs).Type != WaitStarted {
-		t.Fatalf("want a1 victim and a2 waiting, got %+v", evs)
+	if evs[0].Type != DeadlockVictim || evs[0].Agent != "a1" || evs[1].Type != WaitEnded || last(evs).Type != WaitStarted {
+		t.Fatalf("want a1 victim, its ticket dropped, and a2 waiting, got %+v", evs)
 	}
-	ev := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"rich/progress.py"}, Wait: KeepWaiting}, t0))
-	if ev.Denial == nil || ev.Denial.Reason != Deadlock {
-		t.Fatalf("want a1 denied with deadlock, got %+v", ev)
-	}
-	if _, waiting := s.Waits["a1"]; waiting {
-		t.Fatal("a1 still waiting after its deadlock denial")
+	if _, d := s.TicketStatus(1, t0); d == nil || d.Reason != Deadlock {
+		t.Fatalf("a1's ticket ends with deadlock: %+v", d)
 	}
 }
 
@@ -239,47 +237,83 @@ func TestEditCheck(t *testing.T) {
 	}
 }
 
-// Only the request that owns a wait may end it. A parallel call from the same
-// agent is refused before it can touch the wait or add wait-for edges.
-func TestOtherRequestsCannotEndAWait(t *testing.T) {
-	s := NewState(DefaultPolicy())
-	for _, a := range []string{"a1", "a2"} {
-		decideApply(t, s, Register{Agent: a, TokenSHA256: "x" + a}, t0)
-	}
+// One ticket per agent, and nothing but its owner's drop, a grant or its lapse ends
+// it. An agent in the queue for one file may still take free ones without waiting.
+func TestAQueuedAgentMayTakeFreePaths(t *testing.T) {
+	s := newTestState(t, "a1", "a2")
 	decideApply(t, s, Acquire{Agent: "a2", Paths: []string{"held.py"}}, t0)
 	mine := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"mine.py"}}, t0)).Lease
-	decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"held.py"}, Wait: StartWait}, t0)
-	for name, cmd := range map[string]Command{
-		"no-wait acquire of a free path": Acquire{Agent: "a1", Paths: []string{"free.py"}},
-		"waiting acquire":                Acquire{Agent: "a1", Paths: []string{"free.py"}, Wait: StartWait},
-		"no-wait extend":                 Extend{Agent: "a1", LeaseID: mine.ID, Paths: []string{"free.py"}},
-		"bad extend":                     Extend{Agent: "a1", LeaseID: mine.ID, Paths: []string{"*"}},
-	} {
-		if _, err := s.Decide(cmd, t0); !errors.Is(err, ErrAlreadyWaiting) {
-			t.Errorf("%s: err = %v", name, err)
-		}
+	if ev := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"held.py"}, Wait: StartWait}, t0)); ev.Type != WaitStarted || ev.Ticket != 1 {
+		t.Fatalf("want ticket 1, got %+v", ev)
+	}
+	if _, err := s.Decide(Acquire{Agent: "a1", Paths: []string{"held.py", "other.py"}, Wait: StartWait}, t0); !errors.Is(err, ErrAlreadyWaiting) {
+		t.Errorf("a second ticket: err = %v", err)
 	}
 	for name, cmd := range map[string]Command{
-		"edit check": EditCheck{Agent: "a1", Path: "mine.py"},
-		"touch":      Touch{Agent: "a1"},
-		"release":    Release{Agent: "a1", LeaseID: mine.ID},
+		"no-wait acquire of a free path": Acquire{Agent: "a1", Paths: []string{"free.py"}},
+		"no-wait extend":                 Extend{Agent: "a1", LeaseID: mine.ID, Paths: []string{"free2.py"}},
+		"edit check":                     EditCheck{Agent: "a1", Path: "mine.py"},
+		"touch":                          Touch{Agent: "a1"},
 	} {
-		evs, err := s.Decide(cmd, t0.Add(time.Hour/10))
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-		for _, ev := range evs {
-			if ev.Type == WaitEnded {
-				t.Errorf("%s ended the wait", name)
+		for _, ev := range decideApply(t, s, cmd, t0.Add(time.Minute)) {
+			if ev.Type == WaitEnded || ev.Type == LeaseDenied {
+				t.Errorf("%s: %+v", name, ev)
 			}
 		}
 	}
-	if _, ok := s.Waits["a1"]; !ok {
-		t.Fatal("the wait is gone")
+	if got, want := s.Waits["a1"].Until, t0.Add(time.Minute+DefaultPolicy().TTL); !got.Equal(want) {
+		t.Fatalf("the agent's calls renew its ticket as they renew its leases: until %v, want %v", got, want)
 	}
-	evs, err := s.Decide(Acquire{Agent: "a1", Paths: []string{"held.py"}, Wait: FinalAttempt}, t0)
-	if err != nil || last(evs).Denial == nil || last(evs).Denial.Reason != Timeout {
-		t.Errorf("the owner's last attempt must deny as a timeout: %+v, %v", evs, err)
+	if _, d := s.TicketStatus(1, t0); d == nil || d.Reason != Queued || d.Position != 1 || d.Blockers[0].Agent != "a2" {
+		t.Fatalf("still queued behind a2: %+v", d)
+	}
+	decideApply(t, s, EndWait{Agent: "a1", Reason: string(Dropped)}, t0)
+	if _, d := s.TicketStatus(1, t0); d == nil || d.Reason != Dropped {
+		t.Fatalf("dropped: %+v", d)
+	}
+}
+
+// Tickets are served in the order they were taken, and a request with no ticket is
+// behind all of them. The grant happens in Serve, whoever is on a call.
+func TestTicketsAreServedInOrder(t *testing.T) {
+	s := newTestState(t, "h", "w1", "w2", "w3")
+	held := last(decideApply(t, s, Acquire{Agent: "h", Paths: []string{"hub.py"}}, t0)).Lease
+	decideApply(t, s, Acquire{Agent: "w1", Paths: []string{"hub.py"}, Wait: StartWait}, t0)
+	decideApply(t, s, Acquire{Agent: "w2", Goal: "second", Paths: []string{"hub.py", "w2.py"}, Wait: StartWait}, t0)
+	d := last(decideApply(t, s, Acquire{Agent: "w3", Paths: []string{"hub.py"}}, t0)).Denial
+	if d == nil || d.Reason != Conflict || d.Position != 3 || len(d.Ahead) != 2 || d.Ahead[0].Agent != "w1" || d.Ahead[1].Agent != "w2" {
+		t.Fatalf("a newcomer is behind both tickets: %+v", d)
+	}
+	if evs := decideApply(t, s, Serve{}, t0); len(evs) != 0 {
+		t.Fatalf("nothing to serve while h holds it: %+v", evs)
+	}
+	now := t0.Add(time.Minute)
+	decideApply(t, s, Release{Agent: "h", LeaseID: held.ID}, now)
+	evs := decideApply(t, s, Serve{}, now)
+	if len(evs) != 2 || evs[1].Type != LeaseGranted || evs[1].Agent != "w1" || evs[1].Ticket != 1 {
+		t.Fatalf("w1 first, and only w1: %+v", evs)
+	}
+	if !evs[1].Lease.ExpiresAt.Equal(now.Add(2 * DefaultPolicy().RenewStep)) {
+		t.Fatalf("a grant from a ticket lives for the grace until its agent calls: %v", evs[1].Lease.ExpiresAt)
+	}
+	if _, d := s.TicketStatus(2, now); d == nil || d.Reason != Queued || d.Position != 1 || d.Blockers[0].Agent != "w1" {
+		t.Fatalf("w2 now waits on w1's lease: %+v", d)
+	}
+	if l, _ := s.TicketStatus(1, now); l == nil || l.Agent != "w1" {
+		t.Fatalf("ticket 1 answers with its lease: %+v", l)
+	}
+	// w1 never calls: its grace runs out, the reaper expires it, and w2 is next.
+	later := now.Add(3 * DefaultPolicy().RenewStep)
+	decideApply(t, s, Reap{}, later)
+	evs = decideApply(t, s, Serve{}, later)
+	if len(evs) != 2 || evs[1].Agent != "w2" || evs[1].Lease.Goal != "second" || len(evs[1].Lease.Paths) != 2 {
+		t.Fatalf("w2 next, with its whole request: %+v", evs)
+	}
+	// A ticket nobody serves lapses after one TTL.
+	decideApply(t, s, Acquire{Agent: "w3", Paths: []string{"hub.py"}, Wait: StartWait}, later)
+	evs = decideApply(t, s, Reap{}, later.Add(DefaultPolicy().TTL+time.Second))
+	if _, d := s.TicketStatus(3, later); d == nil || d.Reason != Lapsed {
+		t.Fatalf("lapsed ticket: %+v %+v", d, evs)
 	}
 }
 
@@ -319,11 +353,15 @@ func TestOutside(t *testing.T) {
 
 func TestOutOfLeaseReadsOnlyThisAgentsLiveLeases(t *testing.T) {
 	s := NewState(DefaultPolicy())
-	s.Leases["L1"] = Lease{ID: "L1", Agent: "a", Paths: []string{"active.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)}
-	s.Leases["L2"] = Lease{ID: "L2", Agent: "a", Paths: []string{"frozen.py"}, Status: Frozen}
-	s.Leases["L3"] = Lease{ID: "L3", Agent: "a", Paths: []string{"lapsed.py"}, Status: Active, ExpiresAt: t0.Add(-time.Second)}
-	s.Leases["L4"] = Lease{ID: "L4", Agent: "a", Paths: []string{"released.py"}, Status: Released}
-	s.Leases["L5"] = Lease{ID: "L5", Agent: "b", Paths: []string{"theirs.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)}
+	put := func(l Lease) { // as the log would leave them; the index is part of the state
+		s.Leases[l.ID] = l
+		s.track(l, l.Status == Active || l.Status == Frozen)
+	}
+	put(Lease{ID: "L1", Agent: "a", Paths: []string{"active.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)})
+	put(Lease{ID: "L2", Agent: "a", Paths: []string{"frozen.py"}, Status: Frozen})
+	put(Lease{ID: "L3", Agent: "a", Paths: []string{"lapsed.py"}, Status: Active, ExpiresAt: t0.Add(-time.Second)})
+	put(Lease{ID: "L4", Agent: "a", Paths: []string{"released.py"}, Status: Released})
+	put(Lease{ID: "L5", Agent: "b", Paths: []string{"theirs.py"}, Status: Active, ExpiresAt: t0.Add(time.Hour)})
 	got := s.OutOfLease("a", []string{"active.py", "frozen.py", "lapsed.py", "released.py", "theirs.py", "CHANGELOG.md"}, t0)
 	want := []string{"lapsed.py", "released.py", "theirs.py"}
 	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
@@ -377,5 +415,21 @@ func TestWarnEditsRecordsChangesAndFirstSeen(t *testing.T) {
 	do(WarnEdits{Agent: "a", Via: WarnCall}, t3)
 	if _, ok := s.Warned["a"]; ok {
 		t.Fatalf("nothing left must leave no entry, or replay would differ: %+v", s.Warned)
+	}
+}
+
+// Lease IDs order numerically: L9 is older than L10 (review B, S3), so "oldest first"
+// and the warning's "newest lease to extend" are right past L9.
+func TestLeasesOrderByIDNumerically(t *testing.T) {
+	s := newTestState(t, "a1")
+	for i := range 10 {
+		decideApply(t, s, Acquire{Agent: "a1", Paths: []string{fmt.Sprintf("f%d.py", i)}}, t0)
+	}
+	var ids []string
+	for _, l := range s.LiveOf("a1", t0) {
+		ids = append(ids, l.ID)
+	}
+	if got := strings.Join(ids, " "); got != "L1 L2 L3 L4 L5 L6 L7 L8 L9 L10" {
+		t.Fatalf("LiveOf order: %s", got)
 	}
 }

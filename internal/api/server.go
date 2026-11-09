@@ -37,8 +37,8 @@ type (
 		Paths         []string      `json:"paths,omitempty"`
 		NewPaths      []string      `json:"new_paths,omitempty"`
 		Checks        []lease.Check `json:"checks,omitempty"`
-		HumanApproved bool          `json:"human_approved,omitempty"`
-		Wait          string        `json:"wait,omitempty"` // Go duration, e.g. "30s", or WaitDefault
+		HumanApproved bool          `json:"human_approved,omitempty"` // ignored: fleetd decides it from HumanHeader (review A, F3)
+		Wait          string        `json:"wait,omitempty"`           // Go duration, e.g. "30s", or WaitDefault
 	}
 	// EditCheckRequest asks whether the caller may edit a repo-relative path now.
 	EditCheckRequest struct {
@@ -52,7 +52,9 @@ type (
 		Agent    string          `json:"agent"`
 		Patterns []string        `json:"patterns"`
 		Victim   bool            `json:"victim,omitempty"`
+		Ticket   uint64          `json:"ticket"`
 		Blockers []lease.Blocker `json:"blockers"`
+		Ahead    []lease.Ticket  `json:"ahead,omitempty"` // older tickets on these paths, served first
 	}
 	Status struct {
 		Epoch       uint64    `json:"epoch"`
@@ -61,6 +63,7 @@ type (
 		LiveLeases  int       `json:"live_leases"`
 		Waiting     int       `json:"waiting"`
 		LeaseTTL    string    `json:"lease_ttl"`
+		LeaseWait   string    `json:"lease_wait"` // the configured wait, which is also the longest any call may block
 		RenewStep   string    `json:"renew_step"`
 		MaxPatterns int       `json:"max_patterns"`
 		HotFiles    []string  `json:"hot_files"`
@@ -83,18 +86,30 @@ type Options struct {
 	WorkspacesOf func(agent string) ([]string, error)
 	// FleetDir is the .fleet directory; "" turns the early warning off.
 	FleetDir string
+	// HumanToken is the human's token (HumanToken in config.go): the caller of the
+	// human-only routes and the approval behind a human_approved lease. "" means no
+	// call can act as the human.
+	HumanToken string
 }
+
+// HumanHeader carries the human's token on an agent's call that a human approved
+// (a root glob lease). The server decides human_approved from it, never from the body.
+const HumanHeader = "X-Fleet-Human"
 
 type server struct {
 	e     *engine.Engine
 	log   *slog.Logger
 	opts  Options
 	check *wsChecker // nil: no early warning
+	human string     // hex SHA-256 of the human's token; "" if none
 }
 
 // Handler routes the v1 API to the engine.
 func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	s := &server{e: e, log: log, opts: opts}
+	if opts.HumanToken != "" {
+		s.human = hashToken(opts.HumanToken)
+	}
 	if opts.FleetDir != "" {
 		check, err := newWsChecker(opts.FleetDir)
 		if err != nil { // the warning is advice: landing still checks everything
@@ -107,6 +122,8 @@ func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("POST /v1/agents", s.register)
 	mux.HandleFunc("POST /v1/leases", s.lease)
 	mux.HandleFunc("POST /v1/leases/{id}/{action}", s.lease)
+	mux.HandleFunc("GET /v1/leases/tickets/{ticket}/wait", s.ticketWait)
+	mux.HandleFunc("POST /v1/leases/tickets/{ticket}/drop", s.ticketDrop)
 	mux.HandleFunc("POST /v1/edits/check", s.editCheck)
 	mux.HandleFunc("POST /v1/activity", s.activity)
 	mux.HandleFunc("POST /v1/workspace/check", s.workspaceCheck)
@@ -122,10 +139,15 @@ func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("POST /v1/queue/{action}", s.queueControl)
 	mux.HandleFunc("GET /v1/digest", s.digest)
 	mux.HandleFunc("POST /v1/workspaces", s.workspaceEvent)
+	mux.HandleFunc("POST /v1/exports", s.export)
 	return mux
 }
 
+// register mints an agent identity: the human's call, never an agent's (review A, F2).
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
+	if !s.humanOnly(w, r) {
+		return
+	}
 	var req RegisterRequest
 	key, ok := s.decode(w, r, &req)
 	if !ok {
@@ -173,13 +195,16 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A caller may shorten the wait, 0 included, never lengthen it: the configured wait
+	// is the longest any lease call blocks.
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) { wait = min(wait, st.Lease.Policy.DefaultWait) })
 	id := r.PathValue("id")
 	var cmd lease.Command
 	switch r.PathValue("action") {
 	case "":
-		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: req.HumanApproved}
+		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: s.approved(r)}
 	case "extend":
-		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: req.HumanApproved}
+		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r)}
 	case "release":
 		cmd = lease.Release{Agent: agent, LeaseID: id}
 	default:
@@ -195,6 +220,65 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.reply(w, r, http.StatusOK, res)
 	}
+}
+
+// ticketWait blocks until the caller's ticket is granted or ends, or the timeout
+// (default 10m) passes: one call, however long the holder takes. It answers 200
+// with the lease, or 409 with the ticket's denial: still queued (with its place,
+// the holders and the tickets ahead), or how it ended.
+func (s *server) ticketWait(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.auth(w, r, true)
+	if !ok {
+		return
+	}
+	ticket, err1 := strconv.ParseUint(r.PathValue("ticket"), 10, 64)
+	var cap time.Duration
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) { cap = st.Lease.Policy.DefaultWait })
+	timeout, err2 := time.ParseDuration(cmpOr(r.URL.Query().Get("timeout"), cap.String()))
+	if err := errors.Join(err1, err2); err != nil || timeout < 0 {
+		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("ticket id and timeout: %w", err))
+		return
+	}
+	timeout = min(timeout, cap) // a ticket wait blocks at most the configured wait, like /v1/leases (review C/F)
+	res, err := s.e.WaitTicket(r.Context(), agent, ticket, timeout)
+	switch {
+	case r.Context().Err() != nil:
+	case err != nil:
+		s.fail(w, r, errStatus(err), err)
+	case res.Denial != nil:
+		s.reply(w, r, http.StatusConflict, res)
+	default:
+		s.reply(w, r, http.StatusOK, res)
+	}
+}
+
+// ticketDrop gives up the caller's place in the queue.
+func (s *server) ticketDrop(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.auth(w, r, true)
+	if !ok {
+		return
+	}
+	ticket, err := strconv.ParseUint(r.PathValue("ticket"), 10, 64)
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("ticket id: %w", err))
+		return
+	}
+	var mine bool
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) { mine = st.Lease.Waits[agent].Ticket == ticket })
+	if !mine {
+		s.fail(w, r, http.StatusNotFound, fmt.Errorf("%w: %d is not a ticket of yours in the queue", engine.ErrUnknownTicket, ticket))
+		return
+	}
+	if _, err := s.e.Do(r.Context(), engine.NewKey(), lease.EndWait{Agent: agent, Reason: string(lease.Dropped)}, 0); err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	res, err := s.e.WaitTicket(r.Context(), agent, ticket, 0)
+	if err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, res)
 }
 
 // editCheck is the edit hook's one round trip. It records the check, allowed or
@@ -244,8 +328,8 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 	b := Board{Leases: []lease.Lease{}, Waits: []WaitView{}}
 	s.e.View(func(es *engine.State, now time.Time, _ int64) {
 		st := es.Lease
-		for _, l := range st.Leases {
-			if l.Live(now) && (!mine || l.Agent == me) {
+		for _, l := range st.LiveLeases(now) {
+			if !mine || l.Agent == me {
 				b.Leases = append(b.Leases, l)
 			}
 		}
@@ -253,7 +337,11 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 			if mine && agent != me {
 				continue
 			}
-			b.Waits = append(b.Waits, WaitView{Agent: agent, Patterns: wt.Patterns, Victim: wt.Victim, Blockers: st.Blockers(agent, now)})
+			if !wt.Live(now) {
+				continue
+			}
+			b.Waits = append(b.Waits, WaitView{Agent: agent, Patterns: wt.Patterns, Victim: wt.Victim, Ticket: wt.Ticket,
+				Blockers: st.Blockers(agent, now), Ahead: st.Ahead(agent, now)})
 		}
 	})
 	sort.Slice(b.Leases, func(i, j int) bool { return b.Leases[i].Epoch < b.Leases[j].Epoch })
@@ -270,21 +358,20 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		ls := es.Lease
 		p := ls.Policy
 		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
-			LeaseTTL: p.TTL.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
+			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
 		for a := range ls.Agents {
 			st.Agents = append(st.Agents, a)
 		}
-		for _, l := range ls.Leases {
-			if l.Live(now) {
-				st.LiveLeases++
-			}
-		}
+		st.LiveLeases = len(ls.LiveLeases(now))
 	})
 	sort.Strings(st.Agents)
 	s.reply(w, r, http.StatusOK, st)
 }
 
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.auth(w, r, false); !ok {
+		return
+	}
 	since, err1 := strconv.ParseInt(cmpOr(r.URL.Query().Get("since"), "0"), 10, 64)
 	limit, err2 := strconv.Atoi(cmpOr(r.URL.Query().Get("limit"), "1000"))
 	if err := errors.Join(err1, err2); err != nil || limit < 1 || limit > 10000 {
@@ -303,16 +390,21 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, http.StatusOK, evs)
 }
 
-// auth resolves the bearer token. Any authenticated call renews the
-// agent's leases (review A4): writes renew inside their own decision, reads
-// renew here. A call without a token is the human's view and renews nothing.
-func (s *server) auth(w http.ResponseWriter, r *http.Request, required bool) (string, bool) {
-	if _, has := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); !has && !required {
+// auth resolves the bearer token. Every call carries one (review A, F2): an agent's,
+// or the human's for a read (agent ""), when the route allows it (agentOnly false).
+// Any authenticated agent call renews the agent's leases (review A4): writes renew
+// inside their own decision, reads renew here. The human's reads renew nothing.
+func (s *server) auth(w http.ResponseWriter, r *http.Request, agentOnly bool) (string, bool) {
+	if s.isHuman(r.Header.Get("Authorization")) {
+		if agentOnly {
+			s.fail(w, r, http.StatusForbidden, errors.New("this is an agent's call: use the agent's token (FLEET_TOKEN)"))
+			return "", false
+		}
 		return "", true
 	}
 	agent := s.tokenAgent(r)
 	if agent == "" {
-		s.fail(w, r, http.StatusUnauthorized, errors.New("missing or unknown agent token (set FLEET_TOKEN)"))
+		s.fail(w, r, http.StatusUnauthorized, errors.New("missing or unknown token: an agent sets FLEET_TOKEN; on the host, fleet reads .fleet/human.token"))
 		return "", false
 	}
 	if r.Method == http.MethodGet {
@@ -331,13 +423,7 @@ func (s *server) tokenAgent(r *http.Request) string {
 		return ""
 	}
 	h, agent := hashToken(tok), ""
-	s.e.View(func(st *engine.State, _ time.Time, _ int64) {
-		for name, sum := range st.Lease.Agents {
-			if sum == h {
-				agent = name
-			}
-		}
-	})
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) { agent = st.Lease.AgentByToken(h) })
 	return agent
 }
 
@@ -390,11 +476,27 @@ func errStatus(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths):
 		return http.StatusBadRequest
-	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting), errors.Is(err, engine.ErrInProgress),
+	case errors.Is(err, engine.ErrKeyReused):
+		return http.StatusUnprocessableEntity
+	case errors.Is(err, engine.ErrUnknownTicket):
+		return http.StatusNotFound
+	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting),
 		errors.Is(err, queue.ErrWrongState), errors.Is(err, queue.ErrNotHead), errors.Is(err, queue.ErrTrunkMoved):
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
+}
+
+// isHuman says whether an Authorization value carries the human's token.
+func (s *server) isHuman(authz string) bool {
+	tok, has := strings.CutPrefix(authz, "Bearer ")
+	return has && s.human != "" && hashToken(tok) == s.human
+}
+
+// approved is human_approved for a lease request: the human's token rides along in
+// HumanHeader. A model cannot set it by writing JSON (review A, F3).
+func (s *server) approved(r *http.Request) bool {
+	return s.isHuman("Bearer " + r.Header.Get(HumanHeader))
 }
 
 func hashToken(t string) string {

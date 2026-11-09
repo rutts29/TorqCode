@@ -56,3 +56,6 @@ func (c Command) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 // KillOrphans has nothing to do: a command left behind by a killed fleetd writes
 // to a closed pipe, and its attempt number can no longer match the job.
 func (Command) KillOrphans(context.Context) error { return nil }
+
+// PromoteBaseline has nothing to do: the stub suite keeps no baseline.
+func (Command) PromoteBaseline(string) error { return nil }

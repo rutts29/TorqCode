@@ -125,6 +125,36 @@ func (s *server) landingPath(req SubmitRequest, agent string) (string, int, erro
 	return req.Workspace, 0, nil
 }
 
+// ExportRequest is `fleet export` telling the log that trunk went out to a remote branch.
+type ExportRequest struct {
+	SHA    string `json:"sha"`
+	Branch string `json:"branch"`
+	Remote string `json:"remote"`
+}
+
+// export records a push of trunk to the human's remote: a human's act, so only the
+// human's token may record it (review A, F2). Nothing in the state changes.
+func (s *server) export(w http.ResponseWriter, r *http.Request) {
+	if !s.humanOnly(w, r) {
+		return
+	}
+	var req ExportRequest
+	key, ok := s.decode(w, r, &req)
+	if !ok {
+		return
+	}
+	if !fullSHA.MatchString(req.SHA) || req.Branch == "" || req.Remote == "" {
+		s.fail(w, r, http.StatusBadRequest, errors.New("sha (a full commit id), branch and remote are required"))
+		return
+	}
+	res, err := s.e.Do(r.Context(), key, lease.RecordExport{SHA: req.SHA, Branch: req.Branch, Remote: req.Remote}, 0)
+	if err != nil {
+		s.fail(w, r, errStatus(err), err)
+		return
+	}
+	s.reply(w, r, http.StatusOK, res)
+}
+
 // workspaceEvent puts a workspace's creation or removal in the log. The CLI makes
 // the directory itself; this is the record. It is a human's call, like the CLI
 // that made the workspace, so an agent's token is refused.
@@ -196,7 +226,7 @@ func (s *server) landWait(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(timeout)
 	for {
 		ctx, cancel := contextUntil(r.Context(), time.Now().Add(step), deadline)
-		err = s.e.Await(ctx, settled)
+		err = s.e.Await(ctx, "job:"+id, settled)
 		cancel()
 		if err == nil || r.Context().Err() != nil || !time.Now().Before(deadline) {
 			break
@@ -319,16 +349,21 @@ func (s *server) digest(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, http.StatusOK, DigestResponse{Entries: entries, Cursor: cursor})
 }
 
-// humanOnly refuses a call carrying an agent token: only the person at the CLI
-// approves weakened tests, rejects a parked job or accepts a moved trunk. An
-// agent running as the same user could drop its token; that is the threat
-// model's "malicious local user", out of scope in v0 (brief §6).
+// humanOnly admits only the human's token: the person at the CLI registers agents,
+// approves weakened tests, rejects a parked job or accepts a moved trunk. Dropping a
+// token no longer makes a caller human (review A, F2): the human's token lives in
+// .fleet/human.token, which agent containers never see. A process on the host running
+// as the same user can read it; that is the threat model's local user (brief §6).
 func (s *server) humanOnly(w http.ResponseWriter, r *http.Request) bool {
-	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-		s.fail(w, r, http.StatusForbidden, errors.New("this needs a human: call it without FLEET_TOKEN"))
-		return false
+	switch authz := r.Header.Get("Authorization"); {
+	case s.isHuman(authz):
+		return true
+	case authz == "":
+		s.fail(w, r, http.StatusUnauthorized, errors.New("this needs a human: on the host, fleet reads .fleet/human.token"))
+	default:
+		s.fail(w, r, http.StatusForbidden, errors.New("this needs a human: an agent's token cannot do it"))
 	}
-	return true
+	return false
 }
 
 func (s *server) job(w http.ResponseWriter, r *http.Request) (queue.Job, bool) {

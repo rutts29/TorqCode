@@ -1,0 +1,79 @@
+
+===== verifier baseline proof 20261109T121603Z =====
+commit: 0e519c1081ef3a65660e08c1c9b724718a4a2401; load:  12:16:03 up 5 days,  4:31,  1 user,  load average: 4.17, 2.54, 2.59; cores: 4
+               total        used        free      shared  buff/cache   available
+Mem:            7746        3208         343          17        4535        4537
+Swap:           4095         983        3112
+
+===== 1. build the checker image fleet-verifier:baseline =====
+checker source: /tmp/scratch/vsrc/verifier
+image has next_baseline
+
+===== 2. S3 fake run: 2 agents, 4 tasks =====
+12:16:10 run run-e3712b: setup=S3 tasks=['live-empty', 'progress-disabled', 'proxy-isatty', 'panel-title-bg'] agents=2 workload=tasks model=claude-sonnet-5-5 fake=True load=4.40
+12:16:13 sandbox: network fleet-bench-run-e3712b (internal), proxy allows ['api.anthropic.com']
+12:16:21 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/run-e3712b/fleetd.sock; trunk 8d35a7c21a7f
+12:16:28 agent-1 live-empty: agent start (attempt 0)
+12:16:28 agent-2 progress-disabled: agent start (attempt 0)
+12:17:05 agent-2 progress-disabled: landed fcea5c3dca
+12:17:05 agent-2 proxy-isatty: agent start (attempt 0)
+12:17:19 agent-1 live-empty: landed b31bf6a876
+12:17:19 agent-1 panel-title-bg: agent start (attempt 0)
+12:17:31 agent-2 proxy-isatty: landed acfedff26f
+12:18:13 agent-1 panel-title-bg: landed 8e620eac6a
+12:18:13 all agents stopped after 105.3s; scoring
+12:18:26 scoring: base trunk {'passed': 945, 'skipped': 25}
+# S3 run run-e3712b (FAKE AGENT, synthetic tokens)
+
+- Workload: tasks at 9d8f9a372cc5; suite: python -m pytest tests; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 4/4 tasks pass (100%); landed: 4/4
+- Wall-clock: 105.3 s until every agent stopped; 105.2 s to the last landing (protocol §3); reported throttle waits 0.5 s; load 4.4 at start, 6.35 at end
+- CPU-seconds: agents 2.4, landing suites 64.5 (6 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 400, cache write 800, cache read 4.0k, output 200, total 5.4k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.04; difference $-0.0400 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 8, 'Bash': 5, 'mcp__fleet__land_submit': 5, 'mcp__fleet__land_wait': 5, 'mcp__fleet__board_intents': 4, 'mcp__fleet__trunk_digest': 4, 'mcp__fleet__lease_acquire': 4, 'Edit': 4, 'mcp__fleet__workspace_sync': 4}; exploration before the first edit: 40 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 0; red suites at landing: 1; rejections: {'verification_failed': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 12 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 5, 'inside_lease': 5, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'verification_failed': 1}; 6 verification attempts, 0 flaky passes; on average 9.6 s in the queue, 17.4 s verifying
+- Fleet early warnings: none; cleared 0; out-of-lease rejections at the fence: 0
+- Fleet hook: 6 calls, 6 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 4, 'trunk_digest': 4, 'lease_acquire': 4, 'workspace_sync': 4, 'land_submit': 5, 'land_wait': 5}; board and digest returned 1997 bytes in all
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 0.0 s (configured wait 60.0 s), 0 s blocked in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 1; naming a test 1, naming files only 0, naming nothing 0; verification attempts per landing 1.5, full-suite runs per landing 1.75 (7 runs, 1 of them baselines); protocol turns per task 6.5 (max 8); conflicts 0, broken-trunk events 0, regressions 0
+
+| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| live-empty | agent-1 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 50.04 | 0.45 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| progress-disabled | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 35.72 | 0.41 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| proxy-isatty | agent-2 | landed | pass | 0 | - | 1.4k | 10 | $0.01 | 3 | 25.86 | 0.29 | Read:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 Bash:1 mcp__fleet__workspace_sync:1 mcp__fleet__land_submit:1 mcp__fleet__land_wait:1 | - |
+| panel-title-bg | agent-1 | landed | pass | 0 | verification_failed | 1.4k | 10 | $0.01 | 3 | 53.49 | 0.38 | Read:2 Bash:2 mcp__fleet__land_submit:2 mcp__fleet__land_wait:2 mcp__fleet__board_intents:1 mcp__fleet__trunk_digest:1 mcp__fleet__lease_acquire:1 Edit:1 mcp__fleet__workspace_sync:1 | - |
+
+total 360
+-rw-r--r-- 1 dev dev 70454 Nov  9 12:16 8d35a7c21a7fdcda44b3b6053adb0aca4e896aa2.json
+-rw-r--r-- 1 dev dev 70483 Nov  9 12:18 8e620eac6a0c8a1353519ca39ff55b75edabe374.json
+-rw-r--r-- 1 dev dev 70483 Nov  9 12:17 acfedff26ffec15ba3c247229551e1cf365b6dcf.json
+-rw-r--r-- 1 dev dev 70483 Nov  9 12:17 b31bf6a876de543517911c4a3ccd57782eda89bc.json
+-rw-r--r-- 1 dev dev 70484 Nov  9 12:17 fcea5c3dcadc05da19e8deda3bb77a2e7e23692e.json
+
+===== 3. one suite per verification from the second landing on =====
+job  trunk    landed   baseline  ctrs verify_s tree_a_s  next_baseline
+J1   8d35a7c2 fcea5c3d computed     2     27.8     11.8  pending
+J2   fcea5c3d b31bf6a8 cached       1     12.4      9.6  pending
+J3   b31bf6a8 acfedff2 cached       1     12.0      9.5  pending
+J5   acfedff2 8e620eac cached       1     13.8     10.6  pending
+verifications: 6; baseline containers: 1 (the first, after fleet init)
+
+===== 4. each promoted baseline equals a baseline container run on that landed SHA =====
+J2 b31bf6a8: real 970 tests in 9.54 s, kept 970 (landed_candidate), differing 0 []
+J3 acfedff2: real 970 tests in 10.09 s, kept 970 (landed_candidate), differing 0 []
+J5 8e620eac: real 970 tests in 10.37 s, kept 970 (landed_candidate), differing 0 []
+J1 fcea5c3d: real 970 tests in 11.51 s, kept 970 (landed_candidate), differing 0 []
+
+===== result =====
+VERIFIER BASELINE PROOF PASSED; transcript at docs/proof/verifier-baseline/transcript.txt

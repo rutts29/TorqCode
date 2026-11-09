@@ -90,6 +90,12 @@ func run(log *slog.Logger) error {
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove stale socket: %w", err)
 	}
+	// The human's token (.fleet/human.token, 0600, made once) exists before the socket
+	// does, so a client that waits for the socket can read it.
+	human, err := api.HumanToken(*dir, true)
+	if err != nil {
+		return fmt.Errorf("human token: %w", err)
+	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -105,7 +111,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir}
+	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human}
 	srv := &http.Server{Handler: api.Handler(eng, log, opts), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)
 	landed := make(chan error, 1)

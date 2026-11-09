@@ -1,0 +1,120 @@
+
+== machine
+2026-11-09T13:51:18Z
+7.0.0-42-generic
+4
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2239        1184           9        4639        5506
+Swap:           4095         969        3126
+0.48 1.19 1.35 1/420 2603862
+2cc4886e22959f59a0b2d65246d87824247e91e7
+ M bench/README.md
+ M bench/harness/analysis/pilot_rules.py
+ M bench/harness/common.py
+ M bench/harness/driver.py
+ M bench/harness/fake_agent.py
+ M bench/harness/instructions/S3.md
+ M bench/harness/report.py
+ M bench/harness/run.py
+ M bench/harness/s3.py
+ M bench/harness/stream.py
+ M bench/harness/workloads.json
+ M bench/scale/check.py
+ M bench/scale/driver.py
+ M cmd/fleet/main.go
+ M cmd/fleetd/main.go
+ M docs/proof/m2-transcript.txt
+ M internal/api/client.go
+ M internal/api/config.go
+ M internal/api/land.go
+ M internal/api/server.go
+ M internal/api/wscheck.go
+ M internal/api/wscheck_test.go
+ M internal/engine/engine.go
+ M internal/engine/engine_test.go
+ M internal/engine/state.go
+ M internal/lander/lander.go
+ M internal/lander/lander_test.go
+ M internal/lease/decide.go
+ M internal/lease/lease.go
+ M internal/lease/lease_test.go
+go version go1.27.3 linux/amd64
+Python 3.14.4
+git version 2.53.0
+
+== build fleetd and fleet from this tree; the fixes' own tests under -race
+ok  	github.com/rutts29/fleet/internal/lease	6.501s
+ok  	github.com/rutts29/fleet/internal/queue	3.672s
+ok  	github.com/rutts29/fleet/internal/engine	27.606s
+ok  	github.com/rutts29/fleet/internal/lander	14.121s
+ok  	github.com/rutts29/fleet/internal/api	4.398s
+
+== (e) command cost against history: 10k and 50k events, five alternating repeats, on tmpfs as review E measured
+goos: linux
+goarch: amd64
+pkg: github.com/rutts29/fleet/internal/engine
+cpu: Intel Xeon Processor (Skylake, IBRS, no TSX)
+BenchmarkCommandsAtHistory/events=10000-4         	    1000	    617573 ns/op
+BenchmarkCommandsAtHistory/events=10000-4         	    1000	    582655 ns/op
+BenchmarkCommandsAtHistory/events=10000-4         	    1000	    566594 ns/op
+BenchmarkCommandsAtHistory/events=10000-4         	    1000	    539559 ns/op
+BenchmarkCommandsAtHistory/events=10000-4         	    1000	    715785 ns/op
+BenchmarkCommandsAtHistory/events=50000-4         	    1000	    560110 ns/op
+BenchmarkCommandsAtHistory/events=50000-4         	    1000	    525339 ns/op
+BenchmarkCommandsAtHistory/events=50000-4         	    1000	    581935 ns/op
+BenchmarkCommandsAtHistory/events=50000-4         	    1000	    558304 ns/op
+BenchmarkCommandsAtHistory/events=50000-4         	    1000	    570557 ns/op
+PASS
+ok  	github.com/rutts29/fleet/internal/engine	100.350s
+median ns per agent cycle (5 commands): 10k events 582655, 50k events 560110, ratio 0.96
+PASS  command_cost_flat_in_history
+
+== wait for a quiet box (1-minute load under 2.5)
+1.51 1.40 1.41 1/417 2607692
+
+== run n100: 100 agents, 600s, pilot hub share, agent compression 10, verifier compression 1000, kill -9 at 0.5
+scripts/proof/scale-fixes.sh: line 86: 2607786 Killed                     "$ROOT/bin/fleetd" --dir "$fdir" >> "$W/fleetd.log" 2>&1
+driver: 100 agents, 5015 calls, 23 fault records, 10 threads still running
+
+== (a) every invariant in bench/scale/check.py
+PASS  event_ids_contiguous: 4535 events, max id 4535
+PASS  lane_serial: 235 jobs worked; interleaved: []
+PASS  epoch_monotone: max epoch 236; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 191 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 172 landings; bad: []
+PASS  landing_chain_cas: bad: []
+PASS  no_two_landings_share_a_candidate: 172 landings, 172 distinct candidates, 172 distinct commits, 172 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 172 commits after init, log has 172 landings; trailer mismatches []
+PASS  work_happened: 172 landings on trunk
+PASS  duplicate_keys_deduped: 15 duplicate requests (7 concurrent submits, 8 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 235 submit keys
+PASS  dead_holder_lease_expires: 1 agents died holding a lease; 1 expired before the run ended; missing: []
+PASS  zombie_submit_refused: 1 zombie submits on lapsed leases; refused: 1; statuses Counter({(409, 'not_active'): 1})
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0
+PASS  false_out_of_lease_explained_by_landing_window: 0/0 matched to a job_landed of those paths within 30 s after the refusal
+ok    (liveness) only_dead_holders_expire: 4 expiries: 1 dead holders, 0 during a fleetd restart window, 3 after the driver stopped; stray (driver lag): 0 []
+ok    (liveness) stray_expiries_under_1pct_of_grants: 0 stray expiries
+   size 2.4M	/home/dev/fleet/.work/scale-fixes/n100/seed/.fleet/events.db
+   size 3.4M	/home/dev/fleet/.work/scale-fixes/n100/seed/.fleet/trunk.git
+
+== (b)-(d) the fixed findings, after against before
+run                          board_n        board_p50_ms        board_p99_ms       digest_p99_ms      acquire_p99_ms      fleetd_cpu_pct   cut_waits_retried    cut_wait_answers
+n100-r1                          378                10.8               228.8               271.4               562.0                20.2                  92           {409: 92}
+n100-r2                          476                14.3                43.7                70.5                46.4                22.6                  90           {409: 90}
+n100-r3                          425                14.3                53.0                65.6                43.1                21.2                  89           {409: 89}
+AFTER run-n100                   379                25.5                47.6                 6.8                17.1                 5.1                   5            {409: 5}
+
+n100-r1          {'still_waiting_409': 92, 'replay_empty_200': 0, 'false_out_of_lease': 0, 'landed_in_run': 167, 'grants': 182, 'grants_hub': 51, 'lander_overhead_p99_s': 0.6444909572601318, 'fleetd_down_s': [0.114], 'duration_s': 600}
+n100-r2          {'still_waiting_409': 90, 'replay_empty_200': 0, 'false_out_of_lease': 0, 'landed_in_run': 203, 'grants': 226, 'grants_hub': 68, 'lander_overhead_p99_s': 0.24928021430969238, 'fleetd_down_s': [0.115], 'duration_s': 600}
+n100-r3          {'still_waiting_409': 89, 'replay_empty_200': 0, 'false_out_of_lease': 0, 'landed_in_run': 193, 'grants': 209, 'grants_hub': 58, 'lander_overhead_p99_s': 0.24090194702148438, 'fleetd_down_s': [0.108], 'duration_s': 600}
+AFTER run-n100   {'still_waiting_409': 0, 'replay_empty_200': 0, 'false_out_of_lease': 0, 'landed_in_run': 172, 'grants': 187, 'grants_hub': 34, 'lander_overhead_p99_s': 0.2573530673980713, 'fleetd_down_s': [0.119], 'duration_s': 600}
+PASS  work_happened: 379 board calls, 172 landings, 5 cut waits retried under their key
+PASS  board_p99_under_500ms: p99 47.6 ms
+PASS  fleetd_cpu_under_60pct: 5.1%
+PASS  no_still_waiting_after_kill: 0 answers saying 'still waiting'; cut-wait retries answered {409: 5}
+PASS  no_empty_replay: 0 empty replayed 200s
+PASS  no_false_out_of_lease: 0 false out_of_lease refusals
+
+== all scale fixes hold at N=100

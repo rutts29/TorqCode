@@ -47,6 +47,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, s: NewState(), leases: lease.NewState(lease.DefaultPolicy())}
 	f.leases.Agents["a1"] = "h"
 	f.leases.Leases["L1"] = lease.Lease{ID: "L1", Agent: "a1", Goal: "g", Paths: []string{"rich/a.py"}, Epoch: 1, Status: lease.Frozen}
+	f.s.Trunk = "t0" // fleet init recorded it
 	return f
 }
 
@@ -318,7 +319,7 @@ func TestRetryRule(t *testing.T) {
 		{"a broken test", []string{"pass_to_pass_failed"}, twice, Retried},
 		{"a new test failing on the candidate", []string{"new_test_fails_on_candidate"}, twice, Retried},
 		{"a crash", []string{"candidate_run_crashed"}, twice, Retried},
-		{"static reasons do not cancel a test failure", []string{"vacuous_test", "pass_to_pass_failed"}, twice, Retried},
+		{"a static reason with a test failure: the static one fails the rerun (review B7)", []string{"vacuous_test", "pass_to_pass_failed"}, 1, NoRetryStatic},
 		{"a code this build does not know", []string{"something_new"}, twice, Retried},
 		{"a verdict with no codes: logs from before the rule", nil, twice, Retried},
 	} {
@@ -326,7 +327,7 @@ func TestRetryRule(t *testing.T) {
 			f := newFixture(t)
 			f.do(Submit{Agent: "a1", LeaseID: "L1", Workspace: "/w", Candidate: "c"})
 			f.do(CheckDone{Job: "J1", MergeBase: "b", Paths: []string{"rich/a.py"}})
-			f.do(RebaseDone{Job: "J1", Base: "t", Rebased: "r", Commits: 2})
+			f.do(RebaseDone{Job: "J1", Base: "t0", Rebased: "r", Commits: 2})
 			f.do(StartVerify{Job: "J1"})
 			v := Verdict{Verdict: VerdictFail, Summary: "why", Codes: tc.codes}
 			f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: v})
@@ -349,7 +350,7 @@ func TestSecondAttemptStaticIsStillRetried(t *testing.T) {
 	f := newFixture(t)
 	f.do(Submit{Agent: "a1", LeaseID: "L1", Workspace: "/w", Candidate: "c"})
 	f.do(CheckDone{Job: "J1", MergeBase: "b", Paths: []string{"rich/a.py"}})
-	f.do(RebaseDone{Job: "J1", Base: "t", Rebased: "r"})
+	f.do(RebaseDone{Job: "J1", Base: "t0", Rebased: "r"})
 	f.do(StartVerify{Job: "J1"})
 	f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: Verdict{Verdict: VerdictFail, Codes: []string{"pass_to_pass_failed"}}})
 	f.do(VerifyDone{Job: "J1", Attempt: 2, Verdict: Verdict{Verdict: VerdictFail, Codes: []string{"vacuous_test"}}})

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/rutts29/fleet/internal/lease"
@@ -12,8 +13,30 @@ import (
 // is the only place they meet, so "a landing and its lease change are one
 // batch" (review A3) is true in exactly one function.
 type State struct {
-	Lease *lease.State
-	Queue *queue.State
+	Lease   *lease.State
+	Queue   *queue.State
+	Digests digests // the newest landings' digests, for trunk_digest
+}
+
+// digestWindow is how many landings trunk_digest answers from memory.
+const digestWindow = 1024
+
+// digests is a bounded window of job_landed digests with their event ids. It is
+// kept beside Apply because a digest's cursor is the event's id, which Apply never sees.
+type digests struct {
+	floor   int64 // the id of the newest entry dropped from the window; 0 if none was
+	entries []DigestEntry
+}
+
+func (d *digests) record(id int64, ev Event) {
+	if ev.Queue == nil || ev.Queue.Type != queue.JobLanded || ev.Queue.Digest == nil {
+		return
+	}
+	d.entries = append(d.entries, DigestEntry{EventID: id, Digest: *ev.Queue.Digest})
+	if len(d.entries) > digestWindow {
+		d.floor = d.entries[0].EventID
+		d.entries = slices.Delete(d.entries, 0, 1)
+	}
 }
 
 // NewState returns the empty state a replay starts from.

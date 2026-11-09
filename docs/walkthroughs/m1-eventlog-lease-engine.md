@@ -143,6 +143,19 @@ Questions:
 
 ---
 
+## 3b. Tickets (0.0.2, after the pilot and review C/F): `internal/lease/decide.go` `enqueue`, `serve`, `TicketStatus`
+
+The pilot showed what a blocked `lease_acquire` was: a wait with no place in line, where every waiter woke on release and the first request to reach the engine won. One fastmcp agent asked for `server.py` eleven minutes after another and got it first; the earlier one never landed. 0.0.2 replaces the wait with a ticket.
+
+- **`enqueue` (decide.go:482).** A blocked request that asked to wait takes a ticket: the existing `wait_started` event now carries `Ticket` (a counter in state, `s.Tickets + 1`), the full request (`Lease`) and an expiry one TTL out. Before taking the place it runs the deadlock check (`cycle`, `youngest`): tickets add wait-for edges, every cycle goes through the requester, and the youngest member (highest held epoch) is the victim, dropped in the same batch; if that is the requester, the denial says `Deadlock`.
+- **Order.** Tickets are ordered by their number, which is the order of their events. A new request with no ticket sits behind every live ticket that overlaps its paths, so a newcomer cannot jump the queue. A denial carries `ticket`, `position`, the holders, and the tickets ahead (`Ahead`, decide.go:674).
+- **`serve` (decide.go:511).** After any batch that frees paths, the engine runs one pure `Serve` command in the same lock. It walks live tickets oldest first and grants each one that no live lease of another agent overlaps and no older ticket still waiting overlaps either (`before` holds both). That second clause is strict first-come-first-served: a younger ticket whose paths are free still waits if an older ticket wants any of them. It removes starvation and costs throughput on a contended hub (hub grants at N=100 fell from 51–68 to 34 while landings held; the S3 rerun measures it on real agents). A grant from a ticket lives for `min(TTL, 2 × RenewStep)` until the agent's next call renews it, so a waiter that went away holds the paths for minutes, not thirty.
+- **Life of a ticket.** One TTL from the agent's last call, renewed like its leases (`renewals`); it ends when granted, dropped (`POST /v1/leases/tickets/{id}/drop`), chosen as a deadlock victim, or when its TTL passes.
+- **`TicketStatus` (decide.go:576)** answers the blocking route `GET /v1/leases/tickets/{id}/wait`: granted (the lease as it is now), ended (a denial naming why), or queued (its place, the holders, the tickets ahead). The route blocks server-side and renews the ticket each renew step, so an agent can wait for free: one call, no polling.
+- **Purity kept.** `enqueue` and `serve` take `now`; `Apply` still never reads the clock; the rapid property test checks after every step that grants come in ticket order, no grant passes an older overlapping ticket, no servable ticket is left waiting, and no two live leases overlap.
+
+Also in 0.0.2, same package: the open-lease set and pattern index (per agent) that `blockersOf`, `renewals`, `conflicts`, `checkEdit` and `Reap` use instead of scanning every lease ever granted; `Leases` and `Jobs` stay as by-id maps and are never scanned per command (`BenchmarkCommandsAtHistory`: 583 µs at 10k events, 560 µs at 50k). Lease ids compare numerically (lease.go:413).
+
 ## 4. `internal/engine/engine.go` (312 lines): the one write path
 
 **Lines 21–35, `Result` and errors.** A result is rebuilt from events, which is what lets a retried request get the same answer from the log.
@@ -181,6 +194,14 @@ Questions:
 - *Why one mutex instead of finer locks?* Correctness is the product. The critical section is microseconds of logic plus one fsync; the workload is a handful of requests per second at most.
 
 ---
+
+### 4b. Engine changes in 0.0.2
+
+- **Idempotency keys are bound to (agent, command kind)** (engine.go:172): a key replayed by another agent or another command gets 422 `ErrKeyReused` (review B5). A replay is answered from state, not from the type of the key's last row: a wait cut by a crash or a departed client re-enters the wait or returns the current decision under the same key (review B3/B4; the 409-forever and the empty replay are gone).
+- **Keyed wake-ups** (`Await`, engine.go:351): the broadcast channel is gone. A lane step wakes the queue and that job's waiters; a ticket's end wakes only that ticket's waiter; renewals and edit checks wake nobody.
+- **The clock rule** (engine.go:329): daemon time is the wall clock except when the wall clock goes back, when time keeps running from where it was at the monotonic rate, so it never freezes (review E found a 2-hour freeze after a forward step and a correction).
+- **Digest window** (state.go): the newest 1,024 landings are kept in memory and rebuilt on start; the log is read only for a cursor older than that.
+- **Actors** (`internal/api`): every call needs a token or gets 401; registering agents and the human-only actions (approve a parked job, accept trunk, `human_approved` leases, `exported`) need the human token in `.fleet/human.token` (0600, created by fleetd before the socket exists); `human_approved` is read from the `X-Fleet-Human` header's token and never from the body (review A, F2/F3).
 
 ## 5. How it is tested, and how it was proven
 

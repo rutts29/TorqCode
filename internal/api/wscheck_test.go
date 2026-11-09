@@ -93,6 +93,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.s = &server{e: f.eng, log: slog.New(slog.NewTextHandler(io.Discard, nil)), check: check, opts: Options{
 		WorkspacesOf: func(string) ([]string, error) { return []string{f.ws}, nil },
+		TrunkTip: func(ctx context.Context) (string, error) {
+			return gitx.Repo{Dir: f.trunk}.Run(ctx, "rev-parse", "refs/heads/main")
+		},
 	}}
 	return f
 }
@@ -549,5 +552,66 @@ func TestSubmitCheckPredictsTheFence(t *testing.T) {
 	// A commit it cannot read is the lander's to reject: bad_candidate, with a reason.
 	if d := f.s.refuseOutOfLease(ctx, "a1", other, f.ws, strings.Repeat("1", 40)); d != nil {
 		t.Fatalf("unreadable candidate: %+v", d)
+	}
+}
+
+// TestSubmitCheckInTheLandingWindow reproduces scale finding 6. Another agent's
+// change is on trunk's ref (the lander ran update-ref) but job_landed is not in the
+// log yet. An agent that built on the new tip touched only its own file; the check
+// must not hand it the other agent's paths. The fence reads the ref; so does this.
+func TestSubmitCheckInTheLandingWindow(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	other := filepath.Join(filepath.Dir(f.ws), "other")
+	run(t, filepath.Dir(f.ws), "clone", "-q", f.trunk, other)
+	put(t, other, "b.py", "landed by someone else\n")
+	run(t, other, "commit", "-qam", "landed")
+	run(t, other, "push", "-q", "origin", "HEAD:refs/heads/main") // the update-ref; no job_landed follows
+	var logTrunk string
+	f.eng.View(func(st *engine.State, _ time.Time, _ int64) { logTrunk = st.Queue.Trunk })
+	if logTrunk != f.base {
+		t.Fatalf("setup: the log's trunk should still be the old tip, got %s", logTrunk)
+	}
+
+	run(t, f.ws, "pull", "-q", "--ff-only", "origin", "main") // the agent reads trunk inside the window
+	put(t, f.ws, "a.py", "mine\n")
+	run(t, f.ws, "commit", "-qam", "work")
+	cand := run(t, f.ws, "rev-parse", "HEAD")
+	id := f.acquire(t, "a.py")
+	if d := f.s.refuseOutOfLease(ctx, "a1", id, f.ws, cand); d != nil {
+		t.Fatalf("refused inside the landing window with another agent's paths: %+v", d)
+	}
+	// Still a real check: the same candidate plus a file outside the lease is refused, with only that file.
+	put(t, f.ws, "moved.py", "mine too\n")
+	run(t, f.ws, "commit", "-qam", "more")
+	cand = run(t, f.ws, "rev-parse", "HEAD")
+	if d := f.s.refuseOutOfLease(ctx, "a1", id, f.ws, cand); d == nil || !reflect.DeepEqual(d.Paths, []string{"moved.py"}) {
+		t.Fatalf("want a refusal naming moved.py only, got %+v", d)
+	}
+}
+
+// TestWarningInTheLandingWindow: the early warning has the same window as the submit
+// check. An agent that synced to the new tip before job_landed and changed only its
+// own file is not warned about the other agent's landed paths.
+func TestWarningInTheLandingWindow(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	other := filepath.Join(filepath.Dir(f.ws), "other")
+	run(t, filepath.Dir(f.ws), "clone", "-q", f.trunk, other)
+	put(t, other, "b.py", "landed by someone else\n")
+	run(t, other, "commit", "-qam", "landed")
+	run(t, other, "push", "-q", "origin", "HEAD:refs/heads/main") // the update-ref; no job_landed follows
+	run(t, f.ws, "pull", "-q", "--ff-only", "origin", "main")
+	f.acquire(t, "a.py")
+	put(t, f.ws, "a.py", "mine\n")
+	run(t, f.ws, "commit", "-qam", "work")
+	time.Sleep(burstWindow + 50*time.Millisecond)
+	if w := f.s.lookAtWorkspace(ctx, "a1", lease.WarnCall); w != nil {
+		t.Fatalf("warned inside the landing window with another agent's paths: %+v", w)
+	}
+	put(t, f.ws, "moved.py", "mine too\n") // still a real warning
+	time.Sleep(burstWindow + 50*time.Millisecond)
+	if w := f.s.lookAtWorkspace(ctx, "a1", lease.WarnCall); w == nil || !reflect.DeepEqual(w.OutOfLease, []string{"moved.py"}) {
+		t.Fatalf("want a warning naming moved.py only, got %+v", w)
 	}
 }

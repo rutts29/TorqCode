@@ -77,7 +77,7 @@ func DenyReason(e lease.Edit) string {
 	}
 	blocks := ""
 	if len(e.Blockers) > 0 {
-		blocks = " It blocks until the path is free."
+		blocks = " It waits briefly for the path, then says who holds it and when it frees: if it does not free, work on another part of your task that does not need that path meanwhile."
 	}
 	switch {
 	case e.Why == lease.EditFrozen:

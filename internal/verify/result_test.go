@@ -36,3 +36,15 @@ func TestFirstLinesBounds(t *testing.T) {
 		t.Fatalf("length %d", len(got))
 	}
 }
+
+func TestSummaryNamesTheTestsRunningAtATimeout(t *testing.T) {
+	raw := `{"verdict":"error","reasons":[{"code":"timeout","message":"tests/x.py::test_y still running at 900 s","tests":["tests/x.py::test_y"]}]}`
+	var r result
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	v := r.summary()
+	if len(v.Failing) != 1 || v.Failing[0].ID != "tests/x.py::test_y" || v.Summary != "timeout: tests/x.py::test_y still running at 900 s" {
+		t.Fatalf("failing %+v summary %q", v.Failing, v.Summary)
+	}
+}

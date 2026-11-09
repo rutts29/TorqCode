@@ -123,9 +123,88 @@ func TestLeaseInvariants(t *testing.T) {
 					t.Fatalf("step %d: Apply(%s) after Decide(%#v): %v", i, ev.Type, cmd, err)
 				}
 			}
+			serveAll(t, s, now) // the engine serves after every batch that frees paths
 			checkState(t, s, now, !skew)
+			checkIndexes(t, s, now)
+			checkQueue(t, s, now)
 		}
 	})
+}
+
+// serveAll runs Serve as the engine does, and checks its grants against the queue
+// before they are applied: oldest first, and none past an older ticket on its paths.
+func serveAll(t *rapid.T, s *State, now time.Time) {
+	evs, err := s.Decide(Serve{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkEvents(t, s, Serve{}, evs, now)
+	var last uint64
+	for _, ev := range evs {
+		if (ev.Type == LeaseGranted || ev.Type == LeaseExtended) && ev.Ticket != 0 {
+			if ev.Ticket <= last {
+				t.Fatalf("ticket %d served after ticket %d", ev.Ticket, last)
+			}
+			last = ev.Ticket
+		}
+	}
+	for _, ev := range evs {
+		if err := s.Apply(ev); err != nil {
+			t.Fatalf("Apply(%s) after Serve: %v", ev.Type, err)
+		}
+	}
+}
+
+// checkQueue: after Serve, no live ticket is left waiting that could be granted:
+// tickets are granted in creation order whenever their paths allow.
+func checkQueue(t *rapid.T, s *State, now time.Time) {
+	var older [][]string
+	for _, tk := range s.tickets(func(w Wait) bool { return w.Live(now) && w.Request != nil }) {
+		w := s.Waits[tk.Agent]
+		free := len(s.blockersOf(tk.Agent, w.Patterns, now)) == 0
+		for _, o := range older {
+			free = free && !anyOverlap(o, w.Patterns)
+		}
+		if free {
+			t.Fatalf("ticket %d of %s is free to grant and still waiting: %v", tk.Ticket, tk.Agent, w.Patterns)
+		}
+		older = append(older, w.Patterns)
+	}
+}
+
+// checkIndexes: the open set and the literal index answer exactly what a scan of
+// every lease ever granted answers, for every lease pattern as a request.
+func checkIndexes(t *rapid.T, s *State, now time.Time) {
+	var all []Lease
+	for id, l := range s.Leases {
+		_, in := s.open[l.Agent][id]
+		if in != (l.Status == Active || l.Status == Frozen) {
+			t.Fatalf("lease %s (%s): in the open set = %v", id, l.Status, in)
+		}
+		all = append(all, l)
+	}
+	all = byID(all)
+	n := 0
+	for _, c := range s.lits {
+		n += c
+	}
+	if n != len(s.byLit) {
+		t.Fatalf("literal counts sum to %d, index has %d entries", n, len(s.byLit))
+	}
+	for _, a := range agents {
+		for _, want := range leasePats {
+			var scan []Lease
+			for _, l := range all {
+				if l.Agent != a && l.Live(now) && anyOverlap(l.Patterns(), []string{want}) {
+					scan = append(scan, l)
+				}
+			}
+			got := s.overlapping([]string{want}, func(l Lease) bool { return l.Agent != a && l.Live(now) })
+			if fmt.Sprint(got) != fmt.Sprint(scan) {
+				t.Fatalf("overlapping(%q) for %s: index %v, scan %v", want, a, got, scan)
+			}
+		}
+	}
 }
 
 func mustApply(t *rapid.T, s *State, cmd Command, now time.Time) {
@@ -149,7 +228,7 @@ func genCommand(t *rapid.T, s *State) Command {
 	if s.Epoch > 0 {
 		leaseID = fmt.Sprintf("L%d", rapid.Uint64Range(1, s.Epoch).Draw(t, "lease"))
 	}
-	wait := WaitMode(rapid.IntRange(0, 3).Draw(t, "wait"))
+	wait := WaitMode(rapid.IntRange(0, 1).Draw(t, "wait"))
 	human := rapid.IntRange(0, 9).Draw(t, "human") == 0
 	switch rapid.IntRange(0, 11).Draw(t, "kind") {
 	case 0, 1, 2:
@@ -172,10 +251,13 @@ func genCommand(t *rapid.T, s *State) Command {
 		via := rapid.SampledFrom([]WarnVia{WarnCall, WarnSubmit, WarnCommit}).Draw(t, "via")
 		return WarnEdits{Agent: agent, Via: via, Paths: rapid.SliceOfNDistinct(rapid.SampledFrom(leasePats), 0, 3, rapid.ID[string]).Draw(t, "warned")}
 	default:
-		if rapid.Bool().Draw(t, "start") {
+		switch rapid.IntRange(0, 2).Draw(t, "other") {
+		case 0:
 			return Start{}
+		case 1:
+			return Serve{}
 		}
-		return EndWait{Agent: agent, Reason: "cancelled"}
+		return EndWait{Agent: agent, Reason: string(Dropped)}
 	}
 }
 
@@ -189,8 +271,19 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 				t.Fatalf("epoch did not increase: %d after %d", ev.Lease.Epoch, epoch)
 			}
 			epoch = ev.Lease.Epoch
-			if ev.Lease.Agent != cmd.Actor() {
+			if _, served := cmd.(Serve); served {
+				if w := s.Waits[ev.Lease.Agent]; ev.Ticket == 0 || w.Ticket != ev.Ticket {
+					t.Fatalf("Serve granted %s to %s without its ticket", ev.Lease.ID, ev.Lease.Agent)
+				}
+			} else if ev.Lease.Agent != cmd.Actor() {
 				t.Fatalf("%s for %s decided on behalf of %s", ev.Type, ev.Lease.Agent, cmd.Actor())
+			} else { // a request with no ticket is behind every live ticket on what it adds
+				added := minus(ev.Lease.Patterns(), s.Leases[ev.Lease.ID].Patterns())
+				for a, w := range s.Waits {
+					if a != ev.Lease.Agent && w.Live(now) && anyOverlap(w.Patterns, added) {
+						t.Fatalf("%s granted %v past %s's ticket %d on %v", ev.Lease.Agent, added, a, w.Ticket, w.Patterns)
+					}
+				}
 			}
 			if n := len(ev.Lease.Patterns()); n > testPolicy.MaxPatterns {
 				t.Fatalf("lease has %d patterns, cap is %d", n, testPolicy.MaxPatterns)
@@ -260,7 +353,7 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 					t.Fatalf("%s moved the first detection of %s from %v to %v", ev.Type, p, was, seen)
 				}
 			}
-		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded, WorkspaceCreated, WorkspaceDestroyed:
+		case AgentRegistered, DaemonStarted, LeaseExpired, WaitStarted, WaitEnded, WorkspaceCreated, WorkspaceDestroyed, Exported:
 		}
 	}
 }
@@ -298,7 +391,7 @@ func checkState(t *rapid.T, s *State, now time.Time, monotonic bool) {
 	// is not already broken by a marked victim.
 	if monotonic {
 		for a, w := range s.Waits {
-			if w.Victim {
+			if w.Victim || !w.Live(now) { // a lapsed ticket holds no place and has no edges
 				continue
 			}
 			if c := s.cycle(a, w.Patterns, nil, now); c != nil {
@@ -321,7 +414,7 @@ func TestWaitCyclesAlwaysBroken(t *testing.T) {
 		deadlocks := 0
 		for range rapid.IntRange(1, 40).Draw(t, "steps") {
 			agent := rapid.SampledFrom(agents).Draw(t, "agent")
-			var cmd Command = Acquire{Agent: agent, Paths: []string{rapid.SampledFrom(hubs).Draw(t, "hub")}, Wait: WaitMode(rapid.IntRange(1, 2).Draw(t, "wait"))}
+			var cmd Command = Acquire{Agent: agent, Paths: []string{rapid.SampledFrom(hubs).Draw(t, "hub")}, Wait: StartWait}
 			if rapid.IntRange(0, 5).Draw(t, "release") == 0 && s.Epoch > 0 {
 				cmd = Release{Agent: agent, LeaseID: fmt.Sprintf("L%d", rapid.Uint64Range(1, s.Epoch).Draw(t, "lease"))}
 			}

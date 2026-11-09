@@ -14,6 +14,14 @@ import (
 type Client struct {
 	hc    *http.Client
 	token string
+	human string // the human's token, sent in HumanHeader: a human approved this call
+}
+
+// ApprovedBy returns a client whose calls carry the human's approval.
+func (c *Client) ApprovedBy(humanToken string) *Client {
+	d := *c
+	d.human = humanToken
+	return &d
 }
 
 // NewClient returns a client for the socket; token may be empty (human view).
@@ -54,6 +62,9 @@ func (c *Client) Call(ctx context.Context, method, path, key string, in, out any
 	}
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
+	}
+	if c.human != "" {
+		req.Header.Set(HumanHeader, c.human)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {

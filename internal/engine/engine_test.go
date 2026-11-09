@@ -13,6 +13,7 @@ import (
 
 	"github.com/rutts29/fleet/internal/eventlog"
 	"github.com/rutts29/fleet/internal/lease"
+	"github.com/rutts29/fleet/internal/queue"
 	"pgregory.net/rapid"
 )
 
@@ -94,8 +95,7 @@ func TestReplayRebuildsIdenticalState(t *testing.T) {
 			default:
 				cmd = lease.Reap{}
 			}
-			seq := 0 // exec directly so recorded waits are exercised too
-			if _, err := e.exec(ctx, NewKey(), &seq, cmd); err != nil && !errors.Is(err, lease.ErrUnknownLease) &&
+			if _, err := e.exec(ctx, NewKey(), cmd); err != nil && !errors.Is(err, lease.ErrUnknownLease) &&
 				!errors.Is(err, lease.ErrNoPaths) && !errors.Is(err, lease.ErrAlreadyWaiting) {
 				rt.Fatal(err)
 			}
@@ -170,7 +170,7 @@ func TestBlockingAcquireGrantedOnRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := goDo(e, ctx, lease.Acquire{Agent: "a2", Paths: []string{"rich/table.py"}}, time.Minute)
-	if err := e.Await(ctx, waitingCond("a2")); err != nil {
+	if err := e.Await(ctx, "", waitingCond("a2")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Do(ctx, NewKey(), lease.Release{Agent: "a1", LeaseID: held.Lease.ID}, 0); err != nil {
@@ -193,7 +193,7 @@ func TestBlockedVictimIsWokenWithDeadlock(t *testing.T) {
 		}
 	}
 	a1 := goDo(e, ctx, lease.Acquire{Agent: "a1", Paths: []string{"y"}}, time.Minute)
-	if err := e.Await(ctx, waitingCond("a1")); err != nil {
+	if err := e.Await(ctx, "", waitingCond("a1")); err != nil {
 		t.Fatal(err)
 	}
 	a2 := goDo(e, ctx, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, time.Minute)
@@ -207,34 +207,6 @@ func TestBlockedVictimIsWokenWithDeadlock(t *testing.T) {
 	if got := <-a2; got.err != nil || got.res.Lease == nil {
 		t.Fatalf("a2: want grant after a1 released, got %+v, denial %+v, %v", got.res, got.res.Denial, got.err)
 	}
-}
-
-func TestWaitTimeoutAndCancel(t *testing.T) {
-	ctx := context.Background()
-	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
-	defer func() { _ = log.Close() }()
-	register(t, e, "a1", "a2")
-	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Goal: "hold", Paths: []string{"x"}}, 0); err != nil {
-		t.Fatal(err)
-	}
-	res, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"x"}}, 30*time.Millisecond)
-	if err != nil || res.Denial == nil || res.Denial.Reason != lease.Timeout || res.Denial.Blockers[0].Goal != "hold" {
-		t.Fatalf("want timeout naming the holder, got %+v %v", res, err)
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	done := goDo(e, cctx, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, time.Minute)
-	if err := e.Await(ctx, waitingCond("a2")); err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	if got := <-done; !errors.Is(got.err, context.Canceled) {
-		t.Fatalf("want cancelled, got %+v %v", got.res, got.err)
-	}
-	e.View(func(s *State, _ time.Time, _ int64) {
-		if len(s.Lease.Waits) != 0 {
-			t.Fatalf("cancelled wait left in state: %+v", s.Lease.Waits)
-		}
-	})
 }
 
 // TestClockSteppingBackDoesNotMoveTime: the host's wall clock was seen
@@ -258,69 +230,301 @@ func TestClockSteppingBackDoesNotMoveTime(t *testing.T) {
 	}
 }
 
-// TestParallelCallLeavesTheWaitAlone is the rule for parallel tool calls: while
-// an agent's request is blocked, another acquire is refused and leaves no trace,
-// and reads, edit checks and releases go through. The blocked call still gets its
-// lease when the path frees, with exactly one wait on record.
-func TestParallelCallLeavesTheWaitAlone(t *testing.T) {
+// A wait that runs out leaves the ticket in place: the answer is queued, with the
+// holder and the ticket to wait on, and the client leaving does not drop it either.
+func TestWaitTimeoutKeepsTheTicket(t *testing.T) {
 	ctx := context.Background()
-	clock := &fakeClock{t: time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)}
-	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), clock.Now)
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
 	defer func() { _ = log.Close() }()
 	register(t, e, "a1", "a2")
-	held, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"held.py"}}, 0)
+	held, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Goal: "hold", Paths: []string{"x"}}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting := func(st *State, _ time.Time) bool { _, ok := st.Lease.Waits["a1"]; return ok }
-	res := make(chan Result, 1)
+	res, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"x"}}, 30*time.Millisecond)
+	if err != nil || res.Denial == nil || res.Denial.Reason != lease.Queued || res.Denial.Ticket != 1 || res.Denial.Position != 1 || res.Denial.Blockers[0].Goal != "hold" {
+		t.Fatalf("want queued naming the holder, got %+v %v", res.Denial, err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := e.WaitTicket(cctx, "a2", 1, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a client that left: %v", err)
+	}
+	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"x", "y"}}, time.Minute); !errors.Is(err, lease.ErrAlreadyWaiting) {
+		t.Fatalf("one ticket per agent: %v", err)
+	}
+	if _, err := e.Do(ctx, NewKey(), lease.Release{Agent: "a1", LeaseID: held.Lease.ID}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.WaitTicket(ctx, "a2", 1, time.Minute)
+	if err != nil || got.Lease == nil || got.Lease.Agent != "a2" {
+		t.Fatalf("granted while nobody was waiting on it: %+v %v", got, err)
+	}
+	if !got.Lease.ExpiresAt.After(time.Now().Add(lease.DefaultPolicy().TTL - time.Minute)) {
+		t.Fatalf("waiting on the ticket confirms the grant: a full TTL, got %v", got.Lease.ExpiresAt)
+	}
+}
+
+// The ticket call returns within one tick of the release, and a dropped ticket
+// answers dropped (review F: blocking is free, polling is not).
+func TestTicketWaitReturnsOnGrantAndOnDrop(t *testing.T) {
+	ctx := context.Background()
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
+	defer func() { _ = log.Close() }()
+	register(t, e, "h", "w")
+	held, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "h", Paths: []string{"hub.py"}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "w", Paths: []string{"hub.py"}}, time.Millisecond)
+	if err != nil || q.Denial == nil || q.Denial.Reason != lease.Queued {
+		t.Fatalf("queued: %+v %v", q, err)
+	}
+	type answer struct {
+		res Result
+		err error
+		at  time.Time
+	}
+	done := make(chan answer, 1)
 	go func() {
-		r, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"held.py"}}, time.Minute)
-		if err != nil {
-			t.Error(err)
-		}
-		res <- r
+		r, err := e.WaitTicket(ctx, "w", q.Denial.Ticket, time.Minute)
+		done <- answer{r, err, time.Now()}
 	}()
-	if err := e.Await(ctx, waiting); err != nil {
+	time.Sleep(50 * time.Millisecond) // the call is blocked server-side
+	released := time.Now()
+	if _, err := e.Do(ctx, NewKey(), lease.Release{Agent: "h", LeaseID: held.Lease.ID}, 0); err != nil {
 		t.Fatal(err)
 	}
-	before := eventCount(t, e)
-	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"free.py"}}, 0); !errors.Is(err, lease.ErrAlreadyWaiting) {
-		t.Fatalf("parallel acquire: err = %v", err)
+	a := <-done
+	if a.err != nil || a.res.Lease == nil || a.res.Lease.Agent != "w" {
+		t.Fatalf("want the grant, got %+v %v", a.res, a.err)
 	}
-	if _, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"free.py"}}, time.Minute); !errors.Is(err, lease.ErrAlreadyWaiting) {
-		t.Fatalf("parallel waiting acquire: err = %v", err)
+	if took := a.at.Sub(released); took > 100*time.Millisecond {
+		t.Fatalf("the blocked call answered %v after the release", took)
 	}
-	if got := eventCount(t, e); got != before {
-		t.Fatalf("a refused call wrote %d events", got-before)
+	if _, err := e.WaitTicket(ctx, "h", q.Denial.Ticket, 0); !errors.Is(err, ErrUnknownTicket) {
+		t.Fatalf("another agent's ticket: %v", err)
 	}
-	check, err := e.Do(ctx, NewKey(), lease.EditCheck{Agent: "a1", Path: "held.py"}, 0)
-	if err != nil || check.Edit == nil || check.Edit.Why != lease.EditHeld {
-		t.Fatalf("the hook during a wait: %+v, %v", check, err)
+	// A second ticket, dropped by its agent while a call waits on it.
+	q2, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "h", Paths: []string{"hub.py"}}, time.Millisecond)
+	if err != nil || q2.Denial == nil || q2.Denial.Reason != lease.Queued {
+		t.Fatalf("queued behind w: %+v %v", q2, err)
 	}
-	if _, err := e.Do(ctx, NewKey(), lease.Release{Agent: "a2", LeaseID: held.Lease.ID}, 0); err != nil {
+	go func() {
+		r, err := e.WaitTicket(ctx, "h", q2.Denial.Ticket, time.Minute)
+		done <- answer{r, err, time.Now()}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := e.Do(ctx, NewKey(), lease.EndWait{Agent: "h", Reason: string(lease.Dropped)}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-res; r.Lease == nil || r.Lease.Agent != "a1" {
-		t.Fatalf("the blocked call: %+v", r)
+	if a := <-done; a.err != nil || a.res.Denial == nil || a.res.Denial.Reason != lease.Dropped {
+		t.Fatalf("want dropped, got %+v %v", a.res, a.err)
 	}
-	evs, err := e.Events(ctx, 0, 1000)
-	if err != nil {
+}
+
+// Tickets are served in the order they were taken, whatever order their agents
+// call in: W2 asking first after the release does not get the path past W1.
+func TestTicketsAreServedFirstComeFirstServed(t *testing.T) {
+	ctx := context.Background()
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
+	defer func() { _ = log.Close() }()
+	register(t, e, "h", "w1", "w2")
+	held, _ := e.Do(ctx, NewKey(), lease.Acquire{Agent: "h", Paths: []string{"hub.py"}}, 0)
+	for _, a := range []string{"w1", "w2"} {
+		if _, err := e.exec(ctx, NewKey(), lease.Acquire{Agent: a, Paths: []string{"hub.py"}, Wait: lease.StartWait}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.exec(ctx, NewKey(), lease.Release{Agent: "h", LeaseID: held.Lease.ID}); err != nil {
 		t.Fatal(err)
 	}
-	counts := map[string]int{}
-	var reason string
-	for _, ev := range evs {
-		counts[ev.Type]++
-		if ev.Type == string(lease.WaitEnded) {
-			var p lease.Event
-			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+	w2, err := e.exec(ctx, NewKey(), lease.Acquire{Agent: "w2", Paths: []string{"hub.py"}})
+	if err != nil || w2.Lease != nil || w2.Denial == nil || w2.Denial.Blockers[0].Agent != "w1" {
+		t.Fatalf("w2 asks first and is still behind w1: %+v %v", w2, err)
+	}
+	w1, err := e.WaitTicket(ctx, "w1", 1, 0)
+	if err != nil || w1.Lease == nil {
+		t.Fatalf("w1 was served at the release: %+v %v", w1, err)
+	}
+}
+
+// TestCutWaitIsRetriedUnderItsKey: a blocked acquire whose call is cut (fleetd
+// restarted, or its client left) keeps its ticket; a retry under the same key
+// answers with the ticket as it stands, never 409 "still waiting" (scale finding 4,
+// review B3) and never an empty 200 (finding 5, review B4), and with a wait it waits again.
+func TestCutWaitIsRetriedUnderItsKey(t *testing.T) {
+	for _, restart := range []bool{true, false} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "e.db")
+			e, log := openEngine(t, path, time.Now)
+			register(t, e, "a1", "a2")
+			held, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Goal: "hold", Paths: []string{"x"}}, 0)
+			if err != nil {
 				t.Fatal(err)
 			}
-			reason = p.Reason
+			key := NewKey()
+			cctx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.Do(cctx, key, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, time.Minute)
+				done <- err
+			}()
+			if err := e.Await(ctx, "", waitingCond("a2")); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("cut: %v", err)
+			}
+			if restart {
+				if err := log.Close(); err != nil {
+					t.Fatal(err)
+				}
+				e, log = openEngine(t, path, time.Now)
+			}
+			defer func() { _ = log.Close() }()
+			again, err := e.Do(ctx, key, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, 0)
+			if err != nil || !again.Replayed || again.Denial == nil || again.Denial.Reason != lease.Queued || again.Denial.Blockers[0].Goal != "hold" {
+				t.Fatalf("replay of the cut key: %+v %v", again, err)
+			}
+			go func() {
+				time.Sleep(20 * time.Millisecond)
+				_, _ = e.Do(ctx, NewKey(), lease.Release{Agent: "a1", LeaseID: held.Lease.ID}, 0)
+			}()
+			got, err := e.Do(ctx, key, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, time.Minute)
+			if err != nil || got.Lease == nil || got.Lease.Agent != "a2" {
+				t.Fatalf("retry with a wait gets the grant: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+// TestKeyIsBoundToAgentAndKind: a key replayed by another agent or for another
+// kind of request is refused, not answered with someone else's result (review B5).
+func TestKeyIsBoundToAgentAndKind(t *testing.T) {
+	ctx := context.Background()
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
+	defer func() { _ = log.Close() }()
+	register(t, e, "a1", "a2")
+	key := NewKey()
+	got, err := e.Do(ctx, key, lease.Acquire{Agent: "a1", Paths: []string{"x"}}, 0)
+	if err != nil || got.Lease == nil {
+		t.Fatal(got, err)
+	}
+	if again, err := e.Do(ctx, key, lease.Acquire{Agent: "a1", Paths: []string{"x"}}, 0); err != nil || !again.Replayed || again.Lease.ID != got.Lease.ID {
+		t.Fatalf("the same request replays: %+v %v", again, err)
+	}
+	if _, err := e.Do(ctx, key, lease.Acquire{Agent: "a2", Paths: []string{"x"}}, 0); !errors.Is(err, ErrKeyReused) {
+		t.Fatalf("another agent: %v", err)
+	}
+	if _, err := e.Do(ctx, key, lease.Release{Agent: "a1", LeaseID: got.Lease.ID}, 0); !errors.Is(err, ErrKeyReused) {
+		t.Fatalf("another command: %v", err)
+	}
+}
+
+// TestClockCorrectionDoesNotFreezeTime (review E, B6): the wall clock jumps 2 h
+// ahead and is corrected. Daemon time does not stand still at the +2 h reading:
+// it keeps running at the real rate, so a lease granted after the correction
+// lapses one real TTL later, not TTL plus the step.
+func TestClockCorrectionDoesNotFreezeTime(t *testing.T) {
+	ctx := context.Background()
+	wall := &fakeClock{t: time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)}
+	mono := &fakeClock{t: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)} // real elapsed time
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), wall.Now)
+	defer func() { _ = log.Close() }()
+	e.mu.Lock()
+	e.mono, e.lastMono = mono.Now, time.Time{}
+	e.mu.Unlock()
+	register(t, e, "a1", "a2")
+	step := 2 * time.Hour
+	wall.Add(step) // the step forward
+	if _, err := e.Do(ctx, NewKey(), lease.Touch{Agent: "a1"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	wall.Add(-step) // and its correction
+	mono.Add(time.Second)
+	wall.Add(time.Second)
+	l, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"x"}}, 0)
+	if err != nil || l.Lease == nil {
+		t.Fatal(l, err)
+	}
+	ttl := lease.DefaultPolicy().TTL
+	mono.Add(ttl) // one real TTL later, with the wall clock still behind the records
+	wall.Add(ttl)
+	got, err := e.Do(ctx, NewKey(), lease.Acquire{Agent: "a2", Paths: []string{"x"}}, 0)
+	if err != nil || got.Lease == nil {
+		t.Fatalf("a1's lease must have lapsed one real TTL after its grant: %+v %v", got.Denial, err)
+	}
+	var now time.Time
+	e.View(func(_ *State, n time.Time, _ int64) { now = n })
+	if want := wall.Now().Add(step); !now.Equal(want) {
+		t.Fatalf("daemon time %v: want the wall clock plus the step, still running (%v)", now, want)
+	}
+}
+
+// TestDigestWindowMatchesTheLog: the in-memory digest answers exactly what a scan of
+// the log answers, for every cursor, inside the window and beyond it.
+func TestDigestWindowMatchesTheLog(t *testing.T) {
+	ctx := context.Background()
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
+	defer func() { _ = log.Close() }()
+	// Landings straight into the log, each between two other events. A real
+	// job_landed needs a whole lane behind it; the window only reads its id and digest.
+	n := digestWindow + 5
+	rows := make([]eventlog.Event, 0, 2*n)
+	for i := range n {
+		for _, typ := range []string{string(lease.DaemonStarted), string(queue.JobLanded)} {
+			payload := `{}`
+			if typ == string(queue.JobLanded) {
+				payload = fmt.Sprintf(`{"job":"J%d","digest":{"job":"J%d","agent":"a"}}`, i, i)
+			}
+			rows = append(rows, eventlog.Event{Type: typ, SchemaVersion: schemaVersion, IdempotencyKey: eventlog.Key(NewKey(), 0),
+				Actor: "fleetd", Payload: json.RawMessage(payload), CreatedAt: time.Now().UTC()})
 		}
 	}
-	if counts[string(lease.WaitStarted)] != 1 || counts[string(lease.WaitEnded)] != 1 || reason != "granted" {
-		t.Fatalf("wait events: %v, ended as %q", counts, reason)
+	stored, err := log.Append(ctx, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	for _, row := range stored {
+		ev, err := decode(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.state.Digests.record(row.ID, ev) // what Replay and exec do after Apply
+	}
+	e.lastID = stored[len(stored)-1].ID
+	e.mu.Unlock()
+	if got := len(e.state.Digests.entries); got != digestWindow || e.state.Digests.floor == 0 {
+		t.Fatalf("window: %d entries, floor %d", got, e.state.Digests.floor)
+	}
+	scan := func(since int64) ([]DigestEntry, int64) { // the log-only answer
+		e.mu.Lock()
+		saved := e.state.Digests.floor
+		e.state.Digests.floor = 1 << 62
+		e.mu.Unlock()
+		defer func() { e.mu.Lock(); e.state.Digests.floor = saved; e.mu.Unlock() }()
+		out, cursor, err := e.Digest(ctx, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, cursor
+	}
+	last := eventCount(t, e)
+	for _, since := range []int64{0, 1, 2, e.state.Digests.floor - 1, e.state.Digests.floor, e.state.Digests.floor + 1, last - 3, last, last + 7} {
+		got, gc, err := e.Digest(ctx, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wc := scan(since)
+		if !reflect.DeepEqual(got, want) || gc != wc {
+			t.Fatalf("since %d: memory %d entries cursor %d, log %d entries cursor %d", since, len(got), gc, len(want), wc)
+		}
+	}
+	if got, _, _ := e.Digest(ctx, 0); len(got) != n {
+		t.Fatalf("from 0: %d entries, want %d", len(got), n)
 	}
 }
