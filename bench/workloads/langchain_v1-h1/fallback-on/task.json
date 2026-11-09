@@ -1,0 +1,127 @@
+{
+  "id": "fallback-on",
+  "order": 7,
+  "title": "Fall back only on the errors that call for it",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "",
+      "labels": [],
+      "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). Motivated by how ModelFallbackMiddleware treats every exception as retryable at the pin (model_fallback.py, wrap_model_call)."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "fallback_on",
+        "model_fallback\" in response_metadata",
+        "_record_fallback"
+      ],
+      "pr_searches": [
+        "fallback_on",
+        "ModelFallbackMiddleware exception types",
+        "ModelFallbackMiddleware retry_on",
+        "fallback specific exceptions",
+        "fallback which model"
+      ],
+      "findings": "No exception filter and no record of the answering model at the pin. No PR adds either: the searches find only #38960/#38894 (ModelRetryMiddleware re-raises non-retryable errors, a different middleware), #38882 (GraphInterrupt propagation through retry/fallback, merged and already at the pin) and #38973 (lazy fallback model init, closed, a different feature)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/model_fallback.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_fallback_on.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/model_fallback.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_fallback_on.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_non_matching_error_propagates_without_trying_fallbacks",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_single_class_and_predicate_forms",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_fallback_error_that_does_not_match_stops_the_chain",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_record_lists_every_failed_attempt",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_record_with_default_fallback_on_and_absent_when_primary_answers",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_async_path_matches_sync",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_invalid_fallback_on_is_rejected",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_fallback_on.py::test_interrupts_are_never_passed_to_fallback_on",
+        "expect_on_trunk": "fallback_on|assert None ==",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ModelFallbackMiddleware.fallback_on",
+    "fallback_on",
+    "model_fallback",
+    "attempt",
+    "failures",
+    "error",
+    "message"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "fallback_on",
+      "path": "libs/langchain_v1/langchain"
+    },
+    {
+      "token": "\"model_fallback\"",
+      "path": "libs/langchain_v1/langchain"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 87,
+    "solution_patch_lines": 185,
+    "hidden_test_lines": 182,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "letting a model-fallback middleware for an agent fall back only for selected exception kinds (others propagate at once without calling later models), and recording on the answering model's message which attempt answered and which earlier attempts failed with what error.",
+    "names": [
+      "fallback_on",
+      "model_fallback",
+      "failures"
+    ]
+  }
+}

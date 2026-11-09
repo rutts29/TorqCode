@@ -1,0 +1,266 @@
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..07dcb9c 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -121,6 +121,12 @@ if TYPE_CHECKING:
+         Awaitable[_ComposedExtendedModelResponse],
+     ]
+ 
++    DynamicResponseFormat = Callable[
++        [Any, Runtime[Any]],
++        ResponseFormat[Any] | type | dict[str, Any] | None,
++    ]
++    """Picks the response format for each model call from the state and runtime."""
++
+ 
+ STRUCTURED_OUTPUT_ERROR_TEMPLATE = "Error: {error}\n Please fix your mistakes."
+ 
+@@ -873,7 +879,10 @@ def create_agent(
+     *,
+     system_prompt: str | SystemMessage | None = None,
+     middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (),
+-    response_format: ResponseFormat[ResponseT] | type[ResponseT] | None = None,
++    response_format: ResponseFormat[ResponseT]
++    | type[ResponseT]
++    | DynamicResponseFormat
++    | None = None,
+     state_schema: type[AgentState[ResponseT]] | None = None,
+     context_schema: type[ContextT] | None = None,
+     checkpointer: Checkpointer | None = None,
+@@ -895,7 +904,11 @@ def create_agent(
+     *,
+     system_prompt: str | SystemMessage | None = None,
+     middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (),
+-    response_format: ResponseFormat[ResponseT] | type[ResponseT] | dict[str, Any] | None = None,
++    response_format: ResponseFormat[ResponseT]
++    | type[ResponseT]
++    | dict[str, Any]
++    | DynamicResponseFormat
++    | None = None,
+     state_schema: type[AgentState[ResponseT]] | None = None,
+     context_schema: type[ContextT] | None = None,
+     checkpointer: Checkpointer | None = None,
+@@ -961,6 +974,11 @@ def create_agent(
+             Raw schemas will be wrapped in an appropriate strategy based on model
+             capabilities.
+ 
++            Can also be a callable `(state, runtime) -> format | None` that picks the
++            format for each model call, before `wrap_model_call` middleware runs. It
++            may return anything accepted statically, including schemas not known when
++            the agent is built, or `None` for no structured output on that call.
++
+             !!! tip ""
+ 
+                 See the [Structured output](https://docs.langchain.com/oss/python/langchain/structured-output)
+@@ -1064,11 +1082,16 @@ def create_agent(
+     # AutoStrategy is converted to ToolStrategy upfront to calculate tools during agent creation,
+     # but may be replaced with ProviderStrategy later based on model capabilities.
+     initial_response_format: ToolStrategy[Any] | ProviderStrategy[Any] | AutoStrategy[Any] | None
++    dynamic_response_format: DynamicResponseFormat | None = None
+     if response_format is None:
+         initial_response_format = None
+     elif isinstance(response_format, (ToolStrategy, ProviderStrategy, AutoStrategy)):
+         # Explicit Tool/Provider strategy, or AutoStrategy for later capability detection
+         initial_response_format = response_format
++    elif callable(response_format) and not isinstance(response_format, type):
++        # Resolved per model call from the state; schemas are bound when they appear
++        dynamic_response_format = response_format
++        initial_response_format = None
+     else:
+         # Raw schema - wrap in AutoStrategy to enable auto-detection
+         initial_response_format = AutoStrategy(schema=response_format)
+@@ -1277,8 +1300,9 @@ def create_agent(
+             and isinstance(output, AIMessage)
+             and output.tool_calls
+         ):
++            output_bindings = _output_bindings(effective_response_format)
+             structured_tool_calls = [
+-                tc for tc in output.tool_calls if tc["name"] in structured_output_tools
++                tc for tc in output.tool_calls if tc["name"] in output_bindings
+             ]
+ 
+             if structured_tool_calls:
+@@ -1307,7 +1331,7 @@ def create_agent(
+                 # Handle single structured output
+                 tool_call = structured_tool_calls[0]
+                 try:
+-                    structured_tool_binding = structured_output_tools[tool_call["name"]]
++                    structured_tool_binding = output_bindings[tool_call["name"]]
+                     structured_response = structured_tool_binding.parse(tool_call["args"])
+ 
+                     tool_message_content = (
+@@ -1347,6 +1371,33 @@ def create_agent(
+ 
+         return {"messages": [output]}
+ 
++    def _output_bindings(
++        strategy: ToolStrategy[Any],
++    ) -> dict[str, OutputToolBinding[Any]]:
++        """Structured-output tool bindings for a `ToolStrategy` used on a model call.
++
++        A static response format uses the bindings declared when the agent was built.
++        A dynamic one may name any schema, so missing bindings are built on demand.
++        """
++        if dynamic_response_format is None:
++            return structured_output_tools
++        return {
++            spec.name: structured_output_tools.get(spec.name)
++            or OutputToolBinding.from_schema_spec(spec)
++            for spec in strategy.schema_specs
++        }
++
++    def _resolve_response_format(
++        state: AgentState[Any], runtime: Runtime[ContextT]
++    ) -> ResponseFormat[Any] | None:
++        """The response format for one model call: static, or picked from the state."""
++        if dynamic_response_format is None:
++            return initial_response_format
++        resolved = dynamic_response_format(state, runtime)
++        if resolved is None or isinstance(resolved, (ToolStrategy, ProviderStrategy, AutoStrategy)):
++            return resolved
++        return AutoStrategy(schema=resolved)
++
+     def _get_bound_model(
+         request: ModelRequest[ContextT],
+     ) -> tuple[Runnable[Any, Any], ResponseFormat[Any] | None]:
+@@ -1434,7 +1485,7 @@ def create_agent(
+             narrowed_tool_names = {spec.name for spec in effective_response_format.schema_specs}
+             structured_tools = [
+                 info.tool
+-                for name, info in structured_output_tools.items()
++                for name, info in _output_bindings(effective_response_format).items()
+                 if name in narrowed_tool_names
+             ]
+             final_tools.extend(structured_tools)
+@@ -1461,9 +1512,9 @@ def create_agent(
+             # response format. Middleware is allowed to change the response format
+             # to a subset of the original structured tools when using ToolStrategy,
+             # but not to add new structured tools that weren't declared upfront.
+-            # Compute output binding
++            # Compute output binding (a dynamic response format may name any schema)
+             for tc in effective_response_format.schema_specs:
+-                if tc.name not in structured_output_tools:
++                if dynamic_response_format is None and tc.name not in structured_output_tools:
+                     msg = (
+                         f"ToolStrategy specifies tool '{tc.name}' "
+                         "which wasn't declared in the original "
+@@ -1472,7 +1523,9 @@ def create_agent(
+                     raise ValueError(msg)
+ 
+             # Force tool use if we have structured output tools
+-            tool_choice = "any" if structured_output_tools else request.tool_choice
++            tool_choice = (
++                "any" if _output_bindings(effective_response_format) else request.tool_choice
++            )
+             return (
+                 request.model.bind_tools(
+                     final_tools, tool_choice=tool_choice, **request.model_settings
+@@ -1524,14 +1577,16 @@ def create_agent(
+             model=model,
+             tools=default_tools,
+             system_message=system_message,
+-            response_format=initial_response_format,
++            response_format=_resolve_response_format(state, runtime),
+             messages=messages,
+             tool_choice=None,
+             state=state,
+             runtime=runtime,
+         )
+ 
+-        has_structured_output = initial_response_format is not None
++        has_structured_output = (
++            initial_response_format is not None or dynamic_response_format is not None
++        )
+         if wrap_model_call_handler is None:
+             model_response = _execute_model_sync(request)
+             return _build_commands(
+@@ -1583,14 +1638,16 @@ def create_agent(
+             model=model,
+             tools=default_tools,
+             system_message=system_message,
+-            response_format=initial_response_format,
++            response_format=_resolve_response_format(state, runtime),
+             messages=messages,
+             tool_choice=None,
+             state=state,
+             runtime=runtime,
+         )
+ 
+-        has_structured_output = initial_response_format is not None
++        has_structured_output = (
++            initial_response_format is not None or dynamic_response_format is not None
++        )
+         if awrap_model_call_handler is None:
+             model_response = await _execute_model_async(request)
+             return _build_commands(
+@@ -1749,6 +1806,7 @@ def create_agent(
+         if (
+             any(tool.return_direct for tool in tool_node.tools_by_name.values())
+             or structured_output_tools
++            or dynamic_response_format is not None
+         ):
+             tools_to_model_destinations.append(exit_node)
+ 
+@@ -1756,6 +1814,7 @@ def create_agent(
+             "tools",
+             RunnableCallable(
+                 _make_tools_to_model_edge(
++                    end_on_structured_response=dynamic_response_format is not None,
+                     tool_node=tool_node,
+                     model_destination=loop_entry_node,
+                     structured_output_tools=structured_output_tools,
+@@ -1784,11 +1843,12 @@ def create_agent(
+             ),
+             model_to_tools_destinations,
+         )
+-    elif len(structured_output_tools) > 0:
++    elif len(structured_output_tools) > 0 or dynamic_response_format is not None:
+         graph.add_conditional_edges(
+             loop_exit_node,
+             RunnableCallable(
+                 _make_model_to_model_edge(
++                    end_on_text_answer=dynamic_response_format is not None,
+                     model_destination=loop_entry_node,
+                     end_destination=exit_node,
+                 ),
+@@ -2046,6 +2106,7 @@ def _make_model_to_model_edge(
+     *,
+     model_destination: str,
+     end_destination: str,
++    end_on_text_answer: bool = False,
+ ) -> Callable[[dict[str, Any]], str | list[Send] | None]:
+     def model_to_model(
+         state: dict[str, Any],
+@@ -2062,6 +2123,13 @@ def _make_model_to_model_edge(
+         if state.get("structured_response") is not None:
+             return end_destination
+ 
++        # 2b. With a dynamic response format, a call may have no structured output:
++        # a text answer without tool calls ends the run
++        if end_on_text_answer:
++            last_ai_message, _ = _fetch_last_ai_and_tool_messages(state["messages"])
++            if last_ai_message is None or not last_ai_message.tool_calls:
++                return end_destination
++
+         # 3. Default: Continue the loop, there may have been an issue with structured
+         # output generation, so we need to retry
+         return model_destination
+@@ -2075,6 +2143,7 @@ def _make_tools_to_model_edge(
+     model_destination: str,
+     structured_output_tools: dict[str, OutputToolBinding[Any]],
+     end_destination: str,
++    end_on_structured_response: bool = False,
+ ) -> Callable[[dict[str, Any]], str | None]:
+     def tools_to_model(state: dict[str, Any]) -> str | None:
+         last_ai_message, tool_messages = _fetch_last_ai_and_tool_messages(state["messages"])
+@@ -2102,6 +2171,10 @@ def _make_tools_to_model_edge(
+         # 3. Exit condition: A structured output tool was executed
+         if any(t.name in structured_output_tools and t.status != "error" for t in tool_messages):
+             return end_destination
++        if end_on_structured_response and state.get("structured_response") is not None:
++            # A dynamic response format's schemas are not known upfront, but the model
++            # call that produced the structured response cleared any stale one.
++            return end_destination
+ 
+         # 4. Default: Continue the loop
+         #    Tool execution completed successfully, route back to the model

@@ -1,0 +1,14 @@
+{
+  "title": "Give a tool only the state it declares",
+  "issue": {"number": 33727, "url": "https://github.com/langchain-ai/langchain/issues/33727", "labels": ["langchain", "feature request", "internal"]},
+  "novelty": {"grep_at_pin": ["is_typeddict under libs/langchain_v1/langchain", "_tool_state_scope", "state scoping in factory.py"], "pr_searches": ["33727", "ToolRuntime subset state", "ToolRuntime StateT", "tool state schema subset", "issue timeline cross-references"], "findings": "At the pin ToolRuntime.state is always the full graph state. No PR in this repo implements #33727; the only cross-reference is langgraph PR #6631 (closed, unmerged, 'Custom Injection for ToolRuntime', in the langgraph repo: a different layer and mechanism). #33546 (merged, at the pin) only made ToolRuntime[ContextT, StateT] injectable as a generic. The scoping-by-annotation design is the spec's own; the issue states the need and leaves the solution open."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/factory.py"],
+  "interface": ["ToolRuntime", "TypedDict", "AgentState", "InjectedState", "runtime", "state", "wrap_tool_call", "create_agent", "state_schema"],
+  "modules": [],
+  "leak": [["_tool_state_scope", "libs/langchain_v1"], ["tool_state_scopes", "libs/langchain_v1"]],
+  "expect_on_trunk": "scoped state",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "making an agent tool receive, in its injected runtime's state, only the keys of the TypedDict it names as the state type parameter of its runtime annotation, while middleware still sees the full state.",
+            "names": ["ToolRuntime", "scope"]}
+}

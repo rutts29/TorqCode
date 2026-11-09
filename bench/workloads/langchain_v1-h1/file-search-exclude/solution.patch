@@ -1,0 +1,172 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/file_search.py b/libs/langchain_v1/langchain/agents/middleware/file_search.py
+index 8965101..1a0f247 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/file_search.py
++++ b/libs/langchain_v1/langchain/agents/middleware/file_search.py
+@@ -15,12 +15,15 @@ import subprocess
+ from contextlib import suppress
+ from datetime import datetime, timezone
+ from pathlib import Path
+-from typing import Literal
++from typing import TYPE_CHECKING, Literal
+ 
+ from langchain_core.tools import tool
+ 
+ from langchain.agents.middleware.types import AgentMiddleware, AgentState, ContextT, ResponseT
+ 
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
+ 
+ def _is_within_root(candidate: Path, root: Path) -> bool:
+     """Return True iff `candidate` resolves to a path inside `root` (symlinks resolved).
+@@ -136,6 +139,8 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+         root_path: str,
+         use_ripgrep: bool = True,
+         max_file_size_mb: int = 10,
++        exclude: Sequence[str] = (),
++        max_results: int | None = None,
+     ) -> None:
+         """Initialize the search middleware.
+ 
+@@ -145,10 +150,35 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+ 
+                 Falls back to Python if `ripgrep` unavailable.
+             max_file_size_mb: Maximum file size to search in MB.
++            exclude: Glob patterns for files to leave out of both tools.
++
++                A pattern without `/` matches any single component of a file's
++                path relative to the root (e.g. `node_modules`, `*.lock`); a
++                pattern with `/` matches the whole relative path (e.g. `build/*`).
++            max_results: Maximum number of result lines a tool returns. Further
++                results are replaced by a single truncation notice. `None` means
++                no limit.
++
++        Raises:
++            ValueError: If an `exclude` pattern is empty, absolute or contains a
++                `..` component, or if `max_results` is less than 1.
+         """
+         self.root_path = Path(root_path).resolve()
+         self.use_ripgrep = use_ripgrep
+         self.max_file_size_bytes = max_file_size_mb * 1024 * 1024
++        for exclude_pattern in exclude:
++            if (
++                not exclude_pattern
++                or exclude_pattern.startswith("/")
++                or ".." in exclude_pattern.split("/")
++            ):
++                msg = f"Invalid exclude pattern: {exclude_pattern!r}"
++                raise ValueError(msg)
++        self.exclude = tuple(exclude)
++        if max_results is not None and max_results < 1:
++            msg = f"`max_results` must be at least 1, got {max_results}."
++            raise ValueError(msg)
++        self.max_results = max_results
+ 
+         # Create tool instances as closures that capture self
+         @tool
+@@ -192,7 +222,11 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+             for match in base_full.glob(pattern):
+                 # Re-check containment after resolving so an in-root symlink that
+                 # points outside the root is never enumerated.
+-                if match.is_file() and _is_within_root(match, self.root_path):
++                if (
++                    match.is_file()
++                    and _is_within_root(match, self.root_path)
++                    and not self._is_excluded(match)
++                ):
+                     # Convert to virtual path
+                     virtual_path = "/" + str(match.relative_to(self.root_path))
+                     stat = match.stat()
+@@ -204,7 +238,7 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+ 
+             matching.sort(key=operator.itemgetter(1), reverse=True)
+             file_paths = [p for p, _ in matching]
+-            return "\n".join(file_paths)
++            return self._truncate(file_paths)
+ 
+         @tool
+         def grep_search(
+@@ -334,6 +368,8 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+                     if not _is_within_root(Path(path), self.root_path):
+                         continue
+                     # Convert to virtual path
++                    if self._is_excluded(Path(path)):
++                        continue
+                     virtual_path = "/" + str(Path(path).relative_to(self.root_path))
+                     line_num = data["data"]["line_number"]
+                     line_text = data["data"]["lines"]["text"].rstrip("\n")
+@@ -379,6 +415,9 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+                 if include and not _match_include_pattern(file_path.name, include):
+                     continue
+ 
++                if self._is_excluded(file_path):
++                    continue
++
+                 # Skip files that are too large
+                 if file_path.stat().st_size > self.max_file_size_bytes:
+                     continue
+@@ -398,15 +437,40 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+ 
+         return results
+ 
+-    @staticmethod
++    def _is_excluded(self, file_path: Path) -> bool:
++        """Return whether a file under the root matches an `exclude` pattern."""
++        if not self.exclude:
++            return False
++        try:
++            relative = file_path.relative_to(self.root_path).as_posix()
++        except ValueError:
++            return False
++        parts = relative.split("/")
++        for exclude_pattern in self.exclude:
++            if "/" in exclude_pattern:
++                if fnmatch.fnmatchcase(relative, exclude_pattern):
++                    return True
++            elif any(fnmatch.fnmatchcase(part, exclude_pattern) for part in parts):
++                return True
++        return False
++
++    def _truncate(self, entries: list[str]) -> str:
++        """Join result lines, keeping at most `max_results` and noting the rest."""
++        if self.max_results is None or len(entries) <= self.max_results:
++            return "\n".join(entries)
++        omitted = len(entries) - self.max_results
++        kept = entries[: self.max_results]
++        return "\n".join([*kept, f"... {omitted} more results truncated"])
++
+     def _format_grep_results(
++        self,
+         results: dict[str, list[tuple[int, str]]],
+         output_mode: str,
+     ) -> str:
+         """Format grep results based on output mode."""
+         if output_mode == "files_with_matches":
+             # Just return file paths
+-            return "\n".join(sorted(results.keys()))
++            return self._truncate(sorted(results.keys()))
+ 
+         if output_mode == "content":
+             # Return file:line:content format
+@@ -414,7 +478,7 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+             for file_path in sorted(results.keys()):
+                 for line_num, line in results[file_path]:
+                     lines.append(f"{file_path}:{line_num}:{line}")
+-            return "\n".join(lines)
++            return self._truncate(lines)
+ 
+         if output_mode == "count":
+             # Return file:count format
+@@ -422,10 +486,10 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+             for file_path in sorted(results.keys()):
+                 count = len(results[file_path])
+                 lines.append(f"{file_path}:{count}")
+-            return "\n".join(lines)
++            return self._truncate(lines)
+ 
+         # Default to files_with_matches
+-        return "\n".join(sorted(results.keys()))
++        return self._truncate(sorted(results.keys()))
+ 
+ 
+ __all__ = [

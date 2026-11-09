@@ -1,0 +1,210 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/tool_selection.py b/libs/langchain_v1/langchain/agents/middleware/tool_selection.py
+index abee5a2..3796edc 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/tool_selection.py
++++ b/libs/langchain_v1/langchain/agents/middleware/tool_selection.py
+@@ -5,12 +5,13 @@ from __future__ import annotations
+ import logging
+ from collections.abc import Callable
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeGuard, Union
++from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeGuard, Union, get_args
+ 
+ from langchain_core.language_models.chat_models import BaseChatModel
+ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
++from langgraph.types import Command
+ from pydantic import Field, TypeAdapter
+-from typing_extensions import TypedDict
++from typing_extensions import NotRequired, TypedDict
+ 
+ from langchain.agents.middleware.internal_call_transformer import (
+     InternalCallTransformer,
+@@ -20,8 +21,10 @@ from langchain.agents.middleware.types import (
+     AgentMiddleware,
+     AgentState,
+     ContextT,
++    ExtendedModelResponse,
+     ModelRequest,
+     ModelResponse,
++    PrivateStateAttr,
+     ResponseT,
+ )
+ from langchain.chat_models.base import init_chat_model
+@@ -50,6 +53,29 @@ Can be either:
+ - A callable that takes the last (malformed) response and returns tool names to use.
+ """
+ 
++SelectPer = Literal["model_call", "turn"]
++"""How often the selection model runs: before every model call, or once per user turn."""
++
++
++class _TurnSelection(TypedDict):
++    """The tool selection remembered for one user turn."""
++
++    turn: str
++    tools: list[str]
++
++
++class ToolSelectionState(AgentState[ResponseT]):
++    """State for `LLMToolSelectorMiddleware`: the selection of the current turn."""
++
++    tool_selection: NotRequired[Annotated[_TurnSelection | None, PrivateStateAttr]]
++
++
++def _turn_key(message: HumanMessage) -> str:
++    """Identify a user turn by its last human message."""
++    if message.id is not None:
++        return f"id:{message.id}"
++    return f"content:{message.content!r}"
++
+ 
+ @dataclass
+ class _SelectionRequest:
+@@ -120,7 +146,9 @@ def _render_tool_list(tools: list[BaseTool]) -> str:
+     return "\n".join(f"- {tool.name}: {tool.description}" for tool in tools)
+ 
+ 
+-class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
++class LLMToolSelectorMiddleware(
++    AgentMiddleware[ToolSelectionState[ResponseT], ContextT, ResponseT]
++):
+     """Uses an LLM to select relevant tools before calling the main model.
+ 
+     When an agent has many tools available, this middleware filters them down
+@@ -150,6 +178,7 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+     """
+ 
+     transformers = (InternalCallTransformer,)
++    state_schema = ToolSelectionState  # type: ignore[assignment]
+     """Keeps the tool-selection model call's tokens out of `run.messages`.
+ 
+     Registered only when this middleware is used — see
+@@ -165,6 +194,7 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+         always_include: list[str] | None = None,
+         max_retries: int = 1,
+         on_parsing_failure: OnParsingFailure = "error",
++        select_per: SelectPer = "model_call",
+     ) -> None:
+         """Initialize the tool selector.
+ 
+@@ -203,14 +233,24 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+                 Unlike a normal model selection, the fallback tools are not capped
+                 by `max_tools` -- it's an already-deliberate choice, not raw model
+                 output that needs bounding.
++            select_per: How often to run the selection model.
++
++                - `'model_call'` (default): before every model call.
++                - `'turn'`: once per user turn (identified by the last human
++                    message); later model calls of the same turn reuse the
++                    selection, which is kept in the agent's state.
+ 
+         Raises:
+-            ValueError: If `max_retries < 0`.
++            ValueError: If `max_retries < 0` or `select_per` is not supported.
+         """
+         super().__init__()
+         if max_retries < 0:
+             msg = "max_retries must be >= 0"
+             raise ValueError(msg)
++        if select_per not in get_args(SelectPer):
++            msg = f"select_per must be one of {get_args(SelectPer)}, got {select_per!r}"
++            raise ValueError(msg)
++        self.select_per = select_per
+         self.system_prompt = system_prompt
+         self.max_tools = max_tools
+         self.always_include = always_include or []
+@@ -380,11 +420,52 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+             return self.on_parsing_failure(response)
+         return list(self.on_parsing_failure)
+ 
++    def _reuse_turn_selection(
++        self, request: ModelRequest[ContextT], selection_request: _SelectionRequest
++    ) -> ModelRequest[ContextT] | None:
++        """Return the request filtered to this turn's remembered selection, if any."""
++        if self.select_per != "turn":
++            return None
++        remembered = request.state.get("tool_selection")
++        if not remembered or remembered["turn"] != _turn_key(selection_request.last_user_message):
++            return None
++        names = [n for n in remembered["tools"] if n in selection_request.valid_tool_names]
++        return self._process_selection_response(
++            {"tools": names},
++            selection_request.available_tools,
++            selection_request.valid_tool_names,
++            request,
++            apply_max_tools=False,
++        )
++
++    def _remember_turn_selection(
++        self,
++        response: ModelResponse[ResponseT],
++        selection_request: _SelectionRequest,
++        modified_request: ModelRequest[ContextT],
++    ) -> ModelResponse[ResponseT] | ExtendedModelResponse[ResponseT]:
++        """Attach this turn's selection to the response as a state update."""
++        if self.select_per != "turn":
++            return response
++        selected = [
++            t.name
++            for t in modified_request.tools
++            if not isinstance(t, dict) and t.name in selection_request.valid_tool_names
++        ]
++        selection: _TurnSelection = {
++            "turn": _turn_key(selection_request.last_user_message),
++            "tools": selected,
++        }
++        return ExtendedModelResponse(
++            model_response=response,
++            command=Command(update={"tool_selection": selection}),
++        )
++
+     def wrap_model_call(
+         self,
+         request: ModelRequest[ContextT],
+         handler: Callable[[ModelRequest[ContextT]], ModelResponse[ResponseT]],
+-    ) -> ModelResponse[ResponseT] | AIMessage:
++    ) -> ModelResponse[ResponseT] | AIMessage | ExtendedModelResponse[ResponseT]:
+         """Filter tools based on LLM selection before invoking the model via handler.
+ 
+         Args:
+@@ -402,6 +483,8 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+         selection_request = self._prepare_selection_request(request)
+         if selection_request is None:
+             return handler(request)
++        if (reused := self._reuse_turn_selection(request, selection_request)) is not None:
++            return handler(reused)
+ 
+         # Create dynamic response model with Literal enum of available tool names
+         type_adapter = _create_tool_selection_response(selection_request.available_tools)
+@@ -445,13 +528,14 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+                 request,
+                 apply_max_tools=False,
+             )
+-        return handler(modified_request)
++        response = handler(modified_request)
++        return self._remember_turn_selection(response, selection_request, modified_request)
+ 
+     async def awrap_model_call(
+         self,
+         request: ModelRequest[ContextT],
+         handler: Callable[[ModelRequest[ContextT]], Awaitable[ModelResponse[ResponseT]]],
+-    ) -> ModelResponse[ResponseT] | AIMessage:
++    ) -> ModelResponse[ResponseT] | AIMessage | ExtendedModelResponse[ResponseT]:
+         """Filter tools based on LLM selection before invoking the model via handler.
+ 
+         Args:
+@@ -469,6 +553,8 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+         selection_request = self._prepare_selection_request(request)
+         if selection_request is None:
+             return await handler(request)
++        if (reused := self._reuse_turn_selection(request, selection_request)) is not None:
++            return await handler(reused)
+ 
+         # Create dynamic response model with Literal enum of available tool names
+         type_adapter = _create_tool_selection_response(selection_request.available_tools)
+@@ -512,4 +598,5 @@ class LLMToolSelectorMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+                 request,
+                 apply_max_tools=False,
+             )
+-        return await handler(modified_request)
++        response = await handler(modified_request)
++        return self._remember_turn_selection(response, selection_request, modified_request)

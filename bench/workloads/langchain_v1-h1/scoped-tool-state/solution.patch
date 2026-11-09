@@ -1,0 +1,151 @@
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..9522e20 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -6,7 +6,7 @@ import functools
+ import importlib
+ import itertools
+ import re
+-from dataclasses import dataclass, field, fields
++from dataclasses import dataclass, field, fields, replace
+ from typing import (
+     TYPE_CHECKING,
+     Annotated,
+@@ -32,10 +32,10 @@ from langgraph.constants import END, START
+ from langgraph.graph.message import REMOVE_ALL_MESSAGES
+ from langgraph.graph.state import StateGraph
+ from langgraph.prebuilt import ToolCallTransformer
+-from langgraph.prebuilt.tool_node import ToolNode
++from langgraph.prebuilt.tool_node import ToolNode, ToolRuntime
+ from langgraph.types import Command, Send
+ from langsmith import traceable
+-from typing_extensions import NotRequired, Required, TypedDict, overload
++from typing_extensions import NotRequired, Required, TypedDict, is_typeddict, overload
+ 
+ from langchain.agents._subagent_transformer import SubagentTransformer
+ from langchain.agents.middleware._trace_policy import (
+@@ -819,6 +819,99 @@ def _chain_async_tool_call_wrappers(
+     return result
+ 
+ 
++def _tool_state_scope(tool: BaseTool) -> frozenset[str] | None:
++    """Return the state keys a tool declares through `ToolRuntime[C, S]`, if any.
++
++    A tool is scoped when its function has a parameter annotated `ToolRuntime[C, S]`
++    where `S` is a `TypedDict` other than `AgentState` itself. Returns `None` for
++    tools that see the full state.
++    """
++    func = getattr(tool, "func", None) or getattr(tool, "coroutine", None)
++    if func is None:
++        return None
++    try:
++        hints = get_type_hints(func, include_extras=True)
++    except Exception:  # unresolvable annotations mean no declared scope
++        return None
++    for hint in hints.values():
++        annotation = get_args(hint)[0] if get_origin(hint) is Annotated else hint
++        if get_origin(annotation) is not ToolRuntime:
++            continue
++        args = get_args(annotation)
++        if len(args) != 2:  # noqa: PLR2004 - ToolRuntime[ContextT, StateT]
++            continue
++        state_type = args[1]
++        if is_typeddict(state_type) and state_type is not AgentState:
++            return frozenset(state_type.__required_keys__ | state_type.__optional_keys__)
++    return None
++
++
++def _scope_tool_request(
++    request: ToolCallRequest, scopes: dict[str, frozenset[str]]
++) -> ToolCallRequest:
++    """Narrow the runtime state of a call to a scoped tool to the keys it declares."""
++    tool_name = request.tool.name if request.tool else request.tool_call["name"]
++    scope = scopes.get(tool_name)
++    runtime = request.runtime
++    if scope is None or runtime is None or not isinstance(runtime.state, dict):
++        return request
++    scoped_state = {key: value for key, value in runtime.state.items() if key in scope}
++    return request.override(runtime=replace(runtime, state=scoped_state))
++
++
++def _with_tool_state_scopes(
++    wrapper: ToolCallWrapper | None, scopes: dict[str, frozenset[str]]
++) -> ToolCallWrapper | None:
++    """Apply tool state scopes after every middleware, just before a tool runs."""
++    if not scopes:
++        return wrapper
++
++    def scoped(
++        request: ToolCallRequest,
++        execute: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
++    ) -> ToolMessage | Command[Any]:
++        def execute_scoped(req: ToolCallRequest) -> ToolMessage | Command[Any]:
++            return execute(_scope_tool_request(req, scopes))
++
++        if wrapper is None:
++            return execute_scoped(request)
++        return wrapper(request, execute_scoped)
++
++    return scoped
++
++
++def _with_async_tool_state_scopes(
++    wrapper: Callable[
++        [ToolCallRequest, Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]],
++        Awaitable[ToolMessage | Command[Any]],
++    ]
++    | None,
++    scopes: dict[str, frozenset[str]],
++) -> (
++    Callable[
++        [ToolCallRequest, Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]],
++        Awaitable[ToolMessage | Command[Any]],
++    ]
++    | None
++):
++    """Async version of `_with_tool_state_scopes`."""
++    if not scopes:
++        return wrapper
++
++    async def scoped(
++        request: ToolCallRequest,
++        execute: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
++    ) -> ToolMessage | Command[Any]:
++        async def execute_scoped(req: ToolCallRequest) -> ToolMessage | Command[Any]:
++            return await execute(_scope_tool_request(req, scopes))
++
++        if wrapper is None:
++            return await execute_scoped(request)
++        return await wrapper(request, execute_scoped)
++
++    return scoped
++
++
+ # No `response_format`: there is no structured output, so `ResponseT` resolves to `Any`.
+ @overload
+ def create_agent(
+@@ -1135,13 +1228,22 @@ def create_agent(
+     # Tools that require client-side execution (must be in ToolNode)
+     available_tools = middleware_tools + regular_tools
+ 
++    # Tools that declare the state they read via `ToolRuntime[C, S]` see only those keys
++    tool_state_scopes = {
++        t.name: scope
++        for t in available_tools
++        if isinstance(t, BaseTool) and (scope := _tool_state_scope(t)) is not None
++    }
++
+     # Create ToolNode if we have client-side tools OR if middleware defines wrap_tool_call
+     # (which may handle dynamically registered tools)
+     tool_node = (
+         ToolNode(
+             tools=available_tools,
+-            wrap_tool_call=wrap_tool_call_wrapper,
+-            awrap_tool_call=awrap_tool_call_wrapper,
++            wrap_tool_call=_with_tool_state_scopes(wrap_tool_call_wrapper, tool_state_scopes),
++            awrap_tool_call=_with_async_tool_state_scopes(
++                awrap_tool_call_wrapper, tool_state_scopes
++            ),
+         )
+         if available_tools or wrap_tool_call_wrapper or awrap_tool_call_wrapper
+         else None

@@ -1,0 +1,14 @@
+{
+  "title": "Choose the response format at run time",
+  "issue": {"number": 34239, "url": "https://github.com/langchain-ai/langchain/issues/34239", "labels": ["langchain", "feature request", "external"]},
+  "novelty": {"grep_at_pin": ["DynamicResponseFormat", "dynamic_response_format", "callable response_format in factory.py", "_resolve_response_format"], "pr_searches": ["34239", "dynamic response_format", "callable response_format", "response_format callable", "issue timeline cross-references"], "findings": "At the pin response_format is static, and a middleware override with an undeclared ToolStrategy schema raises 'ToolStrategy specifies tool ... which wasn't declared' (the gap the issue thread hits with ToolStrategy). No PR implements #34239: cross-references are #36568 / #41304 (bugs in middleware narrowing and stale structured_response, fixed or closed) and #37627 (callable system_prompt, a different parameter); keyword hits #41309, #38824, #38619 are bug fixes. The thread's workaround (override per call in middleware) works only for ProviderStrategy; this spec covers ToolStrategy schemas unknown at build time."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/factory.py"],
+  "interface": ["create_agent", "response_format", "ToolStrategy", "ProviderStrategy", "AutoStrategy", "structured_response", "wrap_model_call", "state_schema", "AgentState", "handle_errors"],
+  "modules": [],
+  "leak": [["dynamic_response_format", "libs/langchain_v1"], ["DynamicResponseFormat", "libs/langchain_v1"]],
+  "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting an agent factory's structured-output setting be a function of the agent state, called before each model call, returning a schema or strategy (including tool-based schemas not declared when the agent was built) or nothing for that call.",
+            "names": ["response_format", "DynamicResponseFormat"]}
+}

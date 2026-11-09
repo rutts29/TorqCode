@@ -1,0 +1,135 @@
+{
+  "id": "tool-call-retry",
+  "order": 3,
+  "title": "Make the model retry a tool call it got wrong",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 37778,
+      "url": "https://github.com/langchain-ai/langchain/issues/37778",
+      "labels": [
+        "bug",
+        "langchain",
+        "internal"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "invalid_tool_call_retries",
+        "INVALID_TOOL_CALL_REMINDER",
+        "had invalid arguments"
+      ],
+      "pr_searches": [
+        "37778",
+        "ToolInvocationError retry",
+        "forced retry tool validation",
+        "forced retry",
+        "tool call retry plain text",
+        "validation error retry tool call",
+        "invalid tool call retry",
+        "issue timeline cross-references",
+        "--author sowndappan5",
+        "--author abderbejaoui"
+      ],
+      "findings": "Open maintainer-filed issue (labelled bug, but it asks for a new agent-loop policy, and names an opt-in bounded retry as the design). No PR: the timeline cross-references are only deepagents#947 (the downstream report) and the unrelated ToolStrategy retry-cap issues #40751-#40753; the two commenters who offered to work on it have no PRs in the repo; keyword searches find #40430/#41019/#40754 (structured-output retry fixes, a different path) and #41436 (open, model-call budgets, unrelated). The issue's own first bullet (expose the ToolInvocationError structurally) is not required: the spec detects invalid calls by validating against the tool schema."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/factory.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_tool_call_retry.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/factory.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_tool_call_retry.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_text_answer_after_invalid_call_is_retried_with_reminder",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_zero_retries_keeps_todays_behaviour",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_retries_are_bounded",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_tool_that_raised_is_not_an_invalid_call",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_unknown_tool_and_several_invalid_calls_are_named_in_order",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_each_failed_round_gets_its_own_retries",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_middleware_does_not_see_the_reminder_and_async_matches",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_tool_call_retry.py::test_negative_retries_rejected",
+        "expect_on_trunk": "invalid_tool_call_retries",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "create_agent",
+    "invalid_tool_call_retries",
+    "tool_call_schema",
+    "ToolErrorMiddleware",
+    "wrap_model_call",
+    "HumanMessage",
+    "ToolMessage",
+    "status"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "invalid_tool_call_retries",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "had invalid arguments and was not run",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 114,
+    "solution_patch_lines": 251,
+    "hidden_test_lines": 183,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an opt-in, bounded agent-loop policy: when a model answers in plain text right after one of its tool calls failed argument validation, the agent calls the model again with a reminder message (not stored in state) instead of ending the run.",
+    "names": [
+      "invalid_tool_call_retries",
+      "reminder"
+    ]
+  }
+}

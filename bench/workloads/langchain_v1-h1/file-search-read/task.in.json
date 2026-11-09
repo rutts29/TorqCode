@@ -1,0 +1,14 @@
+{
+  "title": "Read what the file search found",
+  "issue": {"number": 0, "url": "", "labels": [], "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). At the pin FilesystemFileSearchMiddleware can find files but has no tool to read one."},
+  "novelty": {"grep_at_pin": ["read_file under libs/langchain_v1/langchain", "line truncated", "more lines (use offset="], "pr_searches": ["FilesystemFileSearchMiddleware read_file", "file search read tool", "file_search read", "file_search exclude"], "findings": "No read tool in langchain_v1 at the pin (read_file appears nowhere under libs/langchain_v1/langchain). No PR adds one to FilesystemFileSearchMiddleware; the searches find only #38106 (result confinement, merged, at the pin). deepagents has its own filesystem middleware in another repo with a different API (backend-based, state files)."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/middleware/file_search.py"],
+  "interface": ["FilesystemFileSearchMiddleware", "read_file", "tools", "offset", "limit", "path", "root_path", "max_file_size_mb", "glob_search", "grep_search"],
+  "modules": [],
+  "leak": [["read_file", "libs/langchain_v1/langchain"], ["line truncated", "libs/langchain_v1/langchain"]],
+  "expect_on_trunk": "read_file",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "a third tool on an agent's filesystem search middleware that reads a file under the search root a window of numbered lines at a time, with a continuation hint, a long-line cut-off, and fixed messages for missing, directory, oversized, binary or out-of-range reads.",
+            "names": ["read_file", "offset", "limit"]}
+}

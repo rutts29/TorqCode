@@ -1,0 +1,120 @@
+{
+  "id": "file-search-exclude",
+  "order": 4,
+  "title": "Keep file search out of vendored trees, and bounded",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "",
+      "labels": [],
+      "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). At the pin FilesystemFileSearchMiddleware has no way to leave directories out and no cap on output size."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "exclude= in file_search.py",
+        "max_results under libs/langchain_v1/langchain",
+        "more results truncated"
+      ],
+      "pr_searches": [
+        "file_search exclude",
+        "FilesystemFileSearchMiddleware exclude",
+        "glob_search ignore",
+        "gitignore file search",
+        "file search max_results",
+        "file_search read"
+      ],
+      "findings": "No exclude or result cap at the pin. No PR adds them; the only file-search PRs found are #38106 (confine results to the root, merged and at the pin) and Windows/path fixes."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/file_search.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_file_search_exclude.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/file_search.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_file_search_exclude.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_glob_search_drops_excluded_files",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_grep_search_never_searches_excluded_files_any_mode",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_slash_pattern_matches_whole_relative_path",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_max_results_truncates_with_a_count_line",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_exclude_and_max_results_together",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_exclude.py::test_invalid_options_rejected",
+        "expect_on_trunk": "exclude|max_results",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FilesystemFileSearchMiddleware",
+    "exclude",
+    "max_results",
+    "glob_search",
+    "grep_search",
+    "use_ripgrep",
+    "root_path",
+    "output_mode",
+    "more results truncated"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "more results truncated",
+      "path": "libs/langchain_v1/langchain"
+    },
+    {
+      "token": "max_results",
+      "path": "libs/langchain_v1/langchain/agents/middleware/file_search.py"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 74,
+    "solution_patch_lines": 172,
+    "hidden_test_lines": 121,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "options on an agent's filesystem glob/grep search middleware to leave out files by glob patterns (matching any path component, or the whole relative path when the pattern has a slash) and to cap how many result lines a search returns, with a notice counting the omitted lines.",
+    "names": [
+      "exclude",
+      "max_results",
+      "more results truncated"
+    ]
+  }
+}

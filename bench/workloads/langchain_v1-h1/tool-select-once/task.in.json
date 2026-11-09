@@ -1,0 +1,14 @@
+{
+  "title": "Select tools once per turn",
+  "issue": {"number": 0, "url": "", "labels": [], "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). At the pin LLMToolSelectorMiddleware runs its selection model before every model call of a tool loop."},
+  "novelty": {"grep_at_pin": ["select_per", "SelectPer", "ToolSelectionState", "tool_selection state key"], "pr_searches": ["LLMToolSelectorMiddleware cache", "tool selection once per turn", "40709", "tool selector"], "findings": "No per-turn reuse at the pin. No PR adds one: the searches find #33272 (the middleware's original PR, merged) and #40710 (closed, pass conversation history to the selector for open bug #40709, a different change to what the selector sees)."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/middleware/tool_selection.py"],
+  "interface": ["LLMToolSelectorMiddleware", "select_per", "model_call", "turn", "max_tools", "always_include", "model"],
+  "modules": [],
+  "leak": [["select_per", "libs/langchain_v1/langchain"]],
+  "expect_on_trunk": "select_per",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "an option for an agent middleware that uses a small LLM to pick which tools the main model sees, so that the pick is made once per user turn and reused on the turn's later model calls, kept in agent state rather than on the instance.",
+            "names": ["select_per", "turn"]}
+}

@@ -1,0 +1,124 @@
+{
+  "id": "file-search-read",
+  "order": 5,
+  "title": "Read what the file search found",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "",
+      "labels": [],
+      "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). At the pin FilesystemFileSearchMiddleware can find files but has no tool to read one."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "read_file under libs/langchain_v1/langchain",
+        "line truncated",
+        "more lines (use offset="
+      ],
+      "pr_searches": [
+        "FilesystemFileSearchMiddleware read_file",
+        "file search read tool",
+        "file_search read",
+        "file_search exclude"
+      ],
+      "findings": "No read tool in langchain_v1 at the pin (read_file appears nowhere under libs/langchain_v1/langchain). No PR adds one to FilesystemFileSearchMiddleware; the searches find only #38106 (result confinement, merged, at the pin). deepagents has its own filesystem middleware in another repo with a different API (backend-based, state files)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/file_search.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_file_search_read.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/file_search.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_file_search_read.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_reads_whole_small_file_with_line_numbers",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_window_and_continuation_line",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_long_lines_are_cut",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_range_and_end_errors",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_paths_that_are_not_readable_files",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_large_and_binary_files",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_file_search_read.py::test_agent_can_call_read_file",
+        "expect_on_trunk": "read_file",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FilesystemFileSearchMiddleware",
+    "read_file",
+    "tools",
+    "offset",
+    "limit",
+    "path",
+    "root_path",
+    "max_file_size_mb",
+    "glob_search",
+    "grep_search"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "read_file",
+      "path": "libs/langchain_v1/langchain"
+    },
+    {
+      "token": "line truncated",
+      "path": "libs/langchain_v1/langchain"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 63,
+    "solution_patch_lines": 99,
+    "hidden_test_lines": 112,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "a third tool on an agent's filesystem search middleware that reads a file under the search root a window of numbered lines at a time, with a continuation hint, a long-line cut-off, and fixed messages for missing, directory, oversized, binary or out-of-range reads.",
+    "names": [
+      "read_file",
+      "offset",
+      "limit"
+    ]
+  }
+}

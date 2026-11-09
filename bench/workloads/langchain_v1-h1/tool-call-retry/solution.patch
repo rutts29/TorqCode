@@ -1,0 +1,251 @@
+diff --git a/libs/langchain_v1/langchain/agents/factory.py b/libs/langchain_v1/langchain/agents/factory.py
+index e90a65a..1e6554d 100644
+--- a/libs/langchain_v1/langchain/agents/factory.py
++++ b/libs/langchain_v1/langchain/agents/factory.py
+@@ -22,6 +22,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
+ from langchain_core.messages import (
+     AIMessage,
+     AnyMessage,
++    HumanMessage,
+     RemoveMessage,
+     SystemMessage,
+     ToolMessage,
+@@ -90,7 +91,7 @@ class _ComposedExtendedModelResponse(Generic[ResponseT]):
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable, Iterable, Sequence
+ 
+-    from langchain_core.messages import InvalidToolCall
++    from langchain_core.messages import InvalidToolCall, ToolCall
+     from langchain_core.runnables import Runnable, RunnableConfig
+     from langgraph.cache.base import BaseCache
+     from langgraph.graph.state import CompiledStateGraph
+@@ -124,6 +125,11 @@ if TYPE_CHECKING:
+ 
+ STRUCTURED_OUTPUT_ERROR_TEMPLATE = "Error: {error}\n Please fix your mistakes."
+ 
++INVALID_TOOL_CALL_REMINDER = (
++    "Your last tool call ({names}) had invalid arguments and was not run. "
++    "Call the tool again with corrected arguments instead of answering in text."
++)
++
+ DYNAMIC_TOOL_ERROR_TEMPLATE = """
+ Middleware added tools that the agent doesn't know how to execute.
+ 
+@@ -838,6 +844,7 @@ def create_agent(
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
++    invalid_tool_call_retries: int = 0,
+ ) -> CompiledStateGraph[AgentState[Any], ContextT, InputAgentState, OutputAgentState[Any]]: ...
+ 
+ 
+@@ -860,6 +867,7 @@ def create_agent(
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
++    invalid_tool_call_retries: int = 0,
+ ) -> CompiledStateGraph[
+     AgentState[dict[str, Any]], ContextT, InputAgentState, OutputAgentState[dict[str, Any]]
+ ]: ...
+@@ -884,6 +892,7 @@ def create_agent(
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
++    invalid_tool_call_retries: int = 0,
+ ) -> CompiledStateGraph[
+     AgentState[ResponseT], ContextT, InputAgentState, OutputAgentState[ResponseT]
+ ]: ...
+@@ -906,6 +915,7 @@ def create_agent(
+     name: str | None = None,
+     cache: BaseCache[Any] | None = None,
+     transformers: Sequence[TransformerFactory] | None = None,
++    invalid_tool_call_retries: int = 0,
+ ) -> CompiledStateGraph[
+     AgentState[ResponseT], ContextT, InputAgentState, OutputAgentState[ResponseT]
+ ]:
+@@ -1008,12 +1018,19 @@ def create_agent(
+             on the compiled graph is: `ToolCallTransformer`, then any
+             factories declared by middleware via
+             `AgentMiddleware.transformers`, then any factories supplied here.
++        invalid_tool_call_retries: How many times to send the model back to retry
++            when it answers in text right after a tool call that failed argument
++            validation (or named a tool the agent cannot run).
++
++            Each retry appends a reminder to the messages sent to the model; the
++            reminder is not stored in state. `0` (the default) never retries.
+ 
+     Returns:
+         A compiled `StateGraph` that can be used for chat interactions.
+ 
+     Raises:
+         AssertionError: If duplicate middleware instances are provided.
++        ValueError: If `invalid_tool_call_retries` is negative.
+ 
+     The agent node calls the language model with the messages list (after applying
+     the system prompt). If the resulting [`AIMessage`][langchain.messages.AIMessage]
+@@ -1043,6 +1060,10 @@ def create_agent(
+             print(chunk)
+         ```
+     """
++    if invalid_tool_call_retries < 0:
++        msg = f"invalid_tool_call_retries must be >= 0, got {invalid_tool_call_retries}."
++        raise ValueError(msg)
++
+     # init chat model
+     if isinstance(model, str):
+         model = init_chat_model(model)
+@@ -1147,6 +1168,25 @@ def create_agent(
+         else None
+     )
+ 
++    def _invalid_tool_call_retry(messages: Sequence[AnyMessage]) -> list[str] | None:
++        """Names of the invalid calls to retry, if the model should be sent back."""
++        if not invalid_tool_call_retries or tool_node is None:
++            return None
++        return _invalid_calls_to_retry(
++            messages,
++            tool_node.tools_by_name,
++            structured_output_tools,
++            invalid_tool_call_retries,
++        )
++
++    def _invalid_tool_call_reminder(messages: Sequence[AnyMessage]) -> HumanMessage | None:
++        """The reminder appended to the model input when this call is a retry."""
++        names = _invalid_tool_call_retry(messages)
++        if not names:
++            return None
++        formatted = ", ".join(f"`{name}`" for name in names)
++        return HumanMessage(content=INVALID_TOOL_CALL_REMINDER.format(names=formatted))
++
+     # Default tools for ModelRequest initialization
+     # Use converted BaseTool instances from ToolNode (not raw callables)
+     # Include built-ins and converted tools (can be changed dynamically by middleware)
+@@ -1502,6 +1542,8 @@ def create_agent(
+         messages = request.messages
+         if request.system_message:
+             messages = [request.system_message, *messages]
++        if reminder := _invalid_tool_call_reminder(request.messages):
++            messages = [*messages, reminder]
+ 
+         output = model_.invoke(messages)
+         if name:
+@@ -1561,6 +1603,8 @@ def create_agent(
+         messages = request.messages
+         if request.system_message:
+             messages = [request.system_message, *messages]
++        if reminder := _invalid_tool_call_reminder(request.messages):
++            messages = [*messages, reminder]
+ 
+         output = await model_.ainvoke(messages)
+         if name:
+@@ -1769,13 +1813,19 @@ def create_agent(
+         # Include loop_entry_node when middleware can inject synthetic tool
+         # messages, or when structured output or after-model hooks can reroute there.
+         model_to_tools_destinations = ["tools", exit_node]
+-        if response_format or loop_exit_node != "model" or middleware_w_wrap_model_call:
++        if (
++            response_format
++            or loop_exit_node != "model"
++            or middleware_w_wrap_model_call
++            or invalid_tool_call_retries
++        ):
+             model_to_tools_destinations.append(loop_entry_node)
+ 
+         graph.add_conditional_edges(
+             loop_exit_node,
+             RunnableCallable(
+                 _make_model_to_tools_edge(
++                    retry_invalid_tool_calls=_invalid_tool_call_retry,
+                     model_destination=loop_entry_node,
+                     structured_output_tools=structured_output_tools,
+                     end_destination=exit_node,
+@@ -1988,11 +2038,72 @@ def _fetch_last_ai_and_tool_messages(
+     return None, []
+ 
+ 
++def _is_invalid_tool_call(
++    tool_call: ToolCall,
++    tools_by_name: dict[str, BaseTool],
++) -> bool:
++    """Whether a tool call names an unknown tool or fails the tool's argument schema."""
++    tool = tools_by_name.get(tool_call["name"])
++    if tool is None:
++        return True
++    schema = tool.tool_call_schema
++    validate = getattr(schema, "model_validate", None)
++    if validate is None:
++        # A raw JSON schema: nothing to validate the arguments against locally.
++        return False
++    try:
++        validate(tool_call["args"])
++    except Exception:  # any validation failure means the call was invalid
++        return True
++    return False
++
++
++def _invalid_calls_to_retry(
++    messages: Sequence[AnyMessage],
++    tools_by_name: dict[str, BaseTool],
++    structured_output_tools: dict[str, OutputToolBinding[Any]],
++    max_retries: int,
++) -> list[str] | None:
++    """Return the names of invalid tool calls the model should be sent back to retry.
++
++    The model is sent back when the messages end in at most `max_retries` text-only AI
++    messages, directly after an AI message whose tool calls include an invalid call
++    answered by an error `ToolMessage`.
++    """
++    text_answers = 0
++    for index in range(len(messages) - 1, -1, -1):
++        message = messages[index]
++        if isinstance(message, ToolMessage):
++            continue
++        if not isinstance(message, AIMessage):
++            return None
++        if not message.tool_calls:
++            text_answers += 1
++            continue
++        if text_answers == 0 or text_answers > max_retries:
++            return None
++        errors = {
++            m.tool_call_id
++            for m in messages[index + 1 :]
++            if isinstance(m, ToolMessage) and m.status == "error"
++        }
++        names = [
++            call["name"]
++            for call in message.tool_calls
++            if call["id"] in errors
++            and call["name"] not in structured_output_tools
++            and _is_invalid_tool_call(call, tools_by_name)
++        ]
++        return names or None
++    return None
++
++
+ def _make_model_to_tools_edge(
+     *,
+     model_destination: str,
+     structured_output_tools: dict[str, OutputToolBinding[Any]],
+     end_destination: str,
++    retry_invalid_tool_calls: Callable[[Sequence[AnyMessage]], list[str] | None] | None = None,
+ ) -> Callable[[dict[str, Any]], str | list[Send] | None]:
+     def model_to_tools(
+         state: dict[str, Any],
+@@ -2014,8 +2125,15 @@ def _make_model_to_tools_edge(
+         tool_message_ids = [m.tool_call_id for m in tool_messages]
+ 
+         # 3. If the model hasn't called any tools, exit the loop
+-        # this is the classic exit condition for an agent loop
++        # this is the classic exit condition for an agent loop, unless the model
++        # answered in text right after a tool call that failed validation
+         if len(last_ai_message.tool_calls) == 0:
++            if (
++                retry_invalid_tool_calls is not None
++                and state.get("structured_response") is None
++                and retry_invalid_tool_calls(state["messages"])
++            ):
++                return model_destination
+             return end_destination
+ 
+         pending_tool_calls = [

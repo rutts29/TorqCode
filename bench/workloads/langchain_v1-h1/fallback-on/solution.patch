@@ -1,0 +1,185 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/model_fallback.py b/libs/langchain_v1/langchain/agents/middleware/model_fallback.py
+index 2bd58aa..542ca8c 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/model_fallback.py
++++ b/libs/langchain_v1/langchain/agents/middleware/model_fallback.py
+@@ -13,9 +13,11 @@ re-runs during fallback and therefore cannot clean up after itself.
+ from __future__ import annotations
+ 
+ import logging
+-from collections.abc import Mapping
++from collections.abc import Callable, Mapping
++from dataclasses import replace
+ from typing import TYPE_CHECKING, Any
+ 
++from langchain_core.messages import AIMessage
+ from langchain_core.tools import BaseTool
+ from langgraph.errors import GraphBubbleUp
+ 
+@@ -30,10 +32,10 @@ from langchain.agents.middleware.types import (
+ from langchain.chat_models import init_chat_model
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Awaitable, Callable
++    from collections.abc import Awaitable
+ 
+     from langchain_core.language_models.chat_models import BaseChatModel
+-    from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
++    from langchain_core.messages import AnyMessage, SystemMessage
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -339,6 +341,55 @@ def _supports_prompt_cache_key(model: BaseChatModel | None) -> bool:
+     }
+ 
+ 
++FallbackOn = type[Exception] | tuple[type[Exception], ...] | Callable[[Exception], bool]
++"""Which exceptions make `ModelFallbackMiddleware` try the next model."""
++
++
++def _normalize_fallback_on(fallback_on: Any) -> Callable[[Exception], bool]:
++    """Turn a `fallback_on` value into a predicate, rejecting unsupported forms."""
++    if isinstance(fallback_on, (type, tuple)):
++        classes = fallback_on if isinstance(fallback_on, tuple) else (fallback_on,)
++        if not classes or not all(
++            isinstance(cls, type) and issubclass(cls, Exception) for cls in classes
++        ):
++            msg = (
++                "`fallback_on` must be an exception class, a non-empty tuple of "
++                f"exception classes, or a callable; got {fallback_on!r}."
++            )
++            raise TypeError(msg)
++        return lambda exc: isinstance(exc, classes)
++    if callable(fallback_on):
++        return lambda exc: bool(fallback_on(exc))
++    msg = (
++        "`fallback_on` must be an exception class, a tuple of exception classes, "
++        f"or a callable; got {fallback_on!r}."
++    )
++    raise TypeError(msg)
++
++
++def _record_fallback(
++    response: ModelResponse[ResponseT] | AIMessage, failures: list[Exception]
++) -> ModelResponse[ResponseT] | AIMessage:
++    """Mark the answering model's messages with the attempts that failed before it."""
++    record = {
++        "attempt": len(failures),
++        "failures": [
++            {"attempt": index, "error": type(exc).__name__, "message": str(exc)}
++            for index, exc in enumerate(failures)
++        ],
++    }
++
++    def mark(message: Any) -> Any:
++        if not isinstance(message, AIMessage):
++            return message
++        metadata = {**message.response_metadata, "model_fallback": record}
++        return message.model_copy(update={"response_metadata": metadata})
++
++    if isinstance(response, AIMessage):
++        return mark(response)
++    return replace(response, result=[mark(message) for message in response.result])
++
++
+ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
+     """Automatic fallback to alternative models on errors.
+ 
+@@ -369,14 +420,23 @@ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, R
+         self,
+         first_model: str | BaseChatModel,
+         *additional_models: str | BaseChatModel,
++        fallback_on: FallbackOn = Exception,
+     ) -> None:
+         """Initialize model fallback middleware.
+ 
+         Args:
+             first_model: First fallback model (string name or instance).
+             *additional_models: Additional fallbacks in order.
++            fallback_on: Which exceptions move on to the next model: an exception
++                class, a tuple of exception classes, or a predicate called with the
++                exception. Any other exception propagates at once. Defaults to
++                `Exception`, so every exception falls back.
++
++        Raises:
++            TypeError: If `fallback_on` is not one of the accepted forms.
+         """
+         super().__init__()
++        self._fallback_on = _normalize_fallback_on(fallback_on)
+ 
+         # Initialize all fallback models
+         all_models = (first_model, *additional_models)
+@@ -405,13 +465,15 @@ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, R
+             Exception: If all models fail, re-raises last exception.
+         """
+         # Try primary model first
+-        last_exception: Exception
++        failures: list[Exception] = []
+         try:
+             return handler(request)
+         except GraphBubbleUp:
+             raise
+         except Exception as e:
+-            last_exception = e
++            if not self._fallback_on(e):
++                raise
++            failures.append(e)
+ 
+         # Try fallback models — sanitize provider-specific cache settings that
+         # the selected fallback cannot accept.
+@@ -420,14 +482,17 @@ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, R
+         for fallback_model in self.models:
+             fallback_request = _sanitize_request_for_fallback(request, fallback_model)
+             try:
+-                return handler(fallback_request.override(model=fallback_model))
++                response = handler(fallback_request.override(model=fallback_model))
+             except GraphBubbleUp:
+                 raise
+             except Exception as e:
+-                last_exception = e
++                if not self._fallback_on(e):
++                    raise
++                failures.append(e)
+                 continue
++            return _record_fallback(response, failures)
+ 
+-        raise last_exception
++        raise failures[-1]
+ 
+     async def awrap_model_call(
+         self,
+@@ -447,13 +512,15 @@ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, R
+             Exception: If all models fail, re-raises last exception.
+         """
+         # Try primary model first
+-        last_exception: Exception
++        failures: list[Exception] = []
+         try:
+             return await handler(request)
+         except GraphBubbleUp:
+             raise
+         except Exception as e:
+-            last_exception = e
++            if not self._fallback_on(e):
++                raise
++            failures.append(e)
+ 
+         # Try fallback models — sanitize provider-specific cache settings that
+         # the selected fallback cannot accept.
+@@ -462,11 +529,14 @@ class ModelFallbackMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, R
+         for fallback_model in self.models:
+             fallback_request = _sanitize_request_for_fallback(request, fallback_model)
+             try:
+-                return await handler(fallback_request.override(model=fallback_model))
++                response = await handler(fallback_request.override(model=fallback_model))
+             except GraphBubbleUp:
+                 raise
+             except Exception as e:
+-                last_exception = e
++                if not self._fallback_on(e):
++                    raise
++                failures.append(e)
+                 continue
++            return _record_fallback(response, failures)
+ 
+-        raise last_exception
++        raise failures[-1]

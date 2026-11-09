@@ -1,0 +1,14 @@
+{
+  "title": "Keep file search out of vendored trees, and bounded",
+  "issue": {"number": 0, "url": "", "labels": [], "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). At the pin FilesystemFileSearchMiddleware has no way to leave directories out and no cap on output size."},
+  "novelty": {"grep_at_pin": ["exclude= in file_search.py", "max_results under libs/langchain_v1/langchain", "more results truncated"], "pr_searches": ["file_search exclude", "FilesystemFileSearchMiddleware exclude", "glob_search ignore", "gitignore file search", "file search max_results", "file_search read"], "findings": "No exclude or result cap at the pin. No PR adds them; the only file-search PRs found are #38106 (confine results to the root, merged and at the pin) and Windows/path fixes."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/middleware/file_search.py"],
+  "interface": ["FilesystemFileSearchMiddleware", "exclude", "max_results", "glob_search", "grep_search", "use_ripgrep", "root_path", "output_mode", "more results truncated"],
+  "modules": [],
+  "leak": [["more results truncated", "libs/langchain_v1/langchain"], ["max_results", "libs/langchain_v1/langchain/agents/middleware/file_search.py"]],
+  "expect_on_trunk": "exclude|max_results",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "options on an agent's filesystem glob/grep search middleware to leave out files by glob patterns (matching any path component, or the whole relative path when the pattern has a slash) and to cap how many result lines a search returns, with a notice counting the omitted lines.",
+            "names": ["exclude", "max_results", "more results truncated"]}
+}

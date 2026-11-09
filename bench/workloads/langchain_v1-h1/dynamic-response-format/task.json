@@ -1,0 +1,133 @@
+{
+  "id": "dynamic-response-format",
+  "order": 1,
+  "title": "Choose the response format at run time",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 34239,
+      "url": "https://github.com/langchain-ai/langchain/issues/34239",
+      "labels": [
+        "langchain",
+        "feature request",
+        "external"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "DynamicResponseFormat",
+        "dynamic_response_format",
+        "callable response_format in factory.py",
+        "_resolve_response_format"
+      ],
+      "pr_searches": [
+        "34239",
+        "dynamic response_format",
+        "callable response_format",
+        "response_format callable",
+        "issue timeline cross-references"
+      ],
+      "findings": "At the pin response_format is static, and a middleware override with an undeclared ToolStrategy schema raises 'ToolStrategy specifies tool ... which wasn't declared' (the gap the issue thread hits with ToolStrategy). No PR implements #34239: cross-references are #36568 / #41304 (bugs in middleware narrowing and stale structured_response, fixed or closed) and #37627 (callable system_prompt, a different parameter); keyword hits #41309, #38824, #38619 are bug fixes. The thread's workaround (override per call in middleware) works only for ProviderStrategy; this spec covers ToolStrategy schemas unknown at build time."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/factory.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_dynamic_response_format.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/factory.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_dynamic_response_format.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_tool_strategy_schema_not_known_at_build_time",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_raw_schema_from_callable_and_switching_modes",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_callable_gets_state_and_runtime_on_every_model_call",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_provider_strategy_from_callable",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_middleware_sees_resolved_format_and_can_override",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_validation_retry_and_text_end_without_other_tools",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_structured_response_does_not_linger_across_turns",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_dynamic_response_format.py::test_async_tool_strategy_from_callable",
+        "expect_on_trunk": "Unsupported schema type: <class 'function'>",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "create_agent",
+    "response_format",
+    "ToolStrategy",
+    "ProviderStrategy",
+    "AutoStrategy",
+    "structured_response",
+    "wrap_model_call",
+    "state_schema",
+    "AgentState",
+    "handle_errors"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "dynamic_response_format",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "DynamicResponseFormat",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 93,
+    "solution_patch_lines": 266,
+    "hidden_test_lines": 196,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting an agent factory's structured-output setting be a function of the agent state, called before each model call, returning a schema or strategy (including tool-based schemas not declared when the agent was built) or nothing for that call.",
+    "names": [
+      "response_format",
+      "DynamicResponseFormat"
+    ]
+  }
+}

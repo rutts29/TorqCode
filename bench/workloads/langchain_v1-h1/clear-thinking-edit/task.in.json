@@ -1,0 +1,14 @@
+{
+  "title": "Clear old reasoning from the context",
+  "issue": {"number": 0, "url": "", "labels": [], "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). ContextEditingMiddleware's own docstring says it mirrors Anthropic's context editing, which also has a clear-thinking strategy; only clear_tool_uses exists at the pin."},
+  "novelty": {"grep_at_pin": ["ClearThinkingEdit", "cleared_thinking", "redacted_thinking under libs/langchain_v1/langchain"], "pr_searches": ["ClearThinking", "clear_thinking", "context editing thinking", "thinking blocks context editing", "clear reasoning blocks", "context editing persist", "ContextEditingMiddleware truncate"], "findings": "Only ClearToolUsesEdit exists at the pin. No PR adds a reasoning-clearing edit; the searches find #34418 (SummarizeToolUsesEdit, closed: a different strategy), #39265/#37818 (persisting edits, closed: different), #37434 (core streaming of reasoning blocks) and unrelated hits."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/middleware/context_editing.py", "libs/langchain_v1/langchain/agents/middleware/__init__.py"],
+  "interface": ["ClearThinkingEdit", "trigger", "keep", "apply", "count_tokens", "cleared_thinking", "context_editing", "ContextEditingMiddleware", "token_counter", "edits"],
+  "modules": [],
+  "leak": [["ClearThinkingEdit", "libs/langchain_v1"], ["cleared_thinking", "libs/langchain_v1"]],
+  "expect_on_trunk": "ClearThinkingEdit",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "an agent context-editing strategy that, once the conversation exceeds a token threshold, strips reasoning/thinking content blocks and reasoning fields from all but the most recent AI messages before the model call, marking the edited messages.",
+            "names": ["ClearThinkingEdit", "keep", "cleared_thinking"]}
+}

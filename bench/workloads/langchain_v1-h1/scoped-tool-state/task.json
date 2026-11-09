@@ -1,0 +1,126 @@
+{
+  "id": "scoped-tool-state",
+  "order": 2,
+  "title": "Give a tool only the state it declares",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 33727,
+      "url": "https://github.com/langchain-ai/langchain/issues/33727",
+      "labels": [
+        "langchain",
+        "feature request",
+        "internal"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "is_typeddict under libs/langchain_v1/langchain",
+        "_tool_state_scope",
+        "state scoping in factory.py"
+      ],
+      "pr_searches": [
+        "33727",
+        "ToolRuntime subset state",
+        "ToolRuntime StateT",
+        "tool state schema subset",
+        "issue timeline cross-references"
+      ],
+      "findings": "At the pin ToolRuntime.state is always the full graph state. No PR in this repo implements #33727; the only cross-reference is langgraph PR #6631 (closed, unmerged, 'Custom Injection for ToolRuntime', in the langgraph repo: a different layer and mechanism). #33546 (merged, at the pin) only made ToolRuntime[ContextT, StateT] injectable as a generic. The scoping-by-annotation design is the spec's own; the issue states the need and leaves the solution open."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/factory.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_scoped_tool_state.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/factory.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_scoped_tool_state.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_scoped_tool_sees_only_declared_keys",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_inherited_and_optional_keys_and_absent_keys",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_unscoped_tools_keep_the_full_state",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_middleware_sees_full_state_and_its_changes_are_scoped",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_injected_state_reads_the_scoped_state",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_async_scoped_tool",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_scoped_tool_state.py::test_command_from_scoped_tool_updates_state_outside_scope",
+        "expect_on_trunk": "scoped state",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ToolRuntime",
+    "TypedDict",
+    "AgentState",
+    "InjectedState",
+    "runtime",
+    "state",
+    "wrap_tool_call",
+    "create_agent",
+    "state_schema"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_tool_state_scope",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "tool_state_scopes",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 96,
+    "solution_patch_lines": 151,
+    "hidden_test_lines": 179,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "making an agent tool receive, in its injected runtime's state, only the keys of the TypedDict it names as the state type parameter of its runtime annotation, while middleware still sees the full state.",
+    "names": [
+      "ToolRuntime",
+      "scope"
+    ]
+  }
+}

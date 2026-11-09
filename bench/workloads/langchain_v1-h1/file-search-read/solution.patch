@@ -1,0 +1,99 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/file_search.py b/libs/langchain_v1/langchain/agents/middleware/file_search.py
+index 8965101..07dbe1b 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/file_search.py
++++ b/libs/langchain_v1/langchain/agents/middleware/file_search.py
+@@ -105,13 +105,21 @@ def _match_include_pattern(basename: str, pattern: str) -> bool:
+     return any(fnmatch.fnmatch(basename, candidate) for candidate in expanded)
+ 
+ 
++_DEFAULT_READ_LIMIT = 200
++"""Default number of lines `read_file` returns."""
++
++_MAX_READ_LINE_LENGTH = 2000
++"""Characters of one line `read_file` returns before cutting the line short."""
++
++
+ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
+-    """Provides Glob and Grep search over filesystem files.
++    """Provides Glob and Grep search over filesystem files, and reading them.
+ 
+-    This middleware adds two tools that search through local filesystem:
++    This middleware adds three tools that work on the local filesystem:
+ 
+     - Glob: Fast file pattern matching by file path
+     - Grep: Fast content search using ripgrep or Python fallback
++    - Read: Numbered lines of one file, a window at a time
+ 
+     Example:
+         ```python
+@@ -261,9 +269,69 @@ class FilesystemFileSearchMiddleware(AgentMiddleware[AgentState[ResponseT], Cont
+             # Format output based on mode
+             return self._format_grep_results(results, output_mode)
+ 
++        @tool
++        def read_file(path: str, offset: int = 1, limit: int = _DEFAULT_READ_LIMIT) -> str:
++            """Read a text file found by the search tools, a window of lines at a time.
++
++            Lines are returned numbered, starting at `offset`. If the file continues
++            past the window, a final line says how many lines are left and which
++            `offset` reads on from there.
++
++            Args:
++                path: The file to read, as a path returned by `glob_search` or
++                    `grep_search` (e.g. `/src/app.py`).
++                offset: The 1-based number of the first line to return.
++                limit: The maximum number of lines to return.
++
++            Returns:
++                The numbered lines, or a message explaining why the file could not
++                be read.
++            """
++            return self._read_file(path, offset, limit)
++
+         self.glob_search = glob_search
+         self.grep_search = grep_search
+-        self.tools = [glob_search, grep_search]
++        self.read_file = read_file
++        self.tools = [glob_search, grep_search, read_file]
++
++    def _read_file(self, path: str, offset: int, limit: int) -> str:
++        """Read a window of numbered lines from a file under the root."""
++        if offset < 1 or limit < 1:
++            return "Invalid range: offset and limit must be at least 1"
++
++        try:
++            full_path = self._validate_and_resolve_path(path)
++        except ValueError:
++            return f"File not found: {path}"
++        if not full_path.exists() or not _is_within_root(full_path, self.root_path):
++            return f"File not found: {path}"
++        if full_path.is_dir():
++            return f"Is a directory: {path}"
++        if not full_path.is_file():
++            return f"File not found: {path}"
++        if full_path.stat().st_size > self.max_file_size_bytes:
++            return f"File too large: {path}"
++        try:
++            content = full_path.read_text(encoding="utf-8")
++        except UnicodeDecodeError:
++            return f"Cannot read binary file: {path}"
++
++        lines = content.splitlines()
++        if not lines:
++            return ""
++        if offset > len(lines):
++            return f"Offset {offset} is past the end of {path} ({len(lines)} lines)"
++
++        end = min(offset - 1 + limit, len(lines))
++        output = []
++        for number in range(offset, end + 1):
++            text = lines[number - 1]
++            if len(text) > _MAX_READ_LINE_LENGTH:
++                text = text[:_MAX_READ_LINE_LENGTH] + " ... [line truncated]"
++            output.append(f"{number:>6}\t{text}")
++        if end < len(lines):
++            output.append(f"... {len(lines) - end} more lines (use offset={end + 1})")
++        return "\n".join(output)
+ 
+     def _validate_and_resolve_path(self, path: str) -> Path:
+         """Validate and resolve a virtual path to filesystem path."""

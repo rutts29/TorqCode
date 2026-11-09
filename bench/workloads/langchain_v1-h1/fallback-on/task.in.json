@@ -1,0 +1,14 @@
+{
+  "title": "Fall back only on the errors that call for it",
+  "issue": {"number": 0, "url": "", "labels": [], "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). Motivated by how ModelFallbackMiddleware treats every exception as retryable at the pin (model_fallback.py, wrap_model_call)."},
+  "novelty": {"grep_at_pin": ["fallback_on", "model_fallback\" in response_metadata", "_record_fallback"], "pr_searches": ["fallback_on", "ModelFallbackMiddleware exception types", "ModelFallbackMiddleware retry_on", "fallback specific exceptions", "fallback which model"], "findings": "No exception filter and no record of the answering model at the pin. No PR adds either: the searches find only #38960/#38894 (ModelRetryMiddleware re-raises non-retryable errors, a different middleware), #38882 (GraphInterrupt propagation through retry/fallback, merged and already at the pin) and #38973 (lazy fallback model init, closed, a different feature)."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/middleware/model_fallback.py"],
+  "interface": ["ModelFallbackMiddleware.fallback_on", "fallback_on", "model_fallback", "attempt", "failures", "error", "message"],
+  "modules": [],
+  "leak": [["fallback_on", "libs/langchain_v1/langchain"], ["\"model_fallback\"", "libs/langchain_v1/langchain"]],
+  "expect_on_trunk": "fallback_on|assert None ==",
+  "expect": {},
+  "estimate": "S",
+  "probe": {"description": "letting a model-fallback middleware for an agent fall back only for selected exception kinds (others propagate at once without calling later models), and recording on the answering model's message which attempt answered and which earlier attempts failed with what error.",
+            "names": ["fallback_on", "model_fallback", "failures"]}
+}

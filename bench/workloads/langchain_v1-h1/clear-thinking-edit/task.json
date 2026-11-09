@@ -1,0 +1,124 @@
+{
+  "id": "clear-thinking-edit",
+  "order": 6,
+  "title": "Clear old reasoning from the context",
+  "upstream": {
+    "repo": "https://github.com/langchain-ai/langchain",
+    "pin": "98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "",
+      "labels": [],
+      "invented": "Invented: the repo's open langchain feature requests could not supply eight held-out tasks (see langchain_v1-h1/AUTHORING.md). ContextEditingMiddleware's own docstring says it mirrors Anthropic's context editing, which also has a clear-thinking strategy; only clear_tool_uses exists at the pin."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "ClearThinkingEdit",
+        "cleared_thinking",
+        "redacted_thinking under libs/langchain_v1/langchain"
+      ],
+      "pr_searches": [
+        "ClearThinking",
+        "clear_thinking",
+        "context editing thinking",
+        "thinking blocks context editing",
+        "clear reasoning blocks",
+        "context editing persist",
+        "ContextEditingMiddleware truncate"
+      ],
+      "findings": "Only ClearToolUsesEdit exists at the pin. No PR adds a reasoning-clearing edit; the searches find #34418 (SummarizeToolUsesEdit, closed: a different strategy), #39265/#37818 (persisting edits, closed: different), #37434 (core streaming of reasoning blocks) and unrelated hits."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+      "libs/langchain_v1/langchain/agents/middleware/context_editing.py"
+    ],
+    "tests": [
+      "tests/unit_tests/test_hidden_clear_thinking_edit.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/langchain_v1/langchain/agents/middleware/__init__.py",
+    "libs/langchain_v1/langchain/agents/middleware/context_editing.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit_tests/test_hidden_clear_thinking_edit.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_clears_older_ai_messages_and_keeps_the_last",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_below_trigger_nothing_changes_and_keep_zero_clears_all",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_all_reasoning_block_kinds_and_additional_kwargs",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_existing_context_editing_metadata_is_merged",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_negative_keep_rejected_and_exports",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit_tests/test_hidden_clear_thinking_edit.py::test_through_the_middleware_model_sees_cleared_state_keeps_original",
+        "expect_on_trunk": "ClearThinkingEdit",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ClearThinkingEdit",
+    "trigger",
+    "keep",
+    "apply",
+    "count_tokens",
+    "cleared_thinking",
+    "context_editing",
+    "ContextEditingMiddleware",
+    "token_counter",
+    "edits"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "ClearThinkingEdit",
+      "path": "libs/langchain_v1"
+    },
+    {
+      "token": "cleared_thinking",
+      "path": "libs/langchain_v1"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 69,
+    "solution_patch_lines": 121,
+    "hidden_test_lines": 192,
+    "estimate": "S"
+  },
+  "probe": {
+    "description": "an agent context-editing strategy that, once the conversation exceeds a token threshold, strips reasoning/thinking content blocks and reasoning fields from all but the most recent AI messages before the model call, marking the edited messages.",
+    "names": [
+      "ClearThinkingEdit",
+      "keep",
+      "cleared_thinking"
+    ]
+  }
+}

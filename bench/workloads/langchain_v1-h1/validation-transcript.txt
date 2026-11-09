@@ -1,0 +1,97 @@
+# validate langchain_v1-h1 2026-11-09T20:29:16Z
+# pin 98e4a0bd185c8c2cfba3547d46bf5d34dfea56cf; tasks: dynamic-response-format scoped-tool-state tool-call-retry file-search-exclude file-search-read clear-thinking-edit fallback-on tool-select-once; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (98e4a0bd185c)
+## 2. trunk full suite
+  1308 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   dynamic-response-format: 'dynamic_response_format'
+  ok   dynamic-response-format: 'DynamicResponseFormat'
+  ok   scoped-tool-state: '_tool_state_scope'
+  ok   scoped-tool-state: 'tool_state_scopes'
+  ok   tool-call-retry: 'invalid_tool_call_retries'
+  ok   tool-call-retry: 'had invalid arguments and was not run'
+  ok   file-search-exclude: 'more results truncated'
+  ok   file-search-exclude: 'max_results'
+  ok   file-search-read: 'read_file'
+  ok   file-search-read: 'line truncated'
+  ok   clear-thinking-edit: 'ClearThinkingEdit'
+  ok   clear-thinking-edit: 'cleared_thinking'
+  ok   fallback-on: 'fallback_on'
+  ok   fallback-on: '"model_fallback"'
+  ok   tool-select-once: 'select_per'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  clear-thinking-edit: 6 tests
+  ok  dynamic-response-format: 8 tests
+  ok  fallback-on: 8 tests
+  ok  file-search-exclude: 6 tests
+  ok  file-search-read: 7 tests
+  ok  scoped-tool-state: 7 tests
+  ok  tool-call-retry: 8 tests
+  ok  tool-select-once: 7 tests
+PASS  check_tests.py
+  ok  clear-thinking-edit: 16 in prompt, 12 already on trunk, 4 stdlib or pytest
+  ok  dynamic-response-format: 14 in prompt, 18 already on trunk, 4 stdlib or pytest
+  ok  fallback-on: 13 in prompt, 6 already on trunk, 1 stdlib or pytest
+  ok  file-search-exclude: 7 in prompt, 2 already on trunk, 10 stdlib or pytest
+  ok  file-search-read: 9 in prompt, 5 already on trunk, 7 stdlib or pytest
+  ok  scoped-tool-state: 10 in prompt, 6 already on trunk, 7 stdlib or pytest
+  ok  tool-call-retry: 12 in prompt, 9 already on trunk, 5 stdlib or pytest
+  ok  tool-select-once: 14 in prompt, 12 already on trunk, 3 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 57 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  dynamic-response-format: solution.patch applies on trunk
+PASS  dynamic-response-format: own hidden pass, others still fail, full suite otherwise green
+PASS  scoped-tool-state: solution.patch applies on trunk
+PASS  scoped-tool-state: own hidden pass, others still fail, full suite otherwise green
+PASS  tool-call-retry: solution.patch applies on trunk
+PASS  tool-call-retry: own hidden pass, others still fail, full suite otherwise green
+PASS  file-search-exclude: solution.patch applies on trunk
+PASS  file-search-exclude: own hidden pass, others still fail, full suite otherwise green
+PASS  file-search-read: solution.patch applies on trunk
+PASS  file-search-read: own hidden pass, others still fail, full suite otherwise green
+PASS  clear-thinking-edit: solution.patch applies on trunk
+PASS  clear-thinking-edit: own hidden pass, others still fail, full suite otherwise green
+PASS  fallback-on: solution.patch applies on trunk
+PASS  fallback-on: own hidden pass, others still fail, full suite otherwise green
+PASS  tool-select-once: solution.patch applies on trunk
+PASS  tool-select-once: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (dynamic-response-format scoped-tool-state tool-call-retry file-search-exclude file-search-read clear-thinking-edit fallback-on tool-select-once): all apply
+  1365 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (tool-select-once fallback-on clear-thinking-edit file-search-read file-search-exclude tool-call-retry scoped-tool-state dynamic-response-format): all apply
+  1365 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (file-search-exclude file-search-read tool-call-retry fallback-on clear-thinking-edit scoped-tool-state tool-select-once dynamic-response-format): all apply
+  1365 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  dynamic-response-format: 93 lines, 1 files
+  scoped-tool-state: 96 lines, 1 files
+  tool-call-retry: 114 lines, 1 files
+  file-search-exclude: 74 lines, 1 files
+  file-search-read: 63 lines, 1 files
+  clear-thinking-edit: 69 lines, 2 files
+  fallback-on: 87 lines, 1 files
+  tool-select-once: 91 lines, 1 files
+PASS  every solution is 60-400 lines
+44.3    1.80x        1.80x
+affine       10    120.0      49.7    2.42x        2.47x
+affine       20    200.0      80.3    2.49x        3.18x
+linear        5     80.0      43.7    1.83x        1.83x
+linear       10    120.0      50.3    2.39x        2.54x
+linear       20    200.0      85.6    2.34x        3.26x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+ALL CHECKS PASSED

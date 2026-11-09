@@ -1,0 +1,14 @@
+{
+  "title": "Make the model retry a tool call it got wrong",
+  "issue": {"number": 37778, "url": "https://github.com/langchain-ai/langchain/issues/37778", "labels": ["bug", "langchain", "internal"]},
+  "novelty": {"grep_at_pin": ["invalid_tool_call_retries", "INVALID_TOOL_CALL_REMINDER", "had invalid arguments"], "pr_searches": ["37778", "ToolInvocationError retry", "forced retry tool validation", "forced retry", "tool call retry plain text", "validation error retry tool call", "invalid tool call retry", "issue timeline cross-references", "--author sowndappan5", "--author abderbejaoui"], "findings": "Open maintainer-filed issue (labelled bug, but it asks for a new agent-loop policy, and names an opt-in bounded retry as the design). No PR: the timeline cross-references are only deepagents#947 (the downstream report) and the unrelated ToolStrategy retry-cap issues #40751-#40753; the two commenters who offered to work on it have no PRs in the repo; keyword searches find #40430/#41019/#40754 (structured-output retry fixes, a different path) and #41436 (open, model-call budgets, unrelated). The issue's own first bullet (expose the ToolInvocationError structurally) is not required: the spec detects invalid calls by validating against the tool schema."},
+  "source_files_expected": ["libs/langchain_v1/langchain/agents/factory.py"],
+  "interface": ["create_agent", "invalid_tool_call_retries", "tool_call_schema", "ToolErrorMiddleware", "wrap_model_call", "HumanMessage", "ToolMessage", "status"],
+  "modules": [],
+  "leak": [["invalid_tool_call_retries", "libs/langchain_v1"], ["had invalid arguments and was not run", "libs/langchain_v1"]],
+  "expect_on_trunk": "invalid_tool_call_retries",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "an opt-in, bounded agent-loop policy: when a model answers in plain text right after one of its tool calls failed argument validation, the agent calls the model again with a reminder message (not stored in state) instead of ending the run.",
+            "names": ["invalid_tool_call_retries", "reminder"]}
+}

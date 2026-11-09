@@ -1,0 +1,121 @@
+diff --git a/libs/langchain_v1/langchain/agents/middleware/__init__.py b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+index 48a930f..f99a0d4 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/__init__.py
++++ b/libs/langchain_v1/langchain/agents/middleware/__init__.py
+@@ -3,7 +3,11 @@
+ from langgraph.runtime import Runtime
+ 
+ from langchain.agents.middleware._trace_policy import configure_trace_policy
+-from langchain.agents.middleware.context_editing import ClearToolUsesEdit, ContextEditingMiddleware
++from langchain.agents.middleware.context_editing import (
++    ClearThinkingEdit,
++    ClearToolUsesEdit,
++    ContextEditingMiddleware,
++)
+ from langchain.agents.middleware.file_search import FilesystemFileSearchMiddleware
+ from langchain.agents.middleware.human_in_the_loop import (
+     HumanInTheLoopMiddleware,
+@@ -54,6 +58,7 @@ from langchain.agents.middleware.types import (
+ __all__ = [
+     "AgentMiddleware",
+     "AgentState",
++    "ClearThinkingEdit",
+     "ClearToolUsesEdit",
+     "CodexSandboxExecutionPolicy",
+     "ContextEditingMiddleware",
+diff --git a/libs/langchain_v1/langchain/agents/middleware/context_editing.py b/libs/langchain_v1/langchain/agents/middleware/context_editing.py
+index 19727c7..013199b 100644
+--- a/libs/langchain_v1/langchain/agents/middleware/context_editing.py
++++ b/libs/langchain_v1/langchain/agents/middleware/context_editing.py
+@@ -184,6 +184,83 @@ class ClearToolUsesEdit(ContextEdit):
+         )
+ 
+ 
++_REASONING_BLOCK_TYPES = frozenset({"reasoning", "thinking", "redacted_thinking"})
++_REASONING_KWARGS = ("reasoning_content", "reasoning")
++
++
++@dataclass(slots=True)
++class ClearThinkingEdit(ContextEdit):
++    """Configuration for clearing reasoning from older AI messages.
++
++    Once the conversation exceeds `trigger` tokens, reasoning blocks (`reasoning`,
++    `thinking`, `redacted_thinking`) and provider reasoning fields in
++    `additional_kwargs` are removed from every AI message except the last `keep`.
++    """
++
++    trigger: int = 100_000
++    """Token count that triggers the edit."""
++
++    keep: int = 1
++    """Number of most recent AI messages whose reasoning is preserved."""
++
++    def __post_init__(self) -> None:
++        """Validate the configuration."""
++        if self.keep < 0:
++            msg = f"`keep` must be non-negative, got {self.keep}."
++            raise ValueError(msg)
++
++    def apply(
++        self,
++        messages: list[AnyMessage],
++        *,
++        count_tokens: TokenCounter,
++    ) -> None:
++        """Apply the clear-thinking strategy."""
++        if count_tokens(messages) <= self.trigger:
++            return
++
++        ai_indices = [idx for idx, msg in enumerate(messages) if isinstance(msg, AIMessage)]
++        if self.keep:
++            ai_indices = ai_indices[: -self.keep]
++
++        for idx in ai_indices:
++            cleared = self._clear_reasoning(messages[idx])  # type: ignore[arg-type]
++            if cleared is not None:
++                messages[idx] = cleared
++
++    @staticmethod
++    def _clear_reasoning(message: AIMessage) -> AIMessage | None:
++        """Return a copy of `message` without reasoning, or `None` if it has none."""
++        update: dict[str, object] = {}
++
++        if isinstance(message.content, list):
++            kept = [
++                block
++                for block in message.content
++                if not (isinstance(block, dict) and block.get("type") in _REASONING_BLOCK_TYPES)
++            ]
++            if len(kept) != len(message.content):
++                update["content"] = kept or ""
++
++        if any(key in message.additional_kwargs for key in _REASONING_KWARGS):
++            update["additional_kwargs"] = {
++                key: value
++                for key, value in message.additional_kwargs.items()
++                if key not in _REASONING_KWARGS
++            }
++
++        if not update:
++            return None
++
++        metadata = dict(message.response_metadata)
++        metadata["context_editing"] = {
++            **metadata.get("context_editing", {}),
++            "cleared_thinking": True,
++        }
++        update["response_metadata"] = metadata
++        return message.model_copy(update=update)
++
++
+ class ContextEditingMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, ResponseT]):
+     """Automatically prune tool results to manage context size.
+ 
+@@ -301,6 +378,7 @@ class ContextEditingMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT,
+ 
+ 
+ __all__ = [
++    "ClearThinkingEdit",
+     "ClearToolUsesEdit",
+     "ContextEditingMiddleware",
+ ]
