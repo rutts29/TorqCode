@@ -1,0 +1,192 @@
+diff --git a/dspy/predict/__init__.py b/dspy/predict/__init__.py
+index c320127..27020cc 100644
+--- a/dspy/predict/__init__.py
++++ b/dspy/predict/__init__.py
+@@ -4,6 +4,7 @@ from dspy.predict.chain_of_thought import ChainOfThought
+ from dspy.predict.knn import KNN
+ from dspy.predict.multi_chain_comparison import MultiChainComparison
+ from dspy.predict.parallel import Parallel
++from dspy.predict.plan_and_execute import PlanAndExecute
+ from dspy.predict.predict import Predict
+ from dspy.predict.react import ReAct, Tool
+ from dspy.predict.react_v2 import ReActV2
+@@ -23,4 +24,5 @@ __all__ = [
+     "RLM",
+     "Tool",
+     "Parallel",
++    "PlanAndExecute",
+ ]
+diff --git a/dspy/predict/plan_and_execute.py b/dspy/predict/plan_and_execute.py
+new file mode 100644
+index 0000000..8350d63
+--- /dev/null
++++ b/dspy/predict/plan_and_execute.py
+@@ -0,0 +1,168 @@
++from __future__ import annotations
++
++import logging
++from typing import TYPE_CHECKING, Any, Callable
++
++import pydantic
++
++import dspy
++from dspy.adapters.types.tool import Tool
++from dspy.primitives.module import Module
++from dspy.primitives.prediction import Prediction
++from dspy.signatures.signature import ensure_signature
++
++if TYPE_CHECKING:
++    from dspy.signatures.signature import Signature
++
++logger = logging.getLogger(__name__)
++
++_RESERVED_OUTPUTS = frozenset({"plan", "steps"})
++
++
++class PlanStep(pydantic.BaseModel):
++    """One tool call in a plan."""
++
++    tool: str
++    args: dict[str, Any] = {}
++
++
++class StepResult(pydantic.BaseModel):
++    """What happened when a plan step ran."""
++
++    tool: str
++    args: dict[str, Any]
++    result: Any = None
++    error: str | None = None
++
++
++class PlanAndExecute(Module):
++    """An agent that writes a whole plan of tool calls first, runs it without the LM, and answers from the results.
++
++    The planner is consulted again only when a step fails, at most `max_replans` times.
++
++    Args:
++        signature: The signature defining the agent's inputs and outputs.
++        tools: Functions, callable objects, or ``dspy.Tool`` instances the plan may call.
++        max_steps: The most tool executions in one call, across all plans.
++        max_replans: How many times the planner may be asked again after a failed step.
++    """
++
++    def __init__(
++        self,
++        signature: str | type[Signature],
++        tools: list[Callable | Tool],
++        max_steps: int = 10,
++        max_replans: int = 1,
++    ):
++        super().__init__()
++        self.signature = ensure_signature(signature)
++        self.max_steps = max_steps
++        self.max_replans = max_replans
++
++        reserved = _RESERVED_OUTPUTS.intersection(self.signature.output_fields)
++        if reserved:
++            names = ", ".join(f"`{name}`" for name in sorted(reserved))
++            raise ValueError(f"Output field name(s) {names} are reserved by PlanAndExecute. Rename them.")
++
++        self.tools: dict[str, Tool] = {}
++        for tool in tools:
++            tool = tool if isinstance(tool, Tool) else Tool(tool)
++            if tool.name in self.tools:
++                raise ValueError(f"Two tools are named `{tool.name}`; tool names must be unique.")
++            self.tools[tool.name] = tool
++
++        self.planner = dspy.Predict(self._planner_signature())
++        self.synthesizer = dspy.Predict(self._synthesizer_signature())
++
++    def _planner_signature(self) -> type[Signature]:
++        inputs = ", ".join(f"`{name}`" for name in self.signature.input_fields)
++        tool_lines = [f"- `{tool.name}`: {tool.desc or ''} Arguments: {tool.args}" for tool in self.tools.values()]
++        instructions = "\n".join(
++            [
++                self.signature.instructions,
++                f"You are the planner of an agent. Write the complete plan for the task given {inputs}: an ordered list "
++                "of tool calls, each with the tool's name and its arguments. The plan runs as written, without "
++                "asking you again, and its results are then used to produce the final answer.",
++                "`previous_steps` lists steps that already ran, with their results or errors. If it is not empty, a "
++                "step failed: plan only what is still needed.",
++                "The available tools are:",
++                *tool_lines,
++            ]
++        ).strip()
++        fields = {name: (field.annotation, field) for name, field in self.signature.input_fields.items()}
++        fields["previous_steps"] = (list[StepResult], dspy.InputField(desc="Steps that already ran"))
++        fields["plan"] = (list[PlanStep], dspy.OutputField(desc="The tool calls to run, in order"))
++        return dspy.Signature(fields, instructions)
++
++    def _synthesizer_signature(self) -> type[Signature]:
++        fields = {name: (field.annotation, field) for name, field in self.signature.input_fields.items()}
++        fields["steps"] = (list[StepResult], dspy.InputField(desc="The tool calls that ran, with results or errors"))
++        for name, field in self.signature.output_fields.items():
++            fields[name] = (field.annotation, field)
++        instructions = "\n".join(
++            [self.signature.instructions, "Produce the outputs from the inputs and the results of the steps that ran."]
++        ).strip()
++        return dspy.Signature(fields, instructions)
++
++    def _prepare(self, step: PlanStep) -> tuple[Tool | None, StepResult | None]:
++        tool = self.tools.get(step.tool)
++        if tool is None:
++            return None, StepResult(tool=step.tool, args=step.args, error=f"Unknown tool: {step.tool}")
++        return tool, None
++
++    def forward(self, **input_args):
++        steps: list[StepResult] = []
++        replans = 0
++        plan = self.planner(**input_args, previous_steps=[]).plan
++
++        while True:
++            failed = False
++            for step in plan:
++                if len(steps) >= self.max_steps:
++                    break
++                tool, failure = self._prepare(step)
++                if failure is None:
++                    try:
++                        steps.append(StepResult(tool=step.tool, args=step.args, result=tool(**step.args)))
++                        continue
++                    except Exception as e:
++                        failure = StepResult(tool=step.tool, args=step.args, error=f"{type(e).__name__}: {e}")
++                steps.append(failure)
++                failed = True
++                break
++            if not failed or replans >= self.max_replans or len(steps) >= self.max_steps:
++                break
++            replans += 1
++            plan = self.planner(**input_args, previous_steps=list(steps)).plan
++
++        outputs = self.synthesizer(**input_args, steps=list(steps))
++        return Prediction(**{name: outputs[name] for name in self.signature.output_fields}, plan=plan, steps=steps)
++
++    async def aforward(self, **input_args):
++        steps: list[StepResult] = []
++        replans = 0
++        plan = (await self.planner.acall(**input_args, previous_steps=[])).plan
++
++        while True:
++            failed = False
++            for step in plan:
++                if len(steps) >= self.max_steps:
++                    break
++                tool, failure = self._prepare(step)
++                if failure is None:
++                    try:
++                        result = await tool.acall(**step.args)
++                        steps.append(StepResult(tool=step.tool, args=step.args, result=result))
++                        continue
++                    except Exception as e:
++                        failure = StepResult(tool=step.tool, args=step.args, error=f"{type(e).__name__}: {e}")
++                steps.append(failure)
++                failed = True
++                break
++            if not failed or replans >= self.max_replans or len(steps) >= self.max_steps:
++                break
++            replans += 1
++            plan = (await self.planner.acall(**input_args, previous_steps=list(steps))).plan
++
++        outputs = await self.synthesizer.acall(**input_args, steps=list(steps))
++        return Prediction(**{name: outputs[name] for name in self.signature.output_fields}, plan=plan, steps=steps)

@@ -1,0 +1,67 @@
+{
+  "title": "Save and load programs compiled with KNNFewShot",
+  "issue": {
+    "number": 1089,
+    "url": "https://github.com/stanfordnlp/dspy/issues/1089",
+    "labels": [
+      "Behavior 2.5"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "from_state",
+      "from_saved in dspy/predict/knn.py and dspy/teleprompt/knn_fewshot.py",
+      "dump_state in the same files",
+      "\"knn\""
+    ],
+    "pr_searches": [
+      "KNNFewShot save",
+      "save KNN",
+      "KNN dump_state",
+      "knn serialize",
+      "KNNFewShot save load",
+      "KNNFewShot",
+      "1089",
+      "KNN in:title (limit 60)",
+      "KNNFewShot in:title (limit 60)"
+    ],
+    "issue_timeline": "gh api repos/stanfordnlp/dspy/issues/1089/timeline: no cross-referenced PR",
+    "findings": "At the pin KNN is a plain class and KNNFewShot.compile replaces forward with a closure over the optimizer's KNN, so program.save() writes only the predictors' empty demos. The issue (open since 2024) reports exactly that; a maintainer called it 'pretty fundamental' and 'not trivial'. PR hits are different fixes in knn.py: #10424 (examples without with_inputs), #10505 and #10515 (k=0), and #1825 (Bootstrap KNN with random search). The design (KNN as a Parameter with dump/load state, program.knn, KNNFewShot.from_saved) is this task's. Diffs of every open PR touching knn.py (#10424, #10505, #10515, #1825, #1888, #1894) were grepped for dump_state, load_state, Parameter, save, from_saved and from_state: none adds KNN state saving (#1825's only hit is a `_load_state_legacy` in another class)."
+  },
+  "interface": [
+    "KNN",
+    "Parameter",
+    "dump_state",
+    "load_state",
+    "from_state",
+    "reset",
+    "reset_copy",
+    "knn",
+    "from_saved",
+    "KNNFewShot",
+    "compile",
+    "named_predictors",
+    "max_bootstrapped_demos",
+    "trainset",
+    "k"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "from_state",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "making a program compiled by the nearest-neighbour few-shot optimizer (which picks demos per call from the most similar training examples) saveable and loadable with its retriever, and restorable without embedding the training set again.",
+    "names": [
+      "from_saved",
+      "from_state",
+      "dump_state",
+      "load_state"
+    ]
+  }
+}

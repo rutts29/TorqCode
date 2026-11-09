@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): declaring some input fields of a task signature as standing context rendered once in the system prompt (for prompt caching and stronger guidance) instead of in each user message, with a way to bind their values once.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:45:41Z",
+ "answer": {
+  "duration_api_ms": 23289,
+  "stop_reason": "end_turn",
+  "session_id": "43e297ca-5df9-4ef5-ae27-827755c8d9bb",
+  "total_cost_usd": 0.034474899999999996,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 475,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3246,
+   "output_tokens_details": {
+    "thinking_tokens": 1567
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 475,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3246,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 475,
+    "webSearchRequests": 0,
+    "costUSD": 0.034474899999999996,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1567,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 475,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Sketch written from memory, so details such as hook names and signatures may differ slightly from the current DSPy 3 source.\n\n### `dspy/signatures/field.py`\n```python\n# Add \"standing\" to the recognised field kwargs so it lands in json_schema_extra.\nDSPY_FIELD_ARG_NAMES = [\"desc\", \"prefix\", \"format\", \"parser\", \"standing\", \"__dspy_field_type\"]\n\ndef InputField(**kwargs):\n    \"\"\"standing=True marks the field as standing context: rendered once in the\n    system prompt instead of in every user message.\"\"\"\n    return pydantic.Field(**move_kwargs(**kwargs, __dspy_field_type=\"input\"))\n    # `standing` (default False) is moved into json_schema_extra by move_kwargs.\n```\n\n### `dspy/signatures/signature.py`\n```python\nclass SignatureMeta(type(BaseModel)):\n    ...\n    @property\n    def standing_fields(cls) -> dict:\n        return {\n            name: f for name, f in cls.input_fields.items()\n            if (f.json_schema_extra or {}).get(\"standing\", False)\n        }\n\n    @property\n    def per_call_signature(cls):\n        \"\"\"Signature without the standing fields (what the user message renders).\"\"\"\n        sig = cls\n        for name in cls.standing_fields:\n            sig = sig.delete(name)\n        return sig\n```\n\n### `dspy/adapters/chat_adapter.py`\n```python\nfrom dspy.adapters.utils import format_field_value\n\n\nclass ChatAdapter(Adapter):\n    ...\n    def format_standing_context(self, signature, values: dict) -> str:\n        parts = [\"The following standing context applies to every request:\"]\n        for name, field in signature.standing_fields.items():\n            if name not in values:\n                raise ValueError(f\"Standing field '{name}' has no bound value.\")\n            desc = (field.json_schema_extra or {}).get(\"desc\", \"\")\n            header = f\"[[ ## {name} ## ]]\" + (f\"  # {desc}\" if desc and desc != f\"${{{name}}}\" else \"\")\n            parts.append(f\"{header}\\n{format_field_value(field, values[name])}\")\n        return \"\\n\\n\".join(parts)\n\n    def format(self, signature, demos, inputs):\n        standing = signature.standing_fields\n        if not standing:\n            return super().format(signature, demos, inputs)\n\n        names = set(standing)\n        call_inputs = {k: v for k, v in inputs.items() if k not in names}\n        clean_demos = [{k: v for k, v in d.items() if k not in names} for d in demos]\n\n        messages = super().format(signature.per_call_signature, clean_demos, call_inputs)\n        assert messages[0][\"role\"] == \"system\"\n        messages[0][\"content\"] += \"\\n\\n\" + self.format_standing_context(signature, inputs)\n        return messages\n```\n`JSONAdapter` inherits this `format`, so it picks up the behavior automatically.\n\n### `dspy/predict/predict.py`\n```python\nclass Predict(Module, Parameter):\n    def __init__(self, signature, callbacks=None, **config):\n        ...\n        self.standing_context: dict = {}\n\n    def bind_context(self, **values):\n        \"\"\"Bind standing-field values once; returns self for chaining.\"\"\"\n        unknown = set(values) - set(self.signature.standing_fields)\n        if unknown:\n            raise ValueError(f\"Not standing fields of {self.signature.__name__}: {sorted(unknown)}\")\n        self.standing_context.update(values)\n        return self\n\n    def _forward_preprocess(self, **kwargs):\n        # Bound values act as defaults; an explicit call-time kwarg overrides them.\n        kwargs = {**self.standing_context, **kwargs}\n        ...  # existing logic unchanged\n```\n\n### `dspy/primitives/module.py`\n```python\nclass Module:\n    def bind_context(self, **values):\n        \"\"\"Bind standing values on every Predict whose signature declares them.\"\"\"\n        bound = set()\n        for _, p in self.named_predictors():\n            hits = {k: v for k, v in values.items() if k in p.signature.standing_fields}\n            if hits:\n                p.bind_context(**hits)\n                bound |= hits.keys()\n        if missing := set(values) - bound:\n            raise ValueError(f\"No predictor declares standing fields: {sorted(missing)}\")\n        return self\n```\n\n### Usage\n```python\nclass Answer(dspy.Signature):\n    \"\"\"Answer using the policy.\"\"\"\n    policy: str = dspy.InputField(standing=True, desc=\"Company policy handbook\")\n    question: str = dspy.InputField()\n    answer: str = dspy.OutputField()\n\nqa = dspy.ChainOfThought(Answer).bind_context(policy=handbook_text)\nqa(question=\"Can I expand my PTO?\")   # policy appears only in the system message\n```\n\nNotes: `dump_state`/`load_state` should also persist `standing_context` if you want it saved, and the system prompt stays byte-identical across calls, which is what makes provider prompt caching work.",
+  "ttft_ms": 14531,
+  "type": "result",
+  "duration_ms": 23590,
+  "uuid": "a4644fac-b8a0-4c6c-9e2c-943a8fc19db0",
+  "ttft_stream_ms": 1669,
+  "time_to_request_ms": 304,
+  "first_content_frame_ms": 1669,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

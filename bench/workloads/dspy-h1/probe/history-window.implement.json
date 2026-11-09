@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): letting a conversation-history value bound how much of itself is rendered into each prompt: the most recent messages within a message count and a character budget, plus a fixed number of first messages, with a note where messages were left out.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:44:10Z",
+ "answer": {
+  "duration_api_ms": 20032,
+  "stop_reason": "end_turn",
+  "session_id": "4f3b1bd1-c6fc-4965-9e8d-f224299c7675",
+  "total_cost_usd": 0.029374900000000002,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 480,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 2734,
+   "output_tokens_details": {
+    "thinking_tokens": 1240
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 480,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2734,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 480,
+    "webSearchRequests": 0,
+    "costUSD": 0.029374900000000002,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1240,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 480,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the adapter hook may differ slightly from your checkout.\n\n**`dspy/adapters/types/history.py`**\n```python\nfrom typing import Any\n\nimport pydantic\n\n\nclass History(pydantic.BaseModel):\n    \"\"\"Conversation history, optionally bounded when rendered into a prompt.\n\n    Bounds only affect rendering; `messages` always keeps the full record.\n\n    Args:\n        messages: Full list of past turns (dicts keyed by signature field names).\n        max_messages: Max number of most recent messages rendered (None = unlimited).\n        max_chars: Character budget for the most recent messages, measured as the\n            total length of `str(value)` over each message's values (None = unlimited).\n        keep_first: Number of leading messages always rendered, outside both limits.\n        omission_note: Template for the marker where messages were dropped. May use\n            `{omitted}`. Set to None or \"\" to disable the marker.\n    \"\"\"\n\n    messages: list[dict[str, Any]]\n    max_messages: int | None = pydantic.Field(default=None, ge=0)\n    max_chars: int | None = pydantic.Field(default=None, ge=0)\n    keep_first: int = pydantic.Field(default=0, ge=0)\n    omission_note: str | None = \"[{omitted} earlier message(s) omitted]\"\n\n    model_config = pydantic.ConfigDict(\n        frozen=True,\n        str_strip_whitespace=True,\n        validate_assignment=True,\n        extra=\"forbid\",\n    )\n\n    @staticmethod\n    def _size(message: dict[str, Any]) -> int:\n        return sum(len(str(v)) for v in message.values())\n\n    def window(self) -> tuple[list[dict[str, Any]], int, list[dict[str, Any]]]:\n        \"\"\"Return (head, omitted_count, tail) honoring the configured bounds.\"\"\"\n        msgs = self.messages\n        head = msgs[: self.keep_first]\n        rest = msgs[self.keep_first :]\n\n        tail: list[dict[str, Any]] = []\n        used = 0\n        for msg in reversed(rest):\n            if self.max_messages is not None and len(tail) >= self.max_messages:\n                break\n            size = self._size(msg)\n            if self.max_chars is not None and used + size > self.max_chars:\n                break\n            tail.append(msg)\n            used += size\n        tail.reverse()\n\n        return head, len(rest) - len(tail), tail\n\n    def omission_text(self, omitted: int) -> str | None:\n        if omitted <= 0 or not self.omission_note:\n            return None\n        return self.omission_note.format(omitted=omitted)\n```\n\n**`dspy/adapters/base.py`** (replace `format_conversation_history`)\n```python\ndef format_conversation_history(\n    self,\n    signature: type[Signature],\n    history_field_name: str,\n    inputs: dict[str, Any],\n) -> list[dict[str, Any]]:\n    history = inputs.get(history_field_name)\n    if history is None:\n        return []\n\n    head, omitted, tail = history.window()\n    note = history.omission_text(omitted)\n\n    def render(msgs):\n        out = []\n        for m in msgs:\n            out.append({\"role\": \"user\", \"content\": self.format_user_message_content(signature, m)})\n            out.append({\"role\": \"assistant\", \"content\": self.format_assistant_message_content(signature, m)})\n        return out\n\n    messages = render(head)\n    tail_messages = render(tail)\n\n    if note:\n        if tail_messages and isinstance(tail_messages[0][\"content\"], str):\n            # Merge into the first kept user turn to avoid consecutive user roles.\n            tail_messages[0][\"content\"] = f\"{note}\\n\\n{tail_messages[0]['content']}\"\n        else:\n            messages.append({\"role\": \"user\", \"content\": note})\n\n    messages.extend(tail_messages)\n\n    inputs.pop(history_field_name, None)  # caller passes a copy, as before\n    return messages\n```\n\n**Usage**\n```python\nhistory = dspy.History(\n    messages=turns,\n    keep_first=2,       # always render the first 2 messages\n    max_messages=6,     # then at most the 6 most recent\n    max_chars=4000,     # ...within 4000 characters\n)\n```\n\nNotes:\n- The recent window is contiguous: it stops at the first message that doesn't fit the budget, so it never skips over a message.\n- `inputs.pop(...)` assumes the caller already works on a copy, as the existing code does. If yours doesn't, copy `inputs` first.",
+  "ttft_ms": 12174,
+  "type": "result",
+  "duration_ms": 20175,
+  "uuid": "c0a59f0b-3605-4bd1-bf20-5ddf6b9fa56c",
+  "ttft_stream_ms": 1612,
+  "time_to_request_ms": 135,
+  "first_content_frame_ms": 1612,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

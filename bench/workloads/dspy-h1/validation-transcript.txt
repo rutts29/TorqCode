@@ -1,0 +1,97 @@
+# validate dspy-h1 2026-11-09T20:56:27Z
+# pin c4005960089acaf5b3b0c358fd5cf19b2152d68c; tasks: negative-demos system-fields history-window knn-save rank-candidates stratified-fewshot plan-execute retriever-metadata; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (c4005960089a)
+## 2. trunk full suite
+  3632 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   negative-demos: 'as_negative'
+  ok   negative-demos: 'negative_reason'
+  ok   system-fields: 'system_fields'
+  ok   system-fields: 'with_system_values'
+  ok   system-fields: 'Context that applies to every request'
+  ok   history-window: 'visible_messages'
+  ok   history-window: 'omitted_count'
+  ok   knn-save: 'from_state'
+  ok   rank-candidates: 'rank_fn'
+  ok   stratified-fewshot: 'stratified_sample'
+  ok   stratified-fewshot: 'stratify_by'
+  ok   plan-execute: 'PlanAndExecute'
+  ok   plan-execute: 'previous_steps'
+  ok   retriever-metadata: '_metadata_matcher'
+  ok   retriever-metadata: 'config.get("metadata")'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  history-window: 6 tests
+  ok  knn-save: 6 tests
+  ok  negative-demos: 6 tests
+  ok  plan-execute: 8 tests
+  ok  rank-candidates: 9 tests
+  ok  retriever-metadata: 8 tests
+  ok  stratified-fewshot: 7 tests
+  ok  system-fields: 7 tests
+PASS  check_tests.py
+  ok  history-window: 17 in prompt, 5 already on trunk, 2 stdlib or pytest
+  ok  knn-save: 19 in prompt, 12 already on trunk, 6 stdlib or pytest
+  ok  negative-demos: 21 in prompt, 6 already on trunk, 1 stdlib or pytest
+  ok  plan-execute: 15 in prompt, 6 already on trunk, 2 stdlib or pytest
+  ok  rank-candidates: 12 in prompt, 4 already on trunk, 1 stdlib or pytest
+  ok  retriever-metadata: 14 in prompt, 5 already on trunk, 6 stdlib or pytest
+  ok  stratified-fewshot: 17 in prompt, 6 already on trunk, 4 stdlib or pytest
+  ok  system-fields: 23 in prompt, 5 already on trunk, 3 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 57 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  negative-demos: solution.patch applies on trunk
+PASS  negative-demos: own hidden pass, others still fail, full suite otherwise green
+PASS  system-fields: solution.patch applies on trunk
+PASS  system-fields: own hidden pass, others still fail, full suite otherwise green
+PASS  history-window: solution.patch applies on trunk
+PASS  history-window: own hidden pass, others still fail, full suite otherwise green
+PASS  knn-save: solution.patch applies on trunk
+PASS  knn-save: own hidden pass, others still fail, full suite otherwise green
+PASS  rank-candidates: solution.patch applies on trunk
+PASS  rank-candidates: own hidden pass, others still fail, full suite otherwise green
+PASS  stratified-fewshot: solution.patch applies on trunk
+PASS  stratified-fewshot: own hidden pass, others still fail, full suite otherwise green
+PASS  plan-execute: solution.patch applies on trunk
+PASS  plan-execute: own hidden pass, others still fail, full suite otherwise green
+PASS  retriever-metadata: solution.patch applies on trunk
+PASS  retriever-metadata: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (negative-demos system-fields history-window knn-save rank-candidates stratified-fewshot plan-execute retriever-metadata): all apply
+  3689 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (retriever-metadata plan-execute stratified-fewshot rank-candidates knn-save history-window system-fields negative-demos): all apply
+  3689 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (knn-save rank-candidates history-window plan-execute stratified-fewshot system-fields retriever-metadata negative-demos): all apply
+  3689 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  negative-demos: 63 lines, 2 files
+  system-fields: 66 lines, 4 files
+  history-window: 65 lines, 2 files
+  knn-save: 65 lines, 2 files
+  rank-candidates: 68 lines, 2 files
+  stratified-fewshot: 94 lines, 2 files
+  plan-execute: 141 lines, 2 files
+  retriever-metadata: 94 lines, 1 files
+PASS  every solution is 60-400 lines
+44.4    1.80x        1.80x
+affine       10    120.0      48.8    2.46x        2.46x
+affine       20    200.0      68.7    2.91x        3.28x
+linear        5     80.0      43.8    1.82x        1.82x
+linear       10    120.0      47.7    2.52x        2.52x
+linear       20    200.0      64.8    3.09x        3.35x
+
+structure check: 3 pairs on the busiest hub (need 3), 25 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+ALL CHECKS PASSED

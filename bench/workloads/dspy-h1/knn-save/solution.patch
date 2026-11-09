@@ -1,0 +1,112 @@
+diff --git a/dspy/predict/knn.py b/dspy/predict/knn.py
+index 68f07b3..55b2d73 100644
+--- a/dspy/predict/knn.py
++++ b/dspy/predict/knn.py
+@@ -1,11 +1,14 @@
++from typing import Any
++
+ from dspy.clients import Embedder
++from dspy.predict.parameter import Parameter
+ from dspy.primitives import Example
+ from dspy.utils.lazy_import import require
+ 
+ np = require("numpy")
+ 
+ 
+-class KNN:
++class KNN(Parameter):
+     def __init__(self, k: int, trainset: list[Example], vectorizer: Embedder):
+         """
+         A k-nearest neighbors retriever that finds similar examples from a training set.
+@@ -51,3 +54,41 @@ class KNN:
+         scores = np.dot(self.trainset_vectors, input_example_vector.T).squeeze()
+         nearest_samples_idxs = scores.argsort()[-self.k :][::-1]
+         return [self.trainset[cur_idx] for cur_idx in nearest_samples_idxs]
++
++    def reset(self):
++        """Keep the trainset and its vectors: they are the retriever's configuration, not learned state."""
++
++    def dump_state(self, json_mode: bool = True) -> dict[str, Any]:
++        """The retriever's state: `k`, the trainset with each example's input keys, and the trainset's vectors.
++
++        Saving it with a program lets the program be loaded without embedding the trainset again.
++        """
++        trainset = []
++        for example in self.trainset:
++            input_keys = sorted(example._input_keys) if example._input_keys is not None else None
++            trainset.append({"example": example.toDict(), "input_keys": input_keys})
++        vectors = self.trainset_vectors.tolist() if json_mode else self.trainset_vectors.copy()
++        return {"k": self.k, "trainset": trainset, "trainset_vectors": vectors}
++
++    def load_state(self, state: dict[str, Any]) -> "KNN":
++        """Restore the state written by `dump_state`, without calling the vectorizer."""
++        trainset = []
++        for item in state["trainset"]:
++            example = Example(**item["example"])
++            if item.get("input_keys") is not None:
++                example = example.with_inputs(*item["input_keys"])
++            trainset.append(example)
++        vectors = np.asarray(state["trainset_vectors"], dtype=np.float32)
++        if len(vectors) != len(trainset):
++            raise ValueError(f"KNN state has {len(vectors)} vectors for {len(trainset)} examples.")
++        self.k = state["k"]
++        self.trainset = trainset
++        self.trainset_vectors = vectors
++        return self
++
++    @classmethod
++    def from_state(cls, state: dict[str, Any], vectorizer: Embedder) -> "KNN":
++        """Build a KNN from saved state; `vectorizer` embeds the queries only."""
++        knn = cls.__new__(cls)
++        knn.embedding = vectorizer
++        return knn.load_state(state)
+diff --git a/dspy/teleprompt/knn_fewshot.py b/dspy/teleprompt/knn_fewshot.py
+index 20124af..00313c5 100644
+--- a/dspy/teleprompt/knn_fewshot.py
++++ b/dspy/teleprompt/knn_fewshot.py
+@@ -1,4 +1,6 @@
++import json
+ import types
++from pathlib import Path
+ from typing import Any
+ 
+ from dspy.clients import Embedder
+@@ -52,11 +54,36 @@ class KNNFewShot(Teleprompter):
+         self.KNN = KNN(k, trainset, vectorizer=vectorizer)
+         self.few_shot_bootstrap_args = few_shot_bootstrap_args
+ 
++    @classmethod
++    def from_saved(
++        cls, path: str | Path, vectorizer: Embedder, **few_shot_bootstrap_args: dict[str, Any]
++    ) -> "KNNFewShot":
++        """Create the optimizer from a program saved as JSON after `compile`, without embedding the trainset again.
++
++        Args:
++            path: The JSON file written by `program.save(path)` for a program compiled with `KNNFewShot`.
++            vectorizer: The `Embedder` used for queries; it must be the one the saved vectors came from.
++            **few_shot_bootstrap_args: Additional arguments for the `BootstrapFewShot` optimizer.
++        """
++        state = json.loads(Path(path).read_text())
++        if "knn" not in state:
++            raise ValueError(f"{path} does not hold a program compiled with KNNFewShot (no 'knn' state).")
++        optimizer = cls.__new__(cls)
++        optimizer.KNN = KNN.from_state(state["knn"], vectorizer)
++        optimizer.few_shot_bootstrap_args = few_shot_bootstrap_args
++        return optimizer
++
+     def compile(self, student, *, teacher=None):
++        """Return a copy of `student` that picks its demos from the `k` nearest trainset examples on every call.
++
++        The program holds the retriever as its `knn` attribute, so `program.save(path)` stores it and
++        `program.load(path)` restores it.
++        """
+         student_copy = student.reset_copy()
++        student_copy.knn = self.KNN
+ 
+-        def forward_pass(_, **kwargs):
+-            knn_trainset = self.KNN(**kwargs)
++        def forward_pass(program, **kwargs):
++            knn_trainset = program.knn(**kwargs)
+             few_shot_bootstrap = BootstrapFewShot(**self.few_shot_bootstrap_args)
+             compiled_program = few_shot_bootstrap.compile(
+                 student,

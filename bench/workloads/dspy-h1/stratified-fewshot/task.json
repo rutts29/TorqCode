@@ -1,0 +1,130 @@
+{
+  "id": "stratified-fewshot",
+  "order": 6,
+  "title": "Few-shot demos that cover every label (stratified LabeledFewShot and BootstrapFewShot)",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 1509,
+      "url": "https://github.com/stanfordnlp/dspy/issues/1509",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "stratif (case-insensitive) in dspy/",
+        "per_label",
+        "stratified_sample"
+      ],
+      "pr_searches": [
+        "stratified",
+        "stratify",
+        "balanced demos",
+        "label coverage few-shot",
+        "LabeledFewShot",
+        "1509"
+      ],
+      "issue_searches": [
+        "stratify",
+        "Example split"
+      ],
+      "findings": "At the pin LabeledFewShot and BootstrapFewShot._train pick labeled demos with rng.sample or a prefix; nothing groups by label. PR hits are unrelated: #10791 (LabeledFewShot empty-trainset tests), #10841 (bootstrap demo selection for multi-turn agents), #10472 (seeded dataset splitting). The issue (unlabelled, 2024, open) reports the symptom; the selection rule is this task's design. A comment links an external XMC project, a different technique (retrieval over labels), not this rule. No PR cross-references #1509 (issue timeline), and a PR search for '1509' finds none.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/teleprompt/bootstrap.py",
+      "dspy/teleprompt/vanilla.py"
+    ],
+    "tests": [
+      "tests/test_hidden_stratified_fewshot.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/teleprompt/bootstrap.py",
+    "dspy/teleprompt/vanilla.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_stratified_fewshot.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_deterministic_selection_without_rng",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_fewer_slots_than_labels_and_ties_follow_first_appearance",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_per_label_cap_and_callable_key",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_missing_field_raises_value_error_naming_it",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_with_rng_covers_labels_balanced_and_reproducible",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_labeled_few_shot_stratifies_each_predictor",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_stratified_fewshot.py::test_bootstrap_few_shot_stratifies_its_labeled_demos",
+        "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "stratified_sample",
+    "stratify_by",
+    "per_label",
+    "LabeledFewShot",
+    "BootstrapFewShot",
+    "key",
+    "rng",
+    "sample"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "stratified_sample",
+      "path": "dspy"
+    },
+    {
+      "token": "stratify_by",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 94,
+    "solution_patch_lines": 179,
+    "hidden_test_lines": 123,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "choosing labeled few-shot demonstrations for a classifier so that every label is represented as evenly as the demo budget allows, with a fixed rule for which labels win when there are fewer slots than labels.",
+    "names": [
+      "stratified_sample",
+      "stratify_by",
+      "per_label"
+    ]
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "title": "Negative few-shot examples (Example.as_negative rendered by the adapters)",
+  "issue": {
+    "number": 8702,
+    "url": "https://github.com/stanfordnlp/dspy/issues/8702",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "related_issues": [
+    {
+      "number": 8573,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8573"
+    }
+  ],
+  "novelty": {
+    "grep_at_pin": [
+      "as_negative",
+      "is_negative",
+      "negative_reason",
+      "incorrect response"
+    ],
+    "pr_searches": [
+      "negative examples",
+      "negative demos",
+      "negative few-shot",
+      "bad examples demos",
+      "Example negative",
+      "anti-examples",
+      "counterexample",
+      "negative",
+      "8702"
+    ],
+    "issue_searches": [
+      "negative examples"
+    ],
+    "findings": "At the pin demos are only positive (format_demos renders complete and incomplete demos); 'negative' appears only in AvatarOptimizer's prompts about negative inputs. PR hits for 'negative' are unrelated (#10822 negative indexing in Completions, #10515/#10505 KNN k=0, #10826 zero bootstrapped demos). The issue asks how to express negative examples as dspy.Example; a maintainer suggested instructions and the reporter declined. The API (as_negative, the rendering and its exact prefix) is this task's design. No PR cross-references #8702 (issue timeline), and a PR search for '8702' finds none.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "as_negative",
+    "is_negative",
+    "negative_reason",
+    "reason",
+    "format_demos",
+    "format",
+    "This is an example of an incorrect response. Do not respond like this.",
+    "Why it is wrong:",
+    "Not supplied for this particular example."
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "as_negative",
+      "dspy"
+    ],
+    [
+      "negative_reason",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "object has no attribute 'as_negative'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "letting few-shot demonstrations include examples of incorrect responses, marked on the example itself, which the prompt formatting renders as warnings with an optional reason after the ordinary demonstrations, and which survive saving and loading a program.",
+    "names": [
+      "as_negative",
+      "is_negative",
+      "negative_reason"
+    ]
+  }
+}

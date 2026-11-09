@@ -1,0 +1,61 @@
+{
+  "title": "Few-shot demos that cover every label (stratified LabeledFewShot and BootstrapFewShot)",
+  "issue": {
+    "number": 1509,
+    "url": "https://github.com/stanfordnlp/dspy/issues/1509",
+    "labels": []
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "stratif (case-insensitive) in dspy/",
+      "per_label",
+      "stratified_sample"
+    ],
+    "pr_searches": [
+      "stratified",
+      "stratify",
+      "balanced demos",
+      "label coverage few-shot",
+      "LabeledFewShot",
+      "1509"
+    ],
+    "issue_searches": [
+      "stratify",
+      "Example split"
+    ],
+    "findings": "At the pin LabeledFewShot and BootstrapFewShot._train pick labeled demos with rng.sample or a prefix; nothing groups by label. PR hits are unrelated: #10791 (LabeledFewShot empty-trainset tests), #10841 (bootstrap demo selection for multi-turn agents), #10472 (seeded dataset splitting). The issue (unlabelled, 2024, open) reports the symptom; the selection rule is this task's design. A comment links an external XMC project, a different technique (retrieval over labels), not this rule. No PR cross-references #1509 (issue timeline), and a PR search for '1509' finds none.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "stratified_sample",
+    "stratify_by",
+    "per_label",
+    "LabeledFewShot",
+    "BootstrapFewShot",
+    "key",
+    "rng",
+    "sample"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "stratified_sample",
+      "dspy"
+    ],
+    [
+      "stratify_by",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'stratified_sample'|unexpected keyword argument 'stratify_by'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "choosing labeled few-shot demonstrations for a classifier so that every label is represented as evenly as the demo budget allows, with a fixed rule for which labels win when there are fewer slots than labels.",
+    "names": [
+      "stratified_sample",
+      "stratify_by",
+      "per_label"
+    ]
+  }
+}

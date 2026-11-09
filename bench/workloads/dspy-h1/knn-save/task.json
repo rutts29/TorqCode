@@ -1,0 +1,131 @@
+{
+  "id": "knn-save",
+  "order": 4,
+  "title": "Save and load programs compiled with KNNFewShot",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 1089,
+      "url": "https://github.com/stanfordnlp/dspy/issues/1089",
+      "labels": [
+        "Behavior 2.5"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "from_state",
+        "from_saved in dspy/predict/knn.py and dspy/teleprompt/knn_fewshot.py",
+        "dump_state in the same files",
+        "\"knn\""
+      ],
+      "pr_searches": [
+        "KNNFewShot save",
+        "save KNN",
+        "KNN dump_state",
+        "knn serialize",
+        "KNNFewShot save load",
+        "KNNFewShot",
+        "1089",
+        "KNN in:title (limit 60)",
+        "KNNFewShot in:title (limit 60)"
+      ],
+      "issue_timeline": "gh api repos/stanfordnlp/dspy/issues/1089/timeline: no cross-referenced PR",
+      "findings": "At the pin KNN is a plain class and KNNFewShot.compile replaces forward with a closure over the optimizer's KNN, so program.save() writes only the predictors' empty demos. The issue (open since 2024) reports exactly that; a maintainer called it 'pretty fundamental' and 'not trivial'. PR hits are different fixes in knn.py: #10424 (examples without with_inputs), #10505 and #10515 (k=0), and #1825 (Bootstrap KNN with random search). The design (KNN as a Parameter with dump/load state, program.knn, KNNFewShot.from_saved) is this task's. Diffs of every open PR touching knn.py (#10424, #10505, #10515, #1825, #1888, #1894) were grepped for dump_state, load_state, Parameter, save, from_saved and from_state: none adds KNN state saving (#1825's only hit is a `_load_state_legacy` in another class)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/predict/knn.py",
+      "dspy/teleprompt/knn_fewshot.py"
+    ],
+    "tests": [
+      "tests/test_hidden_knn_save.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/predict/knn.py",
+    "dspy/teleprompt/knn_fewshot.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_knn_save.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_knn_save.py::test_knn_is_a_parameter_and_round_trips_without_embedding",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_knn_save.py::test_load_state_into_an_existing_knn_and_bad_state",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_knn_save.py::test_compiled_program_holds_the_knn_and_saves_it",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_knn_save.py::test_from_saved_restores_without_embedding_the_trainset_and_picks_saved_neighbours",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_knn_save.py::test_load_restores_the_retriever_into_a_freshly_compiled_program",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_knn_save.py::test_reset_copy_keeps_the_retriever",
+        "expect_on_trunk": "has no attribute '(knn|load_state|reset|from_saved|from_state|dump_state)'|isinstance\\(.*Parameter\\)|assert \\(False\\)",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "KNN",
+    "Parameter",
+    "dump_state",
+    "load_state",
+    "from_state",
+    "reset",
+    "reset_copy",
+    "knn",
+    "from_saved",
+    "KNNFewShot",
+    "compile",
+    "named_predictors",
+    "max_bootstrapped_demos",
+    "trainset",
+    "k"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "from_state",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 65,
+    "solution_patch_lines": 112,
+    "hidden_test_lines": 152,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "making a program compiled by the nearest-neighbour few-shot optimizer (which picks demos per call from the most similar training examples) saveable and loadable with its retriever, and restorable without embedding the training set again.",
+    "names": [
+      "from_saved",
+      "from_state",
+      "dump_state",
+      "load_state"
+    ]
+  }
+}

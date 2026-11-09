@@ -1,0 +1,128 @@
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 92d35e5..7ae88b9 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -18,6 +18,7 @@ from dspy.clients.capabilities import tool_result_media, with_capability_plannin
+ from dspy.clients.requests import build_request
+ from dspy.dsp.utils.settings import settings
+ from dspy.lm15 import Message, Request, Response, TextPart, ToolCallPart
++from dspy.primitives.example import NEGATIVE_REASON_KEY, is_negative_demo
+ from dspy.signatures.field import InputField
+ from dspy.signatures.signature import Signature
+ from dspy.utils.callback import BaseCallback, with_callbacks
+@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
+ 
+ _DEFAULT_NATIVE_RESPONSE_TYPES = [Citations, Reasoning]
+ _TOOL_CALL_RESULTS_SIGNATURE = Signature({"tool_call_results": (ToolCallResults, InputField())})
++NEGATIVE_DEMO_PREFIX = "This is an example of an incorrect response. Do not respond like this."
+ 
+ 
+ @dataclass(frozen=True)
+@@ -503,8 +505,13 @@ class Adapter:
+         """
+         complete_demos = []
+         incomplete_demos = []
++        negative_demos = []
+ 
+         for demo in demos:
++            if is_negative_demo(demo):
++                negative_demos.append(demo)
++                continue
++
+             # Check if all fields are present and not None
+             is_complete = all(k in demo and demo[k] is not None for k in signature.fields)
+ 
+@@ -533,6 +540,41 @@ class Adapter:
+                 signature, demo, missing_field_message="Not supplied for this conversation history message. "
+             )))
+ 
++        messages.extend(self.format_negative_demos(signature, negative_demos))
++        return messages
++
++    def format_negative_demos(self, signature: type[Signature], demos: list[dict[str, Any]]) -> list[Message]:
++        """Format negative examples: demos marked with `dspy.Example.as_negative`.
++
++        Each becomes a user message, prefixed with a warning and the reason when there is one, and an assistant
++        message with the incorrect outputs. Demos without any input field or any output field are left out.
++
++        Args:
++            signature: The DSPy signature for which to format the negative examples.
++            demos: The negative examples, in the order given.
++
++        Returns:
++            A list of multiturn lm15 messages.
++        """
++        messages = []
++        for demo in demos:
++            has_input = any(k in demo for k in signature.input_fields)
++            has_output = any(k in demo for k in signature.output_fields)
++            if not (has_input and has_output):
++                continue
++
++            prefix = NEGATIVE_DEMO_PREFIX
++            reason = demo.get(NEGATIVE_REASON_KEY)
++            if reason:
++                prefix += f" Why it is wrong: {reason}"
++            messages.append(user_message(self.format_user_message_content(signature, demo, prefix=prefix)))
++            messages.append(
++                Message.assistant(
++                    self.format_assistant_message_content(
++                        signature, demo, missing_field_message="Not supplied for this particular example. "
++                    )
++                )
++            )
+         return messages
+ 
+     def _get_history_field_name(self, signature: type[Signature]) -> str | None:
+diff --git a/dspy/primitives/example.py b/dspy/primitives/example.py
+index c0b5825..289b51e 100644
+--- a/dspy/primitives/example.py
++++ b/dspy/primitives/example.py
+@@ -327,6 +327,33 @@ class Example:
+             del copied[key]
+         return copied
+ 
++    def as_negative(self, reason: str | None = None) -> "Example":
++        """Return a copy marked as a negative example: a demo of an incorrect response.
++
++        Adapters render negative demos as warnings, after the other demos. The mark is stored in `dspy_`-prefixed
++        keys, so it is not a field, and it survives `copy()`, `toDict()` and saving a predictor's demos.
++
++        Args:
++            reason: Why the response is wrong, shown to the model with the example.
++
++        Examples:
++            >>> import dspy
++            >>> bad = dspy.Example(question="2 + 2?", answer="22").as_negative(reason="It concatenates.")
++            >>> bad.is_negative, bad.negative_reason
++            (True, 'It concatenates.')
++        """
++        return self.copy(**{NEGATIVE_KEY: True, NEGATIVE_REASON_KEY: reason})
++
++    @property
++    def is_negative(self) -> bool:
++        """Whether this example was marked with `as_negative`."""
++        return is_negative_demo(self._store)
++
++    @property
++    def negative_reason(self) -> str | None:
++        """The reason given to `as_negative`, or None."""
++        return self._store.get(NEGATIVE_REASON_KEY) if self.is_negative else None
++
+     def toDict(self):  # noqa: N802
+         """Convert to a plain dictionary, recursively serializing nested objects.
+ 
+@@ -356,3 +383,13 @@ class Example:
+             serializable_store[k] = convert_to_serializable(v)
+ 
+         return serializable_store
++
++
++NEGATIVE_KEY = "dspy_negative"
++NEGATIVE_REASON_KEY = "dspy_negative_reason"
++
++
++def is_negative_demo(demo) -> bool:
++    """Whether a demo, an `Example` or a plain dictionary such as a loaded one, is marked as negative."""
++    store = demo._store if isinstance(demo, Example) else demo
++    return bool(store.get(NEGATIVE_KEY, False))

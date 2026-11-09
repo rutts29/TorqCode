@@ -1,0 +1,131 @@
+{
+  "id": "negative-demos",
+  "order": 1,
+  "title": "Negative few-shot examples (Example.as_negative rendered by the adapters)",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8702,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8702",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "as_negative",
+        "is_negative",
+        "negative_reason",
+        "incorrect response"
+      ],
+      "pr_searches": [
+        "negative examples",
+        "negative demos",
+        "negative few-shot",
+        "bad examples demos",
+        "Example negative",
+        "anti-examples",
+        "counterexample",
+        "negative",
+        "8702"
+      ],
+      "issue_searches": [
+        "negative examples"
+      ],
+      "findings": "At the pin demos are only positive (format_demos renders complete and incomplete demos); 'negative' appears only in AvatarOptimizer's prompts about negative inputs. PR hits for 'negative' are unrelated (#10822 negative indexing in Completions, #10515/#10505 KNN k=0, #10826 zero bootstrapped demos). The issue asks how to express negative examples as dspy.Example; a maintainer suggested instructions and the reporter declined. The API (as_negative, the rendering and its exact prefix) is this task's design. No PR cross-references #8702 (issue timeline), and a PR search for '8702' finds none.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/adapters/base.py",
+      "dspy/primitives/example.py"
+    ],
+    "tests": [
+      "tests/test_hidden_negative_demos.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/adapters/base.py",
+    "dspy/primitives/example.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_negative_demos.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_marking_returns_a_copy_and_is_not_a_field",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_mark_survives_copies_and_dict_round_trip",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_each_adapter_renders_negatives_after_positives_with_the_warning",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_negative_without_reason_and_missing_output_field",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_negatives_missing_inputs_or_outputs_are_left_out",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_negative_demos.py::test_predict_save_and_load_keep_negative_demos",
+        "expect_on_trunk": "object has no attribute 'as_negative'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "as_negative",
+    "is_negative",
+    "negative_reason",
+    "reason",
+    "format_demos",
+    "format",
+    "This is an example of an incorrect response. Do not respond like this.",
+    "Why it is wrong:",
+    "Not supplied for this particular example."
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "as_negative",
+      "path": "dspy"
+    },
+    {
+      "token": "negative_reason",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 63,
+    "solution_patch_lines": 128,
+    "hidden_test_lines": 111,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting few-shot demonstrations include examples of incorrect responses, marked on the example itself, which the prompt formatting renders as warnings with an optional reason after the ordinary demonstrations, and which survive saving and loading a program.",
+    "names": [
+      "as_negative",
+      "is_negative",
+      "negative_reason"
+    ]
+  }
+}

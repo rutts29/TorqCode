@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): making a program compiled by the nearest-neighbour few-shot optimizer (which picks demos per call from the most similar training examples) saveable and loadable with its retriever, and restorable without embedding the training set again.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:53:31Z",
+ "answer": {
+  "duration_api_ms": 24060,
+  "stop_reason": "end_turn",
+  "session_id": "9bb22fec-b3e2-40be-b58d-1fec81cc29a7",
+  "total_cost_usd": 0.03911289999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 482,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3707,
+   "output_tokens_details": {
+    "thinking_tokens": 1418
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 482,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3707,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 482,
+    "webSearchRequests": 0,
+    "costUSD": 0.03911289999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1418,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 482,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Changes are in two modules. I haven't run any of this.\n\n### `dspy/predict/knn.py`\n\n```python\nimport json\nfrom pathlib import Path\n\nimport numpy as np\n\nimport dspy\nfrom dspy.clients.embedding import Embedder\n\n\ndef _example_text(example) -> str:\n    return \" | \".join(f\"{k}: {v}\" for k, v in example.items() if k in example._input_keys)\n\n\nclass KNN:\n    def __init__(self, k: int, trainset: list[\"dspy.Example\"], vectorizer: Embedder, *, trainset_vectors=None):\n        \"\"\"If `trainset_vectors` is given, the trainset is not embedded again.\"\"\"\n        self.k = k\n        self.trainset = trainset\n        self.embedding = vectorizer\n        if trainset_vectors is None:\n            texts = [_example_text(ex) for ex in trainset]\n            trainset_vectors = self.embedding(texts)\n        trainset_vectors = np.asarray(trainset_vectors, dtype=np.float32)\n        if len(trainset_vectors) != len(trainset):\n            raise ValueError(\"trainset_vectors must have one row per training example.\")\n        self.trainset_vectors = trainset_vectors\n\n    def __call__(self, **kwargs) -> list[\"dspy.Example\"]:\n        query = dspy.Example(**kwargs).with_inputs(*kwargs.keys())\n        qvec = np.asarray(self.embedding([_example_text(query)]), dtype=np.float32)\n        scores = np.dot(self.trainset_vectors, qvec.T).squeeze()\n        idxs = np.atleast_1d(scores).argsort()[-self.k:][::-1]\n        return [self.trainset[i] for i in idxs]\n\n    def save(self, path: str | Path) -> None:\n        \"\"\"Write the trainset, its input keys, and the precomputed vectors to directory `path`.\"\"\"\n        path = Path(path)\n        path.mkdir(parents=True, exist_ok=True)\n        meta = {\n            \"k\": self.k,\n            \"examples\": [\n                {\"data\": ex.toDict(), \"input_keys\": sorted(ex._input_keys or [])} for ex in self.trainset\n            ],\n        }\n        with open(path / \"knn.json\", \"w\") as f:\n            json.dump(meta, f, default=str)\n        np.save(path / \"vectors.npy\", self.trainset_vectors)\n\n    @classmethod\n    def load(cls, path: str | Path, vectorizer: Embedder) -> \"KNN\":\n        \"\"\"Restore without re-embedding the trainset. `vectorizer` is only used for queries,\n        and must be the same embedding model used when saving.\"\"\"\n        path = Path(path)\n        with open(path / \"knn.json\") as f:\n            meta = json.load(f)\n        trainset = [dspy.Example(**e[\"data\"]).with_inputs(*e[\"input_keys\"]) for e in meta[\"examples\"]]\n        vectors = np.load(path / \"vectors.npy\")\n        return cls(meta[\"k\"], trainset, vectorizer, trainset_vectors=vectors)\n```\n\n### `dspy/teleprompt/knn_fewshot.py`\n\n```python\nimport json\nfrom pathlib import Path\n\nimport dspy\nfrom dspy.predict.knn import KNN\nfrom dspy.primitives.example import Example\nfrom dspy.teleprompt.bootstrap import BootstrapFewShot\nfrom dspy.teleprompt.teleprompt import Teleprompter\n\n\nclass KNNFewShotProgram(dspy.Module):\n    \"\"\"Compiled program: per call, retrieve k nearest demos and bootstrap from them.\"\"\"\n\n    def __init__(self, student, knn: KNN, teacher=None, bootstrap_args: dict | None = None):\n        super().__init__()\n        self.student = student\n        self.knn = knn\n        self.teacher = teacher\n        self.bootstrap_args = bootstrap_args or {}\n\n    def forward(self, **kwargs):\n        knn_trainset = self.knn(**kwargs)\n        bootstrap = BootstrapFewShot(**self.bootstrap_args)\n        compiled = bootstrap.compile(self.student, teacher=self.teacher, trainset=knn_trainset)\n        return compiled(**kwargs)\n\n    def save(self, path, save_program: bool = False, modules_to_serialize=None):\n        \"\"\"Save to directory `path`: student state, retriever (trainset + vectors), bootstrap args.\"\"\"\n        path = Path(path)\n        path.mkdir(parents=True, exist_ok=True)\n        self.student.save(str(path / \"student.json\"))\n        self.knn.save(path / \"knn\")\n        with open(path / \"config.json\", \"w\") as f:\n            json.dump({\"bootstrap_args\": self.bootstrap_args}, f, default=str)\n\n    @classmethod\n    def load_program(cls, path, student, vectorizer, teacher=None) -> \"KNNFewShotProgram\":\n        \"\"\"Rebuild from a saved directory. `student` is a fresh instance of the original\n        program class; `vectorizer` must be the embedder used at compile time.\n        No training examples are embedded.\"\"\"\n        path = Path(path)\n        student.load(str(path / \"student.json\"))\n        knn = KNN.load(path / \"knn\", vectorizer)\n        with open(path / \"config.json\") as f:\n            cfg = json.load(f)\n        return cls(student, knn, teacher=teacher, bootstrap_args=cfg[\"bootstrap_args\"])\n\n\nclass KNNFewShot(Teleprompter):\n    def __init__(self, k: int, trainset: list[Example], vectorizer, **few_shot_bootstrap_args):\n        self.KNN = KNN(k, trainset, vectorizer=vectorizer)\n        self.few_shot_bootstrap_args = few_shot_bootstrap_args\n\n    def compile(self, student, *, teacher=None, trainset=None, valset=None) -> KNNFewShotProgram:\n        return KNNFewShotProgram(\n            student.reset_copy(), self.KNN, teacher=teacher, bootstrap_args=self.few_shot_bootstrap_args\n        )\n```\n\n### Usage\n\n```python\ncompiled = KNNFewShot(k=3, trainset=train, vectorizer=embedder, max_bootstrapped_demos=2).compile(MyProgram())\ncompiled.save(\"out/knn_prog\")\n\nrestored = KNNFewShotProgram.load_program(\"out/knn_prog\", MyProgram(), embedder)\n```\n\nNotes:\n- `compile` now returns a `KNNFewShotProgram` instead of a copy with a patched `forward`. The old closure couldn't be saved.\n- `Example` values must be JSON-serializable. Anything else is stringified via `default=str`.\n- Loading with a different embedder than the one used at save time silently gives wrong neighbours. A stored embedder identifier checked on load would catch this.",
+  "ttft_ms": 12448,
+  "type": "result",
+  "duration_ms": 24206,
+  "uuid": "91cd97d6-587c-4905-8ed7-4fc6ce7a2689",
+  "ttft_stream_ms": 1488,
+  "time_to_request_ms": 140,
+  "first_content_frame_ms": 1489,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

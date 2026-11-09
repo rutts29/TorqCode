@@ -1,0 +1,173 @@
+diff --git a/dspy/retrievers/embeddings.py b/dspy/retrievers/embeddings.py
+index 8690c96..0411f39 100644
+--- a/dspy/retrievers/embeddings.py
++++ b/dspy/retrievers/embeddings.py
+@@ -2,6 +2,7 @@ from __future__ import annotations
+ 
+ import json
+ import os
++from collections.abc import Callable
+ from typing import Any
+ 
+ from dspy.utils.lazy_import import require
+@@ -27,13 +28,15 @@ class Embeddings:
+         cache: bool = False,
+         brute_force_threshold: int = 20_000,
+         normalize: bool = True,
++        metadata: list[dict[str, Any]] | None = None,
+     ):
+         assert cache is False, "Caching is not supported for embeddings-based retrievers"
+ 
+         self.embedder = embedder
+         self.k = k
+-        self.corpus = corpus
++        self.corpus = list(corpus)
+         self.normalize = normalize
++        self.metadata = _checked_metadata(metadata, len(self.corpus))
+ 
+         self.corpus_embeddings = self.embedder(self.corpus)
+         self.corpus_embeddings = self._normalize(self.corpus_embeddings) if self.normalize else self.corpus_embeddings
+@@ -41,22 +44,65 @@ class Embeddings:
+         self.index = self._build_faiss() if len(corpus) >= brute_force_threshold else None
+         self.search_fn = Unbatchify(self._batch_forward)
+ 
+-    def __call__(self, query: str):
+-        return self.forward(query)
++    def __call__(self, query: str, k: int | None = None, filter: dict[str, Any] | Callable | None = None):
++        return self.forward(query, k=k, filter=filter)
+ 
+-    def forward(self, query: str):
++    def forward(self, query: str, k: int | None = None, filter: dict[str, Any] | Callable | None = None):
+         """Search for the top-k passages most similar to the query.
+ 
+         Args:
+             query (str): The search query string
++            k (int | None): Number of passages to return for this call. Defaults to the retriever's `k`.
++            filter (dict | Callable | None): Restrict the search to passages whose metadata matches.
+ 
+         Returns:
+-            dspy.Prediction: A prediction containing passages and their corpus indices.
++            dspy.Prediction: A prediction containing passages, their corpus indices and their metadata.
+         """
+         import dspy
+ 
+-        passages, indices, _scores = self.search_fn(query)
+-        return dspy.Prediction(passages=passages, indices=indices)
++        passages, indices, _scores, metadata = self._search(query, k, filter)
++        return dspy.Prediction(passages=passages, indices=indices, metadata=metadata)
++
++    def _search(self, query: str, k: int | None, filter: dict[str, Any] | Callable | None):
++        if k is None and filter is None:
++            passages, indices, scores = self.search_fn(query)
++        else:
++            passages, indices, scores = self._filtered_search(query, self.k if k is None else k, filter)
++        metadata = [dict(self.metadata[idx]) for idx in indices]
++        return passages, indices, scores, metadata
++
++    def _filtered_search(self, query: str, k: int, filter: dict[str, Any] | Callable | None):
++        matches = _metadata_matcher(filter)
++        candidates = np.array([i for i, meta in enumerate(self.metadata) if matches(meta)], dtype=np.int64)
++        if len(candidates) == 0 or k <= 0:
++            return [], [], []
++
++        q_embeds = self.embedder([query])
++        q_embeds = self._normalize(q_embeds) if self.normalize else q_embeds
++        scores = self.corpus_embeddings[candidates] @ q_embeds[0]
++        order = np.argsort(-scores, kind="stable")[:k]
++        indices = candidates[order].tolist()
++        return [self.corpus[idx] for idx in indices], indices, scores[order].tolist()
++
++    def add(self, passages: list[str], metadata: list[dict[str, Any]] | None = None):
++        """Append passages, and optionally their metadata, to the corpus.
++
++        Only the new passages are embedded. They get the next corpus indices and are searchable right away.
++        """
++        passages = list(passages)
++        new_metadata = _checked_metadata(metadata, len(passages))
++        if not passages:
++            return
++
++        new_embeddings = self.embedder(passages)
++        new_embeddings = self._normalize(new_embeddings) if self.normalize else new_embeddings
++        self.corpus_embeddings = np.concatenate([self.corpus_embeddings, new_embeddings]).astype(
++            self.corpus_embeddings.dtype, copy=False
++        )
++        self.corpus.extend(passages)
++        self.metadata.extend(new_metadata)
++        if self.index is not None:
++            self.index.add(np.ascontiguousarray(new_embeddings, dtype=np.float32))
+ 
+     def _batch_forward(self, queries: list[str]):
+         q_embeds = self.embedder(queries)
+@@ -136,6 +182,7 @@ class Embeddings:
+             "normalize": self.normalize,
+             "corpus": self.corpus,
+             "has_faiss_index": self.index is not None,
++            "metadata": self.metadata,
+         }
+ 
+         with open(os.path.join(path, "config.json"), "w") as f:
+@@ -194,6 +241,7 @@ class Embeddings:
+         self.k = config["k"]
+         self.normalize = config["normalize"]
+         self.corpus = config["corpus"]
++        self.metadata = _checked_metadata(config.get("metadata"), len(self.corpus))
+         self.embedder = embedder
+ 
+         # Load embeddings
+@@ -253,16 +301,51 @@ class EmbeddingsWithScores(Embeddings):
+     Similarity scores enable downstream such as thresholding and re-ranking.
+     """
+ 
+-    def forward(self, query: str):
++    def forward(self, query: str, k: int | None = None, filter: dict[str, Any] | Callable | None = None):
+         """Search for the top-k passages most similar to the query.
+ 
+         Args:
+             query (str): The search query string.
++            k (int | None): Number of passages to return for this call. Defaults to the retriever's `k`.
++            filter (dict | Callable | None): Restrict the search to passages whose metadata matches.
+ 
+         Returns:
+-            dspy.Prediction: A prediction containing passages, indices, and similarity scores.
++            dspy.Prediction: A prediction containing passages, indices, similarity scores and metadata.
+         """
+         import dspy
+ 
+-        passages, indices, scores = self.search_fn(query)
+-        return dspy.Prediction(passages=passages, indices=indices, scores=scores)
++        passages, indices, scores, metadata = self._search(query, k, filter)
++        return dspy.Prediction(passages=passages, indices=indices, scores=scores, metadata=metadata)
++
++
++def _checked_metadata(metadata: list[dict[str, Any]] | None, size: int) -> list[dict[str, Any]]:
++    if metadata is None:
++        return [{} for _ in range(size)]
++    metadata = list(metadata)
++    if len(metadata) != size:
++        raise ValueError(f"Expected {size} metadata entries, one per passage, got {len(metadata)}.")
++    for entry in metadata:
++        if not isinstance(entry, dict):
++            raise TypeError(f"Each metadata entry must be a dict, got {type(entry).__name__}.")
++    return [dict(entry) for entry in metadata]
++
++
++def _metadata_matcher(filter: dict[str, Any] | Callable | None) -> Callable[[dict[str, Any]], bool]:
++    if filter is None:
++        return lambda meta: True
++    if isinstance(filter, dict):
++        def matches(meta: dict[str, Any]) -> bool:
++            for key, expected in filter.items():
++                if key not in meta:
++                    return False
++                if isinstance(expected, (list, tuple, set)):
++                    if not any(meta[key] == option for option in expected):
++                        return False
++                elif meta[key] != expected:
++                    return False
++            return True
++
++        return matches
++    if callable(filter):
++        return lambda meta: bool(filter(dict(meta)))
++    raise TypeError(f"filter must be a dict or a callable, got {type(filter).__name__}.")

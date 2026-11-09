@@ -1,0 +1,66 @@
+{
+  "title": "Metadata and filters for the embeddings retriever",
+  "issue": {
+    "number": 8678,
+    "url": "https://github.com/stanfordnlp/dspy/issues/8678",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "metadata= in dspy/retrievers/embeddings.py",
+      "filter= in dspy/retrievers",
+      "def add( in dspy/retrievers",
+      "_metadata_matcher",
+      "_checked_metadata"
+    ],
+    "pr_searches": [
+      "Embeddings metadata",
+      "retriever filter",
+      "embeddings filter",
+      "8678",
+      "Optionally return metadata alongside passages"
+    ],
+    "issue_searches": [
+      "Embeddings metadata",
+      "retriever filter",
+      "embeddings filter"
+    ],
+    "findings": "At the pin Embeddings and EmbeddingsWithScores (merged #9478, scores only) return passages, indices and scores; no metadata, no filter, no incremental add. DatabricksRM has its own Document metadata, a different retriever. PR hits are unrelated (#10303 RostamRM, #10063 ChromaDB retriever, #10524 FAISS index bounds). Closed issue #313 (2024, 'Interface Metadata Filters in dspy.Retrieve classes') was a proposal with no PR. The issue asks for metadata only; the filter and add() halves of the spec are this task's design. The issue timeline cross-references closed, unmerged PR #8683 ('Standardize dspy.Retrieve on Document class'), which changed dspy.Retrieve, DatabricksRM and WeaviateRM to return Document objects. It does not touch Embeddings, and it has no filter and no add(): a different class with a different API, within the README's closed-PR exception.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "metadata",
+    "filter",
+    "add",
+    "Embeddings",
+    "EmbeddingsWithScores",
+    "from_saved",
+    "save",
+    "load",
+    "k"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "_metadata_matcher",
+      "dspy"
+    ],
+    [
+      "config.get(\"metadata\")",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument '(metadata|k|filter)'|object has no attribute '(metadata|add)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "letting an embedding-based retriever carry one metadata record per passage, return it with each hit, restrict a search to passages whose metadata matches (exact ranking among the matching ones), add passages incrementally, and persist all of it when saving the index.",
+    "names": [
+      "metadata",
+      "filter",
+      "add"
+    ]
+  }
+}

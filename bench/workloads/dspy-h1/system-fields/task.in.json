@@ -1,0 +1,79 @@
+{
+  "title": "Input fields that go into the system message (InputField(system=True))",
+  "issue": {
+    "number": 9243,
+    "url": "https://github.com/stanfordnlp/dspy/issues/9243",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "related_issues": [
+    {
+      "number": 9829,
+      "url": "https://github.com/stanfordnlp/dspy/issues/9829",
+      "state": "closed (its append_instructions half merged as #9923)"
+    }
+  ],
+  "novelty": {
+    "grep_at_pin": [
+      "system_fields",
+      "with_system_values",
+      "Context that applies",
+      "system=True in dspy/"
+    ],
+    "pr_searches": [
+      "SystemField",
+      "system fields signature",
+      "system prompt input field",
+      "system input fields",
+      "InputField system",
+      "9829",
+      "9243"
+    ],
+    "issue_searches": [
+      "SystemField",
+      "system fields signature"
+    ],
+    "findings": "At the pin every input field is rendered in user messages and described in the system message; no field can be rendered into the system instructions. In #9243 the reporter split out 'system prompt input fields'; a maintainer answered that it 'is discussed in #9829. Would be happy for someone to champion designing them'. In #9829 maintainers sketched `dspy.SystemField(...)` and `signature.with_system_fields(...)` but only `append_instructions` was implemented (#9923 merged, #9846 closed). No PR implements system fields; PR hits are about history leaking into the system message (#9914, #9905) and an adapter refactor (#10649). The concrete API (InputField(system=True), system_fields, with_system_values, the exact section) is this task's design. No PR cross-references #9243 (issue timeline), and a PR search for '9243' finds none.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "system",
+    "system_fields",
+    "with_system_values",
+    "InputField",
+    "OutputField",
+    "format",
+    "format_system_message",
+    "format_field_value",
+    "Context that applies to every request:",
+    "json_schema_extra",
+    "bind_system"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "system_fields",
+      "dspy"
+    ],
+    [
+      "with_system_values",
+      "dspy"
+    ],
+    [
+      "Context that applies to every request",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "declaring some input fields of a task signature as standing context rendered once in the system prompt (for prompt caching and stronger guidance) instead of in each user message, with a way to bind their values once.",
+    "names": [
+      "system",
+      "system_fields",
+      "with_system_values"
+    ]
+  }
+}

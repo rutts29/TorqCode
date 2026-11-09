@@ -1,0 +1,179 @@
+diff --git a/dspy/teleprompt/bootstrap.py b/dspy/teleprompt/bootstrap.py
+index dd6c102..0a48ca9 100644
+--- a/dspy/teleprompt/bootstrap.py
++++ b/dspy/teleprompt/bootstrap.py
+@@ -7,7 +7,7 @@ import tqdm
+ import dspy
+ from dspy.teleprompt.teleprompt import Teleprompter
+ 
+-from .vanilla import LabeledFewShot
++from .vanilla import LabeledFewShot, stratified_sample
+ 
+ # TODO: metrics should return an object with __bool__ basically, but fine if they're more complex.
+ # They can also be sortable.
+@@ -43,6 +43,8 @@ class BootstrapFewShot(Teleprompter):
+         max_labeled_demos=16,
+         max_rounds=1,
+         max_errors=None,
++        stratify_by=None,
++        per_label=None,
+     ):
+         """A Teleprompter class that composes a set of demos/examples to go into a predictor's prompt.
+         These demos come from a combination of labeled examples in the training set, and bootstrapped demos.
+@@ -72,7 +74,13 @@ class BootstrapFewShot(Teleprompter):
+                 next one. Defaults to 1.
+             max_errors (Optional[int]): Maximum number of errors until program ends.
+                 If ``None``, inherits from ``dspy.settings.max_errors``.
++            stratify_by (str | Callable, optional): A field name, or a callable taking an example, giving each
++                example's label. When set, labeled demos are chosen to cover the labels as evenly as the budget
++                allows. Defaults to None.
++            per_label (int, optional): With ``stratify_by``, the most labeled demos to take for any one label.
+         """
++        if per_label is not None and stratify_by is None:
++            raise ValueError("`per_label` requires `stratify_by`.")
+         self.metric = metric
+         self.metric_threshold = metric_threshold
+         self.teacher_settings = {} if teacher_settings is None else teacher_settings
+@@ -81,6 +89,8 @@ class BootstrapFewShot(Teleprompter):
+         self.max_labeled_demos = max_labeled_demos
+         self.max_rounds = max_rounds
+         self.max_errors = max_errors
++        self.stratify_by = stratify_by
++        self.per_label = per_label
+         self.error_count = 0
+         self.error_lock = threading.Lock()
+ 
+@@ -105,7 +115,9 @@ class BootstrapFewShot(Teleprompter):
+         assert getattr(self.student, "_compiled", False) is False, "Student must be uncompiled."
+ 
+         if self.max_labeled_demos and getattr(self.teacher, "_compiled", False) is False:
+-            teleprompter = LabeledFewShot(k=self.max_labeled_demos)
++            teleprompter = LabeledFewShot(
++                k=self.max_labeled_demos, stratify_by=self.stratify_by, per_label=self.per_label
++            )
+             self.teacher = teleprompter.compile(self.teacher.reset_copy(), trainset=self.trainset)
+ 
+     def _prepare_predictor_mappings(self):
+@@ -269,7 +281,12 @@ class BootstrapFewShot(Teleprompter):
+             sample_size = min(self.max_labeled_demos - len(augmented_demos), len(raw_demos))
+             sample_size = max(0, sample_size)
+ 
+-            sampled_demos = rng.sample(raw_demos, sample_size)
++            if self.stratify_by is not None:
++                sampled_demos = stratified_sample(
++                    raw_demos, sample_size, self.stratify_by, rng=rng, per_label=self.per_label
++                )
++            else:
++                sampled_demos = rng.sample(raw_demos, sample_size)
+             predictor.demos = augmented_demos + sampled_demos
+ 
+         return self.student
+diff --git a/dspy/teleprompt/vanilla.py b/dspy/teleprompt/vanilla.py
+index 3d51186..8d2a0b6 100644
+--- a/dspy/teleprompt/vanilla.py
++++ b/dspy/teleprompt/vanilla.py
+@@ -1,11 +1,29 @@
+ import random
++from collections.abc import Callable, Hashable
+ 
+ from dspy.teleprompt.teleprompt import Teleprompter
+ 
+ 
+ class LabeledFewShot(Teleprompter):
+-    def __init__(self, k=16):
++    def __init__(
++        self,
++        k=16,
++        stratify_by: str | Callable | None = None,
++        per_label: int | None = None,
++    ):
++        """Use labeled training examples as demos.
++
++        Args:
++            k: The number of demos per predictor.
++            stratify_by: A field name, or a callable taking an example, that gives each example's label. When set,
++                demos are chosen to cover the labels as evenly as `k` allows (see `stratified_sample`).
++            per_label: With `stratify_by`, the most demos to take for any one label.
++        """
++        if per_label is not None and stratify_by is None:
++            raise ValueError("`per_label` requires `stratify_by`.")
+         self.k = k
++        self.stratify_by = stratify_by
++        self.per_label = per_label
+ 
+     def compile(self, student, *, trainset, sample=True):
+         self.student = student.reset_copy()
+@@ -17,7 +35,11 @@ class LabeledFewShot(Teleprompter):
+         rng = random.Random(0)
+ 
+         for predictor in self.student.predictors():
+-            if sample:
++            if self.stratify_by is not None:
++                predictor.demos = stratified_sample(
++                    self.trainset, self.k, self.stratify_by, rng=rng if sample else None, per_label=self.per_label
++                )
++            elif sample:
+                 predictor.demos = rng.sample(self.trainset, min(self.k, len(self.trainset)))
+             else:
+                 predictor.demos = self.trainset[: min(self.k, len(self.trainset))]
+@@ -25,6 +47,60 @@ class LabeledFewShot(Teleprompter):
+         return self.student
+ 
+ 
++def stratified_sample(
++    examples: list,
++    k: int,
++    key: str | Callable[..., Hashable],
++    rng: random.Random | None = None,
++    per_label: int | None = None,
++) -> list:
++    """Choose up to `k` examples so that their labels are covered as evenly as possible.
++
++    Examples are grouped by label (`example[key]`, or `key(example)` when `key` is callable). Groups are visited
++    largest first, ties by first appearance, and each round takes the next example of every group that has one left.
++    Without `rng`, groups keep the order of `examples` and the result is in that order; with `rng`, each group and
++    then the result are shuffled with it.
++    """
++    if k <= 0 or not examples:
++        return []
++
++    groups: dict[Hashable, list[int]] = {}
++    for position, example in enumerate(examples):
++        if callable(key):
++            label = key(example)
++        else:
++            try:
++                label = example[key]
++            except KeyError:
++                raise ValueError(f"Example {position} has no field {key!r} to stratify by.") from None
++        groups.setdefault(label, []).append(position)
++
++    members = list(groups.values())
++    if rng is not None:
++        for group in members:
++            rng.shuffle(group)
++    if per_label is not None:
++        members = [group[:per_label] for group in members]
++
++    # Largest groups first; `sorted` is stable, so ties keep the order of first appearance.
++    members = sorted(members, key=len, reverse=True)
++
++    taken: list[int] = []
++    for round_index in range(max(len(group) for group in members)):
++        for group in members:
++            if round_index < len(group):
++                taken.append(group[round_index])
++                if len(taken) == k:
++                    break
++        if len(taken) == k:
++            break
++
++    picked = [examples[position] for position in sorted(taken)]
++    if rng is not None:
++        rng.shuffle(picked)
++    return picked
++
++
+ # NOTE: I believe templatev2 keeps rdemos as long as they have the last field.
+ # This may change later, especially with the introduction of required vs optional fields.
+ # NOTE: Since we're relying on downstream code to handle the demos, this sampling may be sub-sampled.

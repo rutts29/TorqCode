@@ -1,0 +1,131 @@
+{
+  "id": "history-window",
+  "order": 3,
+  "title": "A bounded window over conversation history (dspy.History max_messages, keep_first, max_chars)",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "",
+      "labels": [],
+      "invented": true,
+      "motivation": "Invented. Closest real requests: #9243 (multi-turn agents that 'make optimal use of cached token pricing'; open, enhancement) and #10203 (ReActV2 feedback). No open issue asks for a history window."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "visible_messages",
+        "omitted_count",
+        "keep_first",
+        "max_messages",
+        "earlier messages of this conversation"
+      ],
+      "pr_searches": [
+        "history max turns",
+        "History truncate",
+        "History in:title",
+        "truncate conversation history",
+        "history window"
+      ],
+      "issue_searches": [
+        "History in:title"
+      ],
+      "findings": "At the pin History has only `messages` and format_conversation_history renders all of them. The nearest PRs are #10217 (open, a history_processor hook on ReActV2, a different module and API) and #10827 (merged, RLM history persistence). Nothing windows dspy.History itself. Open PR #10240 ('portable and provider-native compaction') adds a `compaction` field to History (a summary or provider state placed before the retained messages) in the same files; it does not select or drop messages, count them, or mark a gap. Open PR #8798 (dspy.Stateful) appends turns automatically and has no window. Coordinator to confirm #10240 under the closed/open-PR rule: same layer, different feature.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/adapters/base.py",
+      "dspy/adapters/types/history.py"
+    ],
+    "tests": [
+      "tests/test_hidden_history_window.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/adapters/base.py",
+    "dspy/adapters/types/history.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_history_window.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_history_window.py::test_window_selects_first_and_most_recent_messages",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_history_window.py::test_max_chars_drops_oldest_recent_messages_but_keeps_head_and_newest",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_history_window.py::test_validation_raises_value_error",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_history_window.py::test_add_keeps_settings_and_round_trips",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_history_window.py::test_adapters_render_only_the_window_with_a_notice_at_the_gap",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_history_window.py::test_notice_at_start_without_keep_first_and_unchanged_without_window",
+        "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "History",
+    "max_messages",
+    "keep_first",
+    "max_chars",
+    "visible_messages",
+    "omitted_count",
+    "add",
+    "model_dump",
+    "model_validate",
+    "format_conversation_history",
+    "earlier messages of this conversation are omitted."
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "visible_messages",
+      "path": "dspy"
+    },
+    {
+      "token": "omitted_count",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 65,
+    "solution_patch_lines": 126,
+    "hidden_test_lines": 123,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting a conversation-history value bound how much of itself is rendered into each prompt: the most recent messages within a message count and a character budget, plus a fixed number of first messages, with a note where messages were left out.",
+    "names": [
+      "max_messages",
+      "keep_first",
+      "visible_messages",
+      "omitted_count"
+    ]
+  }
+}

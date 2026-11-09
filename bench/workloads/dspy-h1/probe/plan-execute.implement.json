@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): an agent module that has the model write the whole plan of tool calls up front, runs the plan without consulting the model between steps, asks for a new plan only when a step fails (a bounded number of times), and then writes the final answer from the step results.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:44:45Z",
+ "answer": {
+  "duration_api_ms": 29269,
+  "stop_reason": "end_turn",
+  "session_id": "ca6fec0e-0446-462e-a9fd-3db97f4e0373",
+  "total_cost_usd": 0.0457929,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 487,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4373,
+   "output_tokens_details": {
+    "thinking_tokens": 1247
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 487,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4373,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 487,
+    "webSearchRequests": 0,
+    "costUSD": 0.0457929,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1247,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 487,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## `dspy/predict/plan_execute.py` (new)\n\n```python\nimport logging\nimport re\nfrom typing import Any\n\nimport pydantic\n\nimport dspy\nfrom dspy.primitives.module import Module\nfrom dspy.signatures.signature import ensure_signature\n\nlogger = logging.getLogger(__name__)\n\n_REF = re.compile(r\"\\$\\{(\\w+)\\}\")\n\n\nclass PlanStep(pydantic.BaseModel):\n    \"\"\"One tool call in a plan.\"\"\"\n\n    id: str = pydantic.Field(description=\"Unique step id, e.g. 's1', 's2'.\")\n    tool_name: str\n    args: dict[str, Any] = pydantic.Field(\n        default_factory=dict,\n        description=\"Tool arguments. Use '${s1}' to insert the result of an earlier step; \"\n        \"a value that is exactly '${s1}' is replaced by the raw result.\",\n    )\n\n\nclass StepFailure(Exception):\n    def __init__(self, step_id: str, message: str):\n        super().__init__(message)\n        self.step_id = step_id\n        self.message = message\n\n\nclass PlanExecute(Module):\n    \"\"\"Plan once, execute without consulting the LM, replan only on failure, then answer.\n\n    Args:\n        signature: Task signature (inputs/outputs of the final answer).\n        tools: Callables or `dspy.Tool`s available to the plan.\n        max_replans: Max number of times a new plan may be requested after a failure.\n        max_steps: Max steps accepted per plan.\n        max_result_chars: Truncation limit for step results shown to the LM.\n    \"\"\"\n\n    def __init__(\n        self,\n        signature,\n        tools: list,\n        max_replans: int = 2,\n        max_steps: int = 10,\n        max_result_chars: int = 2000,\n    ):\n        super().__init__()\n        self.signature = signature = ensure_signature(signature)\n        self.max_replans = max_replans\n        self.max_steps = max_steps\n        self.max_result_chars = max_result_chars\n\n        tools = [t if isinstance(t, dspy.Tool) else dspy.Tool(t) for t in tools]\n        self.tools: dict[str, dspy.Tool] = {t.name: t for t in tools}\n        if len(self.tools) != len(tools):\n            raise ValueError(\"Tool names must be unique.\")\n\n        tool_desc = \"\\n\".join(f\"- {t.name}{t.args}: {t.desc}\" for t in tools)\n        inputs = \", \".join(f\"`{k}`\" for k in signature.input_fields)\n        outputs = \", \".join(f\"`{k}`\" for k in signature.output_fields)\n\n        plan_instr = (\n            f\"{signature.instructions}\\n\\n\"\n            f\"Given {inputs}, write a complete plan of tool calls that gathers everything needed \"\n            f\"to later produce {outputs}. The plan is executed verbatim without further LM input, \"\n            f\"so reference earlier results via '${{id}}' placeholders. Available tools:\\n{tool_desc}\\n\\n\"\n            f\"If `previous_attempt` is non-empty, an earlier plan failed. Completed steps keep their \"\n            f\"results and can be referenced. Return only the steps still needed, using new unique ids.\"\n        )\n        plan_sig = dspy.Signature({**signature.input_fields}, plan_instr)\n        plan_sig = plan_sig.append(\"previous_attempt\", dspy.InputField(), type_=str)\n        plan_sig = plan_sig.append(\n            \"plan\",\n            dspy.OutputField(desc=f\"At most {max_steps} steps.\"),\n            type_=list[PlanStep],\n        )\n        self.planner = dspy.Predict(plan_sig)\n\n        answer_sig = dspy.Signature(\n            {**signature.input_fields},\n            signature.instructions + \"\\n\\nUse `step_results` (outputs of executed tool calls) to answer.\",\n        )\n        answer_sig = answer_sig.append(\"step_results\", dspy.InputField(), type_=str)\n        for name, field in signature.output_fields.items():\n            answer_sig = answer_sig.append(name, field, type_=field.annotation)\n        self.answerer = dspy.ChainOfThought(answer_sig)\n\n    # ---- helpers ----\n    def _clip(self, value: Any) -> str:\n        s = str(value)\n        return s if len(s) <= self.max_result_chars else s[: self.max_result_chars] + \"...[truncated]\"\n\n    def _resolve(self, value: Any, results: dict[str, Any], step_id: str) -> Any:\n        def lookup(ref: str):\n            if ref not in results:\n                raise StepFailure(step_id, f\"Unknown reference '${{{ref}}}' (not yet computed).\")\n            return results[ref]\n\n        if isinstance(value, str):\n            m = _REF.fullmatch(value)\n            if m:\n                return lookup(m.group(1))\n            return _REF.sub(lambda m: str(lookup(m.group(1))), value)\n        if isinstance(value, dict):\n            return {k: self._resolve(v, results, step_id) for k, v in value.items()}\n        if isinstance(value, list):\n            return [self._resolve(v, results, step_id) for v in value]\n        return value\n\n    def _format(self, results: dict[str, Any], log: list[dict]) -> str:\n        if not log:\n            return \"(no steps executed)\"\n        lines = []\n        for e in log:\n            status = f\"ERROR: {e['error']}\" if \"error\" in e else self._clip(e[\"result\"])\n            lines.append(f\"[{e['id']}] {e['tool_name']}({self._clip(e['args'])}) -> {status}\")\n        return \"\\n\".join(lines)\n\n    def _run_plan(self, plan: list[PlanStep], results: dict[str, Any], log: list[dict]) -> StepFailure | None:\n        if len(plan) > self.max_steps:\n            return StepFailure(\"-\", f\"Plan has {len(plan)} steps; the maximum is {self.max_steps}.\")\n        for step in plan:\n            entry = {\"id\": step.id, \"tool_name\": step.tool_name, \"args\": step.args}\n            log.append(entry)\n            try:\n                if step.id in results:\n                    raise StepFailure(step.id, f\"Duplicate step id '{step.id}'.\")\n                tool = self.tools.get(step.tool_name)\n                if tool is None:\n                    raise StepFailure(step.id, f\"Unknown tool '{step.tool_name}'. Available: {list(self.tools)}\")\n                args = self._resolve(step.args, results, step.id)\n                entry[\"args\"] = args\n                try:\n                    results[step.id] = tool(**args)\n                except Exception as e:\n                    raise StepFailure(step.id, f\"{type(e).__name__}: {e}\") from e\n                entry[\"result\"] = results[step.id]\n            except StepFailure as f:\n                entry[\"error\"] = f.message\n                return f\n        return None\n\n    # ---- main ----\n    def forward(self, **kwargs):\n        inputs = {k: kwargs[k] for k in self.signature.input_fields if k in kwargs}\n        results: dict[str, Any] = {}\n        log: list[dict] = []\n        plans: list[list[PlanStep]] = []\n        previous_attempt = \"\"\n        failure = None\n\n        for attempt in range(self.max_replans + 1):\n            plan = self.planner(**inputs, previous_attempt=previous_attempt).plan\n            plans.append(plan)\n            failure = self._run_plan(plan, results, log)\n            if failure is None:\n                break\n            logger.warning(\"Plan attempt %d failed at step %s: %s\", attempt + 1, failure.step_id, failure.message)\n            previous_attempt = (\n                f\"Execution so far:\\n{self._format(results, log)}\\n\"\n                f\"Failure at step {failure.step_id}: {failure.message}\"\n            )\n\n        step_results = self._format(results, log)\n        if failure is not None:\n            step_results += f\"\\n(Replan budget exhausted; last failure: {failure.message})\"\n\n        pred = self.answerer(**inputs, step_results=step_results)\n        pred.plans = plans\n        pred.step_results = results\n        pred.trajectory = log\n        pred.succeeded = failure is None\n        return pred\n\n    async def aforward(self, **kwargs):\n        # Simple fallback: run the sync pipeline in a worker thread.\n        import asyncio\n\n        return await asyncio.to_thread(self.forward, **kwargs)\n```\n\n## `dspy/predict/__init__.py` (changed)\n\n```python\nfrom dspy.predict.plan_execute import PlanExecute, PlanStep\n# add to __all__:\n#   \"PlanExecute\", \"PlanStep\",\n```\n\n## `dspy/__init__.py` (changed)\n\n`dspy.PlanExecute` is available if the package re-exports `from dspy.predict import *`; otherwise add:\n\n```python\nfrom dspy.predict.plan_execute import PlanExecute, PlanStep\n```\n\n## Usage\n\n```python\ndef search(query: str) -> str: ...\ndef get_population(city: str) -> int: ...\n\nagent = dspy.PlanExecute(\"question -> answer\", tools=[search, get_population], max_replans=2)\npred = agent(question=\"Which is larger, the population of Paris or Lyon?\")\nprint(pred.answer, pred.succeeded, pred.trajectory)\n```",
+  "ttft_ms": 13067,
+  "type": "result",
+  "duration_ms": 29459,
+  "uuid": "436fda2f-17f7-435d-a8db-8a790a1a4704",
+  "ttft_stream_ms": 1523,
+  "time_to_request_ms": 185,
+  "first_content_frame_ms": 1523,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

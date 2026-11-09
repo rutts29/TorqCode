@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): choosing labeled few-shot demonstrations for a classifier so that every label is represented as evenly as the demo budget allows, with a fixed rule for which labels win when there are fewer slots than labels.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:45:11Z",
+ "answer": {
+  "duration_api_ms": 17064,
+  "stop_reason": "end_turn",
+  "session_id": "f32a31a3-3233-47ff-b41f-40704f6a9450",
+  "total_cost_usd": 0.022664900000000005,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 480,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 2063,
+   "output_tokens_details": {
+    "thinking_tokens": 723
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 480,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2063,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 480,
+    "webSearchRequests": 0,
+    "costUSD": 0.022664900000000005,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 723,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 480,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Module: `dspy/teleprompt/balanced_labeled_fewshot.py` (new)\n\n```python\nimport random\nfrom collections import OrderedDict\nfrom typing import Any, Callable, Hashable\n\nfrom dspy.teleprompt.teleprompt import Teleprompter\n\n\ndef select_balanced_demos(\n    trainset: list,\n    k: int,\n    label: str | Callable[[Any], Hashable] = \"label\",\n    *,\n    shuffle: bool = True,\n    seed: int = 0,\n) -> list:\n    \"\"\"Pick up to `k` examples so labels are represented as evenly as possible.\n\n    Allocation is round-robin over labels, so per-label counts differ by at most\n    one, except when a label runs out of examples (its unused slots go to the\n    others).\n\n    Tie-break rule (fixed) when k < number of labels: labels are ranked by\n    (1) training-set frequency, descending, then (2) first appearance in\n    `trainset`, ascending. The top-k labels each get one demo.\n    The same ranking decides which labels receive the extra demo when k is not\n    a multiple of the label count.\n\n    Within a label, examples are taken in a seeded shuffle (or in dataset order\n    if `shuffle=False`). Output is grouped by round, in ranking order.\n    \"\"\"\n    if k <= 0:\n        return []\n\n    get_label = label if callable(label) else (lambda ex: ex[label])\n\n    groups: \"OrderedDict[Hashable, list]\" = OrderedDict()  # insertion = first appearance\n    for ex in trainset:\n        try:\n            y = get_label(ex)\n        except (KeyError, AttributeError) as e:\n            raise ValueError(f\"Example is missing label {label!r}: {ex}\") from e\n        groups.setdefault(y, []).append(ex)\n\n    # sorted() is stable, so equal counts keep first-appearance order.\n    ranked = sorted(groups, key=lambda y: -len(groups[y]))\n\n    if shuffle:\n        rng = random.Random(seed)\n        for y in ranked:\n            rng.shuffle(groups[y])\n\n    selected: list = []\n    depth = 0\n    while len(selected) < k:\n        progressed = False\n        for y in ranked:\n            if depth < len(groups[y]):\n                selected.append(groups[y][depth])\n                progressed = True\n                if len(selected) == k:\n                    return selected\n        if not progressed:\n            break\n        depth += 1\n    return selected\n\n\nclass BalancedLabeledFewShot(Teleprompter):\n    \"\"\"Like LabeledFewShot, but demos are label-balanced (see `select_balanced_demos`).\"\"\"\n\n    def __init__(self, k: int = 16, label: str | Callable[[Any], Hashable] = \"label\",\n                 shuffle: bool = True, seed: int = 0):\n        self.k = k\n        self.label = label\n        self.shuffle = shuffle\n        self.seed = seed\n\n    def compile(self, student, *, trainset):\n        student = student.reset_copy()\n        if not trainset or self.k <= 0:\n            return student\n\n        demos = select_balanced_demos(\n            trainset, self.k, self.label, shuffle=self.shuffle, seed=self.seed\n        )\n        for predictor in student.predictors():\n            predictor.demos = list(demos)\n        return student\n```\n\nModule: `dspy/teleprompt/__init__.py` (changed)\n\n```python\nfrom dspy.teleprompt.balanced_labeled_fewshot import BalancedLabeledFewShot, select_balanced_demos\n\n__all__ += [\"BalancedLabeledFewShot\", \"select_balanced_demos\"]\n```\n\n(If `__all__` is a literal list in that file, add the two names to it instead of using `+=`.)\n\nUsage:\n\n```python\nimport dspy\nfrom dspy.teleprompt import BalancedLabeledFewShot\n\noptimizer = BalancedLabeledFewShot(k=6, label=\"sentiment\")\ncompiled = optimizer.compile(dspy.Predict(\"text -> sentiment\"), trainset=trainset)\n```",
+  "ttft_ms": 9920,
+  "type": "result",
+  "duration_ms": 17264,
+  "uuid": "14cec674-94cf-4a69-8bc0-aad95751ef55",
+  "ttft_stream_ms": 3328,
+  "time_to_request_ms": 196,
+  "first_content_frame_ms": 3328,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

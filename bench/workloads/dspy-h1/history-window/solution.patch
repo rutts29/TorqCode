@@ -1,0 +1,126 @@
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 92d35e5..99447a0 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -575,13 +575,18 @@ class Adapter:
+         Returns:
+             A list of multiturn lm15 messages.
+         """
+-        conversation_history = inputs[history_field_name].messages if history_field_name in inputs else None
++        history = inputs[history_field_name] if history_field_name in inputs else None
+ 
+-        if conversation_history is None:
++        if history is None:
+             return []
+ 
++        conversation_history = history.visible_messages()
++        gap = history.keep_first if history.omitted_count else None
++
+         messages = []
+-        for message in conversation_history:
++        for position, message in enumerate(conversation_history):
++            if position == gap:
++                messages.append(user_message(OMITTED_HISTORY_NOTICE.format(count=history.omitted_count)))
+             tool_call_field_name, tool_calls = _tool_calls_from_message(message)
+             tool_call_results = (
+                 ToolCallResults.model_validate(tool_calls.tool_call_results)
+@@ -644,6 +649,9 @@ class Adapter:
+                 content = self.format_user_message_content(_TOOL_CALL_RESULTS_SIGNATURE, result_input)
+                 messages.append(user_message(content))
+ 
++        if gap is not None and gap == len(conversation_history):
++            messages.append(user_message(OMITTED_HISTORY_NOTICE.format(count=history.omitted_count)))
++
+         # Remove the history field from the inputs
+         del inputs[history_field_name]
+ 
+@@ -664,6 +672,9 @@ class Adapter:
+         raise NotImplementedError
+ 
+ 
++OMITTED_HISTORY_NOTICE = "[{count} earlier messages of this conversation are omitted.]"
++
++
+ def _candidate_calls(lm: BaseLM, lm_kwargs: dict[str, Any], request: Request) -> Iterator[tuple[Request, dict[str, Any]]]:
+     """One callable LM invocation per candidate, with independent cache identity.
+ 
+diff --git a/dspy/adapters/types/history.py b/dspy/adapters/types/history.py
+index 6dda4f9..73cfd39 100644
+--- a/dspy/adapters/types/history.py
++++ b/dspy/adapters/types/history.py
+@@ -1,3 +1,4 @@
++import json
+ from typing import Any
+ 
+ import pydantic
+@@ -59,6 +60,9 @@ class History(pydantic.BaseModel):
+     """
+ 
+     messages: list[dict[str, Any]]
++    max_messages: int | None = None
++    keep_first: int = 0
++    max_chars: int | None = None
+ 
+     model_config = pydantic.ConfigDict(
+         frozen=True,
+@@ -66,3 +70,60 @@ class History(pydantic.BaseModel):
+         validate_assignment=True,
+         extra="forbid",
+     )
++
++    @pydantic.model_validator(mode="after")
++    def _check_window(self) -> "History":
++        if self.max_messages is not None and self.max_messages < 1:
++            raise ValueError("max_messages must be None or at least 1.")
++        if self.keep_first < 0:
++            raise ValueError("keep_first must be at least 0.")
++        if self.max_messages is not None and self.keep_first > self.max_messages:
++            raise ValueError("keep_first cannot be more than max_messages.")
++        if self.max_chars is not None and self.max_chars < 1:
++            raise ValueError("max_chars must be None or at least 1.")
++        return self
++
++    @pydantic.model_serializer(mode="wrap")
++    def _serialize(self, handler) -> dict[str, Any]:
++        # Window settings are dumped only when set, so a plain History dumps (and hashes into cache keys) as before.
++        data = handler(self)
++        for name, default in _WINDOW_DEFAULTS.items():
++            if name in data and data[name] == default:
++                del data[name]
++        return data
++
++    def visible_messages(self) -> list[dict[str, Any]]:
++        """The messages to render: all of them, or the first `keep_first` and the most recent ones up to `max_messages`."""
++        head = list(self.messages[: self.keep_first])
++        tail = list(self.messages[self.keep_first :])
++        if self.max_messages is not None and len(self.messages) > self.max_messages:
++            recent = self.max_messages - self.keep_first
++            tail = tail[len(tail) - recent :] if recent else []
++        if self.max_chars is not None:
++            used = sum(_message_size(message) for message in head + tail)
++            # Drop the oldest of the recent messages until the window fits, but always keep the newest one.
++            while used > self.max_chars and len(tail) > 1:
++                used -= _message_size(tail.pop(0))
++        return head + tail
++
++    @property
++    def omitted_count(self) -> int:
++        """How many messages `visible_messages()` leaves out."""
++        return len(self.messages) - len(self.visible_messages())
++
++    def add(self, *messages: dict[str, Any]) -> "History":
++        """Return a new `History` with `messages` appended and the same window settings."""
++        return History(
++            messages=[*self.messages, *messages],
++            max_messages=self.max_messages,
++            keep_first=self.keep_first,
++            max_chars=self.max_chars,
++        )
++
++
++_WINDOW_DEFAULTS = {"max_messages": None, "keep_first": 0, "max_chars": None}
++
++
++def _message_size(message: dict[str, Any]) -> int:
++    """A message's size for `max_chars`: the length of its JSON text."""
++    return len(json.dumps(message, ensure_ascii=False, default=str))

@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): letting few-shot demonstrations include examples of incorrect responses, marked on the example itself, which the prompt formatting renders as warnings with an optional reason after the ordinary demonstrations, and which survive saving and loading a program.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:44:19Z",
+ "answer": {
+  "duration_api_ms": 29725,
+  "stop_reason": "end_turn",
+  "session_id": "80e16191-4ba8-462c-83da-36a5e4c9c933",
+  "total_cost_usd": 0.03976289999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 487,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3770,
+   "output_tokens_details": {
+    "thinking_tokens": 2136
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 487,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3770,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 487,
+    "webSearchRequests": 0,
+    "costUSD": 0.03976289999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2136,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 487,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "All paths and signatures are from memory of DSPy 3 and I haven't run any of this, so verify the hook points against your checkout.\n\n### `dspy/primitives/example.py` (changed)\n\n```python\n_INCORRECT_KEY = \"__dspy_incorrect__\"  # reserved key used only in serialized form\n\n\nclass Example:\n    def __init__(self, base=None, **kwargs):\n        self._store = {}\n        self._demos = []\n        self._input_keys = None\n        self._incorrect = False\n        self._incorrect_reason = None\n\n        # ... existing logic that fills self._store from `base` and kwargs ...\n\n        # copy marker from a base Example\n        if isinstance(base, Example):\n            self._incorrect = base._incorrect\n            self._incorrect_reason = base._incorrect_reason\n\n        # marker coming from a dict / kwargs (e.g. loaded state) overrides\n        marker = self._store.pop(_INCORRECT_KEY, None)\n        if marker is not None:\n            self._incorrect = True\n            self._incorrect_reason = (marker or {}).get(\"reason\") if isinstance(marker, dict) else None\n\n    # --- new public API -------------------------------------------------\n    @property\n    def is_incorrect(self) -> bool:\n        return self._incorrect\n\n    @property\n    def incorrect_reason(self) -> str | None:\n        return self._incorrect_reason\n\n    def as_incorrect(self, reason: str | None = None) -> \"Example\":\n        \"\"\"Return a copy of this example marked as a demonstration of a wrong response.\"\"\"\n        new = self.copy()\n        new._incorrect = True\n        new._incorrect_reason = reason\n        return new\n\n    def as_correct(self) -> \"Example\":\n        new = self.copy()\n        new._incorrect = False\n        new._incorrect_reason = None\n        return new\n\n    # --- changed: serialization keeps the marker -------------------------\n    def toDict(self):\n        def convert(v):\n            return v.toDict() if hasattr(v, \"toDict\") else v\n\n        d = {k: convert(v) for k, v in self._store.items()}\n        if self._incorrect:\n            d[_INCORRECT_KEY] = {\"reason\": self._incorrect_reason}\n        return d\n```\n\n`copy()` and `with_inputs()` go through `type(self)(base=self, ...)`, so they keep the marker. `Predict.dump_state` already calls `toDict()` on demos, and `load_state` already does `Example(**demo)`, so the marker round-trips through JSON/pickle-free saves with no further change.\n\n### `dspy/adapters/base.py` (changed)\n\n```python\nclass Adapter:\n    INCORRECT_DEMO_WARNING = (\n        \"WARNING: The following is an example of an INCORRECT response. \"\n        \"Do not imitate it.\"\n    )\n\n    def format(self, signature, demos, inputs):\n        # ... existing history / signature handling ...\n        correct_demos = [d for d in demos if not getattr(d, \"is_incorrect\", False)]\n        incorrect_demos = [d for d in demos if getattr(d, \"is_incorrect\", False)]\n\n        messages = []\n        messages.append({\"role\": \"system\", \"content\": self.format_system_message(signature)})\n        messages.extend(self.format_demos(signature, correct_demos))\n        messages.extend(self.format_incorrect_demos(signature, incorrect_demos))  # after ordinary demos\n        # ... existing: append conversation history / final user message ...\n        return messages\n\n    def format_incorrect_demos(self, signature, demos):\n        messages = []\n        for demo in demos:\n            has_input = any(k in demo for k in signature.input_fields)\n            has_output = any(k in demo for k in signature.output_fields)\n            if not (has_input and has_output):\n                continue\n\n            body = self.format_user_message_content(\n                signature, demo, prefix=self.INCORRECT_DEMO_WARNING + \"\\n\\n\"\n            )\n            wrong_output = self.format_assistant_message_content(signature, demo)\n            text = f\"{body}\\n\\nIncorrect response:\\n{wrong_output}\"\n            if demo.incorrect_reason:\n                text += f\"\\n\\nWhy this is incorrect: {demo.incorrect_reason}\"\n            messages.append({\"role\": \"user\", \"content\": text})\n        return messages\n```\n\n`ChatAdapter`, `JSONAdapter` and `XMLAdapter` inherit this, so they need no changes. Subclasses that override `format` should call `format_incorrect_demos` after `format_demos`.\n\n### Usage\n\n```python\nbad = dspy.Example(question=\"2+2?\", answer=\"5\").with_inputs(\"question\") \\\n          .as_incorrect(reason=\"Arithmetic error; the answer is 4.\")\npredictor.demos = [good1, good2, bad]\npredictor.save(\"prog.json\")\npredictor.load(\"prog.json\")   # demos[2].is_incorrect is True\n```",
+  "ttft_ms": 20828,
+  "type": "result",
+  "duration_ms": 30328,
+  "uuid": "890c4996-ea17-4d3c-ab38-4636a26c3684",
+  "ttft_stream_ms": 3879,
+  "time_to_request_ms": 629,
+  "first_content_frame_ms": 3879,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

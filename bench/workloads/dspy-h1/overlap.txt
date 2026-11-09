@@ -1,0 +1,39 @@
+# dspy-h1 at c400596008; tasks (8): history-window, knn-save, negative-demos, plan-execute, rank-candidates, retriever-metadata, stratified-fewshot, system-fields
+# agents=4 landing=223.7s; leases cover source files in solution.patch
+
+## source files and size
+history-window       65 lines  dspy/adapters/base.py dspy/adapters/types/history.py
+knn-save             65 lines  dspy/predict/knn.py dspy/teleprompt/knn_fewshot.py
+negative-demos       63 lines  dspy/adapters/base.py dspy/primitives/example.py
+plan-execute        141 lines  dspy/predict/__init__.py dspy/predict/plan_and_execute.py
+rank-candidates      68 lines  dspy/predict/best_of_n.py dspy/predict/refine.py
+retriever-metadata   94 lines  dspy/retrievers/embeddings.py
+stratified-fewshot   94 lines  dspy/teleprompt/bootstrap.py dspy/teleprompt/vanilla.py
+system-fields        66 lines  dspy/adapters/base.py dspy/predict/predict.py dspy/signatures/field.py dspy/signatures/signature.py
+
+## pairs
+history-window     x negative-demos      shared=base.py  universal=-  imports=-
+history-window     x system-fields       shared=base.py  universal=-  imports=base.py->field.py,base.py->signature.py
+knn-save           x plan-execute        shared=-  universal=-  imports=__init__.py->knn.py
+negative-demos     x system-fields       shared=base.py  universal=-  imports=base.py->field.py,base.py->signature.py
+plan-execute       x rank-candidates     shared=-  universal=-  imports=__init__.py->best_of_n.py,__init__.py->refine.py
+plan-execute       x system-fields       shared=-  universal=-  imports=__init__.py->predict.py
+rank-candidates    x system-fields       shared=-  universal=-  imports=best_of_n.py->predict.py,refine.py->predict.py
+
+lease-contending pairs: 3 on 1 files
+  dspy/adapters/base.py: 3 pairs: [('history-window', 'negative-demos'), ('history-window', 'system-fields'), ('negative-demos', 'system-fields')]
+disjoint pairs (no shared source): 25, of which no import edge either: 21
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     69.8      34.8    2.00x        2.00x
+uniform      10    109.8      42.4    2.59x        2.76x
+uniform      20    189.8      71.2    2.67x        3.24x
+affine        5     69.8      34.2    2.04x        2.04x
+affine       10    109.8      40.2    2.73x        2.84x
+affine       20    189.8      64.8    2.93x        3.48x
+linear        5     69.8      33.7    2.07x        2.07x
+linear       10    109.8      38.0    2.89x        2.92x
+linear       20    189.8      60.9    3.11x        3.32x
+
+structure check: 3 pairs on the busiest hub (need 3), 25 disjoint pairs (need 2): PASS

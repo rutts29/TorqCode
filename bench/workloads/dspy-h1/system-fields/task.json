@@ -1,0 +1,145 @@
+{
+  "id": "system-fields",
+  "order": 2,
+  "title": "Input fields that go into the system message (InputField(system=True))",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 9243,
+      "url": "https://github.com/stanfordnlp/dspy/issues/9243",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "system_fields",
+        "with_system_values",
+        "Context that applies",
+        "system=True in dspy/"
+      ],
+      "pr_searches": [
+        "SystemField",
+        "system fields signature",
+        "system prompt input field",
+        "system input fields",
+        "InputField system",
+        "9829",
+        "9243"
+      ],
+      "issue_searches": [
+        "SystemField",
+        "system fields signature"
+      ],
+      "findings": "At the pin every input field is rendered in user messages and described in the system message; no field can be rendered into the system instructions. In #9243 the reporter split out 'system prompt input fields'; a maintainer answered that it 'is discussed in #9829. Would be happy for someone to champion designing them'. In #9829 maintainers sketched `dspy.SystemField(...)` and `signature.with_system_fields(...)` but only `append_instructions` was implemented (#9923 merged, #9846 closed). No PR implements system fields; PR hits are about history leaking into the system message (#9914, #9905) and an adapter refactor (#10649). The concrete API (InputField(system=True), system_fields, with_system_values, the exact section) is this task's design. No PR cross-references #9243 (issue timeline), and a PR search for '9243' finds none.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/adapters/base.py",
+      "dspy/predict/predict.py",
+      "dspy/signatures/field.py",
+      "dspy/signatures/signature.py"
+    ],
+    "tests": [
+      "tests/test_hidden_system_fields.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/adapters/base.py",
+    "dspy/predict/predict.py",
+    "dspy/signatures/field.py",
+    "dspy/signatures/signature.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_system_fields.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_system_fields.py::test_declaration_and_system_fields_property",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_system_message_gets_the_context_section_and_nothing_else_changes",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_missing_values_are_left_out_and_no_section_without_values",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_demos_and_history_never_show_system_fields",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_non_text_system_field_raises_type_error",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_predict_sends_system_values_in_the_system_instructions_and_binding_works",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_system_fields.py::test_bind_system_on_a_predictor",
+        "expect_on_trunk": "AttributeError: (system_fields|with_system_values)|KeyError: 'system'|AssertionError|assert |DID NOT RAISE|has no attribute 'bind_system'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "system",
+    "system_fields",
+    "with_system_values",
+    "InputField",
+    "OutputField",
+    "format",
+    "format_system_message",
+    "format_field_value",
+    "Context that applies to every request:",
+    "json_schema_extra",
+    "bind_system"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "system_fields",
+      "path": "dspy"
+    },
+    {
+      "token": "with_system_values",
+      "path": "dspy"
+    },
+    {
+      "token": "Context that applies to every request",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 66,
+    "solution_patch_lines": 159,
+    "hidden_test_lines": 140,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "declaring some input fields of a task signature as standing context rendered once in the system prompt (for prompt caching and stronger guidance) instead of in each user message, with a way to bind their values once.",
+    "names": [
+      "system",
+      "system_fields",
+      "with_system_values"
+    ]
+  }
+}

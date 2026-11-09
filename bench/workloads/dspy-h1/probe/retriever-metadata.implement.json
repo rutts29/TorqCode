@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to DSPy (stanfordnlp/dspy, version 3): letting an embedding-based retriever carry one metadata record per passage, return it with each hit, restrict a search to passages whose metadata matches (exact ranking among the matching ones), add passages incrementally, and persist all of it when saving the index.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-09T20:45:13Z",
+ "answer": {
+  "duration_api_ms": 41659,
+  "stop_reason": "end_turn",
+  "session_id": "29f82a98-a547-4b81-913d-74013fbd474d",
+  "total_cost_usd": 0.0662489,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 491,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6417,
+   "output_tokens_details": {
+    "thinking_tokens": 2997
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 491,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6417,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 491,
+    "webSearchRequests": 0,
+    "costUSD": 0.0662489,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2997,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 491,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "All changes are in `dspy/retrievers/embeddings.py`. I wrote this from memory, so I haven't run or tested it, and the upstream file may differ in details.\n\n```python\n# dspy/retrievers/embeddings.py\nimport json\nimport os\nimport threading\nfrom typing import Any, Callable, Optional, Union\n\nimport numpy as np\n\nfrom dspy.utils.unbatchify import Unbatchify\n\nWhere = Union[dict, Callable[[dict], bool]]\n\n\ndef _matches(meta: dict, where: Where) -> bool:\n    \"\"\"dict -> every key must be present and equal; callable -> predicate on the record.\"\"\"\n    if callable(where):\n        return bool(where(meta))\n    return all(key in meta and meta[key] == value for key, value in where.items())\n\n\nclass Embeddings:\n    def __init__(\n        self,\n        corpus: list[str],\n        embedder,\n        k: int = 5,\n        callbacks: Optional[list[Any]] = None,\n        cache: bool = False,\n        brute_force_threshold: int = 20_000,\n        normalize: bool = True,\n        metadata: Optional[list[dict]] = None,\n    ):\n        assert cache is False, \"Caching is not supported for embeddings-based retrievers\"\n        if metadata is not None and len(metadata) != len(corpus):\n            raise ValueError(f\"`metadata` has {len(metadata)} records but `corpus` has {len(corpus)} passages.\")\n\n        self.embedder = embedder\n        self.k = k\n        self.corpus = list(corpus)\n        self.metadata = [dict(m) if m else {} for m in (metadata or [None] * len(corpus))]\n        self.normalize = normalize\n        self.brute_force_threshold = brute_force_threshold\n        self._lock = threading.RLock()\n\n        embeddings = self._embed(self.corpus)\n        self.corpus_embeddings = embeddings\n        self.index = self._build_faiss() if len(self.corpus) >= brute_force_threshold else None\n        self.search_fn = Unbatchify(self._batch_forward)\n\n    # ---------------------------------------------------------------- search\n    def __call__(self, query: str, where: Optional[Where] = None):\n        return self.forward(query, where=where)\n\n    def forward(self, query: str, where: Optional[Where] = None):\n        \"\"\"Retrieve top-k passages.\n\n        If `where` (a dict of required key/value pairs, or a predicate over the metadata record)\n        is given, only matching passages are considered and they are ranked exactly (no FAISS).\n        \"\"\"\n        import dspy\n\n        if where is None:\n            passages, indices, metadata = self.search_fn(query)\n        else:\n            passages, indices, metadata = self._search_filtered(query, where)\n        return dspy.Prediction(passages=passages, indices=indices, metadata=metadata)\n\n    def _batch_forward(self, queries: list[str]):\n        q_embeds = self._embed(queries)\n        with self._lock:\n            pids = self._faiss_search(q_embeds, self.k * 10) if self.index is not None else None\n            pids = np.tile(np.arange(len(self.corpus)), (len(queries), 1)) if pids is None else pids\n            return self._rerank_and_predict(q_embeds, pids)\n\n    def _search_filtered(self, query: str, where: Where):\n        q = self._embed([query])[0]\n        with self._lock:\n            matches = np.array(\n                [i for i, m in enumerate(self.metadata) if _matches(m, where)], dtype=np.int64\n            )\n            if matches.size == 0:\n                return [], [], []\n            scores = self.corpus_embeddings[matches] @ q\n            order = np.argsort(-scores, kind=\"stable\")[: self.k]\n            idxs = [int(i) for i in matches[order]]\n            return (\n                [self.corpus[i] for i in idxs],\n                idxs,\n                [self.metadata[i] for i in idxs],\n            )\n\n    def _rerank_and_predict(self, q_embeds: np.ndarray, candidate_indices: np.ndarray):\n        candidate_embeddings = self.corpus_embeddings[candidate_indices]\n        scores = np.einsum(\"qd,qkd->qk\", q_embeds, candidate_embeddings)\n        top_k = np.argsort(-scores, axis=1)[:, : self.k]\n        top = candidate_indices[np.arange(len(q_embeds))[:, None], top_k]\n        return [\n            (\n                [self.corpus[i] for i in row],\n                [int(i) for i in row],\n                [self.metadata[i] for i in row],\n            )\n            for row in top\n        ]\n\n    # ---------------------------------------------------------------- adding\n    def add(self, passages: list[str], metadata: Optional[list[dict]] = None) -> None:\n        \"\"\"Incrementally append passages (and optional per-passage metadata records).\"\"\"\n        passages = list(passages)\n        if not passages:\n            return\n        if metadata is not None and len(metadata) != len(passages):\n            raise ValueError(f\"`metadata` has {len(metadata)} records but {len(passages)} passages were given.\")\n        new_meta = [dict(m) if m else {} for m in (metadata or [None] * len(passages))]\n        new_embeds = self._embed(passages)\n\n        with self._lock:\n            self.corpus_embeddings = (\n                np.vstack([self.corpus_embeddings, new_embeds]) if len(self.corpus) else new_embeds\n            )\n            self.corpus.extend(passages)\n            self.metadata.extend(new_meta)\n\n            if self.index is not None:\n                self.index.add(new_embeds)\n            elif len(self.corpus) >= self.brute_force_threshold:\n                self.index = self._build_faiss()\n\n    # ---------------------------------------------------------------- helpers\n    def _embed(self, texts: list[str]) -> np.ndarray:\n        emb = np.asarray(self.embedder(texts), dtype=np.float32)\n        return self._normalize(emb) if self.normalize else emb\n\n    def _build_faiss(self):\n        nbytes = 32\n        partitions = int(2 * np.sqrt(len(self.corpus)))\n        dim = self.corpus_embeddings.shape[1]\n\n        try:\n            import faiss\n        except ImportError:\n            raise ImportError(\"Please `pip install faiss-cpu` or increase `brute_force_threshold` to avoid FAISS.\")\n\n        quantizer = faiss.IndexFlatL2(dim)\n        index = faiss.IndexIVFPQ(quantizer, dim, partitions, nbytes, 8)\n        print(\n            f\"Training a {nbytes}-byte FAISS index with {partitions} partitions, based on \"\n            f\"{len(self.corpus)} x {dim}-dim embeddings\"\n        )\n        index.train(self.corpus_embeddings)\n        index.add(self.corpus_embeddings)\n        index.nprobe = min(16, partitions)\n        return index\n\n    def _faiss_search(self, query_embeddings: np.ndarray, num_candidates: int):\n        _, pids = self.index.search(query_embeddings, num_candidates)\n        return pids\n\n    @staticmethod\n    def _normalize(embeddings: np.ndarray) -> np.ndarray:\n        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)\n        norms[norms == 0] = 1\n        return (embeddings / norms).astype(np.float32)\n\n    # ---------------------------------------------------------------- persistence\n    def save(self, path: str) -> None:\n        \"\"\"Persist corpus, metadata (must be JSON-serializable), embeddings and FAISS index.\"\"\"\n        with self._lock:\n            os.makedirs(path, exist_ok=True)\n            config = {\n                \"k\": self.k,\n                \"normalize\": self.normalize,\n                \"brute_force_threshold\": self.brute_force_threshold,\n                \"corpus\": self.corpus,\n                \"metadata\": self.metadata,\n                \"has_faiss_index\": self.index is not None,\n            }\n            with open(os.path.join(path, \"config.json\"), \"w\") as f:\n                json.dump(config, f)\n            np.save(os.path.join(path, \"corpus_embeddings.npy\"), self.corpus_embeddings)\n            if self.index is not None:\n                import faiss\n\n                faiss.write_index(self.index, os.path.join(path, \"faiss_index.bin\"))\n\n    @classmethod\n    def load(cls, path: str, embedder) -> \"Embeddings\":\n        \"\"\"Restore a saved retriever without re-embedding the corpus.\"\"\"\n        with open(os.path.join(path, \"config.json\")) as f:\n            config = json.load(f)\n\n        self = cls.__new__(cls)\n        self.embedder = embedder\n        self.k = config[\"k\"]\n        self.normalize = config[\"normalize\"]\n        self.brute_force_threshold = config[\"brute_force_threshold\"]\n        self.corpus = config[\"corpus\"]\n        self.metadata = config.get(\"metadata\") or [{} for _ in self.corpus]\n        self._lock = threading.RLock()\n        self.corpus_embeddings = np.load(os.path.join(path, \"corpus_embeddings.npy\"))\n\n        self.index = None\n        if config.get(\"has_faiss_index\"):\n            import faiss\n\n            self.index = faiss.read_index(os.path.join(path, \"faiss_index.bin\"))\n            self.index.nprobe = min(16, getattr(self.index, \"nlist\", 16))\n\n        self.search_fn = Unbatchify(self._batch_forward)\n        return self\n```\n\nUsage:\n\n```python\nr = dspy.retrievers.Embeddings(corpus, embedder, k=3, metadata=[{\"lang\": \"en\"}, {\"lang\": \"fr\"}, ...])\nr(\"query\", where={\"lang\": \"en\"}).metadata\nr.add([\"new passage\"], metadata=[{\"lang\": \"en\"}])\nr.save(\"idx\"); r2 = dspy.retrievers.Embeddings.load(\"idx\", embedder)\n```\n\nNotes:\n- Filtered search skips FAISS and scores every matching passage exactly. It also bypasses the query batcher, because each query can carry a different filter.\n- Metadata must be JSON-serializable for `save` to work.",
+  "ttft_ms": 25387,
+  "type": "result",
+  "duration_ms": 41940,
+  "uuid": "ee0cc696-ed76-4a11-ada3-a7d97b18ad92",
+  "ttft_stream_ms": 3595,
+  "time_to_request_ms": 305,
+  "first_content_frame_ms": 3596,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

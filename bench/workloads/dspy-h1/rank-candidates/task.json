@@ -1,0 +1,135 @@
+{
+  "id": "rank-candidates",
+  "order": 5,
+  "title": "Choose the best of several attempts by comparing them (BestOfN and Refine rank_fn)",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8661,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8661",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "rank_fn",
+        "select_ranked"
+      ],
+      "pr_searches": [
+        "BestOfN rank",
+        "Refine compare candidates",
+        "pairwise judge",
+        "Refine relative",
+        "BestOfN",
+        "8661"
+      ],
+      "issue_searches": [
+        "BestOfN",
+        "Refine relative"
+      ],
+      "findings": "At the pin BestOfN and Refine score each attempt alone with reward_fn and keep the maximum; no hook sees all attempts. Open PRs #10319, #10133 and #10153 touch the same two files but only fix fail_count bookkeeping (#10312); #9232 and #9235 add async forward. None adds relative selection. The issue (no comments) asks the question only; the rank_fn contract (index or score list, tie to the earliest, failed attempts excluded, optional reward_fn/threshold on BestOfN) is this task's design. No PR cross-references #8661 (issue timeline), and a PR search for '8661' finds none.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/predict/best_of_n.py",
+      "dspy/predict/refine.py"
+    ],
+    "tests": [
+      "tests/test_hidden_rank_candidates.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/predict/best_of_n.py",
+    "dspy/predict/refine.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_rank_candidates.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_score_list_picks_highest_and_earliest_on_tie",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_index_return_and_tuple_scores",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_constructor_needs_reward_fn_or_rank_fn",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_invalid_rankings_raise_value_error_and_rank_errors_propagate",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_reward_threshold_stops_early_then_rank_fn_chooses_among_attempts_run",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_reward_without_threshold_runs_every_attempt",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_failed_attempts_are_not_ranked_and_winner_trace_is_kept",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_refine_uses_rank_fn_for_the_final_choice",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_rank_candidates.py::test_rank_by_agreement_picks_the_most_common_answer",
+        "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "rank_fn",
+    "reward_fn",
+    "threshold",
+    "BestOfN",
+    "Refine",
+    "fail_count",
+    "rank_by_agreement"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "rank_fn",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 68,
+    "solution_patch_lines": 186,
+    "hidden_test_lines": 196,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "letting best-of-N sampling and iterative refinement pick the final answer by comparing all the attempts together (a relative judgement) instead of scoring each attempt on its own.",
+    "names": [
+      "rank_fn",
+      "rank_by_agreement"
+    ]
+  }
+}

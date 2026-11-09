@@ -1,0 +1,159 @@
+diff --git a/dspy/adapters/base.py b/dspy/adapters/base.py
+index 92d35e5..cfafea7 100644
+--- a/dspy/adapters/base.py
++++ b/dspy/adapters/base.py
+@@ -11,7 +11,7 @@ from dspy.adapters.types.base_type import CUSTOM_TYPE_START_IDENTIFIER, parts_fr
+ from dspy.adapters.types.citation import Citations
+ from dspy.adapters.types.reasoning import Reasoning
+ from dspy.adapters.types.tool import Tool, ToolCallResults, ToolCalls
+-from dspy.adapters.utils import apply_output_field_defaults, serialize_for_json
++from dspy.adapters.utils import apply_output_field_defaults, format_field_value, serialize_for_json
+ from dspy.clients.base_lm import BaseLM
+ from dspy.clients.call_result import response_text
+ from dspy.clients.capabilities import tool_result_media, with_capability_planning
+@@ -350,6 +350,12 @@ class Adapter:
+             The rendered `Prompt`.
+         """
+         inputs_copy = dict(inputs)
++
++        # System fields are rendered once, in the system message, and nowhere else.
++        system_fields = signature.system_fields
++        for name in system_fields:
++            signature = signature.delete(name)
++
+         fallback_names = {
+             field.json_schema_extra["__dspy_reasoning_field"]: name
+             for name, field in signature.output_fields.items()
+@@ -378,7 +384,7 @@ class Adapter:
+             )
+ 
+         messages = []
+-        system_message = self.format_system_message(signature)
++        system_message = self.format_system_message(signature) + self.format_system_context(system_fields, inputs)
+         messages.extend(self.format_demos(signature, demos))
+         content = self.format_user_message_content(
+             signature_without_history if history_field_name else signature, inputs_copy, main_request=True
+@@ -403,6 +409,28 @@ class Adapter:
+             f"{self.format_task_description(signature)}"
+         )
+ 
++    def format_system_context(self, system_fields: dict[str, Any], inputs: dict[str, Any]) -> str:
++        """Format the values of system input fields (`InputField(system=True)`) for the end of the system message.
++
++        Args:
++            system_fields: The signature's system fields, in signature order.
++            inputs: The input arguments to the DSPy module.
++
++        Returns:
++            The text to append to the system message: empty when no system field has a value.
++        """
++        sections = []
++        for name, field in system_fields.items():
++            if field.annotation is History or (isinstance(field.annotation, type) and issubclass(field.annotation, Type)):
++                raise TypeError(
++                    f"System field `{name}` has type {field.annotation.__name__}, which cannot be rendered as text."
++                )
++            if name in inputs:
++                sections.append(f"{name}:\n{format_field_value(field_info=field, value=inputs[name])}")
++        if not sections:
++            return ""
++        return "\n\nContext that applies to every request:" + "".join(f"\n\n{section}" for section in sections)
++
+     def format_field_description(self, signature: type[Signature]) -> str:
+         """Format the field description for the system message.
+ 
+diff --git a/dspy/predict/predict.py b/dspy/predict/predict.py
+index af47b59..80f889f 100644
+--- a/dspy/predict/predict.py
++++ b/dspy/predict/predict.py
+@@ -302,6 +302,17 @@ class Predict(Module, Parameter):
+     def update_config(self, **kwargs):
+         self.config = {**self.config, **kwargs}
+ 
++    def bind_system(self, **values) -> "Predict":
++        """Bind values of system input fields (`InputField(system=True)`) to this predictor.
++
++        Calls that omit a bound field use its bound value; calls that pass it override it.
++
++        Returns:
++            This predictor, to allow chaining.
++        """
++        self.signature = self.signature.with_system_values(**values)
++        return self
++
+     def get_config(self):
+         return self.config
+ 
+diff --git a/dspy/signatures/field.py b/dspy/signatures/field.py
+index 070e6ca..1fbfe2a 100644
+--- a/dspy/signatures/field.py
++++ b/dspy/signatures/field.py
+@@ -7,7 +7,7 @@ from dspy.utils.constants import IS_TYPE_UNDEFINED
+ # The following arguments can be used in DSPy InputField and OutputField in addition
+ # to the standard pydantic.Field arguments. We just hope pydanitc doesn't add these,
+ # as it would give a name clash.
+-DSPY_FIELD_ARG_NAMES = ["desc", "prefix", "format", "parser", "__dspy_field_type", IS_TYPE_UNDEFINED]
++DSPY_FIELD_ARG_NAMES = ["desc", "prefix", "format", "parser", "system", "__dspy_field_type", IS_TYPE_UNDEFINED]
+ 
+ _DEPRECATED_FIELD_ARGS = {
+     "prefix": (
+@@ -82,6 +82,10 @@ def InputField(**kwargs): # noqa: N802
+ 
+ 
+ def OutputField(**kwargs): # noqa: N802
++    if "system" in kwargs:
++        raise ValueError(
++            "`system=True` is only valid on an InputField: system fields are inputs rendered in the system message."
++        )
+     _warn_deprecated_field_args(**kwargs)
+     return pydantic.Field(**move_kwargs(**kwargs, __dspy_field_type="output"))
+ 
+diff --git a/dspy/signatures/signature.py b/dspy/signatures/signature.py
+index 8d23ffc..1867724 100644
+--- a/dspy/signatures/signature.py
++++ b/dspy/signatures/signature.py
+@@ -236,6 +236,13 @@ class SignatureMeta(type(BaseModel)):
+     def output_fields(cls) -> dict[str, FieldInfo]:
+         return cls._get_fields_with_type("output")
+ 
++    @property
++    def system_fields(cls) -> dict[str, FieldInfo]:
++        """Input fields declared with `InputField(system=True)`, rendered in the system message."""
++        return {
++            name: field for name, field in cls.input_fields.items() if (field.json_schema_extra or {}).get("system")
++        }
++
+     @property
+     def fields(cls) -> dict[str, FieldInfo]:
+         # Make sure to give input fields before output fields
+@@ -358,6 +365,30 @@ class Signature(BaseModel, metaclass=SignatureMeta):
+             fields_copy[name].annotation = type_
+         return Signature(fields_copy, cls.instructions)
+ 
++    @classmethod
++    def with_system_values(cls, **values: Any) -> type["Signature"]:
++        """Create a new Signature class in which the given system fields default to the given values.
++
++        System fields (`InputField(system=True)`) hold standing context for the whole task, such as a policy or a
++        style guide. Binding them once means callers do not pass them on every call.
++
++        Args:
++            values: Values for system fields of this signature, by field name.
++
++        Returns:
++            A new Signature class (not an instance); this one is unchanged.
++
++        Raises:
++            ValueError: If a name is not a system field of this signature.
++        """
++        unknown = [name for name in values if name not in cls.system_fields]
++        if unknown:
++            raise ValueError(f"Not system fields of this signature: {', '.join(unknown)}.")
++        fields_copy = deepcopy(cls.fields)
++        for name, value in values.items():
++            fields_copy[name].default = value
++        return Signature(fields_copy, cls.instructions)
++
+     @classmethod
+     def prepend(cls, name, field, type_=None) -> type["Signature"]:
+         """Insert a field at index 0 of the `inputs` or `outputs` section.

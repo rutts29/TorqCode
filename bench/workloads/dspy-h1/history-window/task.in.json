@@ -1,0 +1,67 @@
+{
+  "title": "A bounded window over conversation history (dspy.History max_messages, keep_first, max_chars)",
+  "issue": {
+    "number": 0,
+    "url": "",
+    "labels": [],
+    "invented": true,
+    "motivation": "Invented. Closest real requests: #9243 (multi-turn agents that 'make optimal use of cached token pricing'; open, enhancement) and #10203 (ReActV2 feedback). No open issue asks for a history window."
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "visible_messages",
+      "omitted_count",
+      "keep_first",
+      "max_messages",
+      "earlier messages of this conversation"
+    ],
+    "pr_searches": [
+      "history max turns",
+      "History truncate",
+      "History in:title",
+      "truncate conversation history",
+      "history window"
+    ],
+    "issue_searches": [
+      "History in:title"
+    ],
+    "findings": "At the pin History has only `messages` and format_conversation_history renders all of them. The nearest PRs are #10217 (open, a history_processor hook on ReActV2, a different module and API) and #10827 (merged, RLM history persistence). Nothing windows dspy.History itself. Open PR #10240 ('portable and provider-native compaction') adds a `compaction` field to History (a summary or provider state placed before the retained messages) in the same files; it does not select or drop messages, count them, or mark a gap. Open PR #8798 (dspy.Stateful) appends turns automatically and has no window. Coordinator to confirm #10240 under the closed/open-PR rule: same layer, different feature.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "History",
+    "max_messages",
+    "keep_first",
+    "max_chars",
+    "visible_messages",
+    "omitted_count",
+    "add",
+    "model_dump",
+    "model_validate",
+    "format_conversation_history",
+    "earlier messages of this conversation are omitted."
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "visible_messages",
+      "dspy"
+    ],
+    [
+      "omitted_count",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "Extra inputs are not permitted|extra_forbidden|has no attribute '(visible_messages|omitted_count|add)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "letting a conversation-history value bound how much of itself is rendered into each prompt: the most recent messages within a message count and a character budget, plus a fixed number of first messages, with a note where messages were left out.",
+    "names": [
+      "max_messages",
+      "keep_first",
+      "visible_messages",
+      "omitted_count"
+    ]
+  }
+}

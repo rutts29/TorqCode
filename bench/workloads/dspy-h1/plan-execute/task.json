@@ -1,0 +1,148 @@
+{
+  "id": "plan-execute",
+  "order": 7,
+  "title": "A plan-and-execute agent module (dspy.PlanAndExecute)",
+  "upstream": {
+    "repo": "https://github.com/stanfordnlp/dspy",
+    "pin": "c4005960089acaf5b3b0c358fd5cf19b2152d68c",
+    "approach": "novel",
+    "issue": {
+      "number": 8752,
+      "url": "https://github.com/stanfordnlp/dspy/issues/8752",
+      "labels": [
+        "enhancement"
+      ]
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "PlanAndExecute",
+        "plan_and_execute",
+        "PlanStep",
+        "StepResult",
+        "previous_steps"
+      ],
+      "pr_searches": [
+        "plan and execute",
+        "plan execute module",
+        "PlanAndExecute",
+        "planner agent",
+        "8752"
+      ],
+      "issue_searches": [
+        "plan execute"
+      ],
+      "findings": "At the pin the agent modules are ReAct, ReActV2, RLM, Flex and CodeAct-style interpreters; none plans first. PR hits for the keywords are unrelated (#10851 reasoning targets, #9804 'Plan adapter calls', an adapter refactor). The issue has one comment asking a maintainer for input and no design; the module's contract (two predictors, replanning on failure, step cap, result fields) is this task's design. The pattern itself is well known from other frameworks (LangGraph's plan-and-execute tutorial), so the probe may call it guessable; the names here differ. Closed, unmerged PR #9325 ('Adding Reason-Plan-ReAct module', dspy/predict/rpreact.py) is in the same layer: a planner agent driving a nested ReAct executor that calls the LM for every step. Its mechanism and API differ (no plan of tool calls run without the LM, no replan-on-failure contract). Coordinator to confirm, as for fastmcp-v2's closed PRs. No PR cross-references #8752.",
+      "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "dspy/predict/__init__.py",
+      "dspy/predict/plan_and_execute.py"
+    ],
+    "tests": [
+      "tests/test_hidden_plan_execute.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "dspy/predict/__init__.py",
+    "dspy/predict/plan_and_execute.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_plan_execute.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_module_shape_and_predictor_signatures",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_constructor_rejects_duplicate_tools_and_reserved_outputs",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_plan_runs_all_steps_without_further_lm_calls",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_failure_triggers_one_replan_with_previous_steps",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_no_replans_left_stops_and_unknown_tool_error",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_bad_arguments_fail_the_step",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_max_steps_caps_executions_across_plans",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_plan_execute.py::test_async_call_uses_the_same_flow",
+        "expect_on_trunk": "has no attribute 'PlanAndExecute'|No module named 'dspy.predict.plan_and_execute'|cannot import name 'plan_and_execute'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "PlanAndExecute",
+    "PlanStep",
+    "StepResult",
+    "planner",
+    "synthesizer",
+    "previous_steps",
+    "plan",
+    "steps",
+    "max_steps",
+    "max_replans",
+    "tool",
+    "args",
+    "result",
+    "error",
+    "plan_and_execute"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "dspy.predict.plan_and_execute"
+  ],
+  "leak_check": [
+    {
+      "token": "PlanAndExecute",
+      "path": "dspy"
+    },
+    {
+      "token": "previous_steps",
+      "path": "dspy"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 141,
+    "solution_patch_lines": 192,
+    "hidden_test_lines": 182,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an agent module that has the model write the whole plan of tool calls up front, runs the plan without consulting the model between steps, asks for a new plan only when a step fails (a bounded number of times), and then writes the final answer from the step results.",
+    "names": [
+      "PlanAndExecute",
+      "PlanStep",
+      "StepResult",
+      "previous_steps",
+      "max_replans"
+    ]
+  }
+}

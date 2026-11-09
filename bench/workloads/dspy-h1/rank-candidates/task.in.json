@@ -1,0 +1,56 @@
+{
+  "title": "Choose the best of several attempts by comparing them (BestOfN and Refine rank_fn)",
+  "issue": {
+    "number": 8661,
+    "url": "https://github.com/stanfordnlp/dspy/issues/8661",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "rank_fn",
+      "select_ranked"
+    ],
+    "pr_searches": [
+      "BestOfN rank",
+      "Refine compare candidates",
+      "pairwise judge",
+      "Refine relative",
+      "BestOfN",
+      "8661"
+    ],
+    "issue_searches": [
+      "BestOfN",
+      "Refine relative"
+    ],
+    "findings": "At the pin BestOfN and Refine score each attempt alone with reward_fn and keep the maximum; no hook sees all attempts. Open PRs #10319, #10133 and #10153 touch the same two files but only fix fail_count bookkeeping (#10312); #9232 and #9235 add async forward. None adds relative selection. The issue (no comments) asks the question only; the rank_fn contract (index or score list, tie to the earliest, failed attempts excluded, optional reward_fn/threshold on BestOfN) is this task's design. No PR cross-references #8661 (issue timeline), and a PR search for '8661' finds none.",
+    "issue_timeline": "checked with gh api repos/stanfordnlp/dspy/issues/N/timeline (cross-referenced events)"
+  },
+  "interface": [
+    "rank_fn",
+    "reward_fn",
+    "threshold",
+    "BestOfN",
+    "Refine",
+    "fail_count",
+    "rank_by_agreement"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "rank_fn",
+      "dspy"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument 'rank_fn'|missing 1 required positional argument: 'threshold'|cannot import name 'rank_by_agreement'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "letting best-of-N sampling and iterative refinement pick the final answer by comparing all the attempts together (a relative judgement) instead of scoring each attempt on its own.",
+    "names": [
+      "rank_fn",
+      "rank_by_agreement"
+    ]
+  }
+}
