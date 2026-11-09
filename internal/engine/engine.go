@@ -20,7 +20,18 @@ import (
 	"github.com/rutts29/fleet/internal/queue"
 )
 
-const schemaVersion = 1
+// schemaVersion is what this binary writes on every event. It reads every version from oldestSchemaVersion up
+// to it and refuses anything newer, so a log written by a newer fleetd stops an older one at start with the
+// version named, instead of being replayed with events it does not know.
+//
+//	1  v0.0.1 to 0.0.3
+//	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); version 1 payloads are unchanged
+//
+// A version that changes the meaning of an old payload adds its upgrade step in decode.
+const (
+	schemaVersion       = 2
+	oldestSchemaVersion = 1
+)
 
 // Result is the outcome of one request, rebuilt from its events, so a
 // retried request gets the same answer from the log. A queued request's answer
@@ -395,8 +406,9 @@ func (e *Engine) RunReaper(ctx context.Context, every time.Duration) error {
 func NewKey() string { return rand.Text() }
 
 func decode(row eventlog.Event) (Event, error) {
-	if row.SchemaVersion != schemaVersion {
-		return Event{}, fmt.Errorf("event %d: unknown schema version %d", row.ID, row.SchemaVersion)
+	if row.SchemaVersion < oldestSchemaVersion || row.SchemaVersion > schemaVersion {
+		return Event{}, fmt.Errorf("event %d: schema version %d, this fleetd reads %d to %d: the log was written by a newer fleetd",
+			row.ID, row.SchemaVersion, oldestSchemaVersion, schemaVersion)
 	}
 	if queue.IsEvent(row.Type) {
 		var ev queue.Event
