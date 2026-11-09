@@ -219,8 +219,8 @@ hidden_ok() {
 step "0. binaries, verifier image, benchmark trunk, fleet init, fleetd"
 command -v jq docker python3 claude >/dev/null || fail "needs jq, docker, python3 and claude"
 make -C "$ROOT" --no-print-directory build
-docker image inspect "fleet-verifier:$TAG" >/dev/null 2>&1 || docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
-docker image inspect "fleet-verifier-deps:$TAG" >/dev/null 2>&1 || docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
 [ -x "$ROOT/.work/tasks/venv/bin/python" ] || fail ".work/tasks/venv is missing (needed to run hidden tests)"
 rm -rf "${WORK:?}" "${WSROOT:?}" "${AGENT_LOGS:?}"
 mkdir -p "$OUT" "$LOGS" "$AGENT_LOGS" "$WSROOT"

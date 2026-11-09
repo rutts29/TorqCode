@@ -150,8 +150,8 @@ command -v jq docker python3 >/dev/null || fail "needs jq, docker and python3"
 make -C "$ROOT" --no-print-directory build
 [ -d "$ROOT/.work/rich-upstream/.git" ] || fail ".work/rich-upstream is not a git clone"
 UPSTREAM_BEFORE=$(git -C "$ROOT/.work/rich-upstream" rev-parse HEAD)
-docker image inspect "fleet-verifier:$TAG" >/dev/null 2>&1 || docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
-docker image inspect "fleet-verifier-deps:$TAG" >/dev/null 2>&1 || docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
 ok "image fleet-verifier:$TAG $(docker image inspect "fleet-verifier:$TAG" --format '{{.Id}}' | cut -c1-19)"
 rm -rf "$WORK"
 mkdir -p "$WORK/ws" "$OUT"
@@ -412,7 +412,7 @@ ok "attempt 1 is running in container $CNAME"
 docker inspect "$CNAME" >"$OUT/inspect.json"
 check "the real container has no network and a read-only root" '.[0].HostConfig.NetworkMode=="none" and .[0].HostConfig.ReadonlyRootfs==true' "$OUT/inspect.json"
 check "every mount is read-only and none of fleetd's files are in it" '[.[0].Mounts[] | select(.RW)] == [] and ([.[0].Mounts[].Destination] | sort)==["/cand","/deps","/spec.json","/trunk"]' "$OUT/inspect.json"
-check "it is not root and has limits" '.[0].Config.User=="10001:10001" and .[0].HostConfig.NanoCpus > 0 and .[0].HostConfig.Memory > 0 and .[0].HostConfig.PidsLimit > 0' "$OUT/inspect.json"
+check "it starts as root with three capabilities, drops them (verifier/fleet_verifier/isolation.py), and has limits" '.[0].Config.User=="0:0" and (.[0].HostConfig.CapDrop==["ALL"]) and ((.[0].HostConfig.CapAdd|map(ltrimstr("CAP_"))|sort)==["KILL","SETGID","SETUID"]) and (.[0].HostConfig.SecurityOpt|index("no-new-privileges")!=null) and .[0].HostConfig.Init==true and .[0].HostConfig.NanoCpus > 0 and .[0].HostConfig.Memory > 0 and .[0].HostConfig.PidsLimit > 0' "$OUT/inspect.json"
 "$FLEET" land status "$J10" --json >"$OUT/s10.json"
 check "the job is in verifying" '.job.state=="verifying" and .job.attempt==1' "$OUT/s10.json"
 crash_daemon

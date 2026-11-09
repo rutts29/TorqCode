@@ -9,11 +9,14 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -153,12 +156,12 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	if ctx.Err() != nil {
 		return queue.Verdict{}, ctx.Err()
 	}
-	if err != nil && raw == nil {
-		return queue.Verdict{}, err
+	if err != nil {
+		return queue.Verdict{}, err // the lander records it as verdict error, never as a pass
 	}
 	var res result
 	if jerr := json.Unmarshal(raw, &res); jerr != nil || res.Verdict == "" {
-		return queue.Verdict{}, errors.Join(fmt.Errorf("verifier output is not a result: %w", jerr), err)
+		return queue.Verdict{}, fmt.Errorf("verifier output is not a result: %w", jerr)
 	}
 	r.keep(q, raw)
 	run.Verdict = res.Verdict
@@ -500,20 +503,33 @@ func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawM
 	return os.WriteFile(path, b, 0o644)
 }
 
+// maxStdout bounds what is read of a container's stdout. A full-suite baseline of a
+// few thousand tests is well under 1 MB; anything near this is not the checker's.
+const maxStdout = 32 << 20
+
 // runContainer runs one verifier container to completion and returns its
-// stdout. Non-nil stdout with an error means it exited non-zero after printing.
-// On cancel or timeout the container is removed: killing the docker client
-// alone leaves it running.
+// result: the one JSON document on its stdout, accepted by accept. Anything
+// else, a non-zero exit included, is an error and nothing of stdout is used
+// (docs/design/0.0.3-verifier-isolation.md R3). On cancel or timeout the
+// container is removed: killing the docker client alone leaves it running.
 func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode string, run *slotRun, mounts ...string) ([]byte, error) {
+	nonce, err := newNonce()
+	if err != nil {
+		return nil, err
+	}
 	// The checker enforces Timeout itself and reports it as a verdict; this
 	// outer limit only catches a checker that stopped responding.
 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout+time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "docker", r.containerArgs(name, q, mode, mounts)...)
+	// The values reach the container through the docker client's environment
+	// (`-e NAME` with no value), so the nonce is never on a command line.
+	cmd.Env = append(os.Environ(), "FLEET_VERDICT_NONCE="+nonce, "FLEET_JOB="+q.Job, fmt.Sprintf("FLEET_ATTEMPT=%d", q.Attempt))
 	cmd.WaitDelay = 5 * time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	stdout := &capped{max: maxStdout}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	err = cmd.Run()
 	run.Containers++
 	if m := cpuUsage.FindSubmatch(stderr.Bytes()); m != nil {
 		if usec, perr := strconv.ParseFloat(string(m[1]), 64); perr == nil {
@@ -529,30 +545,104 @@ func (r *Runner) runContainer(ctx context.Context, name string, q Request, mode 
 		return nil, fmt.Errorf("container %s stopped: %w", name, runCtx.Err())
 	}
 	if err != nil {
-		err = fmt.Errorf("container %s: %w: %s", name, err, tail(stderr.Bytes()))
-		if stdout.Len() == 0 {
-			return nil, err
-		}
+		r.log.Warn("verifier container failed: its output is not read", "name", name, "err", err, "stdout_tail", tail(stdout.Bytes()))
+		return nil, fmt.Errorf("container %s: %w: %s", name, err, tail(stderr.Bytes()))
 	}
-	return stdout.Bytes(), err
+	doc, err := accept(stdout.Bytes(), stdout.over, nonce, mode, q)
+	if err != nil {
+		r.log.Warn("verifier output rejected", "name", name, "err", err, "stdout_tail", tail(stdout.Bytes()))
+		return nil, fmt.Errorf("container %s: verifier output rejected: %w", name, err)
+	}
+	return doc, nil
 }
+
+// newNonce is 32 random bytes per container. Only the reporter sees it: it
+// takes it out of its environment before it starts the code under test.
+func newNonce() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("verdict nonce: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// accept is the whole rule for a container's stdout (the exit code was 0): it
+// is exactly one JSON object, nothing before or after it but white space, and
+// it names this attempt: the nonce minted for it, the mode, the job and the
+// attempt number. It returns that object.
+func accept(out []byte, truncated bool, nonce, mode string, q Request) ([]byte, error) {
+	if truncated {
+		return nil, fmt.Errorf("stdout is longer than %d bytes", maxStdout)
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	var doc json.RawMessage
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("stdout is not a JSON document: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("stdout holds more than one JSON document")
+	}
+	var head struct {
+		Nonce   string `json:"nonce"`
+		Mode    string `json:"mode"`
+		Job     string `json:"job"`
+		Attempt *int   `json:"attempt"`
+	}
+	if err := json.Unmarshal(doc, &head); err != nil {
+		return nil, fmt.Errorf("stdout is not a result object: %w", err)
+	}
+	switch {
+	case subtle.ConstantTimeCompare([]byte(head.Nonce), []byte(nonce)) != 1:
+		return nil, errors.New("the nonce is not the one minted for this attempt")
+	case head.Mode != mode:
+		return nil, fmt.Errorf("mode %q, want %q", head.Mode, mode)
+	case head.Job != q.Job:
+		return nil, fmt.Errorf("job %q, want %q", head.Job, q.Job)
+	case head.Attempt == nil || *head.Attempt != q.Attempt:
+		return nil, fmt.Errorf("attempt does not match %d", q.Attempt)
+	}
+	return doc, nil
+}
+
+// capped keeps the first max bytes written and notes whether more came.
+type capped struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); len(p) > room {
+		c.over = true
+		c.buf.Write(p[:max(room, 0)])
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+func (c *capped) Bytes() []byte { return c.buf.Bytes() }
 
 // containerArgs is the whole `docker run` line. Both tmpfs mounts allow execution:
 // Docker's default is noexec, and tests that write a helper under tmp_path and run
 // it, or run a script from their own tree in /work, fail there with exit 126 while
 // they pass everywhere else. That costs the sandbox nothing, since the code under
 // test is already running, as a non-root user with no network and a read-only root.
+//
+// The container starts as root with only SETUID, SETGID and KILL, under no-new-privileges:
+// the checker (the reporter) drops to uid 10001 at once and runs the code under
+// test as uid 10002, which has no capabilities and cannot reach the reporter's
+// stdout, environment or process (verifier/fleet_verifier/isolation.py). --init
+// makes PID 1 docker-init, so no shell holds the container's stdout; the reporter
+// writes the CPU counter to stderr itself as it ends.
 func (r *Runner) containerArgs(name string, q Request, mode string, mounts []string) []string {
 	args := []string{"run", "--rm", "--pull", "never", "--oom-score-adj=500", "--name", name,
 		"--label", "fleet.dir=" + r.label, "--label", "fleet.job=" + q.Job, "--label", fmt.Sprintf("fleet.attempt=%d", q.Attempt),
+		"--init", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
+		"--security-opt", "no-new-privileges",
 		"--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/work:rw,exec,size=" + r.cfg.WorkTmpfs,
-		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids), "--user", "10001:10001"}
-	// A shell in front of the image's entrypoint, only to read the container's own
-	// CPU counter as it ends: with --rm it is gone by the time anyone could ask.
-	// stdout stays the checker's JSON; the counter goes to stderr, and the exit
-	// code is the checker's.
-	return append(append(args, mounts...), "--entrypoint", "/bin/sh", "fleet-verifier:"+r.cfg.Tag,
-		"-c", `python -s -P -m fleet_verifier "$@"; rc=$?; cat /sys/fs/cgroup/cpu.stat >&2; exit $rc`, "fleet-verifier", mode)
+		"--cpus", r.cfg.CPUs, "--memory", r.cfg.Memory, "--pids-limit", fmt.Sprint(r.cfg.Pids),
+		"-e", "FLEET_VERDICT_NONCE", "-e", "FLEET_JOB", "-e", "FLEET_ATTEMPT"}
+	return append(append(args, mounts...), "fleet-verifier:"+r.cfg.Tag, mode)
 }
 
 var cpuUsage = regexp.MustCompile(`(?m)^usage_usec (\d+)$`)

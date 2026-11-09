@@ -108,7 +108,7 @@ for j in jobs[1:] + jobs[:1]:  # the first landing's entry is promoted too; chec
         os.chmod(spec, 0o644)
         p = subprocess.run(["docker", "run", "--rm", "--pull", "never", "--oom-score-adj=500", "--network", "none", "--read-only",
                             "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/work:rw,exec,size=1g", "--cpus", cfg["verify_cpus"],
-                            "--memory", cfg["verify_memory"], "--user", "10001:10001",
+                            "--memory", cfg["verify_memory"], "--init", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", "no-new-privileges",
                             "-v", f"{tree}:/trunk:ro", "-v", f"{deps[0]}:/deps:ro", "-v", f"{spec}:/spec.json:ro",
                             f"fleet-verifier:{os.environ['FLEET_VERIFIER_TAG']}", "baseline"], capture_output=True, text=True)
     real = json.loads(p.stdout)["baseline"]

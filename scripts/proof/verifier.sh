@@ -144,7 +144,7 @@ run() { # run <name> <mode> <trunk> <cand|-> <spec>  -> $OUT/<name>.json
   local mounts=(-v "$3":/trunk:ro -v "$W/deps":/deps:ro -v "$5":/spec.json:ro)
   [ "$4" != "-" ] && mounts+=(-v "$4":/cand:ro)
   docker run --rm --network none --read-only --tmpfs /tmp --tmpfs /work --cpus 2 --memory 2g --pids-limit 1024 \
-    --user 10001:10001 "${mounts[@]}" "$IMG" "$2" > "$OUT/$1.json" 2> "$OUT/$1.err" || { tail -20 "$OUT/$1.err"; fail "container exited non-zero for $1"; }
+    --init --user 0:0 --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL --security-opt no-new-privileges "${mounts[@]}" "$IMG" "$2" > "$OUT/$1.json" 2> "$OUT/$1.err" || { tail -20 "$OUT/$1.err"; fail "container exited non-zero for $1"; }
   jq -e . "$OUT/$1.json" >/dev/null || fail "stdout of $1 is not one JSON document"
   echo "[$1] $(summary "$OUT/$1.json")"
 }

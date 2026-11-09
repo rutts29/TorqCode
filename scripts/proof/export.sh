@@ -101,8 +101,8 @@ step "0. build; the Rich smoke trunk from the untouched upstream clone; a bare r
 command -v jq docker python3 >/dev/null || fail "needs jq, docker and python3"
 make -C "$ROOT" --no-print-directory build
 [ -d "$ROOT/.work/rich-upstream/.git" ] || fail ".work/rich-upstream is not a git clone"
-docker image inspect "fleet-verifier:$TAG" >/dev/null 2>&1 || docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
-docker image inspect "fleet-verifier-deps:$TAG" >/dev/null 2>&1 || docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q -t "fleet-verifier:$TAG" "$ROOT/verifier" >/dev/null
+docker build -q --target deps -t "fleet-verifier-deps:$TAG" "$ROOT/verifier" >/dev/null
 rm -rf "$WORK"
 mkdir -p "$WORK/ws" "$OUT"
 BUILT=$("$TASKS/build_trunk.sh" "$ROOT/.work/rich-upstream" "$RICH" 2>/dev/null | tail -1)

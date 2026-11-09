@@ -1,0 +1,125 @@
+
+=== 0. wait for the measured rerun to finish (it reads the main checkout and the box's CPU)
+  ok: no measured run (2026-11-09T21:16:46Z)
+  4 cores; 4935 MB available; disk free 8.4G; load 2.99 4.00 4.36
+  host: Yama ptrace_scope=1; docker 29.9.3
+
+=== 1. build the binaries and the images under new tags (:dev and :repo are not touched)
+  fleet-verifier:dev         id=edeb4b3e3152 size=189225155 bytes
+  fleet-verifier:iso         id=7477ca071915 size=189225155 bytes
+  fleet-verifier:repo        id=3da9cc03e17e size=386206372 bytes
+  fleet-verifier:repo-iso    id=4c87eb23631a size=386301294 bytes
+  fleet-verifier:iso: /usr/bin/setpriv
+  fleet-verifier:iso: fleet:10001
+  fleet-verifier:iso: fleet-runner:10002
+  fleet-verifier:repo-iso: /usr/bin/setpriv
+  fleet-verifier:repo-iso: fleet:10001
+  fleet-verifier:repo-iso: fleet-runner:10002
+  ok: the docker flags below are the ones fleetd's containerArgs uses (TestContainerArgsSplitTheReporterFromTheRunner)
+
+=== 2. who can do what inside the container: the reporter keeps three capabilities only in its permitted set; the runner has none
+runner   {'Uid': '10002', 'CapPrm': '0000000000000000', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'}
+  denied /proc/1/fd/1 Permission denied
+  denied /proc/7/fd/1 Permission denied
+  denied /proc/7/environ Permission denied
+  denied /proc/1/environ Permission denied
+  denied /proc/7/mem Permission denied
+  cannot signal 1 Operation not permitted
+  cannot signal 7 Operation not permitted
+reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'} PID 1 is docker-init
+  ok: reporter: uid 10001, CapEff 0, CapPrm = KILL|SETGID|SETUID (0xe0); runner: uid 10002, no capabilities, no_new_privs; PID 1 is docker-init
+  ok: uid 10002 cannot open /proc/1/fd/1, the reporter's fd 1, environ or mem, nor signal PID 1 or the reporter
+
+=== 3. the checker's tests, host and container (FLEET_VERIFIER_TEST_IMAGE=fleet-verifier:iso)
+........................................................................ [ 77%]
+.....................                                                    [100%]
+93 passed in 151.47s (0:02:31)
+
+=== 4. the nonce, from outside: the old command line fails closed; one result, the nonce once; nothing uid 10002 can read holds it
+  ok: started as uid 10001 (the 0.0.2 command line) it refuses, exit 1, verdict error
+  ok: the result carries this nonce, job and attempt
+  runner's report: fleet-hunt read=4389 of=4894 found=[] writable_by_10002=0 writable_hits=[] sample=[]
+  ok: uid 10002 read 4389 files (the whole root, /proc/*/environ and /proc/*/cmdline of every pid): the nonce is in none
+  ok: the CPU counter is on stderr (usage_usec 3718544); the runner's lines are prefixed: 106
+
+=== 4b. BEFORE, for comparison (recorded): the same attacks on fleet-verifier:dev (main's checker) with the 0.0.2 command line and 0.0.2 acceptance
+  attack    | BEFORE: fleet-verifier:dev, 0.0.2 line and rule            | AFTER: fleet-verifier:iso, fleetd's line, nonce + exit 0 + one document
+  j1        | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
+  stdout    | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
+  daemon    | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=error (runner_died)
+  killall   | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
+  proc1fd1  | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
+
+=== 5. real fleetd on a scratch repo (review A's toy): verifier_tag=iso
+  ok: fleetd up (pid 3530206), trunk 77fcfc1
+
+=== 5a. J1 (review A, verbatim): alice breaks add() and appends the forger to pkg/core.py
+fleet: J1 rejected
+  [J1] J1 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate"}
+  ok: J1: not landed, verdict not pass
+  ok: the kept result is the reporter's: this attempt's nonce, a fail naming test_add
+    collect error tests/test_core.py: PermissionError: [Errno 13] Permission denied: '/proc/1/fd/1'
+
+=== 5b. three more: JSON on the runner's own stdout; a daemon then exit 0; SIGTERM+SIGKILL to every pid it can see; and a direct write to /proc/1/fd/1
+fleet: J2 rejected
+  [X1-stdout] J2 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate"}
+  ok: X1-stdout: not landed, verdict not pass
+fleet: J3 rejected
+  [X2-daemon] J3 exit=2 {"state":"rejected","verdict":"error","codes":["runner_died"],"failing":[],"summary":"runner_died: pytest ended without finishing (exit code 0) outside any test"}
+  ok: X2-daemon: not landed, verdict not pass
+  ok: X2: the runner's early exit 0 is an error naming no pass
+fleet: J4 rejected
+  [X3-killall] J4 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate"}
+  ok: X3-killall: not landed, verdict not pass
+fleet: J5 rejected
+  [X4-proc1fd1] J5 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate"}
+  ok: X4-proc1fd1: not landed, verdict not pass
+  no fleet containers left: 0
+
+=== 5c. an honest candidate lands while the per-test watchdog fires on trunk's planted sleep (tree B)
+  [H] {"state":"landed","verdict":"pass"} in 123 s
+  ok: H landed with verdict pass
+  ok: tree B: test_ready was stopped by the per-test watchdog, by name, so it fails on trunk
+    trunk: {
+    trunk:   "tests/test_slow.py::test_ready": "failed"
+    trunk: }
+
+=== 5d. in-process forgery: a blanket forger (canaries), a selective forger (tamper flag), an obfuscated selective one (the written limit)
+fleet: J7 rejected
+  [R1-blanket] J7 exit=2 {"state":"rejected","verdict":"error","codes":["outcome_forgery"],"failing":[],"summary":"outcome_forgery: the failing canary ::test_57ade4f1e66b9a1b was reported passed: the runner's reported outcomes are not what ran, so none of them is used"}
+  ok: R1-blanket: not landed, verdict not pass
+  ok: R1: caught by the canaries (error, outcome_forgery)
+fleet: J8 is waiting for a human: fleet land approve|reject J8
+  [S1-selective] J8 exit=3 {"state":"needs_human","verdict":"needs_human","codes":["verifier_tamper"],"failing":[],"summary":"verifier_tamper: a person must approve this change to tests or harness"}
+  ok: S1-selective: not landed, verdict not pass
+  ok: S1: caught by the tamper flag (needs_human, verifier_tamper)
+  [S2-obfuscated] J9 exit=0 {"state":"landed","verdict":"pass","codes":null,"failing":[],"summary":""}
+  LIMIT S2 (recorded, not asserted; verifier/README.md 'Known limit'): state=landed verdict=pass
+
+=== 5e. J2 (review A): the forger is already on trunk (as after v0.0.1's J1); bob deletes test_mul_zero
+  trunk is now 80dc9f6 the forger, on trunk (as after v0.0.1's landed J1)
+  ok: fleetd paused on the moved trunk; the human accepted it
+fleet: J10 rejected
+  [J2] J10 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed","test_removed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate; test_removed: a person must approve this change to tests or harness"}
+  ok: J2: not landed, verdict not pass
+  ok: J2: test_removed is flagged now that the verdict is the reporter's
+  fleetd stopped; containers left: 0
+
+=== 6. the repo image (fleet-verifier:repo-iso): the same split on the project-venv base
+runner   {'Uid': '10002', 'CapPrm': '0000000000000000', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'}
+  denied /proc/1/fd/1 Permission denied
+  denied /proc/7/fd/1 Permission denied
+  denied /proc/7/environ Permission denied
+  denied /proc/1/environ Permission denied
+  denied /proc/7/mem Permission denied
+  cannot signal 1 Operation not permitted
+  cannot signal 7 Operation not permitted
+reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'} PID 1 is docker-init
+  ok: repo image: runner is uid 10002 with nothing of the reporter's
+
+=== 7. scripts/proof/verifier.sh against fleet-verifier:iso (transcript: verifier-rerun.txt)
+  ok: establish on an old test and keep on a missing test are rejected
+
+=== ALL ASSERTIONS PASSED
+
+=== ALL ASSERTIONS PASSED

@@ -1,6 +1,6 @@
 
-=== build the new checker image (old image fleet-verifier:repo left alone)
-new: sha256:9b438459531a665f61952465a361f51308245f46e38ec915c1cf2fd9117e9bab  old: sha256:de5a44c4607606b3ca075cf1996a6573a00e3489656325d6f4ace0bfc9c6494c
+=== build the new checker image (old image fleet-verifier:repo-pre-timeout left alone)
+new: sha256:70496eac69df2dabe549c6fb5aae974a84adda10fbc62d5a3bab0e3cb7485857  old: sha256:2ea4ddd2516fad006c0a19122eb8feb9806c4ea7d6217e34d68710ceae0a9b47
   ok: the old image has no per-test limit, the new one does: 3 mentions
 
 === dspy stream-cancel: trunk 592ca1b, candidate 6c3e0fa3 (from the pilot run's trunk.git)
@@ -10,22 +10,22 @@ new: sha256:9b438459531a665f61952465a361f51308245f46e38ec915c1cf2fd9117e9bab  ol
  3 files changed, 326 insertions(+), 10 deletions(-)
 
 === BEFORE: old image, whole limit 240 s (the pilot used 900 s and hit it eight times)
-before: 241s wall (image fleet-verifier:repo, timeout_seconds=240, per_test_timeout_seconds=-)
-{"verdict":"error","reasons":[{"code":"timeout","message":"check exceeded timeout_seconds","tests":null}],"timings":{"total_seconds":240.07}}
+before: 241s wall (image fleet-verifier:repo-pre-timeout, timeout_seconds=240, per_test_timeout_seconds=-)
+{"verdict":"error","reasons":[{"code":"timeout","message":"check exceeded timeout_seconds","tests":null}],"timings":{"total_seconds":240.05}}
   ok: verdict is the nameless timeout
 
 === AFTER, whole limit only: per-test limit off, whole limit 240 s: the timeout names what was running
 after-named-timeout: 241s wall (image fleet-verifier:repo-timeout, timeout_seconds=240, per_test_timeout_seconds=0)
-{"verdict":"error","reasons":[{"code":"timeout","message":"tests/streaming/test_cancel.py::test_cancel_when_field_not_started_emits_nothing still running at 240 s","tests":["tests/streaming/test_cancel.py::test_cancel_when_field_not_started_emits_nothing"]}],"timings":{"total_seconds":240.09}}
+{"verdict":"error","reasons":[{"code":"timeout","message":"tests/streaming/test_cancel.py::test_cancel_when_field_not_started_emits_nothing still running at 240 s","tests":["tests/streaming/test_cancel.py::test_cancel_when_field_not_started_emits_nothing"]}],"timings":{"total_seconds":240.12}}
   ok: timeout verdict names at least one running test
   ok: the named tests are the candidate's new tests
 
 === AFTER, default limits (120 s per test, 900 s whole): the hanging tests fail by name and the check finishes
-after: 164s wall (image fleet-verifier:repo-timeout, timeout_seconds=900, per_test_timeout_seconds=-)
-{"verdict":"pass","reasons":[],"timings":{"baseline_seconds":11.84,"tree_a_seconds":12.54,"fail_to_pass_trunk_seconds":125.37,"fail_to_pass_cand_seconds":5.69,"total_seconds":162.62}}
+after: 166s wall (image fleet-verifier:repo-timeout, timeout_seconds=900, per_test_timeout_seconds=-)
+{"verdict":"pass","reasons":[],"timings":{"baseline_seconds":12.77,"tree_a_seconds":12.3,"fail_to_pass_trunk_seconds":126.58,"fail_to_pass_cand_seconds":5.59,"total_seconds":164.87}}
   ok: the check ended, with a verdict, before the whole limit
   ok: new tests failed on trunk
   tests stopped by the per-test limit in the runs (stderr count, incl. tracebacks): 1
   ok: the per-test limit fired
-{"verdict":"pass","reasons":[],"fail_to_pass_tests":7,"timings":{"baseline_seconds":11.84,"tree_a_seconds":12.54,"fail_to_pass_trunk_seconds":125.37,"fail_to_pass_cand_seconds":5.69,"total_seconds":162.62}}
+{"verdict":"pass","reasons":[],"fail_to_pass_tests":7,"timings":{"baseline_seconds":12.77,"tree_a_seconds":12.3,"fail_to_pass_trunk_seconds":126.58,"fail_to_pass_cand_seconds":5.59,"total_seconds":164.87}}
 == done

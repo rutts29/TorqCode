@@ -95,4 +95,4 @@ def test_declines_when_a_test_file_differs_outside_tree_c(run, files, drop, why)
 
 def test_declines_when_the_candidate_run_did_not_finish(run):
     res = run("check", {"pkg/__init__.py": "import os\n\ndef add(a, b):\n    os._exit(0)\n"})
-    assert res["verdict"] == "fail" and res["next_baseline"] is None
+    assert res["verdict"] == "error" and res.get("next_baseline") is None  # 0.0.3: a runner that died decides nothing

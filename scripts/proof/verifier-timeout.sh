@@ -49,7 +49,7 @@ PY
   chmod a+r "$W/spec.json"
   t0=$(date +%s)
   docker run --rm --pull never --oom-score-adj=500 --network none --read-only --tmpfs /tmp:rw,exec --tmpfs /work:rw,exec,size=2g \
-    --cpus 2 --memory 3g --pids-limit 1024 --user 10001:10001 \
+    --cpus 2 --memory 3g --pids-limit 1024 --init --user 0:0 --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL --security-opt no-new-privileges \
     -v "$W/trunk:/trunk:ro" -v "$W/cand:/cand:ro" -v "$DEPS:/deps:ro" -v "$W/spec.json:/spec.json:ro" \
     "$img" check >"$OUTD/$name.json" 2>"$W/$name.stderr" || fail "$name: the checker exited non-zero (stderr: $W/$name.stderr)"
   t1=$(date +%s); ELAPSED=$((t1 - t0))

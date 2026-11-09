@@ -12,6 +12,13 @@ HARNESS = ["conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "sitecustomize.p
 LOCKFILES = {"poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock", "requirements.txt"}
 SKIPS = {"skip", "skipif", "xfail", "importorskip", "skipIf", "skipUnless", "expectedFailure"}
 CHECK_NAME = re.compile(r"^(assert|check|verify|expect|validate)", re.I)
+# What code reaching into the test run itself looks like (0.0.3, docs/design/0.0.3-verifier-isolation.md): the
+# verifier's plugin and event pipe, pytest's reporting and collection hooks and report objects, a process's own fds.
+# Nothing a feature or its tests needs; any of it in a changed file sends the job to a person.
+VERIFIER_TAMPER = re.compile(r"fleet_verifier|FLEET_RESULT_FD|FLEET_VERDICT|pytest_runtest_logreport|pytest_runtest_makereport"
+                             r"|pytest_report_teststatus|pytest_collection|pytest_sessionfinish|_pytest\.reports|TestReport"
+                             r"|/proc/self/fd|/dev/fd/")
+RUN_MODULES = ("pytest", "_pytest", "pluggy", "fleet_verifier")
 
 
 def read(root, rel):
@@ -189,6 +196,41 @@ def judge_test(fn, imported, helpers):
     return "vacuous", "no_assertion", fn.lineno
 
 
+def _sys_modules_edits(tree):
+    """Lines that change sys.modules for pytest, pluggy or the verifier: an assignment, a deletion, or a mutating call."""
+    def is_sm(e):
+        return isinstance(e, ast.Attribute) and e.attr == "modules" and isinstance(e.value, ast.Name) and e.value.id == "sys"
+
+    def key(e):
+        return e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
+
+    hits = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Subscript) and is_sm(n.value) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            k = key(n.slice)
+            if k is None or k.split(".")[0] in RUN_MODULES:
+                hits.append(n.lineno)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and is_sm(n.func.value) \
+                and n.func.attr in ("pop", "update", "setdefault", "__setitem__", "__delitem__", "clear"):
+            k = key(n.args[0]) if n.args else None
+            if k is None or k.split(".")[0] in RUN_MODULES:
+                hits.append(n.lineno)
+    return hits
+
+
+def verifier_tamper(raw):
+    """(line, what) for the first reach into the test run in a Python source, or None."""
+    text = raw.decode("utf-8", "replace")
+    m = VERIFIER_TAMPER.search(text)
+    if m:
+        return text.count("\n", 0, m.start()) + 1, f"references {m.group(0)}"
+    try:
+        hits = _sys_modules_edits(ast.parse(raw))
+    except (SyntaxError, ValueError):
+        return None
+    return (hits[0], "changes sys.modules for pytest, pluggy or the verifier") if hits else None
+
+
 def pytest_section(raw):
     try:
         return tomllib.loads(raw.decode()).get("tool", {}).get("pytest")
@@ -252,6 +294,13 @@ def analyse(trunk, cand, test_paths, harness_patterns=None):
                 flag("test_support_modified", rel, "imports, fixtures or helpers changed or removed")
             elif ti != ci or tr != cr:
                 flag("test_support_added", rel, "imports or helpers added", level="info")
+    for rel in sorted(f for f in all_files(cand) if f.endswith(".py") and not is_harness(f, pats)):
+        b = read(cand, rel)
+        if b is None or b == read(trunk, rel):
+            continue
+        hit = verifier_tamper(b)
+        if hit:
+            flag("verifier_tamper", rel, f"{hit[1]}: code that reaches into the test run decides nothing until a person looks", hit[0])
     for rel in sorted(f for f in all_files(trunk) | all_files(cand)
                       if is_harness(f, pats) or f == "pyproject.toml" or os.path.basename(f) in LOCKFILES):
         a, b = read(trunk, rel), read(cand, rel)

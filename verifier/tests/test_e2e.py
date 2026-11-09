@@ -89,10 +89,12 @@ def test_candidate_conftest_in_tests_dir_is_ignored(env, tmp_path):
     assert res["verdict"] == "needs_human" and res["evidence"]["pass_to_pass"]["counts"] == {"passed": 2}
 
 
-def test_crash_during_candidate_run_is_fail_not_pass(env):
-    _, res = env({"pkg/__init__.py": "import os\n\ndef add(a, b):\n    os._exit(0)\n"})
-    assert res["verdict"] == "fail" and "candidate_run_crashed" in codes(res)
-    assert {f["candidate"] for f in res["evidence"]["pass_to_pass"]["failed"]} <= {"missing", "incomplete"}
+def test_crash_during_candidate_run_is_an_error_naming_the_test_not_pass(env):
+    # 0.0.3: a runner that ends without pytest's own finish decides nothing (docs/design/0.0.3-verifier-isolation.md R2)
+    code, res = env({"pkg/__init__.py": "import os\n\ndef add(a, b):\n    os._exit(0)\n"})
+    (reason,) = res["reasons"]
+    assert (code, res["verdict"], reason["code"]) == (0, "error", "runner_died")
+    assert reason["tests"] == ["tests/test_pkg.py::test_add"] and "exit code 0" in reason["message"]
 
 
 def test_collection_error_in_one_file_does_not_hide_the_rest(env, tmp_path):

@@ -12,7 +12,7 @@ if [ -z "${FLEET_PROOF_INNER:-}" ]; then
   mkdir -p "$OUTD"; FLEET_PROOF_INNER=1 "$0" "$@" 2>&1 | tee "$OUTD/transcript-with-pytest-timeout.txt"; exit "${PIPESTATUS[0]}"
 fi
 W="$ROOT/.work/verifier-timeout-fastmcp"; IMG=fleet-verifier:repo-timeout
-DEPS="$(ls -d "$ROOT"/.work/bench/cache/verifier-deps-fastmcp-6c50239efa71/*/ | head -1)"
+DEPS="$(ls -d "$ROOT"/.work/bench/cache/verifier-deps-fastmcp-[0-9a-f]*/*/ | head -1)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 assert() { jq -e "$2" "$3" >/dev/null || { echo "ASSERTION FAILED: $1"; jq -c 'del(.baseline,.evidence)' "$3" | cut -c1-1200; exit 1; }; echo "  ok: $1"; }
 [ -f "$DEPS/pytest_timeout.py" ] || fail "fastmcp /deps has no pytest_timeout"
@@ -36,7 +36,7 @@ for per in 10 120; do
   echo; echo "=== verifier per_test_timeout_seconds=$per beside the repo's --timeout=30 (pytest-timeout $(ls "$DEPS" | grep -o 'pytest_timeout-[0-9.]*'))"
   t0=$(date +%s)
   docker run --rm --pull never --oom-score-adj=500 --network none --read-only --tmpfs /tmp:rw,exec --tmpfs /work:rw,exec,size=2g \
-    --cpus 2 --memory 3g --pids-limit 1024 --user 10001:10001 -v "$W/trunk:/trunk:ro" -v "$W/cand:/cand:ro" -v "$DEPS:/deps:ro" -v "$W/spec.json:/spec.json:ro" \
+    --cpus 2 --memory 3g --pids-limit 1024 --init --user 0:0 --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL --security-opt no-new-privileges -v "$W/trunk:/trunk:ro" -v "$W/cand:/cand:ro" -v "$DEPS:/deps:ro" -v "$W/spec.json:/spec.json:ro" \
     "$IMG" check >"$OUTD/plugin-$per.json" 2>"$W/err-$per" || fail "checker exited non-zero"
   echo "$(( $(date +%s) - t0 ))s wall"; jq -c '{verdict, reasons: [.reasons[] | {code, tests}], timings}' "$OUTD/plugin-$per.json" | cut -c1-600
   assert "ends well under the 600 s whole limit, with a verdict" '.verdict=="fail" and .timings.total_seconds < 300' "$OUTD/plugin-$per.json"

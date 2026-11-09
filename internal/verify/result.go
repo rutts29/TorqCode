@@ -75,7 +75,8 @@ func failLevel(code string) bool {
 	switch code {
 	case "pass_to_pass_failed", "new_test_passes_on_trunk", "new_test_fails_on_candidate", "vacuous_test",
 		"declared_check_unsatisfied", "candidate_run_crashed",
-		"timeout": // an error, not a failure, but its tests are the ones that were running: what the agent must look at
+		"runner_died", // an error too (the runner died, or wrote what the plugin never writes): it names the test it was in
+		"timeout":     // an error, not a failure, but its tests are the ones that were running: what the agent must look at
 		return true
 	}
 	return false

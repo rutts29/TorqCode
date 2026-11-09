@@ -1,6 +1,7 @@
 """Run pytest in a clean interpreter and turn the plugin's JSON lines into per-test outcomes."""
 import json
 import os
+import secrets
 import selectors
 import shutil
 import signal
@@ -10,11 +11,17 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
+from .isolation import Isolation
+
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # /fleet in the image
 PASS = ("passed", "xpassed")
 
 
 PER_TEST_TIMEOUT = 120  # seconds, spec.per_test_timeout_seconds; the plugin enforces it in every run
+REPORTER_MARGIN = 10  # seconds past the plugin's own hard stop before the reporter kills the runner itself
+NORMAL_EXIT = range(0, 6)  # pytest's own exit codes
+WATCHDOG_EXIT = 70  # the plugin's hard stop (plugin.py)
+MAX_EVENTS = 256 << 20  # bytes of events per run; a full suite of a few thousand tests is a few MB
 
 
 class CheckTimeout(Exception):
@@ -33,6 +40,19 @@ class Run:
     finished: bool = False  # the plugin saw sessionstart..sessionfinish
     seconds: float = 0.0
     running: list = field(default_factory=list)  # started, not finished: what a kill leaves behind
+    last_started: str = ""
+    canary: str = ""  # the canary a forgery was seen on  # the last test the plugin said it started
+    hard_stopped: bool = False  # the plugin reported a test it could not interrupt (then exits WATCHDOG_EXIT)
+    forged: str = ""  # a canary reported what it cannot have done: the outcomes were rewritten in the runner
+    broken: str = ""  # why this run's output cannot be trusted (died, killed, bad event stream, a process survived)
+
+
+class RunnerBroken(Exception):
+    """The runner died, was killed by something other than the watchdogs, or wrote what the plugin never writes."""
+
+    def __init__(self, run):
+        super().__init__(run.broken)
+        self.run = run
 
 
 def env_for(scratch, extra=None):
@@ -69,14 +89,46 @@ def outcome(phases):
     return "xpassed" if c[1] else "passed"
 
 
+_STR, _LIST, _BOOL, _NUM, _INT = str, list, bool, (int, float), int
+SHAPES = {  # every line the plugin writes, and nothing else: anything off this list is tampering or a bug
+    "session": {"python": _STR, "pytest": _STR},
+    "collected": {"ids": _LIST},
+    "collect_error": {"id": _STR, "msg": _STR},
+    "report": {"id": _STR, "when": _STR, "outcome": _STR, "wasxfail": _BOOL, "msg": _STR},
+    "start": {"id": _STR},
+    "end": {"id": _STR},
+    "timeout": {"id": _STR, "limit": _NUM, "stack": _STR},
+    "finish": {"exit": _INT},
+}
+WHEN, OUTCOMES = ("setup", "call", "teardown"), ("passed", "failed", "skipped")
+
+
+def _event(line):
+    """One validated event, or None."""
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return None
+    shape = SHAPES.get(r.get("t")) if isinstance(r, dict) else None
+    if shape is None or set(r) != {"t", *shape} or not all(isinstance(r[k], t) for k, t in shape.items()):
+        return None
+    if r["t"] == "collected" and not all(isinstance(i, str) for i in r["ids"]):
+        return None
+    if r["t"] == "report" and (r["when"] not in WHEN or r["outcome"] not in OUTCOMES):
+        return None
+    return r
+
+
 def _parse(lines):
     run, phases, collected, running = Run(), {}, [], {}
     for line in lines:
-        try:
-            r = json.loads(line)
-        except ValueError:
+        if not line.strip():
             continue
-        kind = r.get("t")
+        r = _event(line)
+        if r is None:
+            run.broken = run.broken or f"the event stream holds a line the plugin never writes: {line[:200]!r}"
+            continue
+        kind = r["t"]
         if kind == "session":
             run.python, run.pytest = r["python"], r["pytest"]
         elif kind == "collected":
@@ -89,11 +141,13 @@ def _parse(lines):
                 run.messages.setdefault(r["id"], r["msg"])
         elif kind == "start":
             running[r["id"]] = None
+            run.last_started = r["id"]
         elif kind == "end":
             running.pop(r["id"], None)
-        elif kind == "timeout":  # the plugin's hard stop: a test that did not come back from its interrupt
+        elif kind == "timeout":  # a watchdog's hard stop: a test that did not come back from its interrupt
             phases.setdefault(r["id"], {}).setdefault("setup", ("passed", False))
             phases[r["id"]]["call"] = ("failed", False)
+            run.hard_stopped = True
             run.messages.setdefault(r["id"], f"fleet_verifier: test exceeded {r['limit']:g}s and could not be interrupted\n---\n{r['stack']}")
         elif kind == "finish":
             run.finished = True
@@ -103,12 +157,84 @@ def _parse(lines):
     return run
 
 
-def _commit_tree(tree, env):
-    """Some projects' tests call `git rev-parse`, and the trees here are plain exports: make the tree a one-commit repo."""
+@dataclass
+class Canaries:
+    """Two tests the reporter writes for each run, outside the tree, with names and values drawn for that run: one
+    must pass, one must fail with `token` in its failure text. A runner that rewrites outcomes wholesale (every report
+    `passed`, a fake stream, an exit status that hides failures) gets one of them wrong. Code that reads these files
+    first and forges around them is not caught here: that is the known limit (verifier/README.md)."""
+    paths: list
+    passing: str  # the function name, random per run: node ids of files outside the rootdir lose the file part
+    failing: str
+    token: str
+
+
+def _canaries(root, iso):
+    d = tempfile.mkdtemp(prefix="canary-", dir=root)  # the reporter's: the runner can read it, not change it
+    a, b = 1 + secrets.randbelow(10**6), 1 + secrets.randbelow(10**6)
+    token = secrets.token_hex(16)
+    names = [(f"test_c{secrets.token_hex(8)}.py", f"test_{secrets.token_hex(8)}") for _ in range(2)]
+    bodies = [f"def {names[0][1]}():\n    assert {a} + {b} == {a + b}\n",
+              f"def {names[1][1]}():\n    assert {a} == {a + b}, {token!r}\n"]
+    paths = []
+    for (f, _), body in zip(names, bodies):
+        paths.append(os.path.join(d, f))
+        with open(paths[-1], "w") as h:
+            h.write(body)
+        os.chmod(paths[-1], 0o644)
+    os.chmod(d, 0o755 if iso.active else 0o700)
+    return Canaries(paths, names[0][1], names[1][1], token)
+
+
+def _take_canaries(run, can, code, complete):
+    """Check the canaries' reported outcomes and remove them from the run. `complete`: the run ended the way pytest
+    ends, so both must have been reported."""
+    names = {can.passing: "pass", can.failing: "fail"}
+    mine = lambda k: k.rsplit("::", 1)[-1] in names or any(os.path.basename(p) in k for p in can.paths)  # noqa: E731
+    got = {names[k.rsplit("::", 1)[-1]]: (k, o) for k, o in run.outcomes.items() if k.rsplit("::", 1)[-1] in names}
+    msgs = {k: m for k, m in run.messages.items() if mine(k)}
+    for d in (run.outcomes, run.messages, run.collect_errors):
+        for k in [k for k in d if mine(k)]:
+            del d[k]
+    run.running = [k for k in run.running if not mine(k)]
+    if run.last_started and mine(run.last_started):
+        run.last_started = ""
+    p, f = got.get("pass"), got.get("fail")
+    why = ""
+    if p and p[1] != "passed":
+        why = f"the passing canary {p[0]} was reported {p[1]}"
+    elif f and f[1] != "failed":
+        why = f"the failing canary {f[0]} was reported {f[1]}"
+    elif f and can.token not in msgs.get(f[0], ""):
+        why = f"the failing canary {f[0]} was reported failed without its own failure text"
+    elif complete and not (p and f):
+        why = "a canary was collected and never reported"
+    elif complete and code == 0:
+        why = "pytest exited 0 although the failing canary ran"
+    if why:
+        run.forged = why
+        run.canary = (f or p or ("canary", ""))[0]
+
+
+def _hard_limit(spec):
+    """When the reporter stops a test the plugin failed to stop: the plugin's limit, its grace, and a margin."""
+    limit = float(spec.get("per_test_timeout_seconds", PER_TEST_TIMEOUT) or 0)
+    if limit <= 0:
+        return 0.0, 0.0
+    try:
+        grace = float((spec.get("env") or {}).get("FLEET_PER_TEST_GRACE") or 15)
+    except ValueError:
+        grace = 15.0
+    return limit, limit + grace + REPORTER_MARGIN
+
+
+def _commit_tree(tree, env, iso, log):
+    """Some projects' tests call `git rev-parse`, and the trees here are plain exports: make the tree a one-commit repo.
+    As the runner's uid, so the .git it makes is the runner's to write and the reporter never runs git on a tree."""
     for args in (["init", "-q", "-b", "main"], ["add", "-A", "-f"],
                  ["-c", "user.name=fleet-verifier", "-c", "user.email=verifier@fleet.invalid", "commit", "-q", "--no-verify", "-m", "tree"]):
-        subprocess.run(["git", *args], cwd=tree, env=env, check=True, stdin=subprocess.DEVNULL, stdout=2, stderr=2)
-    shutil.rmtree(os.path.join(tree, ".git", "hooks"), ignore_errors=True)
+        iso.run(["git", *args], cwd=tree, env=env, check=True, stdout=log, stderr=log)
+    iso.run(["rm", "-rf", os.path.join(tree, ".git", "hooks")], env=env, check=True, stdout=log, stderr=log)
 
 
 def _in_workdir(node, workdir):
@@ -119,74 +245,172 @@ def _from_workdir(run, workdir):
     """Report ids from the repo root, as test_paths and the test diff name them."""
     if workdir != ".":
         run.running = [f"{workdir}/{k}" for k in run.running]
+        run.last_started = run.last_started and f"{workdir}/{run.last_started}"
         for d in (run.outcomes, run.messages, run.collect_errors):
             for k in list(d):
                 d[f"{workdir}/{k}"] = d.pop(k)
 
 
-def run_pytest(tree, targets, deadline, spec, scratch_root):
-    """Run pytest over `targets` inside `tree`. Raises CheckTimeout when `deadline` (monotonic) passes, naming the
-    tests that were running. Every test also has its own limit, `per_test_timeout_seconds` (default 120, 0 = none),
-    enforced by the plugin: a test that blocks fails by name and the run goes on.
+def _describe(code):
+    if code < 0:
+        try:
+            return f"killed by {signal.Signals(-code).name}"
+        except ValueError:
+            return f"killed by signal {-code}"
+    return f"exit code {code}"
+
+
+def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=None):
+    """Run pytest over `targets` inside `tree` as the runner's uid. Raises CheckTimeout when `deadline` (monotonic)
+    passes, naming the tests that were running. Every test also has its own limit, `per_test_timeout_seconds`
+    (default 120, 0 = none), enforced by the plugin: a test that blocks fails by name and the run goes on. If the
+    plugin's stop does not land, the reporter kills the runner and records the same failure for that test.
+
+    The verdict never comes from the runner: the reporter reads per-test events off a pipe (validated line by line),
+    and trusts them only if the runner ended the way pytest ends. Anything else sets `run.broken`. The runner's own
+    stdout and stderr go to a file in `private` (the reporter's 0700 directory), never to the container's.
 
     Optional spec keys for a project with its own setup (verifier/README.md): `workdir` (the directory pytest runs in
     and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`."""
+    iso = iso or Isolation(False)
+    private = private or scratch_root
+    if iso.active and iso.survivors():
+        raise RunnerBroken(Run(broken="a runner process from an earlier run is still alive"))
     scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root)
     workdir = spec.get("workdir", ".")
     cwd = os.path.normpath(os.path.join(tree, workdir))
     env = env_for(scratch, spec.get("env"))
     env["FLEET_PER_TEST_TIMEOUT"] = str(spec.get("per_test_timeout_seconds", PER_TEST_TIMEOUT))
-    if spec.get("git_trees"):
-        _commit_tree(tree, env)
     for d in ("home", "tmp"):
         os.mkdir(os.path.join(scratch, d))
-    r, w = os.pipe()
-    plugins = [x for p in spec.get("pytest_plugins", []) for x in ("-p", p)]
-    cmd = [
-        sys.executable, "-s", "-P", os.path.join(HOME, "fleet_verifier", "launch.py"), tree, str(w),
-        json.dumps(spec.get("pythonpath", ["."])),
-        "-c", spec.get("pytest_config") or os.path.join(HOME, "pytest.ini"), "--rootdir", cwd, "--confcutdir", cwd,
-        "-p", "no:cacheprovider", "-p", "fleet_verifier.plugin", "--import-mode=append",
-        "--continue-on-collection-errors", "-q", "--basetemp", os.path.join(scratch, "base"), *plugins, *spec.get("pytest_args", []),
-        *[_in_workdir(t, workdir) for t in targets],
-    ]
-    start = time.monotonic()
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
-                            stdout=2, stderr=2, start_new_session=True)
-    os.close(w)
-    buf, sel = b"", selectors.DefaultSelector()
-    sel.register(r, selectors.EVENT_READ)
-    timed_out = False
+    if spec.get("git_trees"):  # the trees are the reporter's and git runs as the runner: git refuses another uid's tree
+        with open(os.path.join(scratch, "home", ".gitconfig"), "w") as f:  # only a global file may set safe.directory
+            f.write("[safe]\n\tdirectory = *\n")
+    iso.share(scratch)
+    iso.share(tree)
+    log_fd, log_path = tempfile.mkstemp(prefix="runner-", suffix=".log", dir=private)
+    can = _canaries(scratch_root, iso)
+    r = w = proc = None
+    lines, rest, started = [], b"", {}
+    timed_out = stopped = None  # stopped: the test the reporter's own watchdog killed the runner over
+    limit, hard = _hard_limit(spec)
+    survived = flooded = False
+    size = 0
     try:
+        if spec.get("git_trees"):
+            _commit_tree(tree, env, iso, log_fd)
+        r, w = os.pipe()
+        plugins = [x for p in spec.get("pytest_plugins", []) for x in ("-p", p)]
+        cmd = [
+            sys.executable, "-s", "-P", os.path.join(HOME, "fleet_verifier", "launch.py"), tree, str(w),
+            json.dumps(spec.get("pythonpath", ["."])),
+            "-c", spec.get("pytest_config") or os.path.join(HOME, "pytest.ini"), "--rootdir", cwd, "--confcutdir", cwd,
+            "-p", "no:cacheprovider", "-p", "fleet_verifier.plugin", "--import-mode=append",
+            "--continue-on-collection-errors", "-q", "--basetemp", os.path.join(scratch, "base"), *plugins, *spec.get("pytest_args", []),
+            *can.paths, *[_in_workdir(t, workdir) for t in targets],  # canaries first: they run before any test
+        ]
+        start = time.monotonic()
+        # close_fds (the default) leaves the runner fd 0-2 and the pipe's write end, nothing of the reporter's.
+        proc = subprocess.Popen(iso.argv(cmd), cwd=cwd, env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
+                                stdout=log_fd, stderr=log_fd, start_new_session=True, preexec_fn=iso.preexec)
+        os.close(w)
+        w = None
+        sel = selectors.DefaultSelector()
+        sel.register(r, selectors.EVENT_READ)
         while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            now = time.monotonic()
+            if deadline - now <= 0:
                 timed_out = True
                 break
-            if sel.select(0 if proc.poll() is not None else min(left, 0.5)):
+            if hard and started:
+                nid, t0 = min(started.items(), key=lambda kv: kv[1])
+                if now - t0 > hard:
+                    stopped = nid
+                    break
+            if sel.select(0 if proc.poll() is not None else min(deadline - now, 0.5)):
                 chunk = os.read(r, 1 << 16)
                 if not chunk:
                     break
-                buf += chunk
+                size += len(chunk)
+                if size > MAX_EVENTS:
+                    flooded = True
+                    break
+                *done, rest = (rest + chunk).split(b"\n")
+                for raw in done:
+                    line = raw.decode("utf-8", "replace")
+                    lines.append(line)
+                    ev = _event(line)
+                    if ev and ev["t"] == "start":
+                        started[ev["id"]] = time.monotonic()
+                    elif ev and ev["t"] == "end":  # not on "timeout": a plugin that said so and did not exit is still stopped
+                        started.pop(ev["id"], None)
             elif proc.poll() is not None:
                 break
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # also reaps anything a test left running
-        except ProcessLookupError:
-            pass
-        proc.wait()
-        if timed_out:  # the group is dead, so the pipe has a writer-free end: read what the plugin had sent
-            while sel.select(0):
-                chunk = os.read(r, 1 << 16)
+        if w is not None:
+            os.close(w)
+        # Every runner process, also any that left the session: nothing from this run may touch the next tree.
+        survived = not iso.kill_all(proc.pid if proc else None)
+        if proc:
+            proc.wait()
+        if r is not None:
+            # what the plugin had sent and the loop had not read yet; non-blocking, since without the split a daemon
+            # that left the process group may still hold the write end
+            os.set_blocking(r, False)
+            while not flooded:
+                try:
+                    chunk = os.read(r, 1 << 16)
+                except BlockingIOError:
+                    break
                 if not chunk:
                     break
-                buf += chunk
-        os.close(r)
-        shutil.rmtree(scratch, ignore_errors=True)
-    run = _parse(buf.decode("utf-8", "replace").splitlines())
+                *done, rest = (rest + chunk).split(b"\n")
+                lines += [x.decode("utf-8", "replace") for x in done]
+            os.close(r)
+        os.close(log_fd)
+        _forward_tail(log_path)
+        iso.rm(scratch, _rmtree)
+        _rmtree(os.path.dirname(can.paths[0]))
+    killed = timed_out or stopped or flooded
+    if rest and not killed:
+        lines.append(rest.decode("utf-8", "replace"))  # an unterminated line is not the plugin's: _parse flags it
+    if stopped:
+        lines.append(json.dumps({"t": "timeout", "id": stopped, "limit": limit,
+                                 "stack": "(stopped by the reporter: the plugin's own hard stop did not land)"}))
+    run = _parse(lines)
     run.seconds = round(time.monotonic() - start, 2)
+    code = proc.returncode
+    if survived:
+        run.broken = "a runner process survived the kill"
+    elif flooded:
+        run.broken = f"the event stream passed {MAX_EVENTS >> 20} MB"
+    elif not killed and not run.broken:
+        hard_stop = code == WATCHDOG_EXIT and run.hard_stopped
+        if not hard_stop and not (code in NORMAL_EXIT and run.finished):
+            run.broken = f"pytest ended without finishing ({_describe(code)})"
+    if not timed_out:
+        complete = not run.broken and not killed and (code in NORMAL_EXIT and run.finished)
+        _take_canaries(run, can, code, complete and code in (0, 1))
     _from_workdir(run, workdir)
     if timed_out:
         raise CheckTimeout(run.running)
     return run
+
+
+def _rmtree(path):
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _forward_tail(path, n=40):
+    """The end of the runner's own output, to the reporter's stderr, each line prefixed: nothing the runner prints can
+    pass for a line of the reporter's (fleetd reads the CPU counter off stderr)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 16384))
+            tail = f.read().decode("utf-8", "replace").splitlines()[-n:]
+        os.remove(path)
+    except OSError:
+        return
+    for line in tail:
+        print("runner |", line, file=sys.stderr)

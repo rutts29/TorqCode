@@ -1,4 +1,9 @@
-"""Entry point: `fleet_verifier check|baseline`. Stdout is exactly one JSON document; logs go to stderr."""
+"""Entry point: `fleet_verifier check|baseline`, the reporter. Stdout is exactly one JSON document; logs go to stderr.
+
+The reporter never imports anything from a tree. It runs pytest as another uid (isolation.py), reads per-test events
+off a pipe, computes the verdict itself and echoes the nonce fleetd minted for this attempt (`FLEET_VERDICT_NONCE`,
+removed from the environment before anything else runs), so a result the runner could have written is never one
+fleetd accepts. Exit 0 means the verdict was computed; a reporter that broke exits non-zero."""
 import argparse
 import json
 import os
@@ -8,7 +13,8 @@ import time
 import traceback
 
 from . import testdiff, trees, verdict
-from .runner import PASS, CheckTimeout, run_pytest
+from .isolation import Isolation, IsolationError
+from .runner import PASS, CheckTimeout, RunnerBroken, run_pytest
 
 SCHEMA = 1
 
@@ -70,6 +76,14 @@ def next_baseline(trunk, cand, test_paths, a_run, on_cand, cand_files):
     return {**baseline_doc(run), "source": "landed_candidate"}, None
 
 
+def checked(run):
+    """A run whose runner died, was killed or wrote what the plugin never writes decides nothing: the verdict is
+    `error`, naming the test it was in."""
+    if run.broken or run.forged:
+        raise RunnerBroken(run)
+    return run
+
+
 def timed(fn, *a):
     t = time.monotonic()
     r = fn(*a)
@@ -80,9 +94,9 @@ def trunk_baseline(a, spec, deadline, work):
     """Full run on trunk: trunk's source with trunk's tests."""
     dst = trees.tree_c(a.trunk, os.path.join(work, "T"))
     try:
-        return run_pytest(dst, spec["test_paths"], deadline, spec, work)
+        return checked(run_pytest(dst, spec["test_paths"], deadline, spec, work, a.iso, a.private))
     finally:
-        trees.rm(dst)
+        a.iso.rm(dst, trees.rm)
 
 
 def check(a, spec, deadline, work, out):
@@ -101,9 +115,9 @@ def check(a, spec, deadline, work, out):
     log("tree A: candidate source + trunk tests")
     dst = trees.tree_a(a.trunk, a.cand, os.path.join(work, "A"), spec["test_paths"])
     try:
-        a_run = run_pytest(dst, spec["test_paths"], deadline, spec, work)
+        a_run = checked(run_pytest(dst, spec["test_paths"], deadline, spec, work, a.iso, a.private))
     finally:
-        trees.rm(dst)
+        a.iso.rm(dst, trees.rm)
     timings["tree_a_seconds"] = a_run.seconds
     versions = versions or {"python": a_run.python, "pytest": a_run.pytest}
 
@@ -118,9 +132,9 @@ def check(a, spec, deadline, work, out):
                                  ("C", lambda d: trees.tree_c(a.cand, d), "cand")):
             dst = build(os.path.join(work, name))
             try:
-                r = run_pytest(dst, files, deadline, spec, work)
+                r = checked(run_pytest(dst, files, deadline, spec, work, a.iso, a.private))
             finally:
-                trees.rm(dst)
+                a.iso.rm(dst, trees.rm)
             timings[f"fail_to_pass_{key}_seconds"] = r.seconds
             if key == "trunk":
                 on_trunk = r
@@ -164,19 +178,37 @@ def main(argv=None):
     p.add_argument("--cand", default="/cand")
     p.add_argument("--spec", default="/spec.json")
     p.add_argument("--work", default="/work")
+    nonce = os.environ.pop("FLEET_VERDICT_NONCE", "")  # before anything else can start a process
     a = p.parse_args(argv)
     start = time.monotonic()
-    out = {"schema_version": SCHEMA, "mode": a.mode, "verdict": "error", "reasons": [], "flags": [], "evidence": {},
+    out = {"schema_version": SCHEMA, "mode": a.mode, "nonce": nonce, "job": os.environ.get("FLEET_JOB", ""),
+           "attempt": _int(os.environ.get("FLEET_ATTEMPT")), "verdict": "error", "reasons": [], "flags": [], "evidence": {},
            "timings": {}, "versions": {}}
     code = 0
     try:
-        spec = load_spec(a.spec)
-        deadline = start + float(spec["timeout_seconds"])
+        a.iso = Isolation.start()
+        a.private = tempfile.mkdtemp(prefix="r-", dir=a.work)  # 0700, the reporter's: the runner's captured output
         work = tempfile.mkdtemp(prefix="v-", dir=a.work)
+        if a.iso.active:
+            os.chmod(work, 0o711)  # the runner reaches its own tree and scratch here, and lists nothing
         try:
+            spec = load_spec(a.spec)
+            deadline = start + float(spec["timeout_seconds"])
             (check if a.mode == "check" else baseline)(a, spec, deadline, work, out)
         finally:
-            trees.rm(work)
+            a.iso.rm(work, trees.rm)
+            trees.rm(a.private)
+    except IsolationError as e:
+        out.update(verdict="error", reasons=[{"code": "checker_error", "message": f"isolation: {e}"}])
+        code = 1
+    except RunnerBroken as e:
+        if e.run.forged and not e.run.broken:  # a canary came back wrong (runner.Canaries)
+            out.update(verdict="error", reasons=[{"code": "outcome_forgery", "message": f"{e.run.forged}: the runner's reported "
+                                                  "outcomes are not what ran, so none of them is used", "tests": [e.run.canary]}])
+        else:
+            running = e.run.running or ([e.run.last_started] if e.run.last_started else [])
+            where = f" while running {', '.join(running[:5])}" if running else " outside any test"
+            out.update(verdict="error", reasons=[{"code": "runner_died", "message": f"{e.run.broken}{where}", "tests": running[:200]}])
     except CheckTimeout as e:
         out.update(verdict="error", reasons=[verdict.timeout_reason(e.running, time.monotonic() - start)])
     except (ValueError, OSError, KeyError) as e:
@@ -192,5 +224,25 @@ def main(argv=None):
     return code
 
 
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def cpu_stat():
+    """The container's own CPU counter, as the last thing on stderr: with --rm it is gone by the time fleetd could ask.
+    The runner's output reaches stderr only with a prefix, so this is the only `usage_usec` line at a line start."""
+    try:
+        with open("/sys/fs/cgroup/cpu.stat") as f:
+            sys.stderr.write(f.read())
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    sys.stdout.flush()
+    cpu_stat()
+    sys.exit(rc)
