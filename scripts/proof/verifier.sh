@@ -44,7 +44,11 @@ echo "base: $(grep -m1 '^FROM' "$ROOT/verifier/Dockerfile")"
 echo "  ok: image user is non-root (10001)"
 
 step "checker unit tests (host, uv)"
-(cd "$ROOT/verifier" && uv run --no-project --with pytest==7.4.4 python -m pytest -q tests)
+if [ "$(id -u)" = 0 ]; then  # started as root the checker splits its uids, and pytest itself becomes uid 10001 (a cloud sandbox)
+  echo "  skipped as root: the host tests are for an unprivileged user; verifier-isolation.sh runs them in the image"
+else
+  (cd "$ROOT/verifier" && uv run --no-project --with pytest==7.4.4 python -m pytest -q tests)
+fi
 
 step "trunk = Rich HEAD $(git -C "$UP" rev-parse --short HEAD)"
 rm -rf "$W/trunk" "$W/cands"; mkdir -p "$W/trunk" "$W/cands"

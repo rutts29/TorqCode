@@ -20,6 +20,8 @@ func TestTransitionTable(t *testing.T) {
 		{Verifying, Verifying}: true, {Verifying, Landing}: true, {Verifying, NeedsHuman}: true, {Verifying, Rebased}: true, {Verifying, Rejected}: true,
 		{NeedsHuman, Landing}: true, {NeedsHuman, Rejected}: true,
 		{Landing, Landed}: true, {Landing, Rebased}: true, {Landing, Rejected}: true,
+		// job_verify_invalidated (0.1.0 batched verification): a built job goes back to checked
+		{Rebased, Checked}: true, {Verifying, Checked}: true, {NeedsHuman, Checked}: true, {Landing, Checked}: true,
 	}
 	for _, from := range all {
 		for _, to := range all {
