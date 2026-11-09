@@ -243,9 +243,12 @@ class Runner:
         if not cfg.fake:
             # The whole run must fit inside the token's life, not just the first invocation: on 2026-11-08 two dspy
             # runs started with enough life for one agent and were refused when a later task (or a rework round)
-            # began. Bound: each agent takes ceil(tasks/agents) tasks, each with one rework round, at the setup's
-            # invocation timeout. Containers never refresh the login (auth.py), so the operator renews it first.
-            rounds = -(-len(self.tasks) // n_agents) * 2
+            # began. Containers never refresh the login (auth.py), so the operator renews it first.
+            # Bound: each agent takes ceil(tasks/agents) tasks, each allowed its full invocation timeout once. Rework
+            # rounds are rare and short next to that, and the per-invocation check above still guards each start.
+            # (A factor of two for rework asked for 450 min on an eight-task S0 that takes 60–80 min and refused a
+            # 297 min token on 2026-11-09; this bound asks for 232 min there.)
+            rounds = -(-len(self.tasks) // n_agents)
             need = min(setup.invocation_timeout() * rounds, 450 * 60)  # a fresh login lasts 8 h; never ask for more than one can give
             auth.read_token(need, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() // 60:.0f} min, capped at 450 min)")
         started_at = time.time()
