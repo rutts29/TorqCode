@@ -125,6 +125,21 @@ Six zero-token four-agent runs (S2 and S4 on each repo) are in `docs/proof/fake-
 
 ## 7. Scale evidence (LLM-free, after the pilot)
 
-Synthetic agents from the pilot's event logs at N=100 and 1,000 with faults (protocol §5.6): p50/p99 against N, queue wait against 3600/V, invariants held.
+`docs/proof/scale/` (README, tables, per-run data, profiles, four transcript parts; `scripts/proof/scale.sh`, `bench/scale/`). Synthetic agents resampled from the three pilot S3 event logs (lease-to-submit times, paths per lease, hub share, wait behaviour, verifier verdict rates) drove the real fleetd, real event log, real lane and real `git update-ref` into a real bare trunk, with the verifier replaced by a sampled-sleep command (`verifier_command`, the one core change, `internal/verify/command.go`). Agent times, TTL and waits compressed 10×, verification times 1,000×. Measured: N=100 for 600 s ×3 and N=1,000 for 900 s ×3, alternating, plus a no-hub control at N=1,000 and a 100×-chattier overload run. Every run included a `kill -9` of fleetd at half-time, agents dying while holding leases and returning as zombies, and duplicate idempotency keys.
 
-_To fill._
+**Safety: every invariant held in every run.** Event ids contiguous, lane serial, epochs monotone, granted paths disjoint from live leases, every landing's lease live and fenced, CAS chain intact, no two landings share a candidate, trunk's first-parent history equals the landed events, duplicate keys deduplicated, zombie submits refused, dead holders' leases expired, restart replayed from the log with nothing lost or doubled. 7 measured runs and the overload run, 17 assertions each.
+
+**Throughput does not scale to N=1,000 with the pilot's hub contention.**
+
+| | N=100 | N=1,000, pilot hub share | N=1,000, no hub files |
+|---|---|---|---|
+| API p50 | 2–24 ms | 7–42 s | 0.03–1.0 s |
+| API p99 (non-blocking calls) | under 200 ms | 50–93 s | 2–19 s |
+| fleetd CPU | about 20% of a core | 108% | 33% |
+| lane capacity, verifications/h | about 5,000 | about 250 | 5,100 |
+| landings | 167–203 per 600 s | 16–21 per 900 s | 654 per 900 s |
+| queue wait p50 | 0.4–0.6 s | 622–686 s | 336 s |
+
+The limiter, by CPU profile, is the engine mutex held by `GET /v1/board`: for each of about 480 waiting agents it sorts and scans every lease ever granted (78% of fleetd's CPU at N=1,000), and the lander's writes queue behind it, so the lane collapses with the API. Not the limiter: SQLite fsync (37 commits/s against a probed 91–2,216/s), memory (fleetd ≤102 MB), the driver. Findings for the core, none fixed in v0: board cost O(waiters × leases ever); `trunk_digest` from cursor 0 rescans the whole log on the single connection; lease-history sorts on every call; a blocked `lease_acquire` cut by a crash can never be retried under its idempotency key (409 forever, 100% of cut waits at N=100); one unexplained empty replay of a retried key; a false `out_of_lease` at submit in the window between `git update-ref` and `job_landed` (4 in the control run, landing-time fence unaffected); hub starvation at N=1,000 (1–3 hub grants of about 519). Not exercised: registered workspaces (early-warning cost), the edit hook, the `checkDone` epoch fence, a real repository tree.
+
+Read with §3.6: at N=100 the core is comfortably correct and fast; at N=1,000 it is correct and slow, for reasons that are two or three index-and-cache changes in `internal/api` and `internal/engine`, listed above with profiles.
