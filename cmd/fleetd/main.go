@@ -170,6 +170,7 @@ func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger)
 		v = verify.Command{Argv: cfg.VerifierCommand, Timeout: vc.Timeout}
 	}
 	l := lander.New(eng, v, dir, hot, log)
+	l.Width = cfg.Width()
 	if os.Getenv("FLEETD_DEBUG_PAUSE_BEFORE_CAS") != "" {
 		// Debug only: proofs use this to kill -9 between the landing event and the ref update.
 		l.PauseBeforeCAS = func(ctx context.Context) {

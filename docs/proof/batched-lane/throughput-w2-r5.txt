@@ -1,0 +1,42 @@
+
+== machine
+2026-11-09T21:57:07Z
+commit b6a17cc + uncommitted batched-lane change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2123        2442          13        3500        5622
+1.42 1.55 1.80 1/442 3605707
+/dev/sda1        75G   64G  8.2G  89% /
+
+== build fleetd, fleet and the checker image fleet-verifier:batched from this tree
+image has the deferred hand-off
+
+== throughput: verify_width 2, repeat 5; four agents, eight disjoint tasks
+   load at start: 1.42 1.55 1.80 3/446 3605909
+   fleet w2-r5: verify_width 2, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c, deps 83819025aab9ce48
+   a1 submitted live-empty as J1
+   a2 submitted print-empty-end as J2
+   a3 submitted prompt-case as J3
+   a4 submitted probe-rule as J4
+   a1: live-empty landed as J1
+   a1 submitted panel-title-bg as J5
+   a2: print-empty-end landed as J2
+   a2 submitted progress-disabled as J6
+   a3: prompt-case landed as J3
+   a3 submitted proxy-isatty as J7
+   a4: probe-rule landed as J4
+   a4 submitted probe-padding as J8
+   a1: panel-title-bg landed as J5
+   a2: progress-disabled landed as J6
+   a3: proxy-isatty landed as J7
+   a4: probe-padding landed as J8
+   job  spec_on  baseline                         ctr verify_s wait_s p2p_baseline
+   J1   -        computed                           2     23.8 None   945
+   J2   J1       handoff                            1     24.2 10.51  946
+   J3   J2       handoff                            1     13.5 0.0    947
+   J4   J3       handoff                            1     13.7 0.0    948
+   J5   J4       handoff                            1     14.5 0.0    949
+   J6   J5       handoff                            1     14.1 0.0    951
+   J7   J6       cached                             1     13.2 None   952
+   J8   J7       handoff                            1     14.0 0.0    953
+   width 2 rep 5: 8 landings in 69.2 s = 416.4 landings/h; verifications 8, containers 9, peak at once 2, speculative landings 7, hand-offs 6, baselines computed 1; load1 mean 1.83 max 2.44
+   ok: width 2 repeat 5: chain, order, baselines and concurrency hold

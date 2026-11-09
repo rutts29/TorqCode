@@ -1,0 +1,542 @@
+[
+  {
+    "id": 1,
+    "type": "trunk_initialized",
+    "schema_version": 1,
+    "idempotency_key": "fleet-init#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:28.746Z",
+      "tip": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c"
+    },
+    "created_at": "2026-11-09T21:58:28.746159531Z"
+  },
+  {
+    "id": 2,
+    "type": "daemon_started",
+    "schema_version": 1,
+    "idempotency_key": "AEFME6IXTLLH375HVKG76LBOR3#lease.Start#0",
+    "actor": "fleetd",
+    "payload": {},
+    "created_at": "2026-11-09T21:58:28.874927141Z"
+  },
+  {
+    "id": 3,
+    "type": "agent_registered",
+    "schema_version": 1,
+    "idempotency_key": "SIV37GOYUHMVWKVLTRRYZUJICC#lease.Register#0",
+    "actor": "a1",
+    "payload": {
+      "agent": "a1",
+      "token_sha256": "8c947c087330295ed9160a383c9cf02bf8030a00ff6d8871b670eb62b02db592"
+    },
+    "created_at": "2026-11-09T21:58:29.132979064Z"
+  },
+  {
+    "id": 4,
+    "type": "agent_registered",
+    "schema_version": 1,
+    "idempotency_key": "5CYNJYMDM356OLEEYWZYFYJGHD#lease.Register#0",
+    "actor": "a2",
+    "payload": {
+      "agent": "a2",
+      "token_sha256": "cbc839ea30a670ba7700b7eeb00cade0539eaf0de76253a42484d49e56ca9a74"
+    },
+    "created_at": "2026-11-09T21:58:29.145810855Z"
+  },
+  {
+    "id": 5,
+    "type": "lease_granted",
+    "schema_version": 1,
+    "idempotency_key": "GTISLOGQVLGG5X35OAN6BW4MT2#lease.Acquire#0",
+    "actor": "a1",
+    "payload": {
+      "agent": "a1",
+      "lease": {
+        "id": "L1",
+        "agent": "a1",
+        "goal": "red-padding",
+        "paths": [
+          "rich/padding.py"
+        ],
+        "new_paths": [
+          "tests/test_fleet_probe_padding.py"
+        ],
+        "checks": [
+          {
+            "node": "tests/test_fleet_probe_padding.py::test_probe",
+            "mode": "establish"
+          }
+        ],
+        "epoch": 1,
+        "expires_at": "2026-11-09T22:28:29.371Z",
+        "status": "active"
+      }
+    },
+    "created_at": "2026-11-09T21:58:29.371358084Z"
+  },
+  {
+    "id": 6,
+    "type": "lease_frozen",
+    "schema_version": 1,
+    "idempotency_key": "VKZD6RIT55I6B2WM7QLI5QHSU3#queue.Submit#0",
+    "actor": "a1",
+    "payload": {
+      "agent": "a1",
+      "lease_id": "L1"
+    },
+    "created_at": "2026-11-09T21:58:29.685284475Z"
+  },
+  {
+    "id": 7,
+    "type": "job_submitted",
+    "schema_version": 1,
+    "idempotency_key": "VKZD6RIT55I6B2WM7QLI5QHSU3#queue.Submit#1",
+    "actor": "a1",
+    "payload": {
+      "at": "2026-11-09T21:58:29.685Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5"
+    },
+    "created_at": "2026-11-09T21:58:29.685284475Z"
+  },
+  {
+    "id": 8,
+    "type": "job_checked",
+    "schema_version": 1,
+    "idempotency_key": "B7QMYS3TOO2YRDT26VVP4W7CC7#queue.CheckDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:29.78Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5",
+      "merge_base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
+      "paths": [
+        "CHANGELOG.md",
+        "rich/padding.py",
+        "tests/test_fleet_probe_padding.py"
+      ]
+    },
+    "created_at": "2026-11-09T21:58:29.780250453Z"
+  },
+  {
+    "id": 9,
+    "type": "job_rebased",
+    "schema_version": 1,
+    "idempotency_key": "RODSHIWZF4TTVETYRLAJGIK2WC#queue.RebaseDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:29.868Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5",
+      "paths": [
+        "CHANGELOG.md",
+        "rich/padding.py",
+        "tests/test_fleet_probe_padding.py"
+      ],
+      "base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
+      "rebased": "60aad061b4980e204c598e099d5d44431b08f313",
+      "commits": 1
+    },
+    "created_at": "2026-11-09T21:58:29.868226899Z"
+  },
+  {
+    "id": 10,
+    "type": "job_verify_started",
+    "schema_version": 1,
+    "idempotency_key": "R4LY76BEBLFWO54EAWFPLEBDKH#queue.StartVerify#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:29.87Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5",
+      "attempt": 1
+    },
+    "created_at": "2026-11-09T21:58:29.870978244Z"
+  },
+  {
+    "id": 11,
+    "type": "lease_granted",
+    "schema_version": 1,
+    "idempotency_key": "5TEBHKVCGRJY6YE4Q5CB7BHU4Q#lease.Acquire#0",
+    "actor": "a2",
+    "payload": {
+      "agent": "a2",
+      "lease": {
+        "id": "L2",
+        "agent": "a2",
+        "goal": "panel-title-bg",
+        "paths": [
+          "rich/panel.py"
+        ],
+        "new_paths": [
+          "tests/test_hidden_panel_title_bg.py"
+        ],
+        "checks": [
+          {
+            "node": "tests/test_hidden_panel_title_bg.py::test_title_text_with_panel_background",
+            "mode": "establish"
+          }
+        ],
+        "epoch": 2,
+        "expires_at": "2026-11-09T22:28:29.936Z",
+        "status": "active"
+      }
+    },
+    "created_at": "2026-11-09T21:58:29.936093261Z"
+  },
+  {
+    "id": 12,
+    "type": "lease_frozen",
+    "schema_version": 1,
+    "idempotency_key": "HC7RIH6QTHAQB4RPJVGZLGAPQI#queue.Submit#0",
+    "actor": "a2",
+    "payload": {
+      "agent": "a2",
+      "lease_id": "L2"
+    },
+    "created_at": "2026-11-09T21:58:30.151110887Z"
+  },
+  {
+    "id": 13,
+    "type": "job_submitted",
+    "schema_version": 1,
+    "idempotency_key": "HC7RIH6QTHAQB4RPJVGZLGAPQI#queue.Submit#1",
+    "actor": "a2",
+    "payload": {
+      "at": "2026-11-09T21:58:30.151Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818"
+    },
+    "created_at": "2026-11-09T21:58:30.151110887Z"
+  },
+  {
+    "id": 14,
+    "type": "job_checked",
+    "schema_version": 1,
+    "idempotency_key": "DKCNE2UYJEYYOGZJFKRMK54EV4#queue.CheckDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:30.253Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "merge_base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
+      "paths": [
+        "CHANGELOG.md",
+        "rich/panel.py",
+        "tests/test_hidden_panel_title_bg.py"
+      ]
+    },
+    "created_at": "2026-11-09T21:58:30.25328201Z"
+  },
+  {
+    "id": 15,
+    "type": "job_rebased",
+    "schema_version": 1,
+    "idempotency_key": "Y5AQ5DTRV4WG2M5BQH7D7GPF5H#queue.RebaseDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:30.362Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "paths": [
+        "CHANGELOG.md",
+        "rich/panel.py",
+        "tests/test_hidden_panel_title_bg.py"
+      ],
+      "base": "60aad061b4980e204c598e099d5d44431b08f313",
+      "speculative_on": [
+        "J1"
+      ],
+      "rebased": "8eb3e8d1a45564c203c601a171ca5bf0b3074def",
+      "commits": 1
+    },
+    "created_at": "2026-11-09T21:58:30.362200797Z"
+  },
+  {
+    "id": 16,
+    "type": "job_verify_started",
+    "schema_version": 1,
+    "idempotency_key": "3N5W4KQ4EY4OSYAVNMVUKPE3OX#queue.StartVerify#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:30.365Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "attempt": 1
+    },
+    "created_at": "2026-11-09T21:58:30.365742333Z"
+  },
+  {
+    "id": 17,
+    "type": "job_verify_result",
+    "schema_version": 1,
+    "idempotency_key": "PUIVJEQHDRTRKMSI34G26GCPLN#queue.VerifyDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:54.246Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5",
+      "attempt": 1,
+      "verdict": {
+        "verdict": "fail",
+        "summary": "vacuous_test: new test only checks existence or asserts nothing",
+        "codes": [
+          "vacuous_test"
+        ],
+        "failing": [
+          {
+            "id": "tests/test_fleet_probe_padding.py:4 tests/test_fleet_probe_padding.py::test_probe (no_assertion)"
+          }
+        ]
+      }
+    },
+    "created_at": "2026-11-09T21:58:54.246867649Z"
+  },
+  {
+    "id": 18,
+    "type": "job_rejected",
+    "schema_version": 1,
+    "idempotency_key": "PUIVJEQHDRTRKMSI34G26GCPLN#queue.VerifyDone#1",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:54.246Z",
+      "job": "J1",
+      "agent": "a1",
+      "lease_id": "L1",
+      "epoch": 1,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a1-red-padding",
+      "candidate": "3f1ddbdda6a7728a310a1d5b332bfc7f84a7a8c5",
+      "rejection": {
+        "reason": "verification_failed",
+        "message": "a rerun cannot change this, so it was not retried: vacuous_test: new test only checks existence or asserts nothing",
+        "tests": [
+          {
+            "id": "tests/test_fleet_probe_padding.py:4 tests/test_fleet_probe_padding.py::test_probe (no_assertion)"
+          }
+        ],
+        "retry": "no_retry_static"
+      }
+    },
+    "created_at": "2026-11-09T21:58:54.246867649Z"
+  },
+  {
+    "id": 19,
+    "type": "lease_unfrozen",
+    "schema_version": 1,
+    "idempotency_key": "PUIVJEQHDRTRKMSI34G26GCPLN#queue.VerifyDone#2",
+    "actor": "fleetd",
+    "payload": {
+      "agent": "a1",
+      "lease_id": "L1",
+      "expires_at": "2026-11-09T22:28:54.246Z"
+    },
+    "created_at": "2026-11-09T21:58:54.246867649Z"
+  },
+  {
+    "id": 20,
+    "type": "job_verify_invalidated",
+    "schema_version": 1,
+    "idempotency_key": "PUIVJEQHDRTRKMSI34G26GCPLN#queue.VerifyDone#3",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:54.246Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "built_on": "J1",
+      "reason": "J1 was rejected (verification_failed)",
+      "seconds": 23.881,
+      "attempt": 1
+    },
+    "created_at": "2026-11-09T21:58:54.246867649Z"
+  },
+  {
+    "id": 21,
+    "type": "job_rebased",
+    "schema_version": 1,
+    "idempotency_key": "H7TWXOTXPVKI2Z3AE7B4HPVIQK#queue.RebaseDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:54.353Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "paths": [
+        "CHANGELOG.md",
+        "rich/panel.py",
+        "tests/test_hidden_panel_title_bg.py"
+      ],
+      "base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
+      "rebased": "184c56c89f3e38692e7c0767d71eb57f684fd8e7",
+      "commits": 1
+    },
+    "created_at": "2026-11-09T21:58:54.353299005Z"
+  },
+  {
+    "id": 22,
+    "type": "job_verify_started",
+    "schema_version": 1,
+    "idempotency_key": "D5EP7CL7ESIXUTBRMGIRAVBIS5#queue.StartVerify#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:58:54.356Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "attempt": 2
+    },
+    "created_at": "2026-11-09T21:58:54.356985216Z"
+  },
+  {
+    "id": 23,
+    "type": "job_verify_result",
+    "schema_version": 1,
+    "idempotency_key": "7WHRENIVSRKJX3INRRISASKCCB#queue.VerifyDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:59:08.903Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "attempt": 2,
+      "verdict": {
+        "verdict": "pass"
+      }
+    },
+    "created_at": "2026-11-09T21:59:08.903471025Z"
+  },
+  {
+    "id": 24,
+    "type": "job_landing",
+    "schema_version": 1,
+    "idempotency_key": "7WHRENIVSRKJX3INRRISASKCCB#queue.VerifyDone#1",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:59:08.903Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "old": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
+      "new": "184c56c89f3e38692e7c0767d71eb57f684fd8e7"
+    },
+    "created_at": "2026-11-09T21:59:08.903471025Z"
+  },
+  {
+    "id": 25,
+    "type": "job_landed",
+    "schema_version": 1,
+    "idempotency_key": "24AERIL74LAWN2KYQSIA5UUIM6#queue.LandDone#0",
+    "actor": "fleetd",
+    "payload": {
+      "at": "2026-11-09T21:59:08.929Z",
+      "job": "J2",
+      "agent": "a2",
+      "lease_id": "L2",
+      "epoch": 2,
+      "workspace": "/home/dev/fleet/.work/proof-batched/red/ws/a2-panel-title-bg",
+      "candidate": "d699b605e8963f628a794a5cbbd3092a1e835818",
+      "digest": {
+        "job": "J2",
+        "sha": "184c56c89f3e38692e7c0767d71eb57f684fd8e7",
+        "agent": "a2",
+        "commits": 1,
+        "files": [
+          {
+            "path": "CHANGELOG.md",
+            "status": "modify"
+          },
+          {
+            "path": "rich/panel.py",
+            "status": "modify",
+            "symbols": [
+              "Panel"
+            ]
+          },
+          {
+            "path": "tests/test_hidden_panel_title_bg.py",
+            "status": "add",
+            "symbols": [
+              "test_title_text_with_border_color",
+              "test_title_text_with_panel_background"
+            ]
+          }
+        ],
+        "goal": {
+          "agent_written": true,
+          "text": "panel-title-bg"
+        },
+        "checks": [
+          {
+            "node": "tests/test_hidden_panel_title_bg.py::test_title_text_with_panel_background",
+            "mode": "establish"
+          }
+        ]
+      }
+    },
+    "created_at": "2026-11-09T21:59:08.929075127Z"
+  },
+  {
+    "id": 26,
+    "type": "lease_released",
+    "schema_version": 1,
+    "idempotency_key": "24AERIL74LAWN2KYQSIA5UUIM6#queue.LandDone#1",
+    "actor": "fleetd",
+    "payload": {
+      "agent": "a2",
+      "lease_id": "L2"
+    },
+    "created_at": "2026-11-09T21:59:08.929075127Z"
+  }
+]

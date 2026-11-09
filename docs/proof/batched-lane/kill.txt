@@ -1,0 +1,21 @@
+
+== machine
+2026-11-09T21:59:09Z
+commit da20e35 + uncommitted batched-lane change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2073        2373          13        3620        5672
+2.26 1.84 1.88 2/429 3609885
+/dev/sda1        75G   64G  8.2G  89% /
+
+== build fleetd, fleet and the checker image fleet-verifier:batched from this tree
+image has the deferred hand-off
+
+== kill -9 mid-speculation (width 2)
+   fleet kill: verify_width 2, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c, deps 83819025aab9ce48
+   head J1, behind it J2
+{"id":"J1","state":"verifying","attempt":1,"speculative_on":null}
+{"id":"J2","state":"verifying","attempt":1,"speculative_on":["J1"]}
+   kill -9 with 2 verifier container(s) running: fleet-verify-42210412ae7b-J2-1 fleet-baseline-42210412ae7b-J1-1 
+   landings per job {'J1': 1, 'J2': 1}; attempts started {'J1': [1, 2], 'J2': [1, 2]}; daemon starts 2; containers left 0
+   after the restart: J1 attempt 2 landed on 064180b2, J2 attempt 2 (slot baseline handoff) landed on J1's commit with its baseline (946 passing); nothing landed twice
+   ok: kill -9 mid-speculation: each job landed once, in order, after a fresh verification

@@ -1,0 +1,34 @@
+
+== machine
+2026-11-09T21:58:23Z
+commit da20e35 + uncommitted batched-lane change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2109        2340          13        3616        5636
+2.38 1.79 1.87 2/434 3608572
+/dev/sda1        75G   64G  8.2G  89% /
+
+== build fleetd, fleet and the checker image fleet-verifier:batched from this tree
+image has the deferred hand-off
+
+== red head: J1 has a test that asserts nothing (vacuous_test, a static fail); J2 verifies behind it (width 2)
+   fleet red: verify_width 2, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c, deps 83819025aab9ce48
+   red head J1, dependant J2
+fleet: J1 rejected
+      7 job_submitted            J1 {}
+      8 job_checked              J1 {}
+      9 job_rebased              J1 {"base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c"}
+     10 job_verify_started       J1 {"attempt": 1}
+     13 job_submitted            J2 {}
+     14 job_checked              J2 {}
+     15 job_rebased              J2 {"base": "60aad061b4980e204c598e099d5d44431b08f313", "speculative_on": ["J1"]}
+     16 job_verify_started       J2 {"attempt": 1}
+     17 job_verify_result        J1 {"attempt": 1, "verdict": "fail"}
+     18 job_rejected             J1 {"rejection": "verification_failed"}
+     20 job_verify_invalidated   J2 {"attempt": 1, "built_on": "J1", "reason": "J1 was rejected (verification_failed)", "seconds": 23.881}
+     21 job_rebased              J2 {"base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c"}
+     22 job_verify_started       J2 {"attempt": 2}
+     23 job_verify_result        J2 {"attempt": 2, "verdict": "pass"}
+     24 job_landing              J2 {}
+     25 job_landed               J2 {}
+   J2's speculative attempt held a slot 23.6 s and was cut with no verdict (invalidation logged 23.9 s spent); attempt 2 ran on trunk 064180b2 with its cached baseline (945 passing tests) and landed
+   ok: the red head's dependant was invalidated, verified again on trunk with trunk's baseline, and landed

@@ -1,0 +1,54 @@
+
+== machine
+2026-11-09T21:59:42Z
+commit da20e35 + uncommitted batched-lane change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2064        2380          12        3621        5681
+2.09 1.85 1.88 1/435 3611211
+/dev/sda1        75G   64G  8.2G  89% /
+
+== build fleetd, fleet and the checker image fleet-verifier:batched from this tree
+image has the deferred hand-off
+
+== scale driver: N=100, 600s, kill -9 at 0.5, verify_width 2 (stub verifier, compression 10 / 1000, as scale-fixes)
+2.09 1.85 1.88 1/418 3611447
+scripts/proof/batched-lane.sh: line 410: 3611542 Killed                     "$FLEETD" --dir "$fdir" >> "$W/fleetd.log" 2>&1
+driver: 100 agents, 6044 calls, 25 fault records, 0 threads still running
+
+== bench/scale/check.py (written for the serial lane)
+PASS  event_ids_contiguous: 3705 events, max id 3705
+FAIL  lane_serial: 232 jobs worked; interleaved: ['J2', 'J3', 'J3', 'J4', 'J5']
+PASS  epoch_monotone: max epoch 225; bad: []
+PASS  grant_paths_disjoint_from_live_leases: 180 leases checked; overlaps: []
+PASS  landing_lease_live_and_fenced: 167 landings; bad: []
+FAIL  landing_chain_cas: bad: [('J4', '67c68c3e83bad9aec5bf369718d7e9e8c4736508', 'bcad57a2ed6fade3818e84e8c81532f1a71ba70f'), ('J6', '8f2f2038c409cc70687c44bbaf28fa5f028735bb', '533884aa06045739526378899f82f272a9345121'), ('J7', '65e79f9604df8308d6bf80734f6565b55cb80a3d', '533884aa06045739526378899f82f272a9345121')]
+PASS  no_two_landings_share_a_candidate: 167 landings, 167 distinct candidates, 167 distinct commits, 167 distinct jobs
+PASS  trunk_first_parent_equals_landed_events: trunk has 167 commits after init, log has 167 landings; trailer mismatches []
+PASS  work_happened: 167 landings on trunk
+PASS  duplicate_keys_deduped: 14 duplicate requests (8 concurrent submits, 6 sequential acquires); bad: []
+PASS  one_job_per_submit_key: 232 submit keys
+PASS  dead_holder_lease_expires: 2 agents died holding a lease; 1 expired before the run ended; missing: []
+PASS  zombie_submit_refused: 1 zombie submits on lapsed leases; refused: 1; statuses Counter({(409, 'not_active'): 1})
+PASS  no_job_on_a_dead_lease: jobs on dead leases: []
+PASS  restart_replayed: 2 daemon starts for 1 kill -9s
+PASS  no_driver_errors: agent crashes 0: []; unexpected answers 0: []; refused because the agent's own lease had lapsed: 0
+PASS  false_out_of_lease_explained_by_landing_window: 0/0 matched to a job_landed of those paths within 30 s after the refusal
+ok    (liveness) only_dead_holders_expire: 1 expiries: 1 dead holders, 0 during a fleetd restart window, 0 after the driver stopped; stray (driver lag): 0 []
+ok    (liveness) stray_expiries_under_1pct_of_grants: 0 stray expiries
+INVARIANTS FAILED: lane_serial, landing_chain_cas
+   failing: ['landing_chain_cas', 'lane_serial']; expected by design at width 2: lane_serial (jobs interleave), landing_chain_cas (it reads job_landing,
+   which a job behind the head now writes before the head lands; its old is the head's commit, not trunk yet)
+
+== the batched lane's own invariants, from the event log
+PASS  landed_chain_is_the_logs (old == trunk at job_landed)
+PASS  trunk_first_parent_is_the_landed_chain
+PASS  landings_in_queue_order
+PASS  verifications_in_flight_at_most_2
+PASS  no_landing_on_a_verification_older_than_its_invalidation_or_rebase
+PASS  work_happened
+   167 landings, 38 of them verified behind the head; 34 invalidations; peak in flight 2; bad chain []; stale []
+
+== figures against docs/proof/scale-fixes/run-n100 (serial lane, same driver and seed)
+   scale-fixes n100 (W=1)   board_p99_ms=47.63  acquire_p99_ms=17.14  fleetd_cpu_pct=5.14  landed_in_run=172  grants=187  lander_overhead_p99_s=0.26  fleetd_down_s=[0.119]
+   batched n100 (W=2)       board_p99_ms=49.59  acquire_p99_ms=6.48  fleetd_cpu_pct=4.88  landed_in_run=167  grants=180  lander_overhead_p99_s=0.77  fleetd_down_s=[0.087]
+   ok: scale at width 2: safety holds through kill -9

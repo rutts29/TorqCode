@@ -41,6 +41,11 @@ type Config struct {
 	// TestSlotLock, when set, is a file fleetd flocks around each verification,
 	// so a whole setup runs at most one full suite at a time.
 	TestSlotLock string `json:"test_slot_lock,omitempty"`
+	// VerifyWidth is how many verifications run at once: the head of the lane and up
+	// to VerifyWidth-1 jobs behind it, each verified on the commit of the job ahead and
+	// landed in order (docs/design/0.1.0-batched-verification.md). 1, the default, is
+	// the serial lane. The box must fit this many verifier containers beside the agents.
+	VerifyWidth int `json:"verify_width,omitempty"`
 	// VerifierCommand, when set, replaces the container with one local command per
 	// attempt (verify.Command). Only the LLM-free scale run uses it, to stub the suite.
 	VerifierCommand []string `json:"verifier_command,omitempty"`
@@ -119,8 +124,11 @@ func (c Config) Verifier(binDir string) (verify.Config, error) {
 		dir = filepath.Join(binDir, dir)
 	}
 	return verify.Config{Tag: c.VerifierTag, CPUs: c.VerifyCPUs, Memory: c.VerifyMemory, Pids: c.VerifyPids,
-		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir, SlotLock: c.TestSlotLock}, nil
+		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir, SlotLock: c.TestSlotLock, Width: c.Width()}, nil
 }
+
+// Width is verify_width, at least 1.
+func (c Config) Width() int { return max(c.VerifyWidth, 1) }
 
 // Hot lists the hot files with their merge rule, refusing a rule v0 lacks.
 func (c Config) Hot() ([]lander.HotFile, error) {
