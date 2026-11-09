@@ -27,7 +27,10 @@ const WaitDefault = "default"
 
 // Request and response bodies.
 type (
-	RegisterRequest  struct{ Name string }
+	RegisterRequest struct {
+		Name string
+		TTL  string `json:"ttl,omitempty"` // Go duration: the token expires this long after registration; "": never
+	}
 	RegisterResponse struct {
 		Agent string `json:"agent"`
 		Token string `json:"token"`
@@ -55,6 +58,7 @@ type (
 		Ticket   uint64          `json:"ticket"`
 		Blockers []lease.Blocker `json:"blockers"`
 		Ahead    []lease.Ticket  `json:"ahead,omitempty"` // older tickets on these paths, served first
+		Since    time.Time       `json:"since,omitzero"`  // when the ticket was taken: how long it has waited
 	}
 	Status struct {
 		Epoch       uint64    `json:"epoch"`
@@ -68,6 +72,7 @@ type (
 		MaxPatterns int       `json:"max_patterns"`
 		HotFiles    []string  `json:"hot_files"`
 		Now         time.Time `json:"now"`
+		DaemonRetry string    `json:"daemon_retry"` // how long the hook and the MCP server retry a fleetd that does not answer
 	}
 	errorBody struct {
 		Error string `json:"error"`
@@ -90,6 +95,10 @@ type Options struct {
 	// human-only routes and the approval behind a human_approved lease. "" means no
 	// call can act as the human.
 	HumanToken string
+	// Reload re-reads the config and applies what is safe to change live (POST /v1/reload).
+	Reload func() (ReloadReport, error)
+	// DaemonRetry is config daemon_retry as it stands now; nil means DefaultDaemonRetry.
+	DaemonRetry func() time.Duration
 }
 
 // HumanHeader carries the human's token on an agent's call that a human approved
@@ -140,7 +149,13 @@ func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("GET /v1/digest", s.digest)
 	mux.HandleFunc("POST /v1/workspaces", s.workspaceEvent)
 	mux.HandleFunc("POST /v1/exports", s.export)
-	return mux
+	mux.HandleFunc("GET /v1/health", s.health)
+	mux.HandleFunc("POST /v1/drain", s.drain)
+	mux.HandleFunc("POST /v1/reload", s.reload)
+	mux.HandleFunc("POST /v1/leases/{id}/evict", s.evict)
+	mux.HandleFunc("POST /v1/agents/{name}/revoke", s.revoke)
+	mux.HandleFunc("POST /v1/gc", s.gc)
+	return withCaller(mux)
 }
 
 // register mints an agent identity: the human's call, never an agent's (review A, F2).
@@ -159,8 +174,16 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	// The log keeps only the token's SHA-256, so the token is shown once
 	// and a replayed request cannot show it again.
+	var ttl time.Duration
+	if req.TTL != "" {
+		var err error
+		if ttl, err = time.ParseDuration(req.TTL); err != nil || ttl <= 0 {
+			s.fail(w, r, http.StatusBadRequest, fmt.Errorf("ttl %q: want a positive duration", req.TTL))
+			return
+		}
+	}
 	token := engine.NewKey() + engine.NewKey()
-	res, err := s.e.Do(r.Context(), key, lease.Register{Agent: req.Name, TokenSHA256: hashToken(token)}, 0)
+	res, err := s.e.Do(r.Context(), key, lease.Register{Agent: req.Name, TokenSHA256: hashToken(token), TTL: ttl}, 0)
 	if err == nil && res.Replayed {
 		err = errors.New("this request already registered the agent; its token is shown only once")
 	}
@@ -341,7 +364,7 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			b.Waits = append(b.Waits, WaitView{Agent: agent, Patterns: wt.Patterns, Victim: wt.Victim, Ticket: wt.Ticket,
-				Blockers: st.Blockers(agent, now), Ahead: st.Ahead(agent, now)})
+				Blockers: st.Blockers(agent, now), Ahead: st.Ahead(agent, now), Since: wt.Since})
 		}
 	})
 	sort.Slice(b.Leases, func(i, j int) bool { return b.Leases[i].Epoch < b.Leases[j].Epoch })
@@ -358,7 +381,8 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		ls := es.Lease
 		p := ls.Policy
 		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
-			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles}
+			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
+			DaemonRetry: s.daemonRetry().String()}
 		for a := range ls.Agents {
 			st.Agents = append(st.Agents, a)
 		}
@@ -400,6 +424,7 @@ func (s *server) auth(w http.ResponseWriter, r *http.Request, agentOnly bool) (s
 			s.fail(w, r, http.StatusForbidden, errors.New("this is an agent's call: use the agent's token (FLEET_TOKEN)"))
 			return "", false
 		}
+		setCaller(r, "human")
 		return "", true
 	}
 	agent := s.tokenAgent(r)
@@ -407,6 +432,14 @@ func (s *server) auth(w http.ResponseWriter, r *http.Request, agentOnly bool) (s
 		s.fail(w, r, http.StatusUnauthorized, errors.New("missing or unknown token: an agent sets FLEET_TOKEN; on the host, fleet reads .fleet/human.token"))
 		return "", false
 	}
+	setCaller(r, agent)
+	why, notice := s.standing(agent)
+	if why != "" { // said by name: a revoked or expired token is not a typo
+		s.fail(w, r, http.StatusUnauthorized, errors.New(why+"; ask the human for a new agent"))
+		return "", false
+	}
+	sl := slot(r)
+	sl.agent, sl.evicted = true, notice
 	if r.Method == http.MethodGet {
 		if err := s.touch(r.Context(), agent); err != nil {
 			s.fail(w, r, errStatus(err), err)
@@ -461,7 +494,7 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, code int, v any) 
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		s.log.Warn("write reply", "path", r.URL.Path, "err", err)
 	}
-	s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", code)
+	s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", code, "agent", caller(r))
 }
 
 func (s *server) fail(w http.ResponseWriter, r *http.Request, code int, err error) {
@@ -472,8 +505,12 @@ func errStatus(err error) int {
 	switch {
 	case errors.Is(err, lease.ErrUnknownLease), errors.Is(err, queue.ErrUnknownJob):
 		return http.StatusNotFound
-	case errors.Is(err, lease.ErrUnknownAgent):
+	case errors.Is(err, lease.ErrUnknownAgent), errors.Is(err, lease.ErrTokenEnded):
 		return http.StatusUnauthorized
+	case errors.Is(err, queue.ErrDraining):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, lease.ErrNotEvictable):
+		return http.StatusConflict
 	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths):
 		return http.StatusBadRequest
 	case errors.Is(err, engine.ErrKeyReused):
@@ -514,6 +551,13 @@ func validName(n string) bool {
 		}
 	}
 	return true
+}
+
+func (s *server) daemonRetry() time.Duration {
+	if s.opts.DaemonRetry == nil {
+		return DefaultDaemonRetry
+	}
+	return s.opts.DaemonRetry()
 }
 
 func cmpOr(s, def string) string {

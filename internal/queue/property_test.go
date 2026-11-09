@@ -251,7 +251,8 @@ func checkInvariants(t *rapid.T, s *engine.State, before map[string]queue.Job, c
 				t.Fatalf("job %s rejected but lease %s is %s", ev.Queue.Job, l.ID, l.Status)
 			}
 		case queue.TrunkInitialized, queue.TrunkMovedEvent, queue.QueuePaused, queue.QueueResumed, queue.JobSubmitted, queue.JobResubmitted,
-			queue.JobChecked, queue.JobRebased, queue.JobVerifyStarted, queue.JobVerifyResult, queue.JobParked, queue.JobLanding, queue.JobRestarted, queue.JobVerifyInvalidated:
+			queue.JobChecked, queue.JobRebased, queue.JobVerifyStarted, queue.JobVerifyResult, queue.JobParked, queue.JobLanding, queue.JobRestarted, queue.JobVerifyInvalidated,
+			queue.QueueDrainStarted, queue.QueueDrainEnded:
 		}
 	}
 }

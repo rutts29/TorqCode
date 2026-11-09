@@ -15,9 +15,19 @@ import (
 	"github.com/rutts29/fleet/internal/lease"
 )
 
-// hookTimeout bounds the one round trip. It is below the handler timeout in the
+// hookTimeout bounds the one round trip once fleetd answers. With the retry for a
+// fleetd that is down (HookRetryMax at most) it stays below the handler timeout in the
 // generated settings, so a stuck daemon gets our message, not a generic failure.
 const hookTimeout = 5 * time.Second
+
+// HookRetryMax caps how long the hook waits for a fleetd that is down (config
+// daemon_retry, FLEET_DAEMON_RETRY): hookSettingsTimeout less a round trip and a margin.
+const HookRetryMax = 45 * time.Second
+
+// hookSettingsTimeout is the handler timeout Settings writes, in seconds. Settings files
+// generated before 0.1.0 say 10, so their hooks are killed by Claude Code after 10 s of
+// retrying, and still fail closed.
+const hookSettingsTimeout = 60
 
 // HookInput is the part of Claude Code's PreToolUse payload the hook reads.
 type HookInput struct {
@@ -90,6 +100,19 @@ func DenyReason(e lease.Edit) string {
 	return b.String()
 }
 
+// EvictedLine tells an agent which of its leases the human took back, by whom and why.
+func EvictedLine(ls []lease.Lease) string {
+	var b strings.Builder
+	for _, l := range ls {
+		if l.Evicted == nil {
+			continue
+		}
+		fmt.Fprintf(&b, "fleet: your lease %s on %s was evicted by the %s at %s (reason, written by the human: %q). ",
+			l.ID, strings.Join(l.Patterns(), " "), l.Evicted.By, l.Evicted.At.UTC().Format(time.RFC3339), l.Evicted.Reason)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // RunHook handles one PreToolUse call: one socket round trip and no git. It
 // writes a deny decision to out when the edit must not go ahead. Any error
 // means the check did not happen; the caller must then block (exit 2), because
@@ -109,8 +132,10 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	if real, err := filepath.EvalSymlinks(workspace); err == nil {
 		workspace = real // Claude Code hands us resolved paths
 	}
-	ctx, cancel := context.WithTimeout(ctx, hookTimeout)
+	ctx, cancel := context.WithTimeout(ctx, hookTimeout+c.Retry())
 	defer cancel()
+	var sink api.WarningSink // an eviction notice, if the human took a lease back
+	ctx = api.WithWarningSink(ctx, &sink)
 	rel, isEdit := EditTarget(in, workspace)
 	if !isEdit {
 		_, err := c.Call(ctx, "POST", "/v1/activity?hook=1", "", nil, nil) // hook=1: no look at the workspace on every tool call
@@ -130,5 +155,8 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	o.HookSpecificOutput.HookEventName = "PreToolUse"
 	o.HookSpecificOutput.PermissionDecision = "deny"
 	o.HookSpecificOutput.PermissionDecisionReason = DenyReason(*res.Edit)
+	if w := sink.Warning(); w != nil && len(w.Evicted) > 0 {
+		o.HookSpecificOutput.PermissionDecisionReason = EvictedLine(w.Evicted) + " " + o.HookSpecificOutput.PermissionDecisionReason
+	}
 	return json.NewEncoder(out).Encode(o)
 }

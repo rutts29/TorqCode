@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,33 @@ type Config struct {
 	// driving the CLI on a plain clone. Off, an agent can only name its own
 	// registered workspace and cannot point fleetd at any other directory.
 	AllowPathLanding bool `json:"allow_path_landing,omitempty"`
+
+	// DaemonRetry is how long the edit hook and the MCP server keep trying a fleetd that
+	// does not answer (a restart, an upgrade) before they fail closed: "30s" by default.
+	DaemonRetry string `json:"daemon_retry,omitempty"`
+	// LogLevel is fleetd's log level: debug, info (default), warn or error.
+	LogLevel string `json:"log_level,omitempty"`
+}
+
+// Retry is daemon_retry as a duration; the default when unset.
+func (c Config) Retry() (time.Duration, error) {
+	if c.DaemonRetry == "" {
+		return DefaultDaemonRetry, nil
+	}
+	d, err := time.ParseDuration(c.DaemonRetry)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("config daemon_retry %q: want a duration", c.DaemonRetry)
+	}
+	return d, nil
+}
+
+// Level is log_level as a slog level.
+func (c Config) Level() (slog.Level, error) {
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(cmpOr(c.LogLevel, "info"))); err != nil {
+		return 0, fmt.Errorf("config log_level %q: want debug, info, warn or error", c.LogLevel)
+	}
+	return l, nil
 }
 
 const ruleUnion = "union"

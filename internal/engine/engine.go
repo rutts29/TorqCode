@@ -25,7 +25,9 @@ import (
 // version named, instead of being replayed with events it does not know.
 //
 //	1  v0.0.1 to 0.0.3
-//	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); version 1 payloads are unchanged
+//	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); agent_revoked, lease_evicted,
+//	   queue_drain_started, queue_drain_ended, and the optional fields agent_registered.expires_at,
+//	   wait_started.at, lease.evicted (operations, review E1/E4); version 1 payloads are unchanged
 //
 // A version that changes the meaning of an old payload adds its upgrade step in decode.
 const (
@@ -101,7 +103,11 @@ func Open(ctx context.Context, log *eventlog.Log, p lease.Policy, clock func() t
 		return nil, err
 	}
 	e := &Engine{log: log, clock: clock, mono: time.Now, state: s, lastID: lastID, lastNow: lastAt, watch: map[string]chan struct{}{}}
-	for _, cmd := range []lease.Command{lease.Start{}, lease.Reap{}} {
+	cmds := []lease.Command{lease.Start{}, lease.Reap{}}
+	if s.Queue.Draining { // a drain is for one restart: the new daemon takes landings again
+		cmds = append(cmds, queue.Drain{By: "fleetd"})
+	}
+	for _, cmd := range cmds {
 		if _, err := e.Do(ctx, NewKey(), cmd, 0); err != nil {
 			return nil, fmt.Errorf("record daemon start: %w", err)
 		}
@@ -272,7 +278,7 @@ func (e *Engine) touches(ev Event) []string {
 		}
 	case lease.AgentRegistered, lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen,
 		lease.LeaseExpired, lease.LeaseDenied, lease.WaitStarted, lease.DeadlockVictim, lease.EditChecked, lease.EditWarned,
-		lease.EditWarnCleared, lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.Exported:
+		lease.EditWarnCleared, lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.Exported, lease.AgentRevoked, lease.LeaseEvicted:
 	}
 	return nil
 }
@@ -305,11 +311,11 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
 			continue
 		}
 		switch ev.Lease.Type {
-		case lease.AgentRegistered:
+		case lease.AgentRegistered, lease.AgentRevoked:
 			res.Agent = ev.Lease.Agent
 		case lease.LeaseGranted, lease.LeaseExtended:
 			res.Lease, res.Dropped = ev.Lease.Lease, ev.Lease.Dropped
-		case lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen:
+		case lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen, lease.LeaseEvicted:
 			l := e.state.Lease.Leases[ev.Lease.LeaseID]
 			res.Lease = &l
 		case lease.LeaseDenied:
@@ -348,6 +354,15 @@ func (e *Engine) now() time.Time {
 	}
 	e.lastNow, e.lastMono = n, m
 	return n
+}
+
+// SetPolicy applies a reloaded lease policy to every decision from now on. Safe live
+// because Apply never reads the policy: events carry absolute times, so the log
+// replays to the same state whatever policy was in force when it was written.
+func (e *Engine) SetPolicy(p lease.Policy) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.state.Lease.Policy = p
 }
 
 // View runs fn on the current state under the lock; fn must not keep it.

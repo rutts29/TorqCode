@@ -251,11 +251,15 @@ func genCommand(t *rapid.T, s *State) Command {
 		via := rapid.SampledFrom([]WarnVia{WarnCall, WarnSubmit, WarnCommit}).Draw(t, "via")
 		return WarnEdits{Agent: agent, Via: via, Paths: rapid.SliceOfNDistinct(rapid.SampledFrom(leasePats), 0, 3, rapid.ID[string]).Draw(t, "warned")}
 	default:
-		switch rapid.IntRange(0, 2).Draw(t, "other") {
-		case 0:
+		switch rapid.IntRange(0, 9).Draw(t, "other") {
+		case 0, 1:
 			return Start{}
-		case 1:
+		case 2, 3:
 			return Serve{}
+		case 4, 5, 6:
+			return Evict{LeaseID: leaseID, Reason: "operator"} // the human's controls (review E4)
+		case 7:
+			return Revoke{Agent: agent}
 		}
 		return EndWait{Agent: agent, Reason: string(Dropped)}
 	}
@@ -335,6 +339,14 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 				if b.Agent == cmd.Actor() {
 					t.Fatalf("%s named as blocking itself on %s", b.Agent, e.Path)
 				}
+			}
+		case LeaseEvicted: // only the human's Evict, only an active lease: never one in the landing lane
+			if _, ok := cmd.(Evict); !ok || s.Leases[ev.LeaseID].Status != Active || ev.Evicted == nil {
+				t.Fatalf("%T evicted %+v", cmd, s.Leases[ev.LeaseID])
+			}
+		case AgentRevoked:
+			if _, ok := cmd.(Revoke); !ok {
+				t.Fatalf("%T revoked %s", cmd, ev.Agent)
 			}
 		case EditWarned, EditWarnCleared:
 			if ev.Agent != cmd.Actor() {

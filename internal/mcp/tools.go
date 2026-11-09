@@ -498,6 +498,11 @@ func denied(d lease.Denial, tool string, jobs map[string]string, now time.Time) 
 		next = fmt.Sprintf("Waiting would deadlock with %s. Land or release what you hold (land_submit or lease_release), then call %s again.", holders(d.Blockers), tool)
 	case lease.NotHolder:
 		next = "That lease belongs to another agent. Call lease_acquire to get your own."
+	case lease.EvictedReason:
+		if d.Evicted != nil {
+			data["evicted"] = d.Evicted
+		}
+		next = "The human evicted that lease (who, why and when are in evicted): stop editing its paths. Call lease_acquire if you still need them; board_intents shows who holds them now."
 	case lease.NotActive:
 		next = "That lease is not active: if it is frozen, call land_wait on its job first; if it was released or expired, call lease_acquire."
 	case lease.RootGlob:

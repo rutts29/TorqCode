@@ -24,6 +24,7 @@ const (
 	Frozen   Status = "frozen"   // its change is in the landing queue: live, no TTL, not the agent's to release (review A3)
 	Released Status = "released" // terminal
 	Expired  Status = "expired"  // terminal: TTL lapsed and someone needed the paths, or the reaper saw it
+	Evicted  Status = "evicted"  // terminal: the human took it back (fleet lease evict)
 )
 
 // canMove is the transition table. Released and Expired are terminal, so an
@@ -31,10 +32,10 @@ const (
 func canMove(from, to Status) bool {
 	switch from {
 	case Active:
-		return to == Frozen || to == Released || to == Expired
+		return to == Frozen || to == Released || to == Expired || to == Evicted
 	case Frozen:
 		return to == Active || to == Released
-	case Released, Expired:
+	case Released, Expired, Evicted:
 		return false
 	}
 	return false
@@ -65,6 +66,41 @@ type Lease struct {
 	Epoch     uint64    `json:"epoch"` // fencing token: bumped on grant and on every extension
 	ExpiresAt time.Time `json:"expires_at"`
 	Status    Status    `json:"status"`
+	Evicted   *Eviction `json:"evicted,omitempty"` // evicted: by whom, why, when
+}
+
+// Eviction is the human taking a lease back: what its holder is told on its next call.
+type Eviction struct {
+	By     string    `json:"by"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+}
+
+// Token is how an agent's token stands, when it can end: an expiry set at registration,
+// or the human's revocation. A token with neither has no entry.
+type Token struct {
+	Expires time.Time `json:"expires,omitzero"`
+	Revoked time.Time `json:"revoked,omitzero"`
+}
+
+// TokenEnd says whether a token still authenticates, and if not, why.
+type TokenEnd string
+
+const (
+	TokenValid   TokenEnd = ""
+	TokenRevoked TokenEnd = "revoked"
+	TokenExpired TokenEnd = "expired"
+)
+
+// Ended says whether the token no longer authenticates at now, and why.
+func (t Token) Ended(now time.Time) TokenEnd {
+	switch {
+	case !t.Revoked.IsZero():
+		return TokenRevoked
+	case !t.Expires.IsZero() && !now.Before(t.Expires):
+		return TokenExpired
+	}
+	return TokenValid
 }
 
 // Live is the only definition of liveness. A missing expiry counts as
@@ -75,7 +111,7 @@ func (l Lease) Live(now time.Time) bool {
 		return true
 	case Active:
 		return !l.ExpiresAt.IsZero() && l.ExpiresAt.After(now)
-	case Released, Expired:
+	case Released, Expired, Evicted:
 		return false
 	}
 	return false
@@ -127,6 +163,7 @@ type Wait struct {
 	Until    time.Time `json:"until,omitzero"`    // the ticket lapses here: one lease TTL after its agent's last call
 	Request  *Lease    `json:"request,omitempty"` // what to grant: no ID for an acquire, the lease's ID for an extend
 	Dropped  []string  `json:"dropped,omitempty"` // hot files left out of the request
+	Since    time.Time `json:"since,omitzero"`    // when the ticket was taken (zero in logs from before 0.1.0)
 }
 
 // Live says whether the ticket still holds its place. A wait from before tickets had
@@ -159,6 +196,9 @@ type State struct {
 	// Warned is what the early warning currently reports per agent, with when each
 	// path was first seen outside a lease. It is what makes "first detection" a fact.
 	Warned map[string]map[string]time.Time
+	Tokens map[string]Token // agent -> its token's expiry or revocation, for agents that have either
+	// Evicted is, per agent, its leases the human evicted since its last grant: what its calls are told.
+	Evicted map[string][]string
 
 	// Indexes, kept by Apply from Status alone (never the clock), so a decision
 	// costs what is open now and not every lease ever granted.
@@ -172,7 +212,7 @@ type litRef struct{ lit, id string }
 
 // NewState returns the empty state a replay starts from.
 func NewState(p Policy) *State {
-	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Ended: map[uint64]TicketEnd{}, Warned: map[string]map[string]time.Time{}, byToken: map[string]string{}, open: map[string]map[string]struct{}{}, lits: map[string]int{}}
+	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Ended: map[uint64]TicketEnd{}, Warned: map[string]map[string]time.Time{}, Tokens: map[string]Token{}, Evicted: map[string][]string{}, byToken: map[string]string{}, open: map[string]map[string]struct{}{}, lits: map[string]int{}}
 }
 
 // ErrCorrupt means an event cannot follow the state it is applied to.
@@ -187,6 +227,25 @@ func (s *State) Apply(ev Event) error {
 			return fmt.Errorf("%w: register %q", ErrCorrupt, ev.Agent)
 		}
 		s.Agents[ev.Agent], s.byToken[ev.TokenSHA256] = ev.TokenSHA256, ev.Agent
+		if !ev.ExpiresAt.IsZero() {
+			s.Tokens[ev.Agent] = Token{Expires: ev.ExpiresAt}
+		}
+	case AgentRevoked:
+		t, ok := s.Tokens[ev.Agent]
+		if _, known := s.Agents[ev.Agent]; !known || (ok && !t.Revoked.IsZero()) {
+			return fmt.Errorf("%w: revoke %q", ErrCorrupt, ev.Agent)
+		}
+		t.Revoked = ev.At
+		s.Tokens[ev.Agent] = t
+	case LeaseEvicted:
+		l := s.Leases[ev.LeaseID]
+		if err := s.move(ev.LeaseID, Evicted, time.Time{}); err != nil || ev.Evicted == nil {
+			return fmt.Errorf("%w: evict %s", ErrCorrupt, ev.LeaseID)
+		}
+		s.Epoch++ // the fence moves: whatever the holder has under the old epoch is stale
+		l.Status, l.Epoch, l.Evicted = Evicted, s.Epoch, ev.Evicted
+		s.Leases[l.ID] = l
+		s.Evicted[l.Agent] = append(s.Evicted[l.Agent], l.ID)
 	case DaemonStarted:
 		for a, w := range s.Waits {
 			if w.Request == nil { // logged before tickets: a wait that was its connection's, gone with it
@@ -202,6 +261,9 @@ func (s *State) Apply(ev Event) error {
 			return fmt.Errorf("%w: %s %s", ErrCorrupt, ev.Type, ev.Lease.ID)
 		}
 		s.Epoch = ev.Lease.Epoch
+		if ev.Type == LeaseGranted && ev.Ticket == 0 {
+			delete(s.Evicted, ev.Lease.Agent) // the agent asked and got a new lease: that reply told it
+		}
 		if ev.Ticket != 0 {
 			s.Ended[ev.Ticket] = TicketEnd{Agent: ev.Lease.Agent, Reason: Granted, LeaseID: ev.Lease.ID}
 		}
@@ -248,7 +310,7 @@ func (s *State) Apply(ev Event) error {
 			return fmt.Errorf("%w: ticket %d after %d", ErrCorrupt, t, s.Tickets)
 		}
 		s.Tickets = t
-		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns, Ticket: t, Until: ev.ExpiresAt, Request: ev.Lease, Dropped: ev.Dropped}
+		s.Waits[ev.Agent] = Wait{Patterns: ev.Patterns, Ticket: t, Until: ev.ExpiresAt, Request: ev.Lease, Dropped: ev.Dropped, Since: ev.At}
 	case WaitEnded:
 		if w, ok := s.Waits[ev.Agent]; ok {
 			s.Ended[w.Ticket] = TicketEnd{Agent: ev.Agent, Reason: Reason(ev.Reason)}
@@ -426,7 +488,7 @@ func (s *State) move(id string, to Status, expires time.Time) error {
 	if !ok || !canMove(l.Status, to) {
 		return fmt.Errorf("%w: lease %s cannot move to %s", ErrCorrupt, id, to)
 	}
-	if to == Released || to == Expired {
+	if to == Released || to == Expired || to == Evicted {
 		s.track(l, false)
 	}
 	l.Status = to

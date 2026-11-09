@@ -50,6 +50,7 @@ type (
 	}
 	QueueStatus struct {
 		Paused     bool             `json:"paused"`
+		Draining   bool             `json:"draining,omitempty"`
 		TrunkMoved *queue.TrunkMove `json:"trunk_moved,omitempty"`
 		Trunk      string           `json:"trunk"`
 		Lane       []queue.Job      `json:"lane"` // non-terminal jobs, oldest first; the first is the one being worked on
@@ -288,7 +289,7 @@ func (s *server) queueView() QueueStatus {
 	st := QueueStatus{Lane: []queue.Job{}}
 	s.e.View(func(es *engine.State, _ time.Time, _ int64) {
 		q := es.Queue
-		st.Paused, st.TrunkMoved, st.Trunk = q.Paused, q.TrunkMoved, q.Trunk
+		st.Paused, st.TrunkMoved, st.Trunk, st.Draining = q.Paused, q.TrunkMoved, q.Trunk, q.Draining
 		for _, id := range q.Lane {
 			st.Lane = append(st.Lane, q.Jobs[id])
 		}
@@ -357,6 +358,7 @@ func (s *server) digest(w http.ResponseWriter, r *http.Request) {
 func (s *server) humanOnly(w http.ResponseWriter, r *http.Request) bool {
 	switch authz := r.Header.Get("Authorization"); {
 	case s.isHuman(authz):
+		setCaller(r, "human")
 		return true
 	case authz == "":
 		s.fail(w, r, http.StatusUnauthorized, errors.New("this needs a human: on the host, fleet reads .fleet/human.token"))

@@ -33,6 +33,10 @@ const (
 	// JobVerifyInvalidated sends a job built on an unlanded job back to checked, because
 	// that job will not land as the commit this one was verified on.
 	JobVerifyInvalidated EventType = "job_verify_invalidated"
+	// A drain (review E1): the lane finishes its jobs and refuses new ones until the
+	// next daemon start, which ends it, or until the human ends it.
+	QueueDrainStarted EventType = "queue_drain_started"
+	QueueDrainEnded   EventType = "queue_drain_ended"
 )
 
 // IsEvent reports whether a logged event type belongs to the queue.
@@ -208,10 +212,17 @@ type (
 		Accept bool
 		Tip    string
 	}
+	// Drain starts (On) or ends a drain. By is "human", or "fleetd" ending it at start.
+	Drain struct {
+		On bool
+		By string
+	}
 )
 
 func (c Submit) Actor() string { return c.Agent }
 func (Submit) queueCommand()   {}
+func (c Drain) Actor() string  { return c.By }
+func (Drain) queueCommand()    {}
 
 var (
 	ErrUnknownJob = errors.New("unknown job")
@@ -221,6 +232,8 @@ var (
 	// ErrNotYet: behind the head, a rebase that does not build on the job ahead, or
 	// whose outcome holds only on that job's commit, waits until the job is the head.
 	ErrNotYet = errors.New("job waits for the jobs ahead of it")
+	// ErrDraining refuses a new landing while fleetd drains for a restart.
+	ErrDraining = errors.New("fleetd is draining for a restart: the lane finishes the jobs it has and takes no new ones; retry land_submit after fleetd restarts")
 )
 
 // Decide returns the events a command produces against state at time now.
@@ -333,6 +346,14 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 			return []Event{{Type: QueueResumed, At: at}}, nil
 		}
 		return nil, nil
+	case Drain:
+		if c.On == s.Draining {
+			return nil, nil
+		}
+		if c.On {
+			return []Event{{Type: QueueDrainStarted, At: at}}, nil
+		}
+		return []Event{{Type: QueueDrainEnded, At: at}}, nil
 	default:
 		return nil, fmt.Errorf("unknown queue command %T", cmd)
 	}
@@ -371,7 +392,7 @@ func (s *State) invalidateBehind(evs []Event, at time.Time) []Event {
 		case JobRebased:
 			why = fmt.Sprintf("%s was rebased onto %s", ev.Job, ev.Base)
 		case TrunkInitialized, TrunkMovedEvent, QueuePaused, QueueResumed, JobSubmitted, JobResubmitted, JobChecked,
-			JobVerifyStarted, JobVerifyResult, JobParked, JobLanding, JobLanded, JobVerifyInvalidated:
+			JobVerifyStarted, JobVerifyResult, JobParked, JobLanding, JobLanded, JobVerifyInvalidated, QueueDrainStarted, QueueDrainEnded:
 			continue
 		}
 		pos := slices.Index(s.Lane, ev.Job) // every job these events name is in the lane
@@ -399,6 +420,9 @@ func (s *State) submit(c Submit, leases *lease.State, at time.Time) ([]Event, er
 		if j := s.Jobs[id]; j.Agent == c.Agent && j.Candidate == c.Candidate && j.State != Rejected {
 			return []Event{job(JobResubmitted, j, at)}, nil
 		}
+	}
+	if s.Draining { // after the dedupe: a job it already has is not a new landing
+		return nil, ErrDraining
 	}
 	l, ok := leases.Leases[c.LeaseID]
 	if !ok {

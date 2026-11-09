@@ -79,7 +79,7 @@ func Settings(bin string) ([]byte, error) {
 			"matcher": hookMatcher,
 			"hooks": []any{map[string]any{
 				"type": "command", "command": bin, "args": []string{"hook", "pre-tool-use"},
-				"timeout": 10, "onFailure": "block",
+				"timeout": hookSettingsTimeout, "onFailure": "block",
 			}},
 		}}},
 	}, "", "  ")

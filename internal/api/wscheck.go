@@ -68,6 +68,8 @@ type Warning struct {
 	OutOfLease []string `json:"out_of_lease"`
 	More       int      `json:"more,omitempty"` // how many more paths the cap left out
 	Next       string   `json:"next"`
+	// Evicted lists the caller's leases the human took back since its last grant (review E4).
+	Evicted []lease.Lease `json:"evicted,omitempty"`
 }
 
 // WorkspaceCheck is the reply of POST /v1/workspace/check.
@@ -389,7 +391,7 @@ func warnNext(leases []lease.Lease) string {
 			active = l.ID
 		case lease.Frozen:
 			frozen = l.ID
-		case lease.Released, lease.Expired:
+		case lease.Released, lease.Expired, lease.Evicted:
 		}
 	}
 	switch {
@@ -463,16 +465,23 @@ func (s *server) lookAtWorkspace(ctx context.Context, agent string, via lease.Wa
 // warnOnReply puts the warning on a reply to an agent's call. The edit hook's routes
 // are left out: the hook runs on every tool call in a few milliseconds, and it has
 // its own answer.
+// An eviction notice rides on every reply to the agent, the hook's included: it is one map read.
 func (s *server) warnOnReply(w http.ResponseWriter, r *http.Request) {
-	if s.check == nil || r.Context().Err() != nil || r.URL.Path == "/v1/edits/check" || r.URL.Path == "/v1/workspace/check" ||
-		(r.URL.Path == "/v1/activity" && r.URL.Query().Get("hook") != "") {
+	sl := slot(r) // set by auth: only an agent's call that authenticated gets warnings
+	agent := sl.who
+	if !sl.agent || r.Context().Err() != nil {
 		return
 	}
-	agent := s.tokenAgent(r)
-	if agent == "" {
-		return
+	warning := sl.evicted
+	if s.check != nil && r.URL.Path != "/v1/edits/check" && r.URL.Path != "/v1/workspace/check" &&
+		!(r.URL.Path == "/v1/activity" && r.URL.Query().Get("hook") != "") {
+		if ws := s.lookAtWorkspace(r.Context(), agent, lease.WarnCall); ws != nil {
+			if warning != nil {
+				ws.Evicted = warning.Evicted
+			}
+			warning = ws
+		}
 	}
-	warning := s.lookAtWorkspace(r.Context(), agent, lease.WarnCall)
 	if warning == nil {
 		return
 	}

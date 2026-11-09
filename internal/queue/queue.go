@@ -176,6 +176,7 @@ type TrunkMove struct {
 type State struct {
 	Trunk      string         // what trunk's tip should be: the init SHA, the last landing, or an accepted move
 	Paused     bool           // a human asked
+	Draining   bool           // a human asked: the lane finishes what it has and takes no new submit until restart
 	TrunkMoved *TrunkMove     // set until a human accepts it
 	Jobs       map[string]Job // every job ever submitted: a history looked up by id, never scanned per command
 	Lane       []string       // non-terminal jobs, oldest first; only Lane[0] is ever worked on
@@ -263,6 +264,9 @@ func (s *State) Apply(ev Event) error {
 		return nil
 	case JobResubmitted:
 		return nil // the record is the point
+	case QueueDrainStarted, QueueDrainEnded:
+		s.Draining = ev.Type == QueueDrainStarted
+		return nil
 	case JobSubmitted:
 		if known {
 			return fmt.Errorf("%w: job %s submitted twice", ErrCorrupt, ev.Job)

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,14 +26,20 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(log); err != nil {
+	level := new(slog.LevelVar) // config log_level, changed live by a reload
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if err := run(log, level); err != nil {
 		log.Error("fleetd stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(log *slog.Logger, level *slog.LevelVar) error {
+	// SIGHUP reloads the config and never stops the daemon: taken from the first moment,
+	// so one sent while fleetd is still starting waits for the reloader instead of killing it.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
 	dir := flag.String("dir", os.Getenv("FLEET_DIR"), "the .fleet directory (default $FLEET_DIR)")
 	ttl := flag.Duration("lease-ttl", 0, "lease TTL; overrides config.json")
 	flag.Parse()
@@ -51,6 +58,15 @@ func run(log *slog.Logger) error {
 	}
 	policy, err := cfg.Policy(*ttl)
 	if err != nil {
+		return err
+	}
+	lv, err := cfg.Level()
+	if err != nil {
+		return err
+	}
+	level.Set(lv)
+	live := &liveConfig{dir: *dir, ttl: *ttl, cfg: cfg, eng: nil, level: level, log: log}
+	if live.retry, err = cfg.Retry(); err != nil {
 		return err
 	}
 
@@ -111,7 +127,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human}
+	live.eng = eng
+	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human,
+		Reload: live.reload, DaemonRetry: live.daemonRetry}
 	srv := &http.Server{Handler: api.Handler(eng, log, opts), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)
 	landed := make(chan error, 1)
@@ -119,6 +137,18 @@ func run(log *slog.Logger) error {
 	go func() { errc <- eng.RunReaper(ctx, min(policy.TTL/10, 30*time.Second)) }()
 	go func() { landed <- land.Run(ctx) }()
 	log.Info("fleetd listening", "socket", sock, "lease_ttl", policy.TTL, "pid", os.Getpid())
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				if _, err := live.reload(); err != nil {
+					log.Error("reload refused, the running config stays", "err", err)
+				}
+			}
+		}
+	}()
 
 	select {
 	case <-ctx.Done():
@@ -179,4 +209,89 @@ func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger)
 		}
 	}
 	return l, nil
+}
+
+// liveConfig is the config a running fleetd can change: a reload (SIGHUP, `fleet reload`)
+// re-reads config.json and applies the settings that are safe live; the rest wait for a restart.
+type liveConfig struct {
+	dir   string
+	ttl   time.Duration // --lease-ttl, which outranks the file
+	eng   *engine.Engine
+	level *slog.LevelVar
+	log   *slog.Logger
+
+	mu    sync.Mutex
+	cfg   api.Config
+	retry time.Duration
+}
+
+func (l *liveConfig) daemonRetry() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.retry
+}
+
+// reload applies lease_ttl, lease_wait, max_patterns (the lease policy: Apply never reads
+// it, so the log replays the same whatever was in force), daemon_retry and log_level.
+// Everything else is reported as needing a restart and left as it was started: paths
+// fleetd has open, the hot files (the lander holds its own copy of their rules), and
+// the verifier's settings, which the lander and the verifier read without a lock.
+func (l *liveConfig) reload() (api.ReloadReport, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rep := api.ReloadReport{Changed: []string{}, NeedsRestart: []string{}}
+	next, err := api.LoadConfig(l.dir)
+	if err != nil {
+		return rep, err
+	}
+	policy, err := next.Policy(l.ttl)
+	if err != nil {
+		return rep, err
+	}
+	lv, err := next.Level()
+	if err != nil {
+		return rep, err
+	}
+	retry, err := next.Retry()
+	if err != nil {
+		return rep, err
+	}
+	old := l.cfg
+	note := func(list *[]string, name string, from, to any) {
+		if fmt.Sprint(from) != fmt.Sprint(to) {
+			*list = append(*list, fmt.Sprintf("%s: %v -> %v", name, from, to))
+		}
+	}
+	if l.ttl == 0 {
+		note(&rep.Changed, "lease_ttl", old.LeaseTTL, next.LeaseTTL)
+	} else {
+		note(&rep.NeedsRestart, "lease_ttl (fleetd runs with --lease-ttl)", old.LeaseTTL, next.LeaseTTL)
+	}
+	note(&rep.Changed, "lease_wait", old.LeaseWait, next.LeaseWait)
+	note(&rep.Changed, "max_patterns", old.MaxPatterns, next.MaxPatterns)
+	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
+	note(&rep.Changed, "log_level", old.LogLevel, next.LogLevel)
+	for _, f := range []struct {
+		name     string
+		from, to any
+	}{
+		{"socket_path", old.Socket, next.Socket}, {"hot_files", old.HotFiles, next.HotFiles}, {"hot_file_rules", old.HotFileRules, next.HotFileRules},
+		{"verify_width", old.VerifyWidth, next.VerifyWidth}, {"verify_timeout", old.VerifyTimeout, next.VerifyTimeout},
+		{"verify_cpus", old.VerifyCPUs, next.VerifyCPUs}, {"verify_memory", old.VerifyMemory, next.VerifyMemory}, {"verify_pids", old.VerifyPids, next.VerifyPids},
+		{"verify_work_tmpfs", old.VerifyWorkTmpfs, next.VerifyWorkTmpfs}, {"verifier_tag", old.VerifierTag, next.VerifierTag},
+		{"verifier_dir", old.VerifierDir, next.VerifierDir}, {"verifier_command", old.VerifierCommand, next.VerifierCommand},
+		{"test_paths", old.TestPaths, next.TestPaths}, {"test_slot_lock", old.TestSlotLock, next.TestSlotLock},
+		{"allow_path_landing", old.AllowPathLanding, next.AllowPathLanding},
+	} {
+		note(&rep.NeedsRestart, f.name, f.from, f.to)
+	}
+	// What needs a restart keeps its started value, also in the policy: the hot files.
+	cur := l.cfg
+	cur.LeaseTTL, cur.LeaseWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
+	policy.HotFiles = old.HotFiles
+	l.eng.SetPolicy(policy)
+	l.level.Set(lv)
+	l.cfg, l.retry = cur, retry
+	l.log.Info("config reloaded", "changed", rep.Changed, "needs_restart", rep.NeedsRestart)
+	return rep, nil
 }

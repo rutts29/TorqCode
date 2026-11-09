@@ -540,6 +540,7 @@ as closed lease acquire --goal "closed" --path rich/bar.py --json >/dev/null
 BEFORE_BAR=$(sha256sum "$(ws closed)/rich/bar.py" | cut -d' ' -f1)
 EVENTS_BEFORE=$("$FLEET" status --json | jq .last_event_id)
 stop_daemon
+export FLEET_DAEMON_RETRY=0 # this step shows the fail-closed answer itself; the bounded retry is proven in operations.sh
 set +e
 printf '{"tool_name":"Edit","tool_input":{"file_path":"%s/rich/bar.py"}}' "$(ws closed)" | env FLEET_TOKEN="${TOK[closed]}" FLEET_WORKSPACE_DIR="$(ws closed)" "$FLEET" hook pre-tool-use >"$OUT/closed.out" 2>"$OUT/closed.err"
 RC=$?
@@ -560,6 +561,7 @@ stub_session closed "$OUT/closed.json" 18732
 python3 "$LOGQ" seen "$OUT/closed.req.jsonl" >"$OUT/closed.seen.json"
 check "in a real CLI session the edit, the write and the shell call are all blocked" '[.[] | select(.id=="t_edit" or .id=="t_write" or .id=="t_bash") | select(.is_error and (.text | contains("it is blocked")))] | length == 3' "$OUT/closed.seen.json"
 eq "the file did not change" "$(sha256sum "$(ws closed)/rich/bar.py" | cut -d' ' -f1)" "$BEFORE_BAR"
+unset FLEET_DAEMON_RETRY
 start_daemon
 "$FLEET" status --json >"$OUT/after.json"
 check "fleetd restarted and replayed the log" ".last_event_id > $EVENTS_BEFORE" "$OUT/after.json"

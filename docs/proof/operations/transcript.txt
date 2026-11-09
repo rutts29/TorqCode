@@ -1,0 +1,158 @@
+
+== 0. build both binaries from this tree; a fresh copy of Rich; fleet init; agents and workspaces
+   ok: built fleet 061e44db81c5  fleetd 7100c9ce3ddc  
+   ok: the upstream clone is untouched (no fleet remote) (0)
+   ok: config: stub verifier, lease_wait 5m, daemon_retry 8s
+   ok: fleetd up on /home/dev/fleet/.work/proof-ops/s/rich/.fleet/fleetd.sock (pid 3916752)
+   ok: agents set up with real workspaces: alice bob erin frank dave
+
+== 1. E1: the hook and the MCP server wait for a fleetd that is down, within a bound, then fail closed
+   ok: fleetd up: a Bash call passes the hook (0)
+   (a) clean stop: the socket is removed (ENOENT); fleetd comes back 3 s later, inside the 8 s bound
+   ok: socket gone
+   hook: exit 0 after 3.157798552 s; stderr: fleet: waiting for fleetd (Post "http://fleetd/v1/edits/check": dial unix /home/dev/fleet/.work/proof-ops/s/rich/.fleet/fleetd.sock: connect: no such file or directory): 0s of up to 8s
+   ok: the hook answered once fleetd was back (exit 0) (0)
+   ok: it waited 3.157798552 s: from the stop until fleetd answered
+   ok: it said why it was slow, on stderr
+   ok: and the edit itself got fleetd's real decision (deny: no lease on rich/table.py)
+   (b) kill -9: a stale socket file stays (ECONNREFUSED); fleetd does not come back
+   ok: stale socket present
+   hook: exit 2 after 8.032467581 s; stderr: could not check this call with fleetd, so it is blocked: fleetd is down: nothing answered on /home/dev/fleet/.work/proof-ops/s/rich/.fleet/fleetd.sock for 8s (Post "http://fleetd/v1/activity?hook=1": dial unix /home/dev/fleet/.work/proof-ops/s/rich/.fleet/fleetd.sock: connect: connection refused). Retrying will not help until fleetd is back: end your turn and report this
+   ok: the hook fails closed (exit 2: Claude Code blocks the call) (2)
+   ok: only after the bound (8.032467581 s)
+   ok: the reason names the daemon being down
+   ok: and the cause
+   (c) the MCP server: a tools/call made while fleetd is down is answered once it is back
+   ok: board_intents answered after fleetd came back, not an error
+   ok: the MCP server logged its wait on stderr
+
+== 2. E1: drain. The landing in flight finishes, new submits are refused, leases keep working; a restart ends it
+   ok: alice submits under L1 (202)
+   ok: J1 is verifying
+   fleet drain: draining: 1 job(s) in the lane finish first (head J1 is verifying); new land_submit calls are refused
+   ok: drain names the job that finishes first
+   ok: health says draining
+   ok: a new land_submit while draining is refused (503)
+   ok: with the reason and what to do
+   ok: retry after the restart
+   ok: bob's lease is still active (the refused submit froze nothing)
+   ok: bob's calls still renew (activity) (200)
+   ok: and release works while draining (200)
+   ok: drain --wait is waiting on J1
+   ok: drain --wait returned when the lane emptied
+   ok: the in-flight landing finished (landed)
+   ok: the drain is an event in the log, by the human
+   ok: after the restart: not draining
+   ok: the start ended it, on record, by fleetd
+   ok: a second drain
+   ok: fleet drain --off ends it without a restart
+   ok: queue_drain_ended by the human
+   ok: bob's refused landing is accepted after the drain ended (202)
+   ok: J2 is landed
+
+== 3. E1: config reload. SIGHUP changes the lease wait cap, visible in the next denial; unsafe settings wait for a restart
+   ok: lease_wait before (5m0s)
+   fleetd.log: time=2026-11-09T23:11:17.508Z level=INFO msg="config reloaded" changed="[lease_wait: 5m -> 3s log_level:  -> debug]" needs_restart="[verify_width: 0 -> 2]"
+   ok: the reload is logged with what changed
+   ok: the log level changed live
+   ok: verify_width is reported as needing a restart, and left alone
+   ok: SIGHUP did not stop fleetd (same pid, answering) (true)
+   ok: status serves the new cap (3s)
+   erin asked to wait 60 s for rich/console.py (held by dave, L4): HTTP 409 after 3.184280701 s
+   ok: the next denial came at the new cap (409)
+   ok: blocked 3.184280701 s: the reloaded 3 s cap, not 5 min and not the 60 s asked
+   ok: it names the holder and keeps erin's place
+   fleet reload: changed: lease_wait: 3s -> 5m, log_level: debug -> info needs restart: verify_width: 0 -> 2 
+   ok: fleet reload (human token) applies the same way
+   ok: agents cannot reload (403)
+
+== 4. E4: lease eviction. Recorded with the reason; the holder is told; the epoch moves; a late landing is refused
+   fleet lease evict: evicted L5 of alice (epoch now 6) on rich/style.py; alice is told on its next call
+   ok: the fencing epoch moved: 5 -> 6
+   ok: lease_evicted is in the log, by the human, with the reason
+   ok: the lease is off the board
+   hook deny reason: fleet: your lease L5 on rich/style.py was evicted by the human at 2026-11-09T23:11:21Z (reason, written by the human: "alice is looping on rich/style.py"). fleet: rich/style.py is not covered by a lease you hold. Call lease_acquire with a g
+   ok: alice's next call (the edit hook) is told who evicted it and why
+   ok: with the reason
+   ok: every reply to alice carries the notice (X-Fleet-Warning)
+   ok: a late landing under the evicted lease is refused (409)
+   ok: naming the eviction
+   ok: J3 is verifying
+   ok: a frozen lease is not evicted (409)
+   ok: the refusal names its job in the lane
+   ok: J3 is landed
+   ok: agents cannot evict (403)
+
+== 5. E4: token revocation and expiry. Refused by name; the agent's leases run out by TTL, its queued jobs stay
+   ok: J4 is verifying
+   fleet agent revoke bob: revoked bob: its calls get 401 from now on   its live leases run out by TTL (evict one to free it now): L8 (until 23:41:22), L9 (until 23:41:22)   its queued jobs stay in the lane: J4 
+   ok: revoke reports bob's active lease left to its TTL
+   ok: and bob's queued job staying in the lane
+   ok: bob's token is refused (401)
+   ok: by name: revoked
+   ok: the hook fails closed for bob (exit 2) (2)
+   ok: saying it was revoked
+   ok: bob's active lease stays live until its TTL (documented choice)
+   ok: J4 is landed
+   ok: bob's job, queued before the revoke, landed: its commit was fleetd's already (97eb2b04f68e99101767f4cf818a7f10aa6b091e)
+   ok: agent_revoked is in the log, by the human
+   ok: carol, set up with --ttl 6s, works at first (200)
+   ok: her registration carries the expiry
+   ok: after 6 s carol's token is refused (401)
+   ok: by name: expired
+   ok: agents cannot revoke (403)
+
+== 6. E4: fleet gc. Dry run, then apply; nothing a queued or running job references is touched
+   ok: J5 is verifying
+   J5 is verifying: base 97eb2b04f68e, rebased 1b3f42dcc466, refs refs/fleet/cand/J5 refs/fleet/rebased/J5 
+   planted: baselines for J5's base and rebased commits, an orphan, a .tmp, two pending; deps: one 30 days old, one new, one half-built
+   fleet gc (dry run): {"refs":8,"refs_kept":["refs/fleet/cand/J5","refs/fleet/rebased/J5"],"baselines":["1111111111111111111111111111111111111111","3333333333333333333333333333333333333333"],"baselines_kept":["1b3f42dcc466d5138ba9e909517d8d997aec955b","97eb2b04f68e99101767f4cf818a7f10aa6b091e","1b3f42dcc466d5138ba9e909517d8d997aec955b"],"deps_skipped":"1 job(s) in the lane: a dependency cache in use cannot be told apart, so none is removed until the lane is empty"}
+   ok: the dry run lists the 8 refs of landed or rejected jobs, not J5's
+   ok: it lists the orphan baselines, not those of J5's commits, and never a .tmp
+   ok: dependency caches are skipped while J5 is in the lane
+   ok: the dry run deleted nothing (5001b2fb512d67230520884ee06d3458  -)
+   fleet gc --apply: removed 8 landing ref(s) of landed or rejected jobs (kept 2 of jobs in the lane) removed 2 baseline(s), 0.0 MiB (kept 3) dependency caches: skipped: 1 job(s) in the lane: a dependency cache in use cannot be told apart, so none is removed until the lane is empty 
+   ok: after apply only J5's refs are left (refs/fleet/cand/J5 refs/fleet/rebased/J5 )
+   ok: kept: J5's base and rebased baselines (both dirs), the .tmp, every dependency cache
+   ok: removed: the orphan baselines
+   ok: no trash left behind (0)
+   ok: J5 is still verifying, untouched (verifying)
+   ok: J5 is landed
+   fleet gc --apply --deps-age 24h, lane empty: {"refs":["refs/fleet/cand/J5","refs/fleet/rebased/J5"],"deps":["oldkey0000000000"],"deps_kept":["newkey0000000000"],"deps_bytes":100000}
+   ok: with the lane empty, the 30-day-old cache goes; the new one and the half-built one stay
+   ok: on disk too
+   ok: now that J5 landed, its refs go
+   ok: trunk is intact (git fsck) (0)
+   ok: agents cannot gc (403)
+
+== 7. E4: observability. Health with no token; the agent on every request log line; wait start times on the board
+   GET /v1/health (no token): {"ok":true,"last_event_id":84,"draining":false,"paused":false,"trunk_moved":false,"lane":0,"now":"2026-11-09T23:11:34.189327409Z"}
+   ok: health: ok, last event id, lane, draining
+   ok: and no agent names
+   fleetd.log: time=2026-11-09T23:11:34.255Z level=INFO msg=request method=GET path=/v1/status status=200 agent=dave
+   ok: the request line carries the agent
+   ok: and the human's calls say agent=human
+   ok: erin's ticket on the board started at 2026-11-09T23:11:17.815Z
+   ok: fleet board shows how long erin has waited
+
+== 8. kill -9 in the middle: drain on, a landing in flight, an evicted lease, a revoked token, a waiting ticket
+   ok: J6 is verifying
+   ok: draining, J6 in flight
+   ok: frank is told of the eviction before the crash
+   ok: kill -9 fleetd
+   ok: the board replays identical (leases, tickets, wait start times) (971aeeac39cd475ae30467e3518c1d82  -)
+   ok: erin's ticket kept its start time
+   ok: frank is still told of the eviction after the replay
+   ok: frank's next call is an acquire, granted (200)
+   ok: and that very reply still carries the notice (read before the grant)
+   ok: once a granted reply has told frank, later replies do not repeat it (0)
+   ok: bob's revoked token is still refused (401)
+   ok: by name
+   ok: the restart ended the drain, on record
+   ok: queue_drain_ended by fleetd
+   ok: J6 is landed
+   ok: trunk's tip is J6's commit (e836aa60e2097bfb6a24cbeccce0d6089d863324)
+
+== summary
+   runtime: 45 s; verifier: stub (verifier_command), 7 verification(s)
+ALL ASSERTIONS PASSED

@@ -37,24 +37,29 @@ const (
 	WorkspaceDestroyed EventType = "workspace_destroyed"
 	// A human pushed trunk to a branch of their remote (`fleet export`). The record is the point.
 	Exported EventType = "exported"
+	// The human's controls (review E4): a token revoked, a lease taken back.
+	AgentRevoked EventType = "agent_revoked"
+	LeaseEvicted EventType = "lease_evicted"
 )
 
 // Event is one fact. Type says which fields are set; the rest stay empty.
 type Event struct {
 	Type        EventType `json:"-"`
 	Agent       string    `json:"agent,omitempty"`
+	At          time.Time `json:"at,omitzero"`            // agent_revoked; wait_started: when the ticket was taken
 	TokenSHA256 string    `json:"token_sha256,omitempty"` // agent_registered: the token itself is never stored
 	Lease       *Lease    `json:"lease,omitempty"`        // granted, extended: the full lease after the change
 	Dropped     []string  `json:"dropped,omitempty"`      // granted, extended: hot files left to union-merge
 	LeaseID     string    `json:"lease_id,omitempty"`     // released, frozen, unfrozen, expired
 	LeaseIDs    []string  `json:"lease_ids,omitempty"`    // renewed
-	ExpiresAt   time.Time `json:"expires_at,omitzero"`    // renewed, unfrozen; wait_started: when the ticket lapses
+	ExpiresAt   time.Time `json:"expires_at,omitzero"`    // renewed, unfrozen; wait_started: when the ticket lapses; agent_registered: when the token does
 	Ticket      uint64    `json:"ticket,omitempty"`       // wait_started: the request's place; granted, extended: served from it; renewed: renewed too
 	Denial      *Denial   `json:"denial,omitempty"`       // denied
 	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
 	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, expired, dropped, deadlock, not_active, too_many_patterns
 	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
 	Warned      *Warned   `json:"warned,omitempty"`       // edit_warned, edit_warn_cleared
+	Evicted     *Eviction `json:"evicted,omitempty"`      // lease_evicted
 
 	Workspace *WorkspaceNote `json:"workspace,omitempty"` // workspace_created, workspace_destroyed
 
@@ -82,6 +87,7 @@ const (
 	RootGlob        Reason = "root_glob_needs_human" // a pattern with no literal prefix (review A6)
 	OutOfLease      Reason = "out_of_lease"          // land_submit: the candidate touches files outside the lease it names
 	TooManyPatterns Reason = "too_many_patterns"
+	EvictedReason   Reason = "evicted" // the human took the lease back: Denial.Evicted says who and why
 	// A ticket's life: queued until granted, or it ends another way.
 	Queued  Reason = "queued"  // not granted yet; the ticket keeps the request's place
 	Granted Reason = "granted" // a ticket's end: served as a lease
@@ -99,6 +105,7 @@ type Denial struct {
 	Ahead    []Ticket  `json:"ahead,omitempty"`    // older tickets of others on these paths, oldest first
 	Position int       `json:"position,omitempty"` // the request's place for these paths: len(Ahead)+1
 	Ticket   uint64    `json:"ticket,omitempty"`   // queued: the ticket to wait on
+	Evicted  *Eviction `json:"evicted,omitempty"`  // evicted: by whom, why, when
 }
 
 // Blocker is a live lease standing in the way. FreeAt is its expiry; zero
@@ -162,8 +169,11 @@ type Warned struct {
 type Command interface{ Actor() string }
 
 type (
-	Register struct{ Agent, TokenSHA256 string }
-	Acquire  struct {
+	Register struct {
+		Agent, TokenSHA256 string
+		TTL                time.Duration // the token expires this long after registration; 0: never
+	}
+	Acquire struct {
 		Agent, Goal     string
 		Paths, NewPaths []string
 		Checks          []Check
@@ -199,6 +209,8 @@ type (
 		Destroyed bool
 	}
 	RecordExport struct{ SHA, Branch, Remote string } // the human exported trunk
+	Revoke       struct{ Agent string }               // the human: this agent's token stops working now
+	Evict        struct{ LeaseID, Reason string }     // the human: take back an active lease
 )
 
 func (c Register) Actor() string  { return c.Agent }
@@ -217,6 +229,8 @@ func (Start) Actor() string       { return "fleetd" }
 
 func (RecordWorkspace) Actor() string { return "fleetd" }
 func (RecordExport) Actor() string    { return "human" }
+func (Revoke) Actor() string          { return "human" }
+func (Evict) Actor() string           { return "human" }
 
 var (
 	ErrUnknownAgent   = errors.New("unknown agent")
@@ -224,6 +238,8 @@ var (
 	ErrUnknownLease   = errors.New("unknown lease")
 	ErrNoPaths        = errors.New("no paths left to lease")
 	ErrAlreadyWaiting = errors.New("this agent already holds a ticket; wait on it or drop it before queueing again")
+	ErrTokenEnded     = errors.New("this agent's token was revoked or has expired")
+	ErrNotEvictable   = errors.New("only an active lease can be evicted")
 )
 
 // Decide returns the events a command produces against state at time now.
@@ -236,13 +252,41 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 				return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, a)
 			}
 		}
+		if why := s.Tokens[a].Ended(now); why != TokenValid {
+			return nil, fmt.Errorf("%w: %q: %s", ErrTokenEnded, a, why)
+		}
 	}
 	switch c := cmd.(type) {
 	case Register:
 		if _, ok := s.Agents[c.Agent]; ok {
 			return nil, fmt.Errorf("%w: %q", ErrAgentExists, c.Agent)
 		}
-		return []Event{{Type: AgentRegistered, Agent: c.Agent, TokenSHA256: c.TokenSHA256}}, nil
+		ev := Event{Type: AgentRegistered, Agent: c.Agent, TokenSHA256: c.TokenSHA256}
+		if c.TTL > 0 {
+			ev.ExpiresAt = stamp(now.Add(c.TTL))
+		}
+		return []Event{ev}, nil
+	case Revoke: // its leases run out by TTL and its queued jobs stay: their commits are fleetd's already
+		if _, ok := s.Agents[c.Agent]; !ok {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, c.Agent)
+		}
+		if !s.Tokens[c.Agent].Revoked.IsZero() {
+			return nil, nil
+		}
+		evs := []Event{{Type: AgentRevoked, Agent: c.Agent, At: stamp(now)}}
+		if _, waiting := s.Waits[c.Agent]; waiting { // a place it can never use must not hold up the paths
+			evs = append(evs, Event{Type: WaitEnded, Agent: c.Agent, Reason: string(Dropped)})
+		}
+		return evs, nil
+	case Evict:
+		l, ok := s.Leases[c.LeaseID]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("%w: %s", ErrUnknownLease, c.LeaseID)
+		case l.Status != Active: // a frozen lease's job is past the fence: reject the job instead
+			return nil, fmt.Errorf("%w: %s is %s", ErrNotEvictable, l.ID, l.Status)
+		}
+		return []Event{{Type: LeaseEvicted, Agent: l.Agent, LeaseID: l.ID, Evicted: &Eviction{By: "human", Reason: c.Reason, At: stamp(now)}}}, nil
 	case Start:
 		return []Event{{Type: DaemonStarted}}, nil
 	case RecordWorkspace:
@@ -260,8 +304,10 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		for _, l := range s.openWhere("", func(l Lease) bool { return l.Status == Active && !l.Live(now) }) {
 			evs = append(evs, Event{Type: LeaseExpired, LeaseID: l.ID})
 		}
-		for _, t := range s.tickets(func(w Wait) bool { return !w.Live(now) }) {
-			evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(Lapsed)})
+		for _, t := range s.tickets(func(Wait) bool { return true }) {
+			if !s.Waits[t.Agent].Live(now) || s.Tokens[t.Agent].Ended(now) != TokenValid { // an expired agent cannot use its place
+				evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(Lapsed)})
+			}
 		}
 		return evs, nil
 	case Serve:
@@ -323,6 +369,8 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	switch {
 	case typ == LeaseExtended && l.Agent != agent:
 		d.Reason = NotHolder
+	case typ == LeaseExtended && l.Status == Evicted:
+		d.Reason, d.Evicted = EvictedReason, l.Evicted
 	case typ == LeaseExtended && (l.Status != Active || !l.Live(now)):
 		d.Reason = NotActive
 	default:
@@ -457,6 +505,8 @@ func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event,
 	switch {
 	case l.Agent != agent:
 		d.Reason = NotHolder
+	case l.Status == Evicted:
+		d.Reason, d.Evicted = EvictedReason, l.Evicted
 	case !canMove(l.Status, to), to == Frozen && !l.Live(now): // never freeze a lease that already lapsed
 		d.Reason = NotActive
 	case l.Status == Frozen: // its landing owns it now: no "release, then land" (review A3)
@@ -470,7 +520,7 @@ func (s *State) transition(agent, id string, to Status, now time.Time) ([]Event,
 		return append(evs, Event{Type: LeaseReleased, Agent: agent, LeaseID: id}), nil
 	case Frozen:
 		return append(evs, Event{Type: LeaseFrozen, Agent: agent, LeaseID: id}), nil
-	case Active, Expired:
+	case Active, Expired, Evicted:
 	}
 	return nil, fmt.Errorf("no command moves a lease to %s", to)
 }
@@ -499,7 +549,7 @@ func (s *State) enqueue(req Lease, dropped []string, d Denial, now time.Time) []
 		evs = append(evs, Event{Type: DeadlockVictim, Agent: v}, Event{Type: WaitEnded, Agent: v, Reason: string(Deadlock)})
 	}
 	until := stamp(now.Add(s.Policy.TTL)) // a place is held for one lease TTL
-	return append(evs, Event{Type: WaitStarted, Agent: agent, Patterns: want, Lease: &req, Dropped: dropped, Ticket: s.Tickets + 1, ExpiresAt: until})
+	return append(evs, Event{Type: WaitStarted, Agent: agent, Patterns: want, Lease: &req, Dropped: dropped, Ticket: s.Tickets + 1, ExpiresAt: until, At: stamp(now)})
 }
 
 // serve grants the live tickets whose turn it is, oldest first: each one that no
@@ -514,6 +564,9 @@ func (s *State) serve(now time.Time) []Event {
 	var evs []Event
 	epoch, expired := s.Epoch, map[string]bool{}
 	for _, t := range s.tickets(func(w Wait) bool { return w.Live(now) && w.Request != nil }) {
+		if s.Tokens[t.Agent].Ended(now) != TokenValid {
+			continue // a ticket of an agent whose token ended is never served; the reaper ends it
+		}
 		w := s.Waits[t.Agent]
 		if slices.ContainsFunc(before, func(h held) bool { return anyOverlap(h.pats, w.Patterns) }) || len(s.blockersOf(t.Agent, w.Patterns, now)) > 0 {
 			before = append(before, held{w.Patterns})
@@ -604,7 +657,7 @@ func (s *State) TicketStatus(ticket uint64, now time.Time) (*Lease, *Denial) {
 // Frees says whether an event can let a ticket be served: a lease stopped being
 // live, or a ticket ahead left the queue.
 func Frees(ev Event) bool {
-	return ev.Type == LeaseReleased || ev.Type == LeaseExpired || (ev.Type == WaitEnded && ev.Reason != string(Granted))
+	return ev.Type == LeaseReleased || ev.Type == LeaseExpired || ev.Type == LeaseEvicted || (ev.Type == WaitEnded && ev.Reason != string(Granted))
 }
 
 // cycle returns a wait-for cycle through agent if it waited for want, or nil.

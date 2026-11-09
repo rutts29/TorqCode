@@ -350,6 +350,18 @@ func reviewCommand(t *rapid.T, s *State, agents, pats []string) lease.Command {
 	if n := s.Queue.NextJob - 1; n > 0 {
 		jobID = fmt.Sprintf("J%d", rapid.IntRange(1, n).Draw(t, "job"))
 	}
+	if rapid.IntRange(0, 19).Draw(t, "ops") == 0 { // the human's operations (review E1, E4) mixed in
+		switch rapid.IntRange(0, 3).Draw(t, "op") {
+		case 0:
+			return lease.Evict{LeaseID: leaseID, Reason: "operator"}
+		case 1:
+			return lease.Revoke{Agent: agent}
+		case 2:
+			return queue.Drain{On: true, By: "human"}
+		default:
+			return queue.Drain{By: "human"}
+		}
+	}
 	some := func(label string) []string { return rapid.SliceOfN(rapid.SampledFrom(pats), 0, 2).Draw(t, label) }
 	sha := func(label string) string { return fmt.Sprintf("s%d", rapid.IntRange(0, 4).Draw(t, label)) }
 	switch rapid.IntRange(0, 13).Draw(t, "kind") {

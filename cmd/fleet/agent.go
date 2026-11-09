@@ -40,6 +40,7 @@ func (c *cli) mcpServe(args []string) error {
 		return fmt.Errorf("find the workspace: %w", err)
 	}
 	client := api.NewClient(api.SocketPath(c.dir), agentToken())
+	client = client.RetryDown(mcpRetry(c.ctx, client, c.dir), waitingNote(os.Stderr))
 	sync := func(ctx context.Context) (workspace.SyncResult, error) { return syncHere(ctx, c.dir, cwd) }
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	err = mcp.NewServer(client, cwd, os.Getenv("FLEET_WORKSPACE"), sync, log).Serve(c.ctx, os.Stdin, c.out)
@@ -55,14 +56,22 @@ func (c *cli) hookCmd(args []string) error {
 	if len(args) == 0 || args[0] != "pre-tool-use" {
 		return &hookBlocked{errors.New("usage: fleet hook pre-tool-use")}
 	}
+	retry := c.fs.Duration("retry", 0, "how long to keep trying a fleetd that is down (default FLEET_DAEMON_RETRY, config daemon_retry, 30s)")
 	if _, err := c.parse(args[1:], ""); err != nil {
 		return &hookBlocked{err}
 	}
 	if c.dir == "" {
 		return &hookBlocked{errors.New("FLEET_DIR is not set, so this call could not be checked and is blocked")}
 	}
-	client := api.NewClient(api.SocketPath(c.dir), agentToken())
+	// A fleetd restart must not stop every agent at once (review E1): wait for it, within
+	// the handler timeout Claude Code gives the hook, then fail closed saying so.
+	bound := min(daemonRetry(c.dir, *retry), mcp.HookRetryMax)
+	client := api.NewClient(api.SocketPath(c.dir), agentToken()).RetryDown(bound, waitingNote(os.Stderr))
 	if err := mcp.RunHook(c.ctx, os.Stdin, c.out, client, os.Getenv("FLEET_WORKSPACE_DIR")); err != nil {
+		var refused *api.Error
+		if errors.As(err, &refused) && refused.Status == 401 { // revoked or expired: the daemon is fine, the token is not
+			return &hookBlocked{fmt.Errorf("fleetd refused this agent, so the call is blocked: %w. Retrying will not help: end your turn and report this", err)}
+		}
 		return &hookBlocked{fmt.Errorf("could not check this call with fleetd, so it is blocked: %w. Retrying will not help until fleetd is back: end your turn and report this", err)}
 	}
 	return nil
@@ -91,6 +100,7 @@ func (c *cli) agentSetup(args []string) error {
 	configSeen := c.fs.String("config-dir-path", "", "that directory as the agent will see it")
 	tokenFile := c.fs.String("token-file-path", "", "the file the agent's tools read the token from, as the agent will see it; the caller writes it")
 	noInstructions := c.fs.Bool("no-instructions", false, "do not write CLAUDE.local.md: the caller gives the agent the protocol itself")
+	ttl := c.fs.Duration("ttl", 0, "the token expires this long after setup (default: never)")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -112,7 +122,7 @@ func (c *cli) agentSetup(args []string) error {
 		return err
 	}
 	var reg api.RegisterResponse
-	if _, err := api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name}, &reg); err != nil {
+	if _, err := api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name, TTL: ttlString(*ttl)}, &reg); err != nil {
 		return err
 	}
 	r := agentCommand(name, info, seenPaths{dir: *dirSeen, workspace: *wsPath, config: *configSeen, tokenFile: *tokenFile}, dir, reg.Token)

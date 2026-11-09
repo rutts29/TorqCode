@@ -55,6 +55,12 @@ const usage = `usage: fleet <command> [flags]
   land approve|reject JOB [--message M]   settle a parked job (a human: no FLEET_TOKEN)
   queue pause|resume [--accept-trunk]|status   hold or release the lane (a human); accept a trunk that moved outside fleetd
   digest [--since N]                      what landed after event N, built from the diffs
+  drain [--wait [--timeout 30m]] [--off]  finish the lane, refuse new landings until fleetd restarts (a human)
+  reload                                  re-read config.json and apply what is safe live (a human; also SIGHUP to fleetd)
+  lease evict ID --reason R               take an active lease back; its holder is told on its next call (a human)
+  agent revoke NAME                       end an agent's token now; its leases run out by TTL, its queued jobs stay (a human)
+  gc [--apply] [--keep N] [--deps-age D]  landing refs, baselines and dependency caches nothing in the lane uses (a human; dry run by default)
+  health                                  liveness, last event id, lane and drain state (no token needed)
   export BRANCH [--remote R] [--force]    push trunk's main to refs/heads/BRANCH on your remote for a pull request (a human, on the host;
                                           never the remote's default branch: pushing to GitHub's main stays your decision, --force-default)
 
@@ -81,8 +87,11 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	var warned api.WarningSink
 	ctx = api.WithWarningSink(ctx, &warned)
 	defer func() {
-		if w := warned.Warning(); w != nil {
+		if w := warned.Warning(); w != nil && len(w.OutOfLease) > 0 {
 			fmt.Fprintln(os.Stderr, warningLine(w))
+		}
+		if w := warned.Warning(); w != nil && len(w.Evicted) > 0 {
+			fmt.Fprintln(os.Stderr, evictedLine(w.Evicted))
 		}
 	}()
 	c := &cli{ctx: ctx, out: out, fs: flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)}
@@ -132,6 +141,18 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.digest(rest)
 	case "export":
 		err = c.export(rest)
+	case "drain":
+		err = c.drain(rest)
+	case "reload":
+		err = c.reload(rest)
+	case "lease evict":
+		err = c.leaseEvict(rest)
+	case "agent revoke":
+		err = c.agentRevoke(rest)
+	case "gc":
+		err = c.gc(rest)
+	case "health":
+		err = c.health(rest)
 	case "workspace", "sync":
 		err = c.workspaceCmd(cmd, rest)
 	case "help", "-h", "--help":
@@ -425,7 +446,11 @@ func (c *cli) board(mine bool, args []string) error {
 			p.printf("%s\t%s\t%d\t%s\t%s\t%s\t%s\n", l.ID, l.Agent, l.Epoch, l.Status, l.ExpiresAt.Local().Format(time.TimeOnly), l.Goal, strings.Join(l.Patterns(), " "))
 		}
 		for _, w := range b.Waits {
-			p.printf("-\t%s\t-\twaiting\t-\t-\t%s\n", w.Agent, strings.Join(w.Patterns, " "))
+			since := "-"
+			if !w.Since.IsZero() {
+				since = fmt.Sprintf("since %s (%s)", w.Since.Local().Format(time.TimeOnly), time.Since(w.Since).Round(time.Second))
+			}
+			p.printf("-\t%s\t-\twaiting\t%s\t-\t%s\n", w.Agent, since, strings.Join(w.Patterns, " "))
 		}
 	})
 }
