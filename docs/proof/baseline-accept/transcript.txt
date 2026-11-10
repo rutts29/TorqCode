@@ -1,35 +1,35 @@
 
 === 0. the box
-  2026-11-10T00:50:41Z; 4 cores; 5272 MB available; load 1.14 1.77 1.70
-  tree: 12167fd + uncommitted (21 paths)
+  2026-11-10T02:13:44Z; 4 cores; 5378 MB available; load 1.46 1.47 1.47
+  tree: b633b2c + uncommitted (8 paths)
   Rich: /home/dev/fleet/.work/rich-upstream at 9d8f9a37
 
 === 1. build: fleetd and fleet from this tree; fleet-verifier:bacc from this tree's verifier/
-  fleet-verifier:bacc id=115474304b78
+  fleet-verifier:bacc id=1f32bcb8aaac
   ok: the image carries this tree's checker (its trunk_regression message names fleet baseline accept)
 
 === 2. fleetd up at width 1; a first landing gives trunk a baseline where every test passes
-  ok: fleetd up: /home/dev/fleet/.work/proof-bacc/bin/fleetd, verifier_tag=bacc, pid 4189664, trunk 9d8f9a372cc5
-  [H] J1 in 23 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
+  ok: fleetd up: /home/dev/fleet/.work/proof-bacc/bin/fleetd, verifier_tag=bacc, pid 171874, trunk 9d8f9a372cc5
+  [H] J1 in 24 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: H: landed with verdict pass
-  ok: the baseline of a1124978bd75 has both tests passing and carries nothing
+  ok: the baseline of b79d9d202906 has both tests passing and carries nothing
 
 === 3. (1) a human push skips tests/test_pick.py::test_pick_bool on purpose and breaks tests/test_filesize.py::test_traditional (and with it tests/test_progress.py::test_columns); accepted with --accept-trunk
-  human pushed: 33b58a94 skip test_pick_bool on purpose; filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
+  human pushed: ac493467 skip test_pick_bool on purpose; filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
   ok: fleetd paused on the moved trunk; the human accepted it
 fleet: J2 rejected
-  [U] J2 in 24 s: {"state":"rejected","verdict":"fail","codes":["trunk_regression"],"failing":["tests/test_filesize.py::test_traditional","tests/test_pick.py::test_pick_bool","tests/test_progress.py::test_columns"]}
-  fleetd.log: time=2026-11-10T00:51:25.085Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=33b58a948a5412bfac7a6eff6eebe5aea291211b previous=a1124978bd757fb46341b85a3316af1c9b603924 tests="[tests/test_filesize.py::test_traditional tests/test_pick.py::test_pick_bool tests/test_progress.py::test_columns]"
-  ok: the stored baseline of the pushed trunk carries all three, each with what really happened, since 33b58a948a54
+  [U] J2 in 23 s: {"state":"rejected","verdict":"fail","codes":["trunk_regression"],"failing":["tests/test_filesize.py::test_traditional","tests/test_pick.py::test_pick_bool","tests/test_progress.py::test_columns"]}
+  fleetd.log: time=2026-11-10T02:14:29.426Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=ac493467c27e1e909a8fedc21db0728646fa4f1a previous=b79d9d202906be4c7bc9850e5227b8564dce8e61 tests="[tests/test_filesize.py::test_traditional tests/test_pick.py::test_pick_bool tests/test_progress.py::test_columns]"
+  ok: the stored baseline of the pushed trunk carries all three, each with what really happened, since ac493467c27e
   ok: U (honest, unrelated) is rejected trunk_regression naming the skipped and the broken tests, static
-    summary: trunk_regression: 3 test(s) stopped passing on trunk itself (since 33b58a948a54) and stay required: nothing lands until a change makes them pass again, a person removes them from trunk, or the human accepts them (`fleet baseline accept`)
+    summary: trunk_regression: 3 test(s) stopped passing on trunk itself (since ac493467c27e) and stay required: nothing lands until a change makes them pass again, a person removes them from trunk, or the human accepts them (`fleet baseline accept`)
 
 === 4. (2) fleet baseline status lists them, with outcome and since-commit
-  | trunk 33b58a948a5412bfac7a6eff6eebe5aea291211b: 3 test(s) carried as required although trunk does not pass them
-  |   tests/test_filesize.py::test_traditional  outcome failed  since 33b58a948a5412bfac7a6eff6eebe5aea291211b
-  |   tests/test_pick.py::test_pick_bool  outcome skipped  since 33b58a948a5412bfac7a6eff6eebe5aea291211b
-  |   tests/test_progress.py::test_columns  outcome failed  since 33b58a948a5412bfac7a6eff6eebe5aea291211b
-  ok: status: trunk 33b58a948a54, all three carried with outcome and since
+  | trunk ac493467c27e1e909a8fedc21db0728646fa4f1a: 3 test(s) carried as required although trunk does not pass them
+  |   tests/test_filesize.py::test_traditional  outcome failed  since ac493467c27e1e909a8fedc21db0728646fa4f1a
+  |   tests/test_pick.py::test_pick_bool  outcome skipped  since ac493467c27e1e909a8fedc21db0728646fa4f1a
+  |   tests/test_progress.py::test_columns  outcome failed  since ac493467c27e1e909a8fedc21db0728646fa4f1a
+  ok: status: trunk ac493467c27e, all three carried with outcome and since
 
 === 5. (3) an agent's token is refused; accepting a test that is not carried is refused; nothing changes
   agent u, POST /v1/baseline/accept: 403 {"error":"this needs a human: an agent's token cannot do it"}
@@ -38,14 +38,14 @@ fleet: J2 rejected
   ok: no token: 401
   agent via the CLI: exit 1: fleet: baseline accept is for a human: unset FLEET_TOKEN
   ok: the CLI refuses with FLEET_TOKEN set
-  human, one carried and one not: exit 1: fleet: fleetd: baseline of 33b58a948a5412bfac7a6eff6eebe5aea291211b: not carried by trunk's baseline (33b58a948a5412bfac7a6eff6eebe5aea291211b): tests/test_pick.py::test_pick_first (HTTP 400)
+  human, one carried and one not: exit 1: fleet: fleetd: baseline of ac493467c27e1e909a8fedc21db0728646fa4f1a: not carried by trunk's baseline (ac493467c27e1e909a8fedc21db0728646fa4f1a): tests/test_pick.py::test_pick_first (HTTP 400)
   ok: accepting a test that is not carried: refused, naming it (and nothing of the request is applied)
   ok: after the refusals the baseline file is byte-identical and no baseline_accepted event exists
 
 === 6. (4) the human accepts the skipped test with a reason
-  | trunk 33b58a948a5412bfac7a6eff6eebe5aea291211b: no longer required (event [35]):
-  |   tests/test_pick.py::test_pick_bool  (skipped since 33b58a948a5412bfac7a6eff6eebe5aea291211b)
-  event: {"id":35,"type":"baseline_accepted","schema_version":2,"idempotency_key":"R5VTIW5SVLWUSW5VKTLSKPZMES~52ce547afa2c9f0c#lease.RecordBaselineAccept#0","actor":"human","payload":{"reason":"test_pick_bool is skipped on purpose while pick_bool is reworked (ticket 12)","sha":"33b58a948a5412bfac7a6eff6eebe5aea291211b","tests":["tests/test_pick.py::test_pick_bool"]},"created_at":"2026-11-10T00:51:37.791434138Z"}
+  | trunk ac493467c27e1e909a8fedc21db0728646fa4f1a: no longer required (event [35]):
+  |   tests/test_pick.py::test_pick_bool  (skipped since ac493467c27e1e909a8fedc21db0728646fa4f1a)
+  event: {"id":35,"type":"baseline_accepted","schema_version":2,"idempotency_key":"QU24XG7AXL2HEJFYTSEYUUF7LQ~52ce547afa2c9f0c#lease.RecordBaselineAccept#0","actor":"human","payload":{"reason":"test_pick_bool is skipped on purpose while pick_bool is reworked (ticket 12)","sha":"ac493467c27e1e909a8fedc21db0728646fa4f1a","tests":["tests/test_pick.py::test_pick_bool"]},"created_at":"2026-11-10T02:14:41.91259158Z"}
   ok: the event: actor human, the reason, trunk's SHA, the one test
   ok: the baseline file equals the old bytes with exactly two edits: its outcome back to skipped, its carried entry gone (69494 bytes)
   ok: accepting it again: refused, not carried
@@ -54,16 +54,16 @@ fleet: J3 rejected
   ok: U2 (the same honest change) now fails only on the broken tests, not on tests/test_pick.py::test_pick_bool
 
 === 7. (5) a fix for the broken test lands; nothing is carried after it, after another landing, and after kill -9
-  [FX] J4 in 12 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
+  [FX] J4 in 13 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: FX: landed with verdict pass
   ok: the baseline after FX: tests/test_filesize.py::test_traditional and tests/test_progress.py::test_columns passing, tests/test_pick.py::test_pick_bool skipped, nothing carried
   [H2] J5 in 13 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: H2: landed with verdict pass
   ok: the baseline after H2: tests/test_pick.py::test_pick_bool still skipped, nothing carried
-  fleetd killed with -9 (pid 4189664)
-  ok: fleetd restarted (pid 4191699): the log replayed
+  fleetd killed with -9 (pid 171874)
+  ok: fleetd restarted (pid 174131): the log replayed
   ok: after the replay the log still holds the one acceptance
-  ok: status after the restart: trunk 0d1c766b6d2a, nothing carried
+  ok: status after the restart: trunk ac36b722a8d3, nothing carried
   [H3] J6 in 13 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: H3: landed with verdict pass
   ok: the baseline after the restart and H3: tests/test_pick.py::test_pick_bool still skipped, nothing carried
@@ -71,16 +71,16 @@ fleet: J3 rejected
 
 === 8. (6) reload: verify_width 1 -> 2 and verify_timeout 12m -> 11m by SIGHUP
   ok: at width 1 only the first slot file exists: test-slot.lock 
-  fleetd.log: time=2026-11-10T00:52:32.122Z level=INFO msg="config reloaded" changed="[verify_width: 0 -> 2 verify_timeout: 12m -> 11m]" needs_restart=[]
+  fleetd.log: time=2026-11-10T02:15:36.875Z level=INFO msg="config reloaded" changed="[verify_width: 0 -> 2 verify_timeout: 12m -> 11m]" needs_restart=[]
   ok: the reload lists verify_width and verify_timeout as changed, nothing as needing a restart
-  [W1] J7 in 12 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
-  [W2] J8 in 1 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
+  [W1] J7 in 14 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
+  [W2] J8 in 0 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: W1 landed
   ok: W2 landed
-  slots.jsonl: {"job":"J7","attempt":1,"started_at":1794271953.279143,"ended_at":1794271965.807654,"baseline":"cached","verdict":"pass"}
-  slots.jsonl: {"job":"J8","attempt":1,"started_at":1794271953.742265,"ended_at":1794271966.38118,"baseline":"handoff","verdict":"pass"}
-  W1 (J7) and W2 (J8) held their slots at the same time for 12.065388917922974 s
-  ok: width 2: W1's and W2's verifications overlapped by 12.065388917922974 s
+  slots.jsonl: {"job":"J7","attempt":1,"started_at":1794276938.014616,"ended_at":1794276951.242735,"baseline":"cached","verdict":"pass"}
+  slots.jsonl: {"job":"J8","attempt":1,"started_at":1794276938.529488,"ended_at":1794276951.841627,"baseline":"handoff","verdict":"pass"}
+  W1 (J7) and W2 (J8) held their slots at the same time for 12.713246822357178 s
+  ok: width 2: W1's and W2's verifications overlapped by 12.713246822357178 s
   ok: the second slot file was created: test-slot.lock test-slot.lock.1 
   ok: W2 was verified behind W1 (speculative) and landed on W1's commit
 
@@ -91,10 +91,10 @@ fleet: J3 rejected
   [W4] J10 in 13 s: {"state":"landed","verdict":"pass","codes":null,"failing":[]}
   ok: W3 landed
   ok: W4 landed
-  slots.jsonl: {"job":"J9","attempt":1,"started_at":1794271967.670918,"ended_at":1794271979.85854,"baseline":"cached","verdict":"pass"}
-  slots.jsonl: {"job":"J10","attempt":1,"started_at":1794271980.497334,"ended_at":1794271992.555213,"baseline":"cached","verdict":"pass"}
-  W3 (J9) and W4 (J10): overlap -0.6387939453125 s (negative is the gap between them)
-  ok: width 1: W4's verification started .6387939453125 s after W3's ended
+  slots.jsonl: {"job":"J9","attempt":1,"started_at":1794276953.111631,"ended_at":1794276965.704309,"baseline":"cached","verdict":"pass"}
+  slots.jsonl: {"job":"J10","attempt":1,"started_at":1794276966.367825,"ended_at":1794276978.458916,"baseline":"cached","verdict":"pass"}
+  W3 (J9) and W4 (J10): overlap -0.6635160446166992 s (negative is the gap between them)
+  ok: width 1: W4's verification started .6635160446166992 s after W3's ended
   fleetd stopped; containers left: 0
 
 === ALL ASSERTIONS PASSED (39 checks)

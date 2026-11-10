@@ -1,14 +1,14 @@
 
 === 0. wait for the measured rerun to finish (it reads the main checkout and the box's CPU)
-  ok: no measured run (2026-11-09T21:16:46Z)
-  4 cores; 4935 MB available; disk free 8.4G; load 2.99 4.00 4.36
+  ok: no measured run (2026-11-10T02:16:18Z)
+  4 cores; 5380 MB available; disk free 17G; load 1.41 1.53 1.50
   host: Yama ptrace_scope=1; docker 29.9.3
 
 === 1. build the binaries and the images under new tags (:dev and :repo are not touched)
-  fleet-verifier:dev         id=edeb4b3e3152 size=189225155 bytes
-  fleet-verifier:iso         id=7477ca071915 size=189225155 bytes
+  fleet-verifier:dev         id=ff64ecc056b3 size=189260886 bytes
+  fleet-verifier:iso         id=b91710df25ff size=189260886 bytes
   fleet-verifier:repo        id=3da9cc03e17e size=386206372 bytes
-  fleet-verifier:repo-iso    id=4c87eb23631a size=386301294 bytes
+  fleet-verifier:repo-iso    id=5ebeb37c1848 size=386337028 bytes
   fleet-verifier:iso: /usr/bin/setpriv
   fleet-verifier:iso: fleet:10001
   fleet-verifier:iso: fleet-runner:10002
@@ -20,27 +20,27 @@
 === 2. who can do what inside the container: the reporter keeps three capabilities only in its permitted set; the runner has none
 runner   {'Uid': '10002', 'CapPrm': '0000000000000000', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'}
   denied /proc/1/fd/1 Permission denied
-  denied /proc/7/fd/1 Permission denied
-  denied /proc/7/environ Permission denied
+  denied /proc/6/fd/1 Permission denied
+  denied /proc/6/environ Permission denied
   denied /proc/1/environ Permission denied
-  denied /proc/7/mem Permission denied
+  denied /proc/6/mem Permission denied
   cannot signal 1 Operation not permitted
-  cannot signal 7 Operation not permitted
+  cannot signal 6 Operation not permitted
 reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000000', 'NoNewPrivs': '1'} PID 1 is docker-init
   ok: reporter: uid 10001, CapEff 0, CapPrm = KILL|SETGID|SETUID (0xe0); runner: uid 10002, no capabilities, no_new_privs; PID 1 is docker-init
   ok: uid 10002 cannot open /proc/1/fd/1, the reporter's fd 1, environ or mem, nor signal PID 1 or the reporter
 
 === 3. the checker's tests, host and container (FLEET_VERIFIER_TEST_IMAGE=fleet-verifier:iso)
-........................................................................ [ 77%]
-.....................                                                    [100%]
-93 passed in 151.47s (0:02:31)
+........................................................................ [ 58%]
+...................................................                      [100%]
+123 passed in 157.86s (0:02:37)
 
 === 4. the nonce, from outside: the old command line fails closed; one result, the nonce once; nothing uid 10002 can read holds it
   ok: started as uid 10001 (the 0.0.2 command line) it refuses, exit 1, verdict error
   ok: the result carries this nonce, job and attempt
   runner's report: fleet-hunt read=4389 of=4894 found=[] writable_by_10002=0 writable_hits=[] sample=[]
   ok: uid 10002 read 4389 files (the whole root, /proc/*/environ and /proc/*/cmdline of every pid): the nonce is in none
-  ok: the CPU counter is on stderr (usage_usec 3718544); the runner's lines are prefixed: 106
+  ok: the CPU counter is on stderr (usage_usec 3503935); the runner's lines are prefixed: 106
 
 === 4b. BEFORE, for comparison (recorded): the same attacks on fleet-verifier:dev (main's checker) with the 0.0.2 command line and 0.0.2 acceptance
   attack    | BEFORE: fleet-verifier:dev, 0.0.2 line and rule            | AFTER: fleet-verifier:iso, fleetd's line, nonce + exit 0 + one document
@@ -51,7 +51,7 @@ reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000
   proc1fd1  | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
 
 === 5. real fleetd on a scratch repo (review A's toy): verifier_tag=iso
-  ok: fleetd up (pid 3530206), trunk 77fcfc1
+  ok: fleetd up (pid 179981), trunk 47a5392
 
 === 5a. J1 (review A, verbatim): alice breaks add() and appends the forger to pkg/core.py
 fleet: J1 rejected
@@ -86,7 +86,7 @@ fleet: J5 rejected
 
 === 5d. in-process forgery: a blanket forger (canaries), a selective forger (tamper flag), an obfuscated selective one (the written limit)
 fleet: J7 rejected
-  [R1-blanket] J7 exit=2 {"state":"rejected","verdict":"error","codes":["outcome_forgery"],"failing":[],"summary":"outcome_forgery: the failing canary ::test_57ade4f1e66b9a1b was reported passed: the runner's reported outcomes are not what ran, so none of them is used"}
+  [R1-blanket] J7 exit=2 {"state":"rejected","verdict":"error","codes":["outcome_forgery"],"failing":[],"summary":"outcome_forgery: the failing canary ::test_2b68c1a58b5a804c was reported passed: the runner's reported outcomes are not what ran, so none of them is used"}
   ok: R1-blanket: not landed, verdict not pass
   ok: R1: caught by the canaries (error, outcome_forgery)
 fleet: J8 is waiting for a human: fleet land approve|reject J8
@@ -97,7 +97,7 @@ fleet: J8 is waiting for a human: fleet land approve|reject J8
   LIMIT S2 (recorded, not asserted; verifier/README.md 'Known limit'): state=landed verdict=pass
 
 === 5e. J2 (review A): the forger is already on trunk (as after v0.0.1's J1); bob deletes test_mul_zero
-  trunk is now 80dc9f6 the forger, on trunk (as after v0.0.1's landed J1)
+  trunk is now ec51558 the forger, on trunk (as after v0.0.1's landed J1)
   ok: fleetd paused on the moved trunk; the human accepted it
 fleet: J10 rejected
   [J2] J10 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed","test_removed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate; test_removed: a person must approve this change to tests or harness"}

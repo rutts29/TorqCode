@@ -1,53 +1,23 @@
 
 == machine and tree
-2026-11-09T23:36:12Z
+2026-11-10T02:07:46Z
 7.0.0-42-generic
 4
                total        used        free      shared  buff/cache   available
-Mem:            7746        2799        1266          13        4002        4946
-Swap:           4095        1725        2370
-2.60 2.39 2.57 1/456 4059032
-HEAD 39ced6842d5d9f51142ce7d4f68d9592d9666eda
-    M README.md
-    M bench/scale/check.py
-    M bench/workloads/tools/gate.py
-    M cmd/fleet/agent.go
-    M cmd/fleet/land.go
-    M docs/proof/operations/transcript.txt
+Mem:            7746        2553         515          52        5037        5192
+Swap:           4095        1195        2900
+1.78 1.37 1.46 2/449 160184
+HEAD b633b2c9e3dd9e800bb53d420f4af8d73cebf989
+    M docs/proof/export/transcript.txt
+    M docs/proof/m2-transcript.txt
     M docs/proof/review-closure/transcript.txt
-    M docs/walkthroughs/m3-m4-mcp-hook-workspace.md
-    M internal/api/server.go
-    M internal/engine/engine.go
-    M internal/engine/state.go
-    M internal/eventlog/eventlog.go
-    M internal/lander/lander.go
-    M internal/lander/lander_test.go
-    M internal/queue/batched_test.go
-    M internal/queue/decide.go
-    M internal/queue/property_test.go
-    M internal/queue/queue.go
-    M internal/queue/queue_test.go
-    M scripts/demo/walkthrough.sh
-    M scripts/proof/interactive.sh
-    M scripts/proof/m1.sh
-    M scripts/proof/m3.sh
-    M scripts/proof/m6-product.sh
-    M scripts/proof/mcp-turns.sh
-    M scripts/proof/review-closure.sh
-   ?? bench/scale/lane.py
-   ?? bench/scale/test_lane.py
-   ?? bench/workloads/tools/test_gate_sync.py
-   ?? cmd/fleet/agent_test.go
-   ?? docs/proof/small-fixes/
-   ?? internal/api/idempotency_test.go
-   ?? scripts/proof/small-fixes-scale-width.sh
-   ?? scripts/proof/small-fixes.sh
+    M docs/proof/schema-upgrade/transcript.txt
 go version go1.27.3 linux/amd64
 git version 2.53.0
 
 == build fleetd and fleet from this tree into the sandbox
-7c93886e2df094138ad846e7ed0489af696376773a5e21937cb05adcaa8e8c4a  bin/fleetd
-a560322bf4c81eeafa737460b8638172223a87fbdc10a9ebf2f12462c38eb290  bin/fleet
+b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
+2984add310051062266a0b055b8b492f580eb65cd28f2e82214d9a93d341550c  bin/fleet
 
 == A/F2,F3 token-less calls, human-only actions, human_approved (evict: no route, E4/0.0.3, not provable)
    before (v0.0.1): approve WITH bob's token: {"error":"this needs a human: call it without FLEET_TOKEN"}; approve with NO token: {"id":"J4","state":"landing","approved":true} ... {"type":"job_landing","actor":"human"}
@@ -80,7 +50,7 @@ a560322bf4c81eeafa737460b8638172223a87fbdc10a9ebf2f12462c38eb290  bin/fleet
    ok: queue resume with the human token
    ok: approve with the human token (200)
    ok: J1 landed after the human's approval
-   ok: trunk moved to the job's commit (c723c0d885799c70a9ff42fd968c9761d7a69144)
+   ok: trunk moved to the job's commit (f7d83ba52c53833f3b77854912a11c08ad33d6e9)
    ok: the log's job_landing for J1 is actor human, approved
    ok: '**' with the human token as X-Fleet-Human is granted to bob
    ok: stand-in for eviction (not the eviction proof): al cannot release bob's lease (HTTP 409)
@@ -101,18 +71,18 @@ a560322bf4c81eeafa737460b8638172223a87fbdc10a9ebf2f12462c38eb290  bin/fleet
 
 == B1 push between check and rebase
    before (v0.0.1): TestReviewExternalPushBetweenCheckAndRebaseIsAbsorbedBug: after the landing, parent(tip) == foreign and the log has no external-move event (unit only; the window is milliseconds)
-   ok: trunk is still at the logged tip (a80a74e3763683ac873545e2134c223ffefc6683)
-   shim: pushed 198ab77f00397624c82c9f7457c740aabf8e38e9 to trunk during: git rev-list --min-parents=2 a80a74e3763683ac873545e2134c223ffefc6683..017fd44b40505d2192600b4f53ced4963d34a409
-   queue: {"paused":false,"trunk":"a80a74e376","trunk_moved":"{\"expected\":\"a80a74e3763683ac873545e2134c223ffefc6683\",\"observed\":\"198ab77f00397624c82c9f7457c740aabf8e38e9\"}"}
+   ok: trunk is still at the logged tip (2608efce8f3a7011d482af10e9c540021f002a2b)
+   shim: pushed 550e4b487c64ca0cba4e4cd034862b89210fea32 to trunk during: git rev-list --min-parents=2 2608efce8f3a7011d482af10e9c540021f002a2b..c7fa4763a98570a8c3bd1c0e0dae490a2874ed42
+   queue: {"paused":false,"trunk":"2608efce8f","trunk_moved":"{\"expected\":\"2608efce8f3a7011d482af10e9c540021f002a2b\",\"observed\":\"550e4b487c64ca0cba4e4cd034862b89210fea32\"}"}
    ok: the lane holds on the external move, on record (expected the logged tip, observed the foreign one)
    ok: the log has job_checked for J1, then trunk_moved_externally (the push came after the check)
-   ok: trunk's tip is the foreign commit (198ab77f00397624c82c9f7457c740aabf8e38e9)
+   ok: trunk's tip is the foreign commit (550e4b487c64ca0cba4e4cd034862b89210fea32)
    ok: J1 has not landed; it was rebased onto the foreign tip
-   ok: nothing landed while the lane holds: tip unchanged (198ab77f00397624c82c9f7457c740aabf8e38e9)
+   ok: nothing landed while the lane holds: tip unchanged (550e4b487c64ca0cba4e4cd034862b89210fea32)
    ok: no job_landed in the log (0)
    ok: the human resumes, accepting trunk
    ok: J1 landed with old == the foreign commit
-   ok: the landed commit's parent is the foreign commit (198ab77f00397624c82c9f7457c740aabf8e38e9)
+   ok: the landed commit's parent is the foreign commit (550e4b487c64ca0cba4e4cd034862b89210fea32)
    ok: trunk has both changes (b.py) (b = "pushed behind fleetd")
    ok: trunk has both changes (a.py) (a = 2)
    ok: the log's landed chain holds: each job_landing.old is the trunk the log recorded before it
@@ -120,11 +90,11 @@ a560322bf4c81eeafa737460b8638172223a87fbdc10a9ebf2f12462c38eb290  bin/fleet
 
 == B2 kill -9 between update-ref and job_landed
    before (v0.0.1): {"state":"rejected","reason":"trunk_moved_externally"}, then: yet its commit 5da7a1b1... is in trunk's history, and trunk_digest has no entry for it
-   shim: ran git update-ref refs/heads/main 093fdcb25d0f7701d2a8af5645bf51f62b053326 54c5b96de7c8ed09488ef2e7e36880b3c80a285c (exit 0), then kill -9 fleetd pid 4060165
-   ok: fleetd died by kill -9 right after its own update-ref: trunk at 093fdcb25d
+   shim: ran git update-ref refs/heads/main 18c7338ead33aaf1886f3674a00623f0d5d785fb bd064aadfdc844c2013812238f9fb525bbd637e8 (exit 0), then kill -9 fleetd pid 161306
+   ok: fleetd died by kill -9 right after its own update-ref: trunk at 18c7338ead
    ok: the log has no job_landed (read the db directly) (0)
    ok: a human pushed on top before fleetd restarts
-   job after restart: {"state":"landed","reason":null,"new":"093fdcb25d"}
+   job after restart: {"state":"landed","reason":null,"new":"18c7338ead"}
    ok: J1 is recorded as landed, not rejected
    ok: its commit is in trunk's history
    ok: exactly one job_landed for J1 (1)
@@ -225,5 +195,5 @@ pkg/C)
    closed      B7 no flaky rerun of a static verdict
    closed      B8 hot-file rule only for the root CHANGELOG.md
    closed      lease ids compare numerically
-   runtime: 22 s
+   runtime: 20 s
 ALL ASSERTIONS PASSED

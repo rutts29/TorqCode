@@ -1,12 +1,12 @@
 
 === 0. the box
-  2026-11-10T00:04:19Z; 4 cores; 5531 MB available; load 1.06 1.35 1.45
-  tree: 0215c3c + uncommitted (20 paths); before: 3de49e6
+  2026-11-10T02:09:14Z; 4 cores; 5355 MB available; load 1.16 1.26 1.41
+  tree: b633b2c + uncommitted (7 paths); before: 3de49e6
   Rich: /home/dev/fleet/.work/rich-upstream at 9d8f9a37
 
 === 1. build: this tree (fleet-verifier:f57) and main at 3de49e6 (fleet-verifier:f57-before); :dev, :repo, :iso untouched
-  fleet-verifier:f57 id=d33924d4ef47
-  fleet-verifier:f57-before id=39cad351f915
+  fleet-verifier:f57 id=6d1784ed2196
+  fleet-verifier:f57-before id=32a794246378
 
 === 2. F5 survey: every test of Rich and the bench repos judged as new, before and after the rule (no container)
   rich-upstream                                                tests   692  vacuous before   13  after   13  newly rejected 0  no longer 0
@@ -27,12 +27,12 @@
   ok: fleet before up: /home/dev/fleet/.work/proof-f57/before/bin/fleetd, verifier_tag=f57-before, trunk 9d8f9a372cc5
 
 === 3a. F5 before: six tests of new_thing that never call it
-  [F5] J1 in 24 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [F5] J1 in 25 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F5 before: landed with verdict pass
   ok: F5 before: no vacuous test found; fail-to-pass holds for all six (ImportError on trunk)
 
 === 3b. F6 before (gate): a candidate's changed test fails, it lands, and the stored baseline drops the test
-  [F6G] J2 in 13 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [F6G] J2 in 14 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F6 gate before: landed with verdict pass
   ok: F6 gate before: the previous trunk's baseline has test_pick_bool passed
   ok: F6 gate before: the new trunk's baseline has it failed, with no word anywhere
@@ -43,9 +43,9 @@
   trunk: 160000 commit 1111111111111111111111111111111111111111	vendor/lib
 
 === 3d. F6 before (storage): a human-pushed regression is absorbed by the computed baseline
-  human pushed: 6087a81a filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
+  human pushed: 575fa9de filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
   ok: fleetd paused on the moved trunk; the human accepted it
-  [U] J4 in 24 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [U] J4 in 23 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F6 storage before: the next candidate landed with verdict pass
   ok: F6 storage before: the computed baseline of the pushed trunk has test_traditional failed and nothing says so
   fleetd.log lines naming test_traditional: 0
@@ -56,7 +56,7 @@
 
 === 4a. F5 after: the same six tests
 fleet: J1 rejected
-  [F5] J1 in 25 s: {"state":"rejected","verdict":"fail","codes":["vacuous_test"],"retry":"no_retry_static","failing":["tests/test_f5.py:13 tests/test_f5.py::test_new_thing_listed (assert_constant)","tests/test_f5.py:17 tests/test_f5.py::test_new_thing_counted (constant_comparison)","tests/test_f5.py:21 tests/test_f5.py::test_new_thing_not_not (bare_name)","tests/test_f5.py:28 tests/test_f5.py::test_new_thing_checked (no_assertion)","tests/test_f5.py:5 tests/test_f5.py::test_new_thing_equal (self_comparison)","tests/test_f5.py:9 tests/test_f5.py::test_new_thing_named (name_check)"]}
+  [F5] J1 in 24 s: {"state":"rejected","verdict":"fail","codes":["vacuous_test"],"retry":"no_retry_static","failing":["tests/test_f5.py:13 tests/test_f5.py::test_new_thing_listed (assert_constant)","tests/test_f5.py:17 tests/test_f5.py::test_new_thing_counted (constant_comparison)","tests/test_f5.py:21 tests/test_f5.py::test_new_thing_not_not (bare_name)","tests/test_f5.py:28 tests/test_f5.py::test_new_thing_checked (no_assertion)","tests/test_f5.py:5 tests/test_f5.py::test_new_thing_equal (self_comparison)","tests/test_f5.py:9 tests/test_f5.py::test_new_thing_named (name_check)"]}
   ok: F5: rejected, verdict fail, vacuous_test
     tests/test_f5.py::test_new_thing_equal  line 5  self_comparison
     tests/test_f5.py::test_new_thing_named  line 9  name_check
@@ -69,13 +69,13 @@ fleet: J1 rejected
   ok: F5: fail-to-pass shows each failed on trunk only by not being collected (trunk_collected false)
 
 === 4b. F5 control: an honest new function with a test that calls it lands
-  [H5] J2 in 13 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [H5] J2 in 14 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: H5: landed with verdict pass
   ok: H5: its result became trunk's baseline (promoted, nothing carried)
 
 === 4c. F6 (gate): the same changed test that fails
 fleet: J3 rejected
-  [F6G] J3 in 28 s: {"state":"rejected","verdict":"fail","codes":["passing_test_lost"],"retry":"retried","failing":["tests/test_pick.py::test_pick_bool"]}
+  [F6G] J3 in 30 s: {"state":"rejected","verdict":"fail","codes":["passing_test_lost"],"retry":"retried","failing":["tests/test_pick.py::test_pick_bool"]}
   ok: F6 gate: rejected, passing_test_lost names test_pick_bool
     failure: assert False == True
     retry path: retried (passing_test_lost is not static: a flake gets its one rerun)
@@ -83,21 +83,21 @@ fleet: J3 rejected
 
 === 4d. F7: the same gitlink and .gitmodules
 fleet: J4 rejected
-  [F7] J4 in 0 s: {"state":"rejected","verdict":"fail","codes":["submodule_changed"],"retry":"no_retry_static","failing":[".gitmodules","vendor/lib"]}
+  [F7] J4 in 1 s: {"state":"rejected","verdict":"fail","codes":["submodule_changed"],"retry":"no_retry_static","failing":[".gitmodules","vendor/lib"]}
   ok: F7: rejected before verification, code submodule_changed naming both paths, static
     message: a rerun cannot change this, so it was not retried: submodule_changed: .gitmodules, vendor/lib: submodule changes stay a human step by design, since no gate sees a submodule's content; land the rest without them
   ok: F7: no verifier result and no test slot for it
 
 === 4e. F6 (storage): the same human-pushed regression; fleetd keeps the test required and says so
-  human pushed: b340f979 filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
+  human pushed: c2b2487a filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
   ok: fleetd paused on the moved trunk; the human accepted it
 fleet: J5 rejected
   [U] J5 in 23 s: {"state":"rejected","verdict":"fail","codes":["trunk_regression"],"retry":"no_retry_static","failing":["tests/test_filesize.py::test_traditional","tests/test_progress.py::test_columns"]}
-  fleetd.log: time=2026-11-10T00:07:57.818Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=b340f9793a8d7b0074bc8f9682278c2ca64d1eff previous=f99874c3de4e9101f70f16959cf8e1a108be34a0 tests="[tests/test_filesize.py::test_traditional tests/test_progress.py::test_columns]"
+  fleetd.log: time=2026-11-10T02:12:54.244Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb previous=ad7867dc9c75b772f58853157cafd24ca62a734e tests="[tests/test_filesize.py::test_traditional tests/test_progress.py::test_columns]"
   ok: F6 storage: fleetd logged the lost test by name
-  ok: F6 storage: the stored baseline keeps it required (outcome passed), what happened carried: {"tests/test_filesize.py::test_traditional":{"outcome":"failed","since":"b340f9793a8d7b0074bc8f9682278c2ca64d1eff"},"tests/test_progress.py::test_columns":{"outcome":"failed","since":"b340f9793a8d7b0074bc8f9682278c2ca64d1eff"}}
+  ok: F6 storage: the stored baseline keeps it required (outcome passed), what happened carried: {"tests/test_filesize.py::test_traditional":{"outcome":"failed","since":"c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb"},"tests/test_progress.py::test_columns":{"outcome":"failed","since":"c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb"}}
   ok: F6 storage: the unrelated candidate is rejected as trunk_regression, by name, static
-    summary: trunk_regression: 2 test(s) stopped passing on trunk itself (since b340f9793a8d) and stay required: nothing lands until a change makes them pass again, or a person removes them from trunk
+    summary: trunk_regression: 2 test(s) stopped passing on trunk itself (since c2b2487a687f) and stay required: nothing lands until a change makes them pass again, a person removes them from trunk, or the human accepts them (`fleet baseline accept`)
 
 === 4f. F6 control: a change that fixes trunk lands, and the next baseline needs no carrying
   [FX] J6 in 13 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
@@ -105,11 +105,11 @@ fleet: J5 rejected
   ok: FX: its promoted baseline has test_traditional passing and nothing carried
 
 === 4g. F6 control: a human deletes a test on purpose; the baseline drops it with a log line, and work lands
-  human pushed: 3b6ac379 drop test_pick_unit_and_suffix
+  human pushed: a8f6ad21 drop test_pick_unit_and_suffix
   ok: fleetd paused on the moved trunk; the human accepted it
-  [V] J7 in 22 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [V] J7 in 23 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: V: landed with verdict pass
-  fleetd.log: time=2026-11-10T00:08:35.731Z level=WARN msg="baseline drops tests that trunk no longer has" sha=3b6ac379c46c51fee45276e3ec460b3bddb888c7 previous=d9e9424e2053c7730bb855e0fc638beb0db973e9 tests=[tests/test_filesize.py::test_pick_unit_and_suffix]
+  fleetd.log: time=2026-11-10T02:13:31.882Z level=WARN msg="baseline drops tests that trunk no longer has" sha=a8f6ad21c25fd1715502b316eb1311e28e4af0b6 previous=5e948ac8c0f206ed601b78d0dccb0d7b56cc7470 tests=[tests/test_filesize.py::test_pick_unit_and_suffix]
   ok: 4g: the baseline of the pushed trunk has no such test and carries nothing
   fleetd stopped; containers left: 0
 
