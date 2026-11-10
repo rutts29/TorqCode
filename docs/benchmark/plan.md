@@ -24,7 +24,7 @@ Gate before a repo is accepted: 5 serial and 5 `-n 2` suite runs; any test that 
 
 ## Tasks
 
-- 8 **novel** features per repo, taken from real open feature requests (start from the checked lists in the review). For each: grep the pinned code and keyword-search open and closed PRs. Skip needs-decision or proposal items and anything needing an OAuth provider, Redis, Docker, deno, node or an LLM API. Invent a feature only if a repo cannot supply 8, and say which.
+- 8 **novel** features per repo, taken from real open feature requests (start from the checked lists in the review). For each: grep the pinned code and keyword-search open and closed PRs. Skip needs-decision or proposal items and anything needing an OAuth provider, Redis, Docker, deno, node or an LLM API. Invent a feature only if a repo cannot supply 8, and say which. (The pilot's 24 tasks all come from open requests. The held-out sets of protocol A8 hold six invented tasks out of sixteen, named in `docs/benchmark/tasks.md`.)
 - Size: 60–400 changed source lines, usually several files.
 - Each task has: a spec with an explicit API contract; a reference solution (proves it can be done); at least 5 behavioural hidden tests written from the spec, not from the reference, kept outside the repo, failing on base and passing on the reference, with the AST anti-vacuity check applied.
 - Each task is solvable alone. No task's pass or fail depends on another task's work.
