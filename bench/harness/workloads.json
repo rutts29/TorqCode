@@ -46,16 +46,16 @@
   },
   "agno": {
     "leak_target": "agno",
-    "task_timeout_s": 2900,
-    "max_turns": 60,
+    "task_timeout_s": 1700,
+    "max_turns": 110,
     "suite_timeout_s": 475,
-    "note": "PRE-CALIBRATION GUESS (2026-11-10, task builder): no S0 calibration of agno has run. Rule as for the other workloads: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (157.5 s, docs: bench/workloads/agno/NOTES.md) = 2x a guessed 1200 s + 473 = 2873 -> 2900 s; the tasks are larger than dspy's (reference solutions 99-305 lines in a 500k-line package). Turns: floor 60. Suite timeout: 3x 157.5 s. Recompute all three from calibration before any measured run. The budget is the agent's active time (protocol A7)."
+    "note": "Calibrated 2026-11-10 on the development box (docs/proof/calibration-agno; one S0 invocation per task from a fresh trunk, protocol A12 item 4): longest agent time 600 s, most turns 53. Rule: max(900, 2x longest) + 3x the gate's -n 2 median (157.5 s) = 1700 s; turns max(60, 2x most) = 110; suite 3x the median. The budget is the agent's active time (protocol A7)."
   },
   "fastmcp-sec": {
     "leak_target": "fastmcp",
-    "task_timeout_s": 1750,
+    "task_timeout_s": 1650,
     "max_turns": 60,
     "suite_timeout_s": 475,
-    "note": "NOT CALIBRATED (2026-11-10, builder): published security advisories of fastmcp at pin 455c911b. task_timeout_s and max_turns copy fastmcp-v2's calibrated values as a guess until an S0 calibration of this set; suite_timeout_s is 3x this set's gate -n 2 median (158.3 s, gate of 2026-11-10 at load 1.4-2.4). Recompute all three from docs/proof/calibration-fastmcp-sec with the rule above."
+    "note": "Calibrated 2026-11-10 on the development box (docs/proof/calibration-fastmcp-sec; one S0 invocation per task from a fresh trunk, protocol A12 item 4): longest agent time 567 s, most turns 26. Rule: max(900, 2x longest) + 3x the gate's -n 2 median (158.3 s) = 1650 s; turns max(60, 2x most) = 60; suite 3x the median. The budget is the agent's active time (protocol A7)."
   }
 }
