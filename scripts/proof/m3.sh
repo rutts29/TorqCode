@@ -119,7 +119,7 @@ session_env() {
 claude_args() {
 	local name=$1 prompt=$2 turns=$3
 	local -a flags
-	mapfile -t flags < <(jq -r '.flags[]' "$OUT/setup-$name.safe.json")
+	mapfile -t flags < <(jq -r '(.flags + .headless_flags)[]' "$OUT/setup-$name.safe.json")
 	CARGS=(-p "$prompt" --model "$MODEL" --effort medium --max-turns "$turns" --disallowedTools "$DISALLOWED"
 		--output-format stream-json --verbose --include-hook-events --no-session-persistence
 		--setting-sources project,local "${flags[@]}")
@@ -238,8 +238,8 @@ uptime
 
 step "1a. the handshake, scripted over a pipe, no tokens"
 setup_agent wire
-jq -e '(.flags | index("--strict-mcp-config")) and (.flags | index("dontAsk"))' "$OUT/setup-wire.safe.json" >/dev/null || fail "generated flags"
-jq -r .command "$OUT/setup-wire.safe.json"
+jq -e '(.flags | length) == 4 and (.flags | index("--settings")) and (.flags | index("--mcp-config")) and (.headless_flags | index("dontAsk"))' "$OUT/setup-wire.safe.json" >/dev/null || fail "generated flags: fleet's own are the two files; the mode and tool list are apart"
+jq -c .flags "$OUT/setup-wire.safe.json"
 if grep -qF "${TOK[wire]}" "$OUT/setup-wire.safe.json"; then fail "the token is in the printed command"; fi
 W=$(ws wire)
 if grep -rqF "${TOK[wire]}" "$W/.git/fleet" "$W/CLAUDE.local.md"; then fail "the token was written into the workspace"; fi

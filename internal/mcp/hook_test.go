@@ -245,7 +245,10 @@ func TestGeneratedConfig(t *testing.T) {
 			t.Errorf("the protocol does not mention %s", tool)
 		}
 	}
-	flags := strings.Join(Flags(f), " ")
+	flags := strings.Join(append(Flags(f), HeadlessFlags()...), " ")
+	if got := Flags(f); len(got) != 4 || got[0] != "--settings" || got[2] != "--mcp-config" {
+		t.Errorf("Flags must be the two files and nothing else: %v", got)
+	}
 	for _, want := range []string{"--permission-mode dontAsk", "--strict-mcp-config", "mcp__fleet__*"} {
 		if !strings.Contains(flags, want) {
 			t.Errorf("flags lack %q: %s", want, flags)

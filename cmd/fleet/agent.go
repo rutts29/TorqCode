@@ -88,6 +88,7 @@ type agentResult struct {
 	Files     mcp.AgentFiles    `json:"files"`
 	Env       map[string]string `json:"env"`
 	Flags     []string          `json:"flags"`              // the two files, for a client that takes flags: no mode, no tool list
+	Headless  []string          `json:"headless_flags"`     // what fleet's unattended proofs add; fleet does not need them
 	VenvBin   string            `json:"venv_bin,omitempty"` // put first on the session's PATH
 	Command   string            `json:"command,omitempty"`  // --headless-example only
 }
@@ -263,15 +264,14 @@ func agentCommand(name string, info workspace.Info, seen seenPaths, dirReal, tok
 		files = mcp.FilesIn(seen.config)
 	}
 	env := mcp.Env(dir, ws, info.Name, token, seen.tokenFile)
-	// Flags is for a harness to merge with its own (the proofs and the benchmark read it
-	// from --json); it includes the headless mode and tool list fleet is tested with.
-	// Nothing printed for a person or an example forces them: see headlessExample.
+	// Flags is for a harness to merge with its own: the two files. The mode and tool
+	// list fleet's unattended proofs run with are apart, under headless_flags.
 	flags := mcp.Flags(files)
 	venvBin := ""
 	if info.Venv {
 		venvBin = filepath.Join(ws, ".venv", "bin")
 	}
-	r := agentResult{Agent: name, Token: token, Workspace: ws, Files: files, Env: env, Flags: flags, VenvBin: venvBin}
+	r := agentResult{Agent: name, Token: token, Workspace: ws, Files: files, Env: env, Flags: flags, Headless: mcp.HeadlessFlags(), VenvBin: venvBin}
 	if headless {
 		r.Command = headlessExample(r)
 	}

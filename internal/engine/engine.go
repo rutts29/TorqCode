@@ -32,6 +32,7 @@ import (
 //
 // A version that changes the meaning of an old payload adds its upgrade step in decode.
 const (
+	SchemaVersion       = schemaVersion // for callers that check what a row was written as
 	schemaVersion       = 2
 	oldestSchemaVersion = 1
 )

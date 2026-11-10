@@ -482,7 +482,7 @@ RW=$(ws real1)
 GEN=$(jq -r '.flags as $f | $f[($f | index("--settings")) + 1]' "$OUT/setup-real1.safe.json")
 jq 'del(.hooks)' "$GEN" >"$OUT/real1.settings.json"
 check "the settings the session gets carry no hook" 'has("hooks") | not' "$OUT/real1.settings.json"
-mapfile -t FLAGS < <(jq -r --arg s "$OUT/real1.settings.json" '.flags as $f | ($f | index("--settings")) as $i | $f | .[$i + 1] = $s | .[]' "$OUT/setup-real1.safe.json")
+mapfile -t FLAGS < <(jq -r --arg s "$OUT/real1.settings.json" '(.flags + .headless_flags) as $f | ($f | index("--settings")) as $i | $f | .[$i + 1] = $s | .[]' "$OUT/setup-real1.safe.json")
 {
 	# Not a task step (a) landed: a real agent would find its work already on trunk.
 	cat "$TASKS/progress-disabled/prompt.md"

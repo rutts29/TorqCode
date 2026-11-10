@@ -161,7 +161,7 @@ func TestExportIsRecordedForTheHumanOnly(t *testing.T) {
 		}
 	}
 	var p struct{ SHA, Branch, Remote string }
-	if len(got) != 1 || got[0].Actor != "human" || got[0].SchemaVersion < 1 || json.Unmarshal(got[0].Payload, &p) != nil ||
+	if len(got) != 1 || got[0].Actor != "human" || got[0].SchemaVersion != engine.SchemaVersion || json.Unmarshal(got[0].Payload, &p) != nil ||
 		p.SHA != body["sha"] || p.Branch != "review/fleet-1" || p.Remote != "origin" {
 		t.Fatalf("want one exported event by human with sha/branch/remote: %+v %+v", got, p)
 	}

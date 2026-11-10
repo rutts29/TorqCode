@@ -145,7 +145,7 @@ BOBTOK=$(grep -oP 'FLEET_TOKEN=\K[A-Z2-7]+' <<<"$out" | head -1)
 eq "--print-token writes no token file" "$([ -e "$(jq -r .path "$W/ws-bob.json")/.git/fleet/token" ] && echo exists || echo none)" none
 eq "bob's printed token is accepted" "$(code "$(api GET /v1/board -t "$BOBTOK")")" 200
 out=$("$FLEET" agent setup carol --workspace bob --print-token --json)
-jqok "--print-token --json keeps .token and .env.FLEET_TOKEN (what the proof scripts parse)" '(.token | length) >= 32 and (.env.FLEET_TOKEN | length) >= 32 and .flags[0] == "--permission-mode"' "$out"
+jqok "--print-token --json keeps .token and .env.FLEET_TOKEN (what the proof scripts parse)" '(.token | length) >= 32 and (.env.FLEET_TOKEN | length) >= 32 and .flags[0] == "--settings" and (.flags | index("dontAsk") | not)' "$out"
 out=$("$FLEET" agent setup dave --workspace bob --json)
 jqok "default --json has .token_file and no .token" '.token_file != null and .token == null and (.env | has("FLEET_TOKEN") | not) and (.env.FLEET_TOKEN_FILE == .token_file)' "$out"
 

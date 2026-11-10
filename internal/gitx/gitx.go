@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Run runs git with args in dir and returns trimmed stdout. A failure
@@ -36,6 +38,11 @@ func (r Repo) Run(ctx context.Context, args ...string) (string, error) {
 
 func (r Repo) exec(ctx context.Context, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	// git does its work through children (fetch, rebase, gc). A cancel kills the whole
+	// group, so none of them writes into the repository after the command is over.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = r.Dir
 	cmd.Env = append(os.Environ(), r.Env...)
 	if stdin != nil {

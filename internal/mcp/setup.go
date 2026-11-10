@@ -85,15 +85,16 @@ func Settings(bin string) ([]byte, error) {
 	}, "", "  ")
 }
 
-// Flags are the claude flags fleet needs, for a harness to merge with its own.
+// Flags are the claude flags fleet needs, for a harness to merge with its own: the
+// two generated files and nothing else. The mode and the tool set are the user's.
 func Flags(f AgentFiles) []string {
-	return []string{
-		"--permission-mode", "dontAsk",
-		"--allowedTools", allowedTools,
-		"--settings", f.Settings,
-		"--mcp-config", f.MCP,
-		"--strict-mcp-config",
-	}
+	return []string{"--settings", f.Settings, "--mcp-config", f.MCP}
+}
+
+// HeadlessFlags are what fleet's own unattended proofs add to Flags so a session
+// with nobody to ask can run. Fleet does not need them; a harness picks its own.
+func HeadlessFlags() []string {
+	return []string{"--permission-mode", "dontAsk", "--allowedTools", allowedTools, "--strict-mcp-config"}
 }
 
 // Env is the environment a session needs. The token's value is the caller's to
