@@ -121,6 +121,13 @@ class SuiteResult:
     log_tail: str
     started_at: float
     ended_at: float
+    timeout_s: int | None = None  # the limit this run had (None: recorded elsewhere, e.g. fleet's verifier)
+
+    @property
+    def timed_out(self) -> bool:
+        """It hit its time limit: coreutils `timeout` in the container says 124 (137 once it had to SIGKILL), and the
+        harness reports 124 when the container outlived the limit plus its grace and was removed (see _suite_container)."""
+        return self.exit in (124, 137)
 
     @property
     def passed(self) -> bool:
@@ -268,9 +275,11 @@ class Sandbox:
         if p.returncode != 0:
             raise RuntimeError(f"a copy of {self.workload.leak_target} is readable in {agent.name}:\n{p.stdout}")
 
-    def run_suite(self, tree: Path, label: str, *nodes: str, extra_targets: tuple[str, ...] = ()) -> SuiteResult:
+    def run_suite(self, tree: Path, label: str, *nodes: str, extra_targets: tuple[str, ...] = (), timeout_s: int | None = None) -> SuiteResult:
         """One test run in a clean, networkless container, inside one of the test slots (take_slot). By default the
-        workload's whole suite plus extra_targets, or only the given test ids."""
+        workload's whole suite plus extra_targets, or only the given test ids. `timeout_s` overrides the run's suite timeout.
+        It never raises on a timeout: the result has exit 124 and `timed_out`; the caller decides what a timeout means."""
+        timeout_s = timeout_s or self.suite_timeout_s
         with self._suite_lock:
             self._suite_seq += 1
             seq = self._suite_seq
@@ -280,7 +289,7 @@ class Sandbox:
         fd, _ = take_slot(self.slot_files)
         try:
             started_at, t0 = time.time(), time.monotonic()
-            result = self._suite_container(tree, out, seq, label, nodes, extra_targets)
+            result = self._suite_container(tree, out, seq, label, nodes, extra_targets, timeout_s)
             wall = time.monotonic() - t0
             ended_at = time.time()
         finally:
@@ -292,23 +301,32 @@ class Sandbox:
         res = SuiteResult(label=label, exit=result, wall_s=wall,
                           cpu_s=int(re.search(r"usage_usec (\d+)", cpu_text).group(1)) / 1e6,
                           slot_wait_s=t0 - requested, outcomes=outcomes, log_tail=logtxt[-6000:],
-                          started_at=started_at, ended_at=ended_at)
+                          started_at=started_at, ended_at=ended_at, timeout_s=timeout_s)
         with self._suite_lock:
             self.suites.append(res)
         return res
 
-    def _suite_container(self, tree: Path, out: Path, seq: int, label: str, nodes: tuple[str, ...], extra_targets: tuple[str, ...]) -> int:
+    def _suite_container(self, tree: Path, out: Path, seq: int, label: str, nodes: tuple[str, ...], extra_targets: tuple[str, ...],
+                         timeout_s: int) -> int:
         wl = self.workload
         scratch = self.run_dir / "scratch" / f"suite-{seq}"
         run_tree = wl.prepare_suite_tree(tree, scratch)
-        script = wl.suite_script(self.suite_timeout_s, nodes, extra_targets)
+        script = wl.suite_script(timeout_s, nodes, extra_targets)
         envs = [x for k, v in wl.suite_env(label if self.fake else None).items() for x in ("-e", f"{k}={v}")]
+        name = f"fleet-bench-{self.run_id}-suite-{seq}"
         try:
-            return docker("run", "--rm", "--oom-score-adj=500", "--name", f"fleet-bench-{self.run_id}-suite-{seq}", "--network", "none",
+            return docker("run", "--rm", "--oom-score-adj=500", "--name", name, "--network", "none",
                           "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/root:rw", "--cap-drop", "ALL",
                           "--security-opt", "no-new-privileges", *envs, *wl.suite_mounts(run_tree), "-v", f"{out}:/out",
                           "-w", wl.suite_cwd(), "--entrypoint", "sh", wl.image, "-c", script,
-                          check=False, timeout=self.suite_timeout_s + 60).returncode
+                          check=False, timeout=timeout_s + 60).returncode
+        except subprocess.TimeoutExpired:
+            # The container outlived its own `timeout` by the grace (seen under load, 2026-11-10: a fake S2 run on agno lost its
+            # results to this). Killing the docker client leaves the container running, so remove it here, still inside the
+            # test slot, and report what the container's `timeout` would have: 124.
+            log(f"suite {label}: the container outlived {timeout_s}s + 60s; removing {name}")
+            docker("rm", "-f", name, check=False, timeout=120)
+            return 124
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 

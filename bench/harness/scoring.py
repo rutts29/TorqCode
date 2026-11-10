@@ -32,19 +32,50 @@ def _passing(outcomes: dict) -> set[str]:
     return {n for n, (o, _) in outcomes.items() if o == "passed"}
 
 
+# A scoring suite that times out is run once more with this many times the timeout (a slow box, not a slow test).
+SLOW_FACTOR = 2
+
+
+class ScoringIncomplete(Exception):
+    """A scoring suite timed out twice, the second time at SLOW_FACTOR × the timeout. Nothing about the trunk can be
+    concluded from it, so the run is finished with what it has and marked as not usable (protocol A12 item 5: a cut run)."""
+
+    def __init__(self, suite: str, timeouts_s: list[int], exits: list[int]) -> None:
+        self.suite, self.timeouts_s, self.exits = suite, timeouts_s, exits
+        super().__init__(f"scoring suite {suite} timed out at {timeouts_s[0]}s and again at {timeouts_s[-1]}s (exits {exits})")
+
+    def record(self) -> dict:
+        return {"suite": self.suite, "reason": "timeout", "timeouts_s": self.timeouts_s, "exits": self.exits, "detail": str(self)}
+
+
+def _suite(sandbox, tree: Path, label: str, *nodes: str, extra_targets: tuple[str, ...] = ()):
+    """One scoring suite run that is never a timeout: one that times out is run again at SLOW_FACTOR × the timeout,
+    and a second timeout raises ScoringIncomplete. Both runs stay in sandbox.suites (the slot audit sees them)."""
+    res = sandbox.run_suite(tree, label, *nodes, extra_targets=extra_targets)
+    if not res.timed_out:
+        return res
+    first = res.timeout_s or sandbox.suite_timeout_s
+    log(f"scoring: {label} timed out at {first}s (exit {res.exit}); once more at {first * SLOW_FACTOR}s")
+    again = sandbox.run_suite(tree, f"{label}-slow", *nodes, extra_targets=extra_targets, timeout_s=first * SLOW_FACTOR)
+    if again.timed_out:
+        raise ScoringIncomplete(label, [first, first * SLOW_FACTOR], [res.exit, again.exit])
+    return again
+
+
 def confirmed_suite(sandbox, tree: Path, label: str, flaky: list[dict], extra_targets: tuple[str, ...] = ()):
     """One scoring run of the suite. Each failed test gets up to RETRIES more runs at the same commit; a test that
-    passes on one of them is flaky, and the result reports it as passed. Exit codes other than 0 and 1 (a timeout,
-    a collection failure) mean pytest did not finish, and no single test can be blamed or excused."""
-    res = sandbox.run_suite(tree, label, extra_targets=extra_targets)
+    passes on one of them is flaky, and the result reports it as passed. Exit codes other than 0 and 1 (a collection
+    failure) mean pytest did not finish, and no single test can be blamed or excused. A timeout is not such an exit:
+    see _suite."""
+    res = _suite(sandbox, tree, label, extra_targets=extra_targets)
     failing = set(res.failed_nodes())
     if not failing or res.exit not in (0, 1) or len(failing) > RETRY_MAX_NODES:
         return res
     for attempt in range(1, RETRIES + 1):
-        rerun = sandbox.run_suite(tree, f"{label}-retry{attempt}", *sorted(failing))
+        rerun = _suite(sandbox, tree, f"{label}-retry{attempt}", *sorted(failing))
         if rerun.exit not in (0, 1) or not (failing <= rerun.outcomes.keys()):
             # An id pytest could not select (junit rewrites some parametrised names): rerun everything.
-            rerun = sandbox.run_suite(tree, f"{label}-retry{attempt}-full", extra_targets=extra_targets)
+            rerun = _suite(sandbox, tree, f"{label}-retry{attempt}-full", extra_targets=extra_targets)
         passed = {n for n in failing if rerun.outcomes.get(n, ("missing", ""))[0] == "passed"}
         for node in sorted(passed):
             flaky.append({"test": node, "at": label, "stage": "scoring", "failed_runs": attempt, "passed_on_rerun": attempt})
@@ -69,18 +100,43 @@ def _save_landed_diffs(setup: Setup, run_dir: Path) -> None:
 
 
 def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], records: dict, final_sha: str) -> dict:
+    """The scored trunk. When a suite times out twice (ScoringIncomplete) the result is partial: `scoring_incomplete` says
+    which suite and why, the trunk commits scored before it are kept, and no task counts as passing its hidden tests."""
+    done: dict = {"flaky": [], "commits": []}
+    try:
+        return _score(run_dir, setup, sandbox, tasks, final_sha, done)
+    except ScoringIncomplete as exc:
+        log(f"SCORING INCOMPLETE: {exc}")
+        return _partial(setup, tasks, final_sha, done, exc.record())
+
+
+def _partial(setup: Setup, tasks: list[dict], final_sha: str, done: dict, why: dict) -> dict:
+    commits = done["commits"]
+    per_task = {t["id"]: {"hidden": {}, "hidden_pass": False, "scored": False,
+                          "regressions_at_commit": sorted({n for c in commits if c["task"] == t["id"] for n in c["newly_broken"]}),
+                          "files_changed": sorted({f for c in commits if c["task"] == t["id"] for f in c["files"]})} for t in tasks}
+    return {"scoring_incomplete": why, "final_sha": final_sha, "base_sha": setup.base_sha,
+            "base_suite": done.get("base_suite"), "final_suite": None, "suite_green_on_final_with_hidden": None,
+            "per_task": per_task, "trunk_commits": commits, "trunk_commits_unscored": len(setup.trunk_commits) - len(commits),
+            "broken_trunk_events": sum(not c["green"] for c in commits), "regressions": [], "regressions_count": None,
+            "flaky": done["flaky"], "test_config_edits": [], "hidden_apply_errors": {}, "hidden_file_overwritten": [],
+            "agent_written_tests": None}
+
+
+def _score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], final_sha: str, done: dict) -> dict:
     wt = run_dir / "score"
     wl = sandbox.workload
     git(setup.trunk, "worktree", "add", "-q", "--detach", str(wt), setup.base_sha)
-    flaky: list[dict] = []
+    flaky: list[dict] = done["flaky"]
     base = confirmed_suite(sandbox, wt, "score-base", flaky)
+    done["base_suite"] = base.summary()
     if not base.passed:
         raise RuntimeError(f"the base trunk's suite failed: exit {base.exit}")
     base_passing = _passing(base.outcomes)
     log(f"scoring: base trunk {base.summary()['counts']}")
 
     # Each trunk commit, oldest first. A broken-trunk event is any commit where the suite is not green.
-    commits = []
+    commits = done["commits"]
     previous = base_passing
     for c in setup.trunk_commits:
         _reset(wt, c["sha"])
@@ -130,6 +186,7 @@ def score(run_dir: Path, setup: Setup, sandbox: Sandbox, tasks: list[dict], reco
     new_nodes = {n: o for n, (o, _) in final.outcomes.items() if n not in base.outcomes and n not in all_hidden}
     _save_landed_diffs(setup, run_dir)
     return {
+        "scoring_incomplete": None,
         "final_sha": final_sha,
         "base_sha": setup.base_sha,
         "base_suite": base.summary(),

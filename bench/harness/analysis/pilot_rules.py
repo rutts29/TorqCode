@@ -71,6 +71,9 @@ def load(spec: str, s3_override: str | None = None) -> tuple[str, dict[str, dict
         if setup not in paths:
             raise SystemExit(f"{name}: no run dir for {setup}")
         r = json.loads((paths[setup] / "run.json").read_text())
+        if r.get("scoring_incomplete"):
+            raise SystemExit(f"{name} {setup}: {paths[setup]} has incomplete scoring ({r['scoring_incomplete'].get('detail')}); "
+                             "a cut run is discarded whole and repeated once (protocol A12 item 5)")
         ts = r["tasks"]
         ts = list(ts.values()) if isinstance(ts, dict) else ts
         out[setup] = {"run": r, "tasks": {t["id"]: t for t in ts}, "dir": paths[setup]}
@@ -336,7 +339,9 @@ def validate_pooled(works: list[tuple[str, dict[str, list[dict]]]], allow_unbala
                 r, d = x["run"], x["dir"]
                 if r.get("setup") not in (None, setup):
                     bad.append(f"{w}: {d} is a {r.get('setup')} run given as {setup}")
-                if not r.get("complete", True) or r.get("aborted"):
+                if r.get("scoring_incomplete"):
+                    bad.append(f"{w}: {d} has incomplete scoring ({r['scoring_incomplete'].get('detail')}); a cut run is discarded whole and repeated once (protocol A12 item 5)")
+                elif not r.get("complete", True) or r.get("aborted"):
                     bad.append(f"{w}: {d} is not a complete run (complete={r.get('complete')} aborted={r.get('aborted')}); an aborted run is not used (protocol §3)")
                 key = d.resolve()
                 if key in seen_dirs:

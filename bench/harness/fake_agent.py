@@ -23,7 +23,8 @@ redo the change cleanly.
 In S3 the same kinds go through fleet, and it works as an agent would: over MCP with the real `fleet mcp`
 named by --mcp-config, and through the real hook named by --settings, so the tools, the socket, the token
 file, leases, the queue and the verifier all run. It leases what it will change, syncs after any wait, and
-lands in its session. There `conflict` takes turns on rich/console.py instead of conflicting, and `broken`
+lands in its session; a lease denied as `queued` is waited for with lease_wait on its ticket until granted, as the
+denial tells a real agent to. There `conflict` takes turns on rich/console.py instead of conflicting, and `broken`
 is fixed in the session, when land_wait reports the failure, by amending its commit. Kinds only S3 has:
   recommit  like broken, but the fix is a new commit, as real agents often do: the landing is two commits.
   outlease  the Edit tool is denied outside the lease; it edits through the shell instead, is rejected at
@@ -40,6 +41,7 @@ workloads. Any workload can use good, hang, flaky, flakyhard, flakyland and, in 
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import random
@@ -73,6 +75,10 @@ def arg(name: str, default=None):
 
 
 def emit(**event) -> None:
+    # As the CLI's session log does: friendliness.py and budget.py time each fleet call from these (blocked lease calls,
+    # active time). Without them a fake run's blocked-call figure reads zero calls.
+    if event.get("type") in ("assistant", "user"):
+        event.setdefault("timestamp", datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
     print(json.dumps(event), flush=True)
 
 
@@ -256,6 +262,32 @@ def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
             return done
 
 
+# A ticket's place ended without a grant (fleet's lease.Granted/Lapsed/Dropped as a lease_wait denial): ask again.
+TICKET_ENDED = ("granted", "expired", "dropped")
+
+
+def acquire_lease(tools, goal: str, paths: list[str], new_paths: list[str], max_calls: int = 1000) -> dict:
+    """Get a lease as a patient agent does. A `queued` denial carries a ticket: call lease_wait on it, again while the reply is
+    still `queued` (each call blocks server-side up to the configured wait), until it is granted. A ticket that ended without a
+    grant is asked for again with lease_acquire. Any other denial (a conflict or timeout with no ticket, too many patterns,
+    not_active, deadlock) or an unknown ticket fails with what fleet said. Every call goes through tools.call, so the stream's
+    tool counts stay truthful. Returns the grant (it has lease_id; behind_trunk when trunk moved during the wait)."""
+    for _ in range(max_calls):
+        got, bad = tools.call("lease_acquire", goal=goal, paths=paths, new_paths=new_paths)
+        while bad and got.get("denied") == "queued":
+            if not got.get("ticket"):
+                raise RuntimeError(f"lease_acquire: queued with no ticket: {got}")
+            ticket = got["ticket"]
+            got, bad = tools.call("lease_wait", ticket=ticket)
+            if bad and "denied" not in got:  # an error, not a denial: e.g. the ticket is unknown to fleet
+                raise RuntimeError(f"lease_wait on ticket {ticket}: {got}")
+        if not bad:
+            return got
+        if got.get("denied") not in TICKET_ENDED:
+            raise RuntimeError(f"lease_acquire: denied {got.get('denied')!r}, not a queue: {got}")
+    raise RuntimeError(f"lease_acquire: no grant after {max_calls} calls")
+
+
 def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str, rng: random.Random, delay: tuple[float, float]) -> str:
     """One invocation of an S3 task. Returns the text of its final result."""
     state = json.load(open(state_path)) if os.path.exists(state_path) else {}
@@ -274,12 +306,7 @@ def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str
         paths.append("tests/test_markup.py")
     lease = state.get("lease")
     if lease is None:
-        while True:
-            got, bad = tools.call("lease_acquire", goal=f"{task}: fake work", paths=sorted(set(paths)), new_paths=new_paths)
-            if not bad:
-                break
-            if got.get("denied") not in ("timeout", "conflict"):
-                raise RuntimeError(f"lease_acquire: {got}")
+        got = acquire_lease(tools, f"{task}: fake work", sorted(set(paths)), new_paths)
         lease = got["lease_id"]
         state["lease"] = lease
         json.dump(state, open(state_path, "w"))

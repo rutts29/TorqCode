@@ -262,7 +262,7 @@ class Batched(unittest.TestCase):
         b, d = self.measures("runs/w2-r1")
         self.assertEqual(b["landings_behind_head"], 7)
         self.assertEqual(b["invalidations"]["count"], 0)
-        self.assertEqual((b["baselines"]["handed_off"], b["baselines"]["cached"], b["baselines"]["computed"]), (5, 2, 1))
+        self.assertEqual((b["baselines"]["handed_off"], b["baselines"]["cached"], b["baselines"]["computed"]), (7, 0, 1))
         self.assertEqual((b["full_suite_runs"], b["verification_attempts"], b["full_suites_per_verification"]), (9, 8, 1.125))
         self.assertEqual(b["peak_verifications"], 2)
         self.assertGreater(b["time_at_verifications_s"]["2"], 0)
@@ -274,7 +274,7 @@ class Batched(unittest.TestCase):
         self.assertEqual(b["landings_behind_head"], 0)
         self.assertEqual(b["invalidations"]["count"], 1)
         self.assertEqual(b["invalidations"]["jobs"][0]["built_on"], "J1")
-        self.assertAlmostEqual(b["invalidations"]["seconds"], 23.88, places=2)
+        self.assertAlmostEqual(b["invalidations"]["seconds"], 24.44, places=2)
         self.assertEqual((b["full_suite_runs"], b["verification_attempts"]), (4, 3))
         self.assertEqual(b["peak_verifications"], 2)
 

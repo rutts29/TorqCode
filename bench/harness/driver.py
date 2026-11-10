@@ -342,6 +342,9 @@ class Runner:
         if result["secret_scan"]["hits"] or result["secret_scan"]["docker_inspect_hits"]:
             log(f"SECRET found and redacted in: {result['secret_scan']['files']}")
             return 1
+        if result.get("scoring_incomplete"):
+            log(f"SCORING INCOMPLETE: {result['scoring_incomplete']['detail']}; run.json written, the run is not usable")
+            return 1
         return 1 if self.errors or self.aborted else 0
 
     def environment(self, cfg: Config) -> dict:

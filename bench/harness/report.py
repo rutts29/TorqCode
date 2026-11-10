@@ -248,8 +248,10 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "setup": cfg.setup,
         "fake_agent": cfg.fake,
         "label": cfg.label,
-        "complete": not (errors or aborted),
+        # A run whose scoring could not finish (a suite timed out twice) is not usable either: protocol A12 item 5, a cut run.
+        "complete": not (errors or aborted or scored.get("scoring_incomplete")),
         "aborted": aborted,
+        "scoring_incomplete": scored.get("scoring_incomplete"),
         "errors": errors,
         "config": {
             "model_requested": cfg.model, "effort": cfg.effort, "max_turns": cfg.max_turns, "agents": len(agents),
@@ -397,6 +399,10 @@ def summary(run: dict) -> str:
         lines.append(f"- Tokens truncated (a session was killed mid-turn; its output is the API's last usage record, or the stream's opening snapshot where the transcript lacked it): {run['tokens_truncated_tasks']}")
     if run["errors"] or run["aborted"]:
         lines.append(f"- INCOMPLETE: aborted={run['aborted']} errors={run['errors']}")
+    if run.get("scoring_incomplete"):
+        si = run["scoring_incomplete"]
+        lines.append(f"- SCORING INCOMPLETE, DO NOT USE THIS RUN (a cut run: discard it whole and repeat it once, protocol A12 item 5): "
+                     f"suite {si['suite']} {si['reason']} at {si['timeouts_s']} s; hidden-test results and regressions were not scored")
     instrument = run.get("instrument_failures") or {}
     if instrument.get("tasks") or instrument.get("usage_endpoint_errors"):
         lines.append(f"- Instrument failures (not task failures, not in the pass-rate denominator): {instrument['tasks']}; usage endpoint: {instrument['usage_endpoint_errors']}")
@@ -571,6 +577,9 @@ def _workload_of(run: dict) -> str:
 
 def compare(run_dirs: list[Path]) -> str:
     runs = [json.loads((Path(d) / "run.json").read_text()) for d in run_dirs]
+    unscored = [Path(d).name for d, r in zip(run_dirs, runs) if r.get("scoring_incomplete")]
+    if unscored:  # a cut run (protocol A12 item 5) is not compared: its trunk was never scored
+        raise SystemExit(f"scoring incomplete, not compared (discard and repeat, protocol A12 item 5): {unscored}")
     cols = ["run", "workload", "setup", "agents", "pass", "land", "wall s", "throttle s", "cpu s", "input", "cache w", "cache r", "output",
             "tok/landed", "wasted", "explore", "cost", "reported", "cw share", "confl", "red", "broken", "flaky", "regr", "blocked", "5h %"]
     rows = []
