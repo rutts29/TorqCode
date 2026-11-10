@@ -1,0 +1,33 @@
+  2026-11-10T09:00:36Z; tree 5d00b39 + uncommitted (15 paths); 4 cores; 4857 MB available; load 5.85 35.55 45.47
+
+=== 1. build fleet-verifier:checker-review from this tree
+  fleet-verifier:checker-review id=3ec32361b0c0
+  ok: the image's checker files are this tree's (sha256)
+  in the image: /usr/bin/find
+  in the image: /usr/bin/ipcrm
+
+=== 2. finding 8: an honest suite whose test leaves a read-only directory (review: exit 2, error, bad_input)
+  checker: exit 0 verdict=pass reasons=[] runs: -
+  ok: baseline mode: exit 0, verdict pass, every outcome passed
+  checker: exit 0 verdict=pass reasons=[] runs: T* A* B
+  ok: check mode, a new test that also leaves one: exit 0, pass
+
+=== 3. finding 5: the inline fallback baseline of a speculative check after candidate code filled /dev/shm (review: pass)
+  checker: exit 0 verdict=fail reasons=[('pass_to_pass_failed', ['tests/test_pkg.py::test_locked_add'])] runs: A* B T*
+  baseline : {'tests/test_pkg.py::test_locked_add': 'passed'}
+  ok: hand-off unavailable: fail, pass_to_pass_failed on test_locked_add; the inline baseline has it passed
+  ok: the baseline ran last, after the candidate's runs (T after A and B)
+  checker: exit 0 verdict=fail reasons=[('pass_to_pass_failed', ['tests/test_pkg.py::test_locked_add'])] runs: T* A* B
+  ok: control, same trees, no hand-off (baseline first): fail, pass_to_pass_failed
+
+=== 4. finding 3: a new test that breaks an old one, against a stored baseline (review: pass, and the kept baseline said test_add passed)
+  checker: exit 0 verdict=pass reasons=[] runs: -
+  checker: exit 0 verdict=fail reasons=[('pass_to_pass_failed', ['tests/test_pkg.py::test_add'])] runs: A* B
+  ok: fail, pass_to_pass_failed naming test_add
+  ok: one full suite: the candidate's own tree (A*), then B on the new file
+  ok: the next baseline is that run's: test_add failed, as a real run of the landed tree says
+  checker: exit 0 verdict=pass reasons=[] runs: A* B
+  ok: a typical candidate (new test file + source change): pass with one full suite (A*) and B on test_mul.py
+  full suites in this verification: 1
+
+PASS: checker-review container

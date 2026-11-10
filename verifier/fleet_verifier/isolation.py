@@ -21,10 +21,12 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 
 REPORTER = 10001
 RUNNER = 10002
+SWEEP = ("/tmp", "/dev/shm", "/dev/mqueue", "/work")  # where the runner can write outside its trees (the probe in finding 5)
 
 
 class IsolationError(Exception):
@@ -79,10 +81,34 @@ class Isolation:
         os.chmod(root, 0o777)
 
     def rm(self, path, rm_tree):
-        """Remove a tree the runner wrote in: its own entries first, as its uid, then the rest."""
+        """Remove a tree the runner wrote in: its own entries first, as its uid, then the rest. A test may leave a
+        directory without write permission (a read-only fixture dir, finding 8): the runner opens up what it owns
+        first. A tree that cannot be removed is logged, never raised: the next tree is built at another path, and the
+        tmpfs goes with the container, so cleanup never changes a verdict already computed."""
         if self.active and os.path.lexists(path):
-            self.run(["rm", "-rf", "--", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        rm_tree(path)
+            q = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            self.run(["chmod", "-R", "u+rwX", "--", path], **q)
+            self.run(["rm", "-rf", "--", path], **q)
+        try:
+            rm_tree(path)
+        except OSError as e:
+            print(f"fleet-verifier: could not remove {path}: {e}", file=sys.stderr, flush=True)
+
+    def sweep(self):
+        """Remove what the runner left outside its trees, as its uid: files in /tmp, /dev/shm, /dev/mqueue and /work,
+        and its SysV IPC objects (finding 5). Between runs, after every runner process is dead, so nothing one run left
+        shapes the next: a full /dev/shm fails every POSIX semaphore of the next run. Only with the split: unsplit (the
+        host tests) the runner is this uid and the same sweep would empty the machine's /tmp."""
+        if not self.active:
+            return
+        roots = [r for r in SWEEP if os.path.isdir(r)]
+        q = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if roots:
+            self.run(["find", *roots, "-xdev", "-mindepth", "1", "-user", str(RUNNER), "-type", "d", "-exec", "chmod", "u+rwx", "{}", "+"], **q)
+            self.run(["find", *roots, "-xdev", "-mindepth", "1", "-user", str(RUNNER), "-delete"], **q)
+        ipcrm = shutil.which("ipcrm", path="/usr/bin:/bin")
+        if ipcrm:
+            self.run([ipcrm, "--all"], **q)  # as the runner: only its own objects
 
     def kill_all(self, pgid=None, timeout=10.0):
         """Kill every runner process; True once none is left. Without the split, the run's process group."""

@@ -5,11 +5,14 @@ off a pipe, computes the verdict itself and echoes the nonce fleetd minted for t
 removed from the environment before anything else runs), so a result the runner could have written is never one
 fleetd accepts. Exit 0 means the verdict was computed; a reporter that broke exits non-zero."""
 import argparse
+import configparser
+import fnmatch
 import json
 import os
 import sys
 import tempfile
 import time
+import tomllib
 import traceback
 
 from . import testdiff, trees, verdict
@@ -17,6 +20,7 @@ from .isolation import Isolation, IsolationError
 from .runner import PASS, CheckTimeout, RunnerBroken, run_pytest
 
 SCHEMA = 1
+PYTHON_FILES = ["test_*.py", "*_test.py"]  # pytest's default python_files
 
 
 def log(*a):
@@ -53,21 +57,24 @@ def _differing(trunk, cand, test_paths):
     return {r for r in rels if testdiff.read(trunk, r) != testdiff.read(cand, r)}
 
 
-def next_baseline(trunk, cand, test_paths, a_run, on_cand, cand_files):
-    """The full-suite result of the candidate's tree, composed from runs that already happened, or (None, why).
+def composed(trunk, cand, test_paths, a_run, on_cand, c_files, differing):
+    """The full-suite result of the candidate's tree, composed from tree A and tree C, or (None, why).
 
-    Tree A ran the candidate's source with trunk's test files; tree C ran the candidate's own versions of the files that
-    hold new or changed tests. Where those are the only test files that differ, A's outcomes outside those files plus
-    C's outcomes inside them are what a baseline run on the candidate would report. fleetd keeps this only if the
-    candidate lands, so the code that produced it is then trunk's own."""
+    Tree A ran the candidate's source with trunk's test files; tree C ran the candidate's own versions of every test
+    file that differs. A's outcomes outside those files plus C's inside them are what a baseline run on the candidate
+    would report, when nothing else differs (a conftest, test data, a removed file) and no other test file imports one
+    of them (finding 3, second form). fleetd keeps this only if the candidate lands."""
     if not a_run.finished or not a_run.outcomes:
         return None, "candidate run did not finish"
-    if cand_files and not on_cand.finished:
+    if c_files and not on_cand.finished:
         return None, "candidate's new tests did not finish"
-    other = sorted(_differing(trunk, cand, test_paths) - set(cand_files))
+    other = sorted(differing - set(c_files))
     if other:
-        return None, "test files differ beyond the new and changed tests: " + ", ".join(other[:5])
-    replaced = set(cand_files)
+        return None, "test files differ beyond what tree C ran: " + ", ".join(other[:5])
+    shared = testdiff.imported_by_others(cand, test_paths, c_files)
+    if shared:
+        return None, "another test file imports a changed one, so tree A's results for it are not the candidate's: " + ", ".join(shared[:5])
+    replaced = set(c_files)
     keep = lambda d: {k: v for k, v in d.items() if k.split("::")[0] not in replaced}  # noqa: E731
     run = type(a_run)(outcomes={**keep(a_run.outcomes), **on_cand.outcomes},
                       collect_errors={**keep(a_run.collect_errors), **on_cand.collect_errors},
@@ -84,6 +91,44 @@ def checked(run):
     return run
 
 
+def python_files(spec):
+    """pytest's python_files for this project: the spec's, else the project's own config (verifier/repo/), else
+    pytest's default. Explicit file arguments bypass it, so tree C would collect a factory named test_* in a helper
+    module; this keeps such a key out of fail-to-pass (finding 9)."""
+    v = spec.get("python_files")
+    path = spec.get("pytest_config")
+    if v is None and path:
+        try:
+            if path.endswith(".toml"):
+                with open(path, "rb") as f:
+                    v = tomllib.load(f).get("tool", {}).get("pytest", {}).get("ini_options", {}).get("python_files")
+            else:
+                cp = configparser.ConfigParser()
+                cp.read(path)
+                v = cp.get("pytest", "python_files", fallback=None) or cp.get("tool:pytest", "python_files", fallback=None)
+        except (OSError, ValueError, configparser.Error):
+            v = None
+    if isinstance(v, str):
+        v = v.split()
+    return list(v or PYTHON_FILES)
+
+
+def collected_keys(keys, run, full, patterns):
+    """The static keys pytest runs as tests (finding 9): a fixture or a factory named test*, or a method of a class
+    pytest never collects, is not one. A key stays when its file failed to import (it fails as a new test) and when its
+    file never ran in a run of named files (it fails as a new test that did not pass)."""
+    out = []
+    for k in keys:
+        f = k.split("::")[0]
+        if not any(fnmatch.fnmatch(os.path.basename(f), p) for p in patterns):
+            continue
+        if verdict.ids_for(k, run.outcomes) or any(e in ("", f) or f.startswith(e.rstrip("/") + "/") for e in run.collect_errors):
+            out.append(k)
+        elif not (full or any(i.startswith(f + "::") for i in run.outcomes)):
+            out.append(k)
+    return out
+
+
 def timed(fn, *a):
     t = time.monotonic()
     r = fn(*a)
@@ -97,6 +142,7 @@ def trunk_baseline(a, spec, deadline, work):
         return checked(run_pytest(dst, spec["test_paths"], deadline, spec, work, a.iso, a.private))
     finally:
         a.iso.rm(dst, trees.rm)
+        a.iso.sweep()
 
 
 def await_handoff(path, limit):
@@ -118,47 +164,68 @@ def await_handoff(path, limit):
 
 
 def check(a, spec, deadline, work, out):
-    t0, timings, versions = time.monotonic(), {}, {}
-    analysis = testdiff.analyse(a.trunk, a.cand, spec["test_paths"], spec.get("harness_patterns"))
+    timings, versions, runs = {}, {}, []
+    tp = spec["test_paths"]
+    analysis = testdiff.analyse(a.trunk, a.cand, tp, spec.get("harness_patterns"), deadline, spec.get("pythonpath", ["."]))
     base, handoff = spec.get("baseline"), spec.get("baseline_file")
+
+    def run(name, tree, build, targets):
+        """One pytest run on a fresh tree; afterwards the tree goes and so does whatever the runner left elsewhere."""
+        dst = build(os.path.join(work, name))
+        try:
+            r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private))
+        finally:
+            a.iso.rm(dst, trees.rm)
+            a.iso.sweep()
+        runs.append({"run": name, "tree": tree, "targets": list(targets), "full": list(targets) == list(tp), "seconds": r.seconds})
+        return r
 
     def inline_baseline():
         log("computing baseline on trunk")
-        run = trunk_baseline(a, spec, deadline, work)
-        out["baseline"], timings["baseline_seconds"] = baseline_doc(run), run.seconds
-        versions.update(python=run.python, pytest=run.pytest)
+        r = run("T", "trunk", lambda d: trees.tree_c(a.trunk, d), tp)
+        out["baseline"], timings["baseline_seconds"] = baseline_doc(r), r.seconds
+        versions.update(python=r.python, pytest=r.pytest)
         return out["baseline"]
 
     if base is None and not handoff:
         base = inline_baseline()
-    log("tree A: candidate source + trunk tests")
-    dst = trees.tree_a(a.trunk, a.cand, os.path.join(work, "A"), spec["test_paths"])
-    try:
-        a_run = checked(run_pytest(dst, spec["test_paths"], deadline, spec, work, a.iso, a.private))
-    finally:
-        a.iso.rm(dst, trees.rm)
-    timings["tree_a_seconds"] = a_run.seconds
+    differing = _differing(a.trunk, a.cand, tp)
+    single, plan = testdiff.additive(a.trunk, a.cand, tp, analysis, differing, spec.get("harness_patterns"))
+    a_run = None
+    if single:
+        # Finding 3: trunk's tests are all in the candidate's tree, unchanged, so one run of that tree answers
+        # PASS_TO_PASS, runs the new tests beside the old ones, and is the next baseline as it is.
+        log("tree A: the candidate's own tree, once (its test change only adds)")
+        a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp)
+        if not a_run.finished:  # a hard stop left later tests missing: they did not fail, they did not run
+            log("the candidate's own run did not finish: trunk's tests and the changed files run apart")
+            single, plan = False, "the candidate's own run did not finish"
+    if not single:
+        log(f"tree A: candidate source + trunk tests ({plan})")
+        a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp)
+    timings["tree_a_seconds"] = round(sum(r["seconds"] for r in runs if r["run"] == "A"), 2)
     versions = versions or {"python": a_run.python, "pytest": a_run.pytest}
 
-    status = {**{k: "changed" for k in analysis["changed"]}, **{k: "new" for k in analysis["new"]}}
-    keys = list(status)
-    files = sorted({k.split("::")[0] for k in keys})
     empty = type(a_run)()
-    on_trunk = on_cand = empty
-    if keys:
-        log("fail-to-pass:", len(keys), "new/changed test(s) in", len(files), "file(s)")
-        for name, build, key in (("B", lambda d: trees.tree_b(a.trunk, a.cand, d, spec["test_paths"]), "trunk"),
-                                 ("C", lambda d: trees.tree_c(a.cand, d), "cand")):
-            dst = build(os.path.join(work, name))
-            try:
-                r = checked(run_pytest(dst, files, deadline, spec, work, a.iso, a.private))
-            finally:
-                a.iso.rm(dst, trees.rm)
-            timings[f"fail_to_pass_{key}_seconds"] = r.seconds
-            if key == "trunk":
-                on_trunk = r
-            else:
-                on_cand = r
+    status = {**{k: "changed" for k in analysis["changed"]}, **{k: "new" for k in analysis["new"]}}
+    c_files, on_cand = [], a_run
+    if not single:
+        c_files = sorted(r for r in differing if r.endswith(".py") and testdiff.under(r, tp) and os.path.basename(r) not in ("conftest.py", "__init__.py")
+                         and testdiff.read(a.cand, r) is not None)
+        on_cand = empty
+        if c_files:
+            log("tree C: the candidate's own versions of", len(c_files), "changed test file(s)")
+            on_cand = run("C", "candidate", lambda d: trees.tree_c(a.cand, d), c_files)
+            timings["fail_to_pass_candidate_seconds"] = on_cand.seconds
+    keys = collected_keys(list(status), on_cand, single, python_files(spec))
+    dropped = set(status) - set(keys)
+    status = {k: status[k] for k in keys}
+    files = sorted({k.split("::")[0] for k in keys})
+    on_trunk = empty
+    if files:
+        log("fail-to-pass:", len(keys), "new/changed test(s) in", len(files), "file(s) on trunk's source")
+        on_trunk = run("B", "trunk_source", lambda d: trees.tree_b(a.trunk, a.cand, d, tp), files)
+        timings["fail_to_pass_trunk_seconds"] = on_trunk.seconds
     if base is None:  # the comparison waits for the hand-off; the runs above did not
         base, waited = await_handoff(handoff, float(spec.get("baseline_wait_seconds", spec["timeout_seconds"])))
         timings["baseline_wait_seconds"], deadline = round(waited, 2), deadline + waited
@@ -169,23 +236,33 @@ def check(a, spec, deadline, work, out):
     p2p = verdict.pass_to_pass(base["outcomes"], a_run)
     f2p = verdict.fail_to_pass(keys, status, on_trunk, on_cand)
     declared = verdict.declared(spec.get("declared_checks") or [], base["outcomes"], a_run, f2p)
-    flags = list(analysis["flags"])
+    flags = [f for f in analysis["flags"] if not (f["rule"] == "weak_assertion" and f["detail"].split(": ")[0] in dropped)]
+    vacuous = [v for v in analysis["vacuous"] if v["test"] not in dropped]
     flags += [{"rule": "changed_test_passes_on_trunk", "level": "info", "file": r["test"].split("::")[0], "line": None,
                "detail": r["test"]} for r in f2p if r["status"] == "changed" and not r["fails_on_trunk"]]
     guards = verdict.passes_on_trunk(f2p)  # regression guards: information, they reject only when nothing else fails on trunk
     flags += [{"rule": "regression_guard", "level": "info", "file": t.split("::")[0], "line": None,
                "detail": f"{t} passes on trunk: kept as a regression guard"} for t in guards]
-    nxt, why = next_baseline(a.trunk, a.cand, spec["test_paths"], a_run, on_cand, files)
+    if single:
+        nxt, why = ({**baseline_doc(a_run), "source": "landed_candidate"}, None) if a_run.outcomes else (None, "candidate run reported nothing")
+    else:
+        nxt, why = composed(a.trunk, a.cand, tp, a_run, on_cand, c_files, differing)
+    if nxt is None and differing:  # a test file differs and nothing says which passing tests it keeps (finding 1)
+        asked = any(f["level"] == "needs_human" for f in flags)  # a person looks anyway: then it is information for them
+        flags.append({"rule": "baseline_not_composed", "level": "info" if asked else "needs_human", "file": sorted(differing)[0],
+                      "line": None, "detail": f"the lost-test comparison could not be made: {why}"})
     removed, lost = verdict.baseline_losses(base["outcomes"], nxt["outcomes"], lambda k: testdiff.gone(a.trunk, a.cand, k),
                                             set(analysis["changed"])) if nxt else ([], [])
     failed_p2p = {f["id"] for f in p2p["failed"]}
     lost = [{"id": t, "candidate": nxt["outcomes"].get(t, "missing"), "message": on_cand.messages.get(t, "")[:verdict.MSG]}
             for t in lost if t not in failed_p2p]  # a p2p failure is already named as one
-    out["verdict"], out["reasons"] = verdict.decide(flags, analysis["vacuous"], p2p, f2p, declared, a_run.finished, lost,
-                                                    base.get("carried"))
+    out["verdict"], out["reasons"] = verdict.decide(flags, vacuous, p2p, f2p, declared, a_run.finished, lost,
+                                                    base.get("carried"), analysis["shadowed"])
     out["flags"] = flags
-    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": analysis["vacuous"], "declared_checks": declared,
-                      "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost}
+    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": vacuous, "declared_checks": declared,
+                       "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost,
+                       "test_module_shadowed": analysis["shadowed"], "runs": runs,
+                       "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
     out["timings"] = timings
     out["versions"] = versions
     out["next_baseline"] = nxt
@@ -228,9 +305,9 @@ def main(argv=None):
             spec = load_spec(a.spec)
             deadline = start + float(spec["timeout_seconds"])
             (check if a.mode == "check" else baseline)(a, spec, deadline, work, out)
-        finally:
+        finally:  # never changes a verdict already computed (finding 8): Isolation.rm logs what it cannot remove
             a.iso.rm(work, trees.rm)
-            trees.rm(a.private)
+            a.iso.rm(a.private, trees.rm)
     except IsolationError as e:
         out.update(verdict="error", reasons=[{"code": "checker_error", "message": f"isolation: {e}"}])
         code = 1
@@ -244,6 +321,9 @@ def main(argv=None):
             out.update(verdict="error", reasons=[{"code": "runner_died", "message": f"{e.run.broken}{where}", "tests": running[:200]}])
     except CheckTimeout as e:
         out.update(verdict="error", reasons=[verdict.timeout_reason(e.running, time.monotonic() - start)])
+    except testdiff.StaticTimeout as e:  # finding 14: a file the static pass could not get through in time, by name
+        out.update(verdict="error", reasons=[{"code": "timeout", "message": f"{e} (at {round(time.monotonic() - start)} s, before any test ran)",
+                                              "tests": [], "files": [e.rel]}])
     except (ValueError, OSError, KeyError) as e:
         out.update(verdict="error", reasons=[{"code": "bad_input", "message": str(e)}])
         code = 2

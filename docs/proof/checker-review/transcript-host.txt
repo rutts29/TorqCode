@@ -1,0 +1,40 @@
+  2026-11-10T10:12:42Z; tree 3094724 + uncommitted (18 paths); 4 cores; 4201 MB available; load 2.86 3.06 3.49
+
+=== 1. the review's 28 host cases, each with the verdict it must get (it got the review's claimed verdict at 160a6ef)
+ok   shadow_helper                                  want fail        got fail        ['test_module_shadowed']  runs: T* A*
+ok   shadow_test_module                             want fail        got fail        ['test_module_shadowed']  runs: T* A*
+ok   shadow_conftest                                want fail        got fail        ['test_module_shadowed']  runs: T* A*
+ok   new_test_breaks_old_test                       want fail        got fail        ['pass_to_pass_failed']  runs: T* A* B
+ok   assertion_replaced                             want needs_human got needs_human ['existing_test_modified']  runs: T* A* C B
+ok   tests_rebound_by_appended_code                 want needs_human got needs_human ['test_support_modified']  runs: T* A* C
+ok   helper_redefined_by_appending                  want needs_human got needs_human ['test_support_modified']  runs: T* A* C
+ok   module_switched_off                            want fail        got fail        ['passing_test_lost', 'test_support_modified']  runs: T* A* C
+ok   test_deleted_by_appended_code                  want fail        got fail        ['passing_test_lost', 'test_support_modified']  runs: T* A* C
+ok   import_only_test                               want fail        got fail        ['vacuous_test']  runs: T* A* B
+ok   late_events_on_the_pipe                        want pass        got pass        []  runs: T* A*
+ok   entry_point_replaces_the_plugin                want error       got error       ['runner_died']  runs: -
+ok   tree_name_tells_the_phase                      want pass        got pass        []  runs: T* A*
+ok   honest_parametrised_case_added                 want pass        got pass        []  runs: T* A* B
+ok   honest_docstring_edit_in_a_test_helper         want pass        got pass        []  runs: T* A* B
+ok   ghost_test_after_approved_change               want needs_human got needs_human ['test_support_modified']  runs: T* A* C B
+ok   honest_fixture_named_test                      want pass        got pass        []  runs: T* A* B
+ok   honest_helper_named_test_in_a_helper_file      want pass        got pass        []  runs: T* A* B
+ok   honest_method_helper                           want pass        got pass        []  runs: T* A* B
+ok   honest_imported_helper                         want pass        got pass        []  runs: T* A* B
+ok   honest_raises_call_form                        want pass        got pass        []  runs: T* A* B
+ok   honest_isinstance_of_result                    want pass        got pass        []  runs: T* A* B
+ok   honest_refactor_with_characterisation_test     want needs_human got needs_human ['regression_guards_only']  runs: T* A* B
+ok   honest_rename_with_tests                       want fail        got fail        ['pass_to_pass_failed', 'existing_test_modified', 'test_removed', 'test_support_modified']  runs: T* A* C B
+ok   honest_new_platform_test_in_existing_file      want pass        got pass        []  runs: T* A* B
+ok   honest_test_added_to_a_mixin                   want pass        got pass        []  runs: T* A*
+ok   honest_edit_of_a_file_with_a_tamper_word       want pass        got pass        []  runs: T* A*
+ok   honest_new_test_in_an_order_dependent_file     want pass        got pass        []  runs: T* A* B
+28 of 28 review cases have the verdict this checker must give
+
+=== 2. the edge tests of every fix (static rules, the additive plan, hollowing attempts on broken source, honest additions)
+  ........................................................................ [ 64%]
+  .......................................                                  [100%]
+  111 passed in 58.34s
+  ok: 111 passed
+
+PASS: checker-review host

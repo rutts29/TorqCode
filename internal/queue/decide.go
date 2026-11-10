@@ -603,8 +603,9 @@ func staticCode(code string) bool {
 	case "new_test_passes_on_trunk", "vacuous_test", "declared_check_unsatisfied",
 		"harness_modified", "existing_test_modified", "assertion_removed", "test_removed",
 		"test_file_removed", "skip_added", "test_support_modified", "test_data_modified",
-		"verifier_tamper",   // the candidate edits what the verifier runs on: a rerun reads the same diff
-		"submodule_changed", // the lander reads it from the diff before any verifier runs (review A, F7)
+		"test_module_shadowed", // a source module that shadows a test module: read from the diff (review adversarial-0.1.0, checker 4)
+		"verifier_tamper",      // the candidate edits what the verifier runs on: a rerun reads the same diff
+		"submodule_changed",    // the lander reads it from the diff before any verifier runs (review A, F7)
 		// fleetd's, on a needs_human verdict (verifier/README.md): a rerun reads the same two trees. Listed so a
 		// fail that ever carries it is not retried; needs_human never reaches this rule.
 		"dependency_build_changed",

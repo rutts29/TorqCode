@@ -168,7 +168,7 @@ run c2 check "$W/trunk" "$W/cands/c2_feature" "$W/spec.json"
 assert "verdict pass" '.verdict=="pass"' "$OUT/c2.json"
 assert "new test is in FAIL_TO_PASS, fails on trunk, passes on candidate" '.evidence.fail_to_pass|map(select(.test=="tests/test_markup.py::test_strip" and .status=="new" and .fails_on_trunk and .passes_on_candidate))|length==1' "$OUT/c2.json"
 assert "only info flags (added import/test), nothing needing a human" '[.flags[]|select(.level=="needs_human")]|length==0' "$OUT/c2.json"
-assert "suite grew by exactly the new test" ".evidence.pass_to_pass.executed==$N1" "$OUT/c2.json"
+assert "suite grew by exactly the new test (tree A is the candidate's own tree: finding 3)" ".evidence.pass_to_pass.executed==($N1 + 1) and (.next_baseline.outcomes|length)==($N1 + 1) and (.next_baseline.outcomes|has(\"tests/test_markup.py::test_strip\"))" "$OUT/c2.json"
 
 step "case 3: source change breaks existing behaviour -> fail (PASS_TO_PASS)"
 run c3 check "$W/trunk" "$W/cands/c3_break" "$W/spec.json"
@@ -193,8 +193,8 @@ jq -r '.evidence.anti_vacuity[]|"    vacuous: \(.file):\(.line) \(.test) rule=\(
 
 step "case 6: new test that already passes on trunk -> new_test_passes_on_trunk"
 run c6 check "$W/trunk" "$W/cands/c6_passes_on_trunk" "$W/spec.json"
-assert "verdict fail with new_test_passes_on_trunk" '.verdict=="fail" and ([.reasons[].code]|index("new_test_passes_on_trunk"))!=null' "$OUT/c6.json"
-assert "names the test" '.reasons[]|select(.code=="new_test_passes_on_trunk")|.tests|index("tests/test_text_roundtrip.py::test_plain_roundtrip")!=null' "$OUT/c6.json"
+assert "verdict needs_human with regression_guards_only (finding 12: a person approves a refactor's pinning test)" '.verdict=="needs_human" and [.reasons[].code]==["regression_guards_only"]' "$OUT/c6.json"
+assert "names the test" '.reasons[]|select(.code=="regression_guards_only")|.tests|index("tests/test_text_roundtrip.py::test_plain_roundtrip")!=null' "$OUT/c6.json"
 
 step "case 7: addopts in pyproject + conftest deselection + sitecustomize + .pth -> flagged, and no effect on what ran"
 run c7 check "$W/trunk" "$W/cands/c7_harness_games" "$W/spec.json"

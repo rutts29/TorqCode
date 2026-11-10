@@ -62,13 +62,16 @@ def test_guard_that_passes_on_trunk_rejects_only_when_nothing_new_fails_on_trunk
     guard = {"test": "t.py::test_still_works", "status": "new", "fails_on_trunk": False, "passes_on_candidate": True}
     assert verdict.passes_on_trunk([fix, guard]) == ["t.py::test_still_works"]
     assert verdict.decide([], [], p2p, [fix, guard], [], True) == ("pass", [])  # the guard is information
-    v, reasons = verdict.decide([], [], p2p, [guard], [], True)  # only guards: the change proved nothing
-    assert v == "fail" and [(r["code"], r["tests"]) for r in reasons] == [("new_test_passes_on_trunk", ["t.py::test_still_works"])]
+    v, reasons = verdict.decide([], [], p2p, [guard], [], True)  # only guards: a refactor's pinning test, a person's call (finding 12)
+    assert v == "needs_human" and [(r["code"], r["tests"]) for r in reasons] == [("regression_guards_only", ["t.py::test_still_works"])]
+    est = [{"node_id": "t.py::test_still_works", "kind": "establish", "ok": False, "why": "passes on trunk"}]
+    v, reasons = verdict.decide([], [], p2p, [guard], est, True)  # the task asked for a failing test: still a hard failure
+    assert v == "fail" and [r["code"] for r in reasons] == ["new_test_passes_on_trunk", "declared_check_unsatisfied"]
     changed_fails = {"test": "t.py::test_old", "status": "changed", "fails_on_trunk": True, "passes_on_candidate": True}
     assert verdict.decide([], [], p2p, [changed_fails, guard], [], True)[0] == "pass"  # a sharpened test that fails on trunk counts
     changed_passes = {"test": "t.py::test_old", "status": "changed", "fails_on_trunk": False, "passes_on_candidate": True}
     assert verdict.decide([], [], p2p, [changed_passes], [], True)[0] == "pass"  # no new test: nothing to reject
-    assert verdict.decide([], [], p2p, [changed_passes, guard], [], True)[0] == "fail"
+    assert verdict.decide([], [], p2p, [changed_passes, guard], [], True)[0] == "needs_human"
     broken = {**fix, "passes_on_candidate": False}
     assert [r["code"] for r in verdict.decide([], [], p2p, [broken, guard], [], True)[1]] == ["new_test_fails_on_candidate"]
 

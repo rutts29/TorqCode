@@ -258,8 +258,16 @@ def test_guard_beside_a_fail_to_pass_test_is_accepted_and_reported(env):
     assert [(f["rule"], f["level"], f["file"]) for f in res["flags"] if f["rule"] == "regression_guard"] == [("regression_guard", "info", "tests/test_guard.py")]
 
 
-def test_only_guards_are_rejected_and_named(env):
+def test_only_guards_go_to_a_person_and_are_named(env):
+    # Changed by reviews/adversarial-0.1.0/checker finding 12 (was: fail, new_test_passes_on_trunk): a refactor with tests that
+    # pin today's behaviour is a person's call, not a hard failure.
     _, res = env({"tests/test_guard.py": GUARD})
-    assert res["verdict"] == "fail" and codes(res) == ["new_test_passes_on_trunk"]
+    assert res["verdict"] == "needs_human" and codes(res) == ["regression_guards_only"]
     assert res["reasons"][0]["tests"] == ["tests/test_guard.py::test_add_still_works"]
     assert res["evidence"]["passes_on_trunk"] == res["reasons"][0]["tests"]
+
+
+def test_only_guards_still_fail_when_a_declared_check_asks_for_a_failing_test(env):
+    _, res = env({"tests/test_guard.py": GUARD},
+                 spec={"declared_checks": [{"node_id": "tests/test_guard.py::test_add_still_works", "kind": "establish"}]})
+    assert res["verdict"] == "fail" and codes(res) == ["new_test_passes_on_trunk", "declared_check_unsatisfied"]

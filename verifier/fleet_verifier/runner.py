@@ -294,7 +294,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     lines, rest, started = [], b"", {}
     timed_out = stopped = None  # stopped: the test the reporter's own watchdog killed the runner over
     limit, hard = _hard_limit(spec)
-    survived = flooded = False
+    survived = flooded = garbage = False
     size = 0
     try:
         if spec.get("git_trees"):
@@ -340,10 +340,15 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                     line = raw.decode("utf-8", "replace")
                     lines.append(line)
                     ev = _event(line)
+                    if ev is None and line.strip():
+                        garbage = True  # the run is broken already (_parse); keeping more lines only costs memory
+                        break
                     if ev and ev["t"] == "start":
                         started[ev["id"]] = time.monotonic()
                     elif ev and ev["t"] == "end":  # not on "timeout": a plugin that said so and did not exit is still stopped
                         started.pop(ev["id"], None)
+                if garbage:
+                    break
             elif proc.poll() is not None:
                 break
     finally:
@@ -357,7 +362,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
             # what the plugin had sent and the loop had not read yet; non-blocking, since without the split a daemon
             # that left the process group may still hold the write end
             os.set_blocking(r, False)
-            while not flooded:
+            while not (flooded or garbage):
                 try:
                     chunk = os.read(r, 1 << 16)
                 except BlockingIOError:

@@ -95,11 +95,16 @@ def declared(checks, baseline, a_run, f2p):
     return out
 
 
-def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried=None):
+def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried=None, shadowed=()):
     """Return (verdict, reasons). carried: tests trunk's baseline keeps as required although they fail on trunk itself
     (fleetd would not store a baseline without them, review A, F6); failing one of those is trunk_regression, not the
-    candidate's pass_to_pass_failed."""
+    candidate's pass_to_pass_failed. shadowed: modules the candidate adds where a test directory's own module is
+    looked up (testdiff.shadowed)."""
     fail, human, carried = [], [], carried or {}
+    if shadowed:
+        fail.append({"code": "test_module_shadowed", "tests": [f"{s['file']} ({s['dir']}/{s['module']})" for s in shadowed][:CAP],
+                     "message": f"{len(shadowed)} module(s) at an import root named like a module of a test directory without "
+                                "__init__.py: trunk's tests would import yours in place of their own. Rename it"})
     mine = [f["id"] for f in p2p["failed"] if f["id"] not in carried]
     regressed = [f["id"] for f in p2p["failed"] if f["id"] in carried]
     if mine:
@@ -119,9 +124,14 @@ def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried
         fail.append({"code": "candidate_run_crashed", "message": "pytest did not finish on the candidate (killed or interpreter exit)"})
     guards = passes_on_trunk(f2p)
     if guards and not any(r["fails_on_trunk"] for r in f2p):  # nothing the change added or sharpened fails without it
-        fail.append({"code": "new_test_passes_on_trunk", "tests": guards,
-                     "message": "no new or changed test fails on trunk, so these tests prove nothing about your change: add or sharpen "
-                                "one that fails without it (a new test that passes on trunk is a regression guard and is kept)"})
+        if any(d["kind"] == "establish" for d in declared_rows):  # the task asked for a test that fails without the change
+            fail.append({"code": "new_test_passes_on_trunk", "tests": guards,
+                         "message": "no new or changed test fails on trunk, so these tests prove nothing about your change: add or sharpen "
+                                    "one that fails without it (a new test that passes on trunk is a regression guard and is kept)"})
+        else:  # a refactor with tests that pin today's behaviour, or tests that prove nothing: a person tells them apart (finding 12)
+            human.append({"code": "regression_guards_only", "tests": guards,
+                          "message": "every new test also passes on trunk: right for a refactor that pins today's behaviour, which a "
+                                     "person approves; for a feature or a fix, add a test that fails without the change"})
     bad_new = [r["test"] for r in f2p if r["status"] == "new" and not r["passes_on_candidate"]]
     if bad_new:
         fail.append({"code": "new_test_fails_on_candidate", "message": "new test does not pass on the candidate", "tests": bad_new})

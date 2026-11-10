@@ -1,0 +1,10 @@
+171c171
+< assert "suite grew by exactly the new test" ".evidence.pass_to_pass.executed==$N1" "$OUT/c2.json"
+---
+> assert "suite grew by exactly the new test (tree A is the candidate's own tree: finding 3)" ".evidence.pass_to_pass.executed==($N1 + 1) and (.next_baseline.outcomes|length)==($N1 + 1) and (.next_baseline.outcomes|has(\"tests/test_markup.py::test_strip\"))" "$OUT/c2.json"
+196,197c196,197
+< assert "verdict fail with new_test_passes_on_trunk" '.verdict=="fail" and ([.reasons[].code]|index("new_test_passes_on_trunk"))!=null' "$OUT/c6.json"
+< assert "names the test" '.reasons[]|select(.code=="new_test_passes_on_trunk")|.tests|index("tests/test_text_roundtrip.py::test_plain_roundtrip")!=null' "$OUT/c6.json"
+---
+> assert "verdict needs_human with regression_guards_only (finding 12: a person approves a refactor's pinning test)" '.verdict=="needs_human" and [.reasons[].code]==["regression_guards_only"]' "$OUT/c6.json"
+> assert "names the test" '.reasons[]|select(.code=="regression_guards_only")|.tests|index("tests/test_text_roundtrip.py::test_plain_roundtrip")!=null' "$OUT/c6.json"

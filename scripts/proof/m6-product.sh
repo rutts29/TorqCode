@@ -299,17 +299,14 @@ if grep -q '^<<<<<<<\|^>>>>>>>' "$OUT/changelog.md"; then fail "conflict markers
 ok "both CHANGELOG lines are on trunk with no conflict markers (union merge)"
 eq "history is linear" "$(git --git-dir "$TRUNK" rev-list --min-parents=2 --count "$T0..$N2")" 0
 
-step "(b)1. static: a new test that already passes on trunk is rejected on the first attempt, because a rerun cannot change that"
+step "(b)1. static: a new test that asserts nothing is rejected on the first attempt, because a rerun cannot change that"
 setup_agent s1
 W=$(ws s1)
 expect 0 "$OUT/ls.json" as s1 lease acquire --goal "A test" --new-path tests/test_m6_static.py --json
 LS=$(jq -r .lease.id "$OUT/ls.json")
 cat >"$W/tests/test_m6_static.py" <<'PY'
-from rich.filesize import decimal
-
-
-def test_decimal_already_works():
-    assert decimal(1000) == "1.0 kB"
+def test_asserts_nothing():
+    assert True
 PY
 git -C "$W" add -A
 git -C "$W" commit -qm "a test that proves nothing new"
@@ -318,7 +315,7 @@ expect 0 "$OUT/subs.json" in_agent s1 "$FLEET" land submit --workspace-name s1 -
 JS=$(jq -r .job.id "$OUT/subs.json")
 expect 2 "$OUT/ws.json" as s1 land wait "$JS" --timeout 10m --json
 jq -c '.job | {state, attempt, codes: .verdict.codes, rejection: {reason: .rejection.reason, retry: .rejection.retry, message: .rejection.message}}' "$OUT/ws.json" | cut -c1-500
-check "rejected, with the reason code on record" '.job.state=="rejected" and .job.rejection.reason=="verification_failed" and (.job.verdict.codes | index("new_test_passes_on_trunk") != null)' "$OUT/ws.json"
+check "rejected, with the reason code on record" '.job.state=="rejected" and .job.rejection.reason=="verification_failed" and (.job.verdict.codes | index("vacuous_test") != null)' "$OUT/ws.json"
 check "the rejection says which path it took: no retry" '.job.rejection.retry=="no_retry_static"' "$OUT/ws.json"
 eq "one attempt" "$(verify_attempts "$JS")" "[1]"
 eq "trunk did not move" "$(tip)" "$TIPS"
