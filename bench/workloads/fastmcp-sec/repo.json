@@ -1,0 +1,39 @@
+{
+  "slug": "fastmcp-sec",
+  "clone": "fastmcp",
+  "url": "https://github.com/PrefectHQ/fastmcp",
+  "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+  "pin_evidence": {
+    "upstream_ci": "https://github.com/PrefectHQ/fastmcp/actions/runs/37201021928",
+    "note": "push to main, 2026-10-04 12:07Z (#5410, describe v4.0.10-31), the commit just before the first fix of the October 2026 security-advisory cluster. Workflow 'Tests': 'Tests: Python 3.10-3.14 on ubuntu-latest' (5), 'Tests: Python 3.10/3.14 on windows-latest' (2), lowest-direct, integration and conformance jobs all ran and passed, none skipped (read from the run's jobs list on 2026-11-10)."
+  },
+  "workdir": ".",
+  "sync": "uv sync --frozen",
+  "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+  "parallel_args": "-n 2 --dist worksteal",
+  "serial_args": "-n 0",
+  "env": {},
+  "hubs": [
+    "fastmcp_slim/fastmcp/server/server.py",
+    "fastmcp_slim/fastmcp/server/http.py"
+  ],
+  "universal_imports": [
+    "fastmcp_slim/fastmcp/__init__.py",
+    "fastmcp_slim/fastmcp/settings.py"
+  ],
+  "package_roots": [
+    "fastmcp_slim",
+    "fastmcp_remote",
+    "fastmcp_tasks"
+  ],
+  "library": "FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4)",
+  "quarantine_extra": [],
+  "verifier_departures": [
+    {
+      "from": "--timeout=5, in reviews/benchmark-repos-v3-review.md and upstream's CI",
+      "to": "--timeout=30",
+      "decided": "2026-11-07, coordinator (fastmcp, carried to this set unchanged)",
+      "reason": "The 5 s flag is upstream's CI convenience on idle runners. On 4 shared vCPUs with agents running it measures the machine: each full validation hit a different test at the limit, so quarantining did not converge. Applies in every setup."
+    }
+  ]
+}

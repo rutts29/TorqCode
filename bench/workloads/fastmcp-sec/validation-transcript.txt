@@ -1,0 +1,100 @@
+# validate fastmcp-sec 2026-11-10T12:12:09Z
+# pin 455c911ba93a0046acd37d916960d40ec53733ed; tasks: client-schema-eval hashed-tool-visibility openapi-undeclared-args component-manager-auth injected-tool-auth sse-host-origin transform-auth-recheck windows-cmd-installer; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (455c911ba93a)
+## 2. trunk full suite
+  7985 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   client-schema-eval: 'safe_create_model'
+  ok   client-schema-eval: 'json_schema_to_type_adapter'
+  ok   client-schema-eval: 'too deeply nested'
+  ok   hashed-tool-visibility: '_check_hashed_target'
+  ok   hashed-tool-visibility: 'hashed_lookup_target'
+  ok   hashed-tool-visibility: 'is_app_tool_with_identity'
+  ok   openapi-undeclared-args: '_prepare_parameter_map'
+  ok   component-manager-auth: '_ComponentManagerAuth'
+  ok   component-manager-auth: 'fastmcp_auth'
+  ok   injected-tool-auth: 'injected_tools'
+  ok   injected-tool-auth: 'get_injected_tool'
+  ok   sse-host-origin: '_host_origin_guard_middleware'
+  ok   transform-auth-recheck: '_component_auth_allows'
+  ok   transform-auth-recheck: '_lookup_resource'
+  ok   transform-auth-recheck: 'Access denied to resource'
+  ok   windows-cmd-installer: 'quote_windows_batch_argument'
+  ok   windows-cmd-installer: 'windows_batch_command_line'
+  ok   windows-cmd-installer: 'run_cli_command'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  client-schema-eval: 5 tests
+  ok  component-manager-auth: 6 tests
+  ok  hashed-tool-visibility: 6 tests
+  ok  injected-tool-auth: 6 tests
+  ok  openapi-undeclared-args: 6 tests
+  ok  sse-host-origin: 6 tests
+  ok  transform-auth-recheck: 5 tests
+  ok  windows-cmd-installer: 5 tests
+PASS  check_tests.py
+  ok  client-schema-eval: 8 in prompt, 5 already on trunk, 4 stdlib or pytest
+  ok  component-manager-auth: 12 in prompt, 24 already on trunk, 4 stdlib or pytest
+  ok  hashed-tool-visibility: 16 in prompt, 15 already on trunk, 4 stdlib or pytest
+  ok  injected-tool-auth: 12 in prompt, 11 already on trunk, 3 stdlib or pytest
+  ok  openapi-undeclared-args: 12 in prompt, 22 already on trunk, 5 stdlib or pytest
+  ok  sse-host-origin: 8 in prompt, 9 already on trunk, 5 stdlib or pytest
+  ok  transform-auth-recheck: 13 in prompt, 24 already on trunk, 5 stdlib or pytest
+  ok  windows-cmd-installer: 7 in prompt, 5 already on trunk, 35 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 45 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  client-schema-eval: solution.patch applies on trunk
+PASS  client-schema-eval: own hidden pass, others still fail, full suite otherwise green
+PASS  hashed-tool-visibility: solution.patch applies on trunk
+PASS  hashed-tool-visibility: own hidden pass, others still fail, full suite otherwise green
+PASS  openapi-undeclared-args: solution.patch applies on trunk
+PASS  openapi-undeclared-args: own hidden pass, others still fail, full suite otherwise green
+PASS  component-manager-auth: solution.patch applies on trunk
+PASS  component-manager-auth: own hidden pass, others still fail, full suite otherwise green
+PASS  injected-tool-auth: solution.patch applies on trunk
+PASS  injected-tool-auth: own hidden pass, others still fail, full suite otherwise green
+PASS  sse-host-origin: solution.patch applies on trunk
+PASS  sse-host-origin: own hidden pass, others still fail, full suite otherwise green
+PASS  transform-auth-recheck: solution.patch applies on trunk
+PASS  transform-auth-recheck: own hidden pass, others still fail, full suite otherwise green
+PASS  windows-cmd-installer: solution.patch applies on trunk
+PASS  windows-cmd-installer: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (client-schema-eval hashed-tool-visibility openapi-undeclared-args component-manager-auth injected-tool-auth sse-host-origin transform-auth-recheck windows-cmd-installer): all apply
+  8030 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (windows-cmd-installer transform-auth-recheck sse-host-origin injected-tool-auth component-manager-auth openapi-undeclared-args hashed-tool-visibility client-schema-eval): all apply
+  8030 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (component-manager-auth injected-tool-auth openapi-undeclared-args transform-auth-recheck sse-host-origin hashed-tool-visibility windows-cmd-installer client-schema-eval): all apply
+  8030 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  client-schema-eval: 320 lines, 3 files
+  hashed-tool-visibility: 269 lines, 8 files
+  openapi-undeclared-args: 120 lines, 1 files
+  component-manager-auth: 164 lines, 3 files
+  injected-tool-auth: 129 lines, 2 files
+  sse-host-origin: 86 lines, 2 files
+  transform-auth-recheck: 85 lines, 1 files
+  windows-cmd-installer: 115 lines, 3 files
+PASS  every solution is 60-400 lines
+43.8    1.83x        1.83x
+affine       10    120.0      47.6    2.52x        2.52x
+affine       20    200.0      75.0    2.67x        3.40x
+linear        5     80.0      42.6    1.88x        1.88x
+linear       10    120.0      47.0    2.55x        2.57x
+linear       20    200.0      75.0    2.67x        3.09x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+ALL CHECKS PASSED

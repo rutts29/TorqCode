@@ -1,0 +1,194 @@
+{
+ "repo": "https://github.com/PrefectHQ/fastmcp",
+ "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+ "pin_evidence": {
+  "upstream_ci": "https://github.com/PrefectHQ/fastmcp/actions/runs/37201021928",
+  "note": "push to main, 2026-10-04 12:07Z (#5410, describe v4.0.10-31), the commit just before the first fix of the October 2026 security-advisory cluster. Workflow 'Tests': 'Tests: Python 3.10-3.14 on ubuntu-latest' (5), 'Tests: Python 3.10/3.14 on windows-latest' (2), lowest-direct, integration and conformance jobs all ran and passed, none skipped (read from the run's jobs list on 2026-11-10)."
+ },
+ "verifier": "uv run --no-sync pytest tests -m 'not integration and not client_process and not subprocess_heavy and not conformance' --timeout=30 --inline-snapshot=disable --ignore=tests/conformance --ignore=tests/integration_tests --ignore=tests/downstream",
+ "parallel_args": "-n 2 --dist worksteal",
+ "serial_args": "-n 0",
+ "verifier_departures": [
+  {
+   "from": "--timeout=5, in reviews/benchmark-repos-v3-review.md and upstream's CI",
+   "to": "--timeout=30",
+   "decided": "2026-11-07, coordinator (fastmcp, carried to this set unchanged)",
+   "reason": "The 5 s flag is upstream's CI convenience on idle runners. On 4 shared vCPUs with agents running it measures the machine: each full validation hit a different test at the limit, so quarantining did not converge. Applies in every setup."
+  }
+ ],
+ "env": {
+  "TZ": "UTC",
+  "LANG": "C.UTF-8",
+  "PYTHONHASHSEED": "0",
+  "HOME": "/tmp/home",
+  "TERM": "dumb",
+  "UV_OFFLINE": "1",
+  "UV_NO_SYNC": "1"
+ },
+ "modes": {
+  "parallel": {
+   "runs": [
+    {
+     "label": "parallel-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 157.7,
+     "load_start": 1.4,
+     "load_end": 2.33,
+     "at": "2026-11-10T10:19:51Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 1117,
+     "cpu_s": 313.8
+    },
+    {
+     "label": "parallel-2",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 158.3,
+     "load_start": 2.37,
+     "load_end": 2.41,
+     "at": "2026-11-10T10:22:37Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 1143,
+     "cpu_s": 315.4
+    },
+    {
+     "label": "parallel-3",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 159.4,
+     "load_start": 2.41,
+     "load_end": 2.38,
+     "at": "2026-11-10T10:25:19Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 1132,
+     "cpu_s": 316.9
+    },
+    {
+     "label": "parallel-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 157.3,
+     "load_start": 2.09,
+     "load_end": 2.49,
+     "at": "2026-11-10T10:28:07Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 1133,
+     "cpu_s": 314.6
+    },
+    {
+     "label": "parallel-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 159.4,
+     "load_start": 2.37,
+     "load_end": 2.57,
+     "at": "2026-11-10T10:30:48Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 1123,
+     "cpu_s": 314.9
+    }
+   ]
+  },
+  "serial": {
+   "runs": [
+    {
+     "label": "serial-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 278.8,
+     "load_start": 2.33,
+     "load_end": 3.23,
+     "at": "2026-11-10T10:33:36Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 647,
+     "cpu_s": 262.6
+    },
+    {
+     "label": "serial-2",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 283.8,
+     "load_start": 3.03,
+     "load_end": 3.38,
+     "at": "2026-11-10T10:38:25Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 696,
+     "cpu_s": 266.1
+    },
+    {
+     "label": "serial-3",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 280.9,
+     "load_start": 2.87,
+     "load_end": 3.2,
+     "at": "2026-11-10T10:43:30Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 655,
+     "cpu_s": 267.8
+    },
+    {
+     "label": "serial-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 279.0,
+     "load_start": 2.94,
+     "load_end": 3.16,
+     "at": "2026-11-10T10:48:21Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 653,
+     "cpu_s": 266.0
+    },
+    {
+     "label": "serial-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 274.9,
+     "load_start": 3.25,
+     "load_end": 3.09,
+     "at": "2026-11-10T10:53:27Z",
+     "counts": {
+      "passed": 7979,
+      "skipped": 6
+     },
+     "peak_rss_mb": 653,
+     "cpu_s": 263.8
+    }
+   ]
+  }
+ },
+ "tests_seen": 7985,
+ "quarantine_count": 0,
+ "quarantine": [],
+ "parallel_wall_median_s": 158.3,
+ "gate_wall_limit_s": 330.0,
+ "five_serial_five_parallel": true
+}

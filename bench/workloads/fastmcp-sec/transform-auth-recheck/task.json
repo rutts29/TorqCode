@@ -1,0 +1,115 @@
+{
+  "id": "transform-auth-recheck",
+  "order": 7,
+  "title": "Component authorization is skipped after a transform on direct calls",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r",
+      "labels": [
+        "security-advisory",
+        "medium"
+      ],
+      "advisory": "GHSA-7xgj-8392-5q4r",
+      "severity": "medium",
+      "published": "2026-10-20T14:50:17Z",
+      "affected": ">= 3.0.0, < 3.4.10; >= 4.0.0, < 4.1.2"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "_component_auth_allows",
+        "_lookup_resource",
+        "Access denied to resource"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"transform authorization direct call in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5933 (merged 2026-10-20 08:32Z) on main, and 3.4.10; advisory published 2026-10-20 with a code proof of concept and a link to the vulnerable lines (not given to agents)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_transform_auth_recheck.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_transform_auth_recheck.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_transform_auth_recheck.py::test_tool_tagged_by_transform_is_refused_on_direct_call",
+        "expect_on_trunk": "the rule refuses|served through a matching template",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_transform_auth_recheck.py::test_resource_tagged_by_transform_is_refused_on_direct_read",
+        "expect_on_trunk": "the rule refuses|served through a matching template",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_transform_auth_recheck.py::test_template_tagged_by_transform_is_refused_on_direct_read",
+        "expect_on_trunk": "the rule refuses|served through a matching template",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_transform_auth_recheck.py::test_prompt_tagged_by_transform_is_refused_on_direct_render",
+        "expect_on_trunk": "the rule refuses|served through a matching template",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_transform_auth_recheck.py::test_refused_concrete_resource_shadows_matching_template",
+        "expect_on_trunk": "the rule refuses|served through a matching template",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "restrict_tag",
+    "require_scopes",
+    "ToolTransform",
+    "ToolTransformConfig",
+    "get_tool",
+    "get_resource",
+    "get_resource_template",
+    "get_prompt"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_component_auth_allows",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "_lookup_resource",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "Access denied to resource",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 85,
+    "solution_patch_lines": 172,
+    "hidden_test_lines": 280,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an MCP server framework where a component's authorization rule was checked before server transforms changed its tags, so direct calls returned the transformed component without checking it again, and a refused concrete resource fell through to a matching template.",
+    "names": []
+  }
+}

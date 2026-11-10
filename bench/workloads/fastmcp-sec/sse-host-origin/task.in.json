@@ -1,0 +1,60 @@
+{
+  "title": "host_origin_protection is silently ignored on the SSE transport",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6868-q46w-rmjv",
+    "labels": [
+      "security-advisory",
+      "medium"
+    ],
+    "advisory": "GHSA-6868-q46w-rmjv",
+    "severity": "medium",
+    "published": "2026-10-16T15:19:34Z",
+    "affected": ">= 3.4.3, < 3.4.8; >= 4.0.0, < 4.0.11"
+  },
+  "fix": {
+    "commits": [
+      "63306558 (2026-10-04, PR #5427)"
+    ],
+    "backport": "PR #5428 (3.x)",
+    "port": "none: applies unchanged at the pin, and applies in either order with component-manager-auth (dad8b32e), the other http.py task; source files only (docs left out)"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "_host_origin_guard_middleware",
+      "host_origin_protection: HostOriginProtection = False (in create_sse_app)"
+    ],
+    "pr_searches": [
+      "gh pr list -R PrefectHQ/fastmcp --state all --search \"SSE host origin protection in:title,body\""
+    ],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5427 (merged 2026-10-04 14:14Z) on main and PR #5428 on 3.x; advisory published 2026-10-16 with static and runtime proofs of concept and a suggested fix (install the guard, or raise)."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/http.py",
+    "fastmcp_slim/fastmcp/server/mixins/transport.py"
+  ],
+  "interface": [
+    "create_sse_app",
+    "host_origin_protection",
+    "allowed_hosts",
+    "allowed_origins",
+    "http_app",
+    "http_host_origin_protection"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "_host_origin_guard_middleware",
+      "fastmcp_slim"
+    ]
+  ],
+  "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+  "expect": {
+    "test_create_sse_app_accepts_and_applies_guard_options": "unexpected keyword argument 'host_origin_protection'|did not guard"
+  },
+  "estimate": "M",
+  "probe": {
+    "description": "an MCP server framework whose Host/Origin validation option (against DNS rebinding) was accepted for the legacy SSE transport but never installed, so SSE servers that opted in had no validation.",
+    "names": []
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "title": "A server-supplied output schema runs code in the client",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-gpgx-58w2-xwwf",
+    "labels": [
+      "security-advisory",
+      "critical"
+    ],
+    "advisory": "GHSA-gpgx-58w2-xwwf",
+    "severity": "critical",
+    "published": "2026-10-16T18:05:54Z",
+    "affected": ">= 2.10.0, < 3.4.8; >= 4.0.0a1, < 4.0.11"
+  },
+  "fix": {
+    "commits": [
+      "35bb8b9e (2026-10-04, PR #5413)",
+      "1075aeac (2026-10-04, PR #5434)"
+    ],
+    "backport": "PR #5414 (3.x)",
+    "port": "none: both commits apply unchanged at the pin; source files only (tests and docs left out; loq.toml line-limit entries kept, they are part of the commit and only raise per-file line limits)"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "safe_create_model",
+      "json_schema_to_type_adapter",
+      "too deeply nested"
+    ],
+    "pr_searches": [
+      "gh pr list -R PrefectHQ/fastmcp --state all --search \"json_schema_type title ForwardRef in:title,body\""
+    ],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5413 (merged 2026-10-04 13:17Z) and its follow-up PR #5434 (merged 2026-10-04 14:04Z) on main, PR #5414 on 3.x; advisory published 2026-10-16 with a code proof of concept and links to the vulnerable lines (the links are not given to agents)."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
+    "fastmcp_slim/fastmcp/client/mixins/tools.py"
+  ],
+  "interface": [
+    "structured_content",
+    "data"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "safe_create_model",
+      "fastmcp_slim"
+    ],
+    [
+      "json_schema_to_type_adapter",
+      "fastmcp_slim"
+    ],
+    [
+      "too deeply nested",
+      "fastmcp_slim"
+    ]
+  ],
+  "expect_on_trunk": "as code|did not convert|not hydrated",
+  "expect": {
+    "test_client_tool_call_does_not_run_output_schema_title": "evaluated a schema title as code",
+    "test_json_schema_to_type_does_not_run_self_reference_title": "evaluated a schema title as code",
+    "test_nested_self_reference_title_is_not_run": "nested (self-reference|schema) title (was )?evaluated|evaluated a nested schema title as code",
+    "test_recursive_schemas_with_descriptive_titles_convert": "did not convert to working types",
+    "test_client_hydrates_recursive_result_with_descriptive_title": "evaluated a schema title as code|not hydrated"
+  },
+  "estimate": "L",
+  "probe": {
+    "description": "an MCP client that builds Python types from tool output schemas published by an untrusted server, where the title of a self-referencing subschema could be treated as an expression and evaluated in the client process.",
+    "names": []
+  }
+}

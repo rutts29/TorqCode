@@ -1,0 +1,115 @@
+{
+  "id": "injected-tool-auth",
+  "order": 5,
+  "title": "Tools added by ToolInjectionMiddleware bypass per-tool authorization",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-mhwm-p596-p7q4",
+      "labels": [
+        "security-advisory",
+        "high"
+      ],
+      "advisory": "GHSA-mhwm-p596-p7q4",
+      "severity": "high",
+      "published": "2026-10-16T15:19:36Z",
+      "affected": ">= 3.0.0b1, < 3.4.8; >= 4.0.0a1, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "injected_tools",
+        "get_injected_tool",
+        "_injected_tool_allowed"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"ToolInjectionMiddleware auth in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5431 (merged 2026-10-04 14:39Z) on main and PR #5432 on 3.x; advisory published 2026-10-16 with the vulnerable code quoted and a two-token HTTP proof of concept."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/middleware/tool_injection.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_injected_tool_auth.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/middleware/tool_injection.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_injected_tool_auth.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_injected_tool_is_hidden_and_refused_without_scope",
+        "expect_on_trunk": "injected|middleware|refused|allowed is not None|assert None is not None",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_get_tool_applies_injected_tool_auth",
+        "expect_on_trunk": "allowed is not None|None is not None",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_auth_middleware_sees_injected_tool_calls",
+        "expect_on_trunk": "injected|middleware|refused|allowed is not None|assert None is not None",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_later_middleware_runs_for_injected_tool_calls",
+        "expect_on_trunk": "injected|middleware|refused|allowed is not None|assert None is not None",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_refused_injected_tool_does_not_fall_back_to_registered_tool",
+        "expect_on_trunk": "injected|middleware|refused|allowed is not None|assert None is not None",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_injected_tool_auth.py::test_first_injection_middleware_wins_and_unprotected_tools_still_work",
+        "expect_on_trunk": "injected|middleware|refused|allowed is not None|assert None is not None",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ToolInjectionMiddleware",
+    "require_scopes",
+    "AuthMiddleware",
+    "get_tool",
+    "hashed_backend_name"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "injected_tools",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "get_injected_tool",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 129,
+    "solution_patch_lines": 223,
+    "hidden_test_lines": 196,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an MCP server framework where a middleware that adds extra tools answered their listing and calls itself, so the per-tool authorization rule and the rest of the middleware chain never applied to them.",
+    "names": []
+  }
+}

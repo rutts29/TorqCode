@@ -1,0 +1,107 @@
+{
+  "id": "openapi-undeclared-args",
+  "order": 3,
+  "title": "OpenAPI components forward undeclared header, cookie and query arguments",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qvjc-pw7p-hvg5",
+      "labels": [
+        "security-advisory",
+        "medium"
+      ],
+      "advisory": "GHSA-qvjc-pw7p-hvg5",
+      "severity": "medium",
+      "published": "2026-10-16T15:19:37Z",
+      "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "_prepare_parameter_map",
+        "The parameter map is the only source"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"OpenAPI undeclared arguments in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5423 (merged 2026-10-04 14:14Z) on main and PR #5424 on 3.x; advisory published 2026-10-16 (prose only, no code proof of concept)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/utilities/openapi/director.py"
+    ],
+    "tests": [
+      "tests/test_hidden_openapi_undeclared_args.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/utilities/openapi/director.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_openapi_undeclared_args.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_operation_without_parameters_drops_undeclared_header_cookie_query",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_post_without_body_or_parameters_sends_nothing_from_the_caller",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_declared_parameters_still_reach_upstream_next_to_dropped_ones",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_hand_built_route_drops_undeclared_arguments",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_hand_built_route_accepts_location_suffix_only_where_declared",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_openapi_undeclared_args.py::test_hand_built_route_with_body_sends_only_declared_properties",
+        "expect_on_trunk": "undeclared arguments reached",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "FastMCP.from_openapi",
+    "RequestDirector",
+    "HTTPRoute",
+    "build"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_prepare_parameter_map",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 120,
+    "solution_patch_lines": 166,
+    "hidden_test_lines": 262,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an MCP server generated from an OpenAPI document, where tool arguments named <name>__header, __cookie or __query that the operation does not declare were still placed on the upstream HTTP request and overrode configured credentials.",
+    "names": []
+  }
+}

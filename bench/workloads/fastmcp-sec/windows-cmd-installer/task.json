@@ -1,0 +1,118 @@
+{
+  "id": "windows-cmd-installer",
+  "order": 8,
+  "title": "Command injection through the Claude Code and Gemini CLI installers on Windows",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-57vm-5fr9-3r5x",
+      "labels": [
+        "security-advisory",
+        "high"
+      ],
+      "advisory": "GHSA-57vm-5fr9-3r5x (incomplete fix of CVE-2025-64340)",
+      "severity": "high",
+      "published": "2026-10-16T15:19:31Z",
+      "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "quote_windows_batch_argument",
+        "windows_batch_command_line",
+        "run_cli_command"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"Windows cmd wrapper install arguments in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix (an incomplete fix of CVE-2025-64340, whose fix b2d4cc90 validated only the server name). Public fix: PR #5419 (merged 2026-10-04 13:06Z) on main and PR #5420 on 3.x; advisory published 2026-10-16 with a fastmcp.json proof of concept. Chosen as a spare in place of GHSA-76mv-6cmh-q7fj (see AUTHORING.md)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/cli/install/claude_code.py",
+      "fastmcp_slim/fastmcp/cli/install/gemini_cli.py",
+      "fastmcp_slim/fastmcp/cli/install/shared.py"
+    ],
+    "tests": [
+      "tests/test_hidden_windows_cmd_installer.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/cli/install/claude_code.py",
+    "fastmcp_slim/fastmcp/cli/install/gemini_cli.py",
+    "fastmcp_slim/fastmcp/cli/install/shared.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_windows_cmd_installer.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_windows_cmd_installer.py::test_claude_code_cmd_wrapper_receives_literal_arguments",
+        "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_windows_cmd_installer.py::test_gemini_cli_cmd_wrapper_receives_literal_arguments",
+        "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_windows_cmd_installer.py::test_percent_bang_and_quotes_are_not_expanded_or_lost",
+        "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_windows_cmd_installer.py::test_fastmcp_json_and_env_file_values_reach_the_wrapper_literally",
+        "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_windows_cmd_installer.py::test_line_breaks_are_refused_for_batch_wrappers_and_other_executables_are_unchanged",
+        "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "install_claude_code",
+    "claude_code_command",
+    "install_gemini_cli",
+    "gemini_cli_command",
+    "find_claude_command",
+    "find_gemini_command",
+    "subprocess.run"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "quote_windows_batch_argument",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "windows_batch_command_line",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "run_cli_command",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 115,
+    "solution_patch_lines": 199,
+    "hidden_test_lines": 421,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "a CLI installer that registers an MCP server with a client CLI by running it with subprocess, where on Windows the client is a .cmd wrapper run through cmd.exe and dependency, entrypoint and environment values from a project config were interpreted by cmd.exe.",
+    "names": []
+  }
+}

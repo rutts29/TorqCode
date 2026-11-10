@@ -1,0 +1,118 @@
+{
+  "id": "component-manager-auth",
+  "order": 4,
+  "title": "Component manager routes skip the server's authentication",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-63pr-7fpf-v477",
+      "labels": [
+        "security-advisory",
+        "medium"
+      ],
+      "advisory": "GHSA-63pr-7fpf-v477",
+      "severity": "medium",
+      "published": "2026-10-16T15:19:30Z",
+      "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "_ComponentManagerAuth",
+        "fastmcp_auth",
+        "_serving_auth"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"component manager auth in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5425 (merged 2026-10-04 14:14Z) on main, PRs #5426/#5435 on 3.x; advisory published 2026-10-16 with a curl proof of concept and a suggested patch (a different design: refuse setup on an authenticated server unless opted in), which the maintainers did not take."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/contrib/component_manager/README.md",
+      "fastmcp_slim/fastmcp/contrib/component_manager/component_manager.py",
+      "fastmcp_slim/fastmcp/server/http.py"
+    ],
+    "tests": [
+      "tests/test_hidden_component_manager_auth.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/contrib/component_manager/README.md",
+    "fastmcp_slim/fastmcp/contrib/component_manager/component_manager.py",
+    "fastmcp_slim/fastmcp/server/http.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_component_manager_auth.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_unauthenticated_requests_cannot_toggle_components_on_authenticated_server",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_provider_scopes_and_late_auth_apply_to_routes",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_app_factories_auth_argument_applies_to_routes",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_mounted_server_routes_use_parent_authentication",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_extra_scopes_add_to_provider_scopes_and_custom_routes_stay_reachable",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_component_manager_auth.py::test_operator_disable_cannot_be_undone_without_auth_and_open_servers_stay_open",
+        "expect_on_trunk": "would refuse|not served|without authentication",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "set_up_component_manager",
+    "required_scopes",
+    "create_streamable_http_app",
+    "create_sse_app",
+    "custom_route",
+    "mount"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_ComponentManagerAuth",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "fastmcp_auth",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 164,
+    "solution_patch_lines": 265,
+    "hidden_test_lines": 254,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "HTTP routes that enable and disable an MCP server's tools, resources and prompts, which were attached without authentication when no extra scopes were configured even though the server itself required a token.",
+    "names": []
+  }
+}

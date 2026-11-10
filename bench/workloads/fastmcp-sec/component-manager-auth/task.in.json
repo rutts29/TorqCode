@@ -1,0 +1,36 @@
+{
+  "title": "Component manager routes skip the server's authentication",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-63pr-7fpf-v477",
+    "labels": ["security-advisory", "medium"],
+    "advisory": "GHSA-63pr-7fpf-v477",
+    "severity": "medium",
+    "published": "2026-10-16T15:19:30Z",
+    "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+  },
+  "fix": {
+    "commits": ["dad8b32e (2026-10-04, PR #5425)"],
+    "backport": "PRs #5426 and #5435 (3.x)",
+    "port": "none: applies unchanged at the pin; source files only (the contrib README.md change is part of the source diff and kept)"
+  },
+  "novelty": {
+    "grep_at_pin": ["_ComponentManagerAuth", "fastmcp_auth", "_serving_auth"],
+    "pr_searches": ["gh pr list -R PrefectHQ/fastmcp --state all --search \"component manager auth in:title,body\""],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5425 (merged 2026-10-04 14:14Z) on main, PRs #5426/#5435 on 3.x; advisory published 2026-10-16 with a curl proof of concept and a suggested patch (a different design: refuse setup on an authenticated server unless opted in), which the maintainers did not take."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/contrib/component_manager/component_manager.py",
+    "fastmcp_slim/fastmcp/server/http.py"
+  ],
+  "interface": ["set_up_component_manager", "required_scopes", "create_streamable_http_app", "create_sse_app", "custom_route", "mount"],
+  "modules": [],
+  "leak": [["_ComponentManagerAuth", "fastmcp_slim"], ["fastmcp_auth", "fastmcp_slim"]],
+  "expect_on_trunk": "would refuse|not served|without authentication",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "HTTP routes that enable and disable an MCP server's tools, resources and prompts, which were attached without authentication when no extra scopes were configured even though the server itself required a token.",
+    "names": []
+  }
+}

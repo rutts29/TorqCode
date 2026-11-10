@@ -1,0 +1,58 @@
+# Cross-task check, pairwise (builder, 2026-11-10): for each of the 28 pairs (A, B) in task_order.txt, a fresh pin tree,
+# solution.patch of A then B, both hidden_tests.patch, then both hidden files run with -n 0 in the verifier environment.
+# Every hidden test of both tasks must pass. All 56 ordered pairs of source diffs were also checked to apply (git apply) in both orders.
+# Script:
+#   #!/bin/bash
+#   # Pairwise cross-task check: for every pair (A,B) of tasks, apply both reference
+#   # solutions (A then B) and both hidden test patches to a fresh pin tree, run both
+#   # hidden files; every hidden test must pass.
+#   set -uo pipefail
+#   echo 500 > /proc/self/oom_score_adj 2>/dev/null || true
+#   REPO=/home/dev/fleet
+#   W=$REPO/bench/workloads/fastmcp-sec
+#   P=/mnt/bench/fleet-bench/fastmcp-sec/work-pin
+#   S=/tmp/scratch
+#   mapfile -t T < $W/task_order.txt
+#   bad=0; n=0
+#   for ((i=0;i<${#T[@]};i++)); do for ((j=i+1;j<${#T[@]};j++)); do
+#     a=${T[$i]}; b=${T[$j]}
+#     git -C $P reset -q --hard; git -C $P clean -qfdx
+#     for x in $a $b; do git -C $P apply --whitespace=nowarn $W/$x/solution.patch || { echo "APPLY FAIL $x in pair $a $b"; bad=1; }; done
+#     for x in $a $b; do git -C $P apply --whitespace=nowarn $W/$x/hidden_tests.patch; done
+#     out=$(cd $REPO && timeout 200 bench/workloads/tools/gate.py exec fastmcp-sec --ws $P --timeout 180 -- sh -c "uv run --no-sync pytest tests/test_hidden_${a//-/_}.py tests/test_hidden_${b//-/_}.py -q -n 0 -p no:cacheprovider --timeout=60 2>&1 | tail -1")
+#     n=$((n+1))
+#     if echo "$out" | grep -qE "failed|error" || ! echo "$out" | grep -q passed; then echo "PAIR FAIL $a + $b :: $out"; bad=1; else echo "pair ok  $a + $b :: $out"; fi
+#   done; done
+#   git -C $P reset -q --hard; git -C $P clean -qfdx
+#   echo "pairs checked: $n; result: $([ $bad = 0 ] && echo ALL PAIRS PASS || echo PAIRS FAILED)"
+#   exit $bad
+
+pair ok  client-schema-eval + hashed-tool-visibility :: 11 passed in 1.65s
+pair ok  client-schema-eval + openapi-undeclared-args :: 11 passed in 1.94s
+pair ok  client-schema-eval + component-manager-auth :: 11 passed, 1 warning in 2.45s
+pair ok  client-schema-eval + injected-tool-auth :: 11 passed in 1.24s
+pair ok  client-schema-eval + sse-host-origin :: 11 passed, 1 warning in 1.18s
+pair ok  client-schema-eval + transform-auth-recheck :: 10 passed in 1.49s
+pair ok  client-schema-eval + windows-cmd-installer :: 10 passed in 1.43s
+pair ok  hashed-tool-visibility + openapi-undeclared-args :: 12 passed in 2.39s
+pair ok  hashed-tool-visibility + component-manager-auth :: 12 passed, 1 warning in 2.96s
+pair ok  hashed-tool-visibility + injected-tool-auth :: 12 passed in 1.69s
+pair ok  hashed-tool-visibility + sse-host-origin :: 12 passed, 1 warning in 1.51s
+pair ok  hashed-tool-visibility + transform-auth-recheck :: 11 passed in 1.76s
+pair ok  hashed-tool-visibility + windows-cmd-installer :: 11 passed in 1.65s
+pair ok  openapi-undeclared-args + component-manager-auth :: 12 passed, 1 warning in 3.06s
+pair ok  openapi-undeclared-args + injected-tool-auth :: 12 passed in 1.91s
+pair ok  openapi-undeclared-args + sse-host-origin :: 12 passed, 1 warning in 1.93s
+pair ok  openapi-undeclared-args + transform-auth-recheck :: 11 passed in 2.20s
+pair ok  openapi-undeclared-args + windows-cmd-installer :: 11 passed in 2.02s
+pair ok  component-manager-auth + injected-tool-auth :: 12 passed, 1 warning in 2.48s
+pair ok  component-manager-auth + sse-host-origin :: 12 passed, 1 warning in 2.30s
+pair ok  component-manager-auth + transform-auth-recheck :: 11 passed, 1 warning in 2.80s
+pair ok  component-manager-auth + windows-cmd-installer :: 11 passed, 1 warning in 2.42s
+pair ok  injected-tool-auth + sse-host-origin :: 12 passed, 1 warning in 1.22s
+pair ok  injected-tool-auth + transform-auth-recheck :: 11 passed in 1.41s
+pair ok  injected-tool-auth + windows-cmd-installer :: 11 passed in 1.26s
+pair ok  sse-host-origin + transform-auth-recheck :: 11 passed, 1 warning in 1.41s
+pair ok  sse-host-origin + windows-cmd-installer :: 11 passed, 1 warning in 0.96s
+pair ok  transform-auth-recheck + windows-cmd-installer :: 10 passed in 1.44s
+pairs checked: 28; result: ALL PAIRS PASS

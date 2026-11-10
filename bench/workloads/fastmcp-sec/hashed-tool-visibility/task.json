@@ -1,0 +1,133 @@
+{
+  "id": "hashed-tool-visibility",
+  "order": 2,
+  "title": "Hidden app tools stay callable by their hashed name",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c3q8-4mcq-p7vg",
+      "labels": [
+        "security-advisory",
+        "medium"
+      ],
+      "advisory": "GHSA-c3q8-4mcq-p7vg",
+      "severity": "medium",
+      "published": "2026-10-16T15:19:28Z",
+      "affected": ">= 3.2.0, < 3.4.8; >= 4.0.0, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "_check_hashed_target",
+        "hashed_lookup_target",
+        "_listed_name"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"hashed tool lookup visibility in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5415 (merged 2026-10-04 14:26Z) on main and PR #5416 on 3.x; advisory published 2026-10-16 with a code proof of concept and the names of the vulnerable functions (not given to agents)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_remote/fastmcp_remote/cli.py",
+      "fastmcp_slim/fastmcp/server/providers/addressing.py",
+      "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+      "fastmcp_slim/fastmcp/server/providers/base.py",
+      "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+      "fastmcp_slim/fastmcp/server/providers/proxy.py",
+      "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+      "fastmcp_slim/fastmcp/server/server.py"
+    ],
+    "tests": [
+      "tests/test_hidden_hashed_tool_visibility.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_remote/fastmcp_remote/cli.py",
+    "fastmcp_slim/fastmcp/server/providers/addressing.py",
+    "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+    "fastmcp_slim/fastmcp/server/providers/base.py",
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/proxy.py",
+    "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+    "fastmcp_slim/fastmcp/server/server.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_hashed_tool_visibility.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_allowlist_and_disable_hide_app_tool_from_hashed_calls",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_mounted_child_visibility_applies_to_hashed_calls",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_transforms_that_hide_a_tool_apply_to_hashed_calls",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_gateway_transform_over_a_proxy_applies_to_hashed_calls",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_session_disable_applies_to_hashed_calls",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_hashed_tool_visibility.py::test_renamed_app_tools_remain_callable_by_hash",
+        "expect_on_trunk": "ran by hash",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "hashed_backend_name",
+    "FastMCPApp",
+    "disable",
+    "enable",
+    "disable_components",
+    "ToolTransform",
+    "mount"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_check_hashed_target",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "hashed_lookup_target",
+      "path": "fastmcp_slim"
+    },
+    {
+      "token": "is_app_tool_with_identity",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 269,
+    "solution_patch_lines": 523,
+    "hidden_test_lines": 250,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "an MCP server framework where app backend tools are also addressable by a deterministic hash of app and tool name, and that address skipped the server's enable/disable and transform visibility rules.",
+    "names": []
+  }
+}

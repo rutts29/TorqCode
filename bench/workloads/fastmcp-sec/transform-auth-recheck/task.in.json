@@ -1,0 +1,33 @@
+{
+  "title": "Component authorization is skipped after a transform on direct calls",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r",
+    "labels": ["security-advisory", "medium"],
+    "advisory": "GHSA-7xgj-8392-5q4r",
+    "severity": "medium",
+    "published": "2026-10-20T14:50:17Z",
+    "affected": ">= 3.0.0, < 3.4.10; >= 4.0.0, < 4.1.2"
+  },
+  "fix": {
+    "commits": ["85df42fb (2026-10-20, PR #5933), server.py part only (the same commit also fixes GHSA-vqqp-x5qm-5qp4 in client/auth/client_credentials.py, which is not part of this task)"],
+    "backport": "3.4.10",
+    "port": "Upstream's server.py hunk sits on top of 21dc2a03 and 635db7bd (tasks hashed-tool-visibility and injected-tool-auth) and of three non-security commits (49858c32 'Keep disabled resources from being served by matching templates', 9921d5ea, cf9d864f), so it does not apply at the pin. Ported by hand: _component_auth_allows (upstream's helper, placed before _get_auth_context) and the post-transform recheck in get_tool, get_resource, get_resource_template and get_prompt are upstream's; _get_resource raising AuthorizationError is upstream's; the (resource, flag) lookup _lookup_resource is upstream's shape, but at the pin its flag means 'a concrete resource here was refused by auth' (upstream's 'exists at all' also covers disabled resources, which came from the non-security commit 49858c32 and is left out); read_resource raises NotFoundError for a refused concrete resource before trying templates. Upstream's rename of the injected-tool helper is not applicable at the pin."
+  },
+  "novelty": {
+    "grep_at_pin": ["_component_auth_allows", "_lookup_resource", "Access denied to resource"],
+    "pr_searches": ["gh pr list -R PrefectHQ/fastmcp --state all --search \"transform authorization direct call in:title,body\""],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5933 (merged 2026-10-20 08:32Z) on main, and 3.4.10; advisory published 2026-10-20 with a code proof of concept and a link to the vulnerable lines (not given to agents)."
+  },
+  "source_files_expected": ["fastmcp_slim/fastmcp/server/server.py"],
+  "interface": ["restrict_tag", "require_scopes", "ToolTransform", "ToolTransformConfig", "get_tool", "get_resource", "get_resource_template", "get_prompt"],
+  "modules": [],
+  "leak": [["_component_auth_allows", "fastmcp_slim"], ["_lookup_resource", "fastmcp_slim"], ["Access denied to resource", "fastmcp_slim"]],
+  "expect_on_trunk": "the rule refuses|served through a matching template",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "an MCP server framework where a component's authorization rule was checked before server transforms changed its tags, so direct calls returned the transformed component without checking it again, and a refused concrete resource fell through to a matching template.",
+    "names": []
+  }
+}

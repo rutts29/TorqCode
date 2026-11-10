@@ -1,0 +1,43 @@
+# fastmcp-sec at 455c911ba9; tasks (8): client-schema-eval, component-manager-auth, hashed-tool-visibility, injected-tool-auth, openapi-undeclared-args, sse-host-origin, transform-auth-recheck, windows-cmd-installer
+# agents=4 landing=158.3s; leases cover source files in solution.patch
+
+## source files and size
+client-schema-eval       320 lines  fastmcp_slim/fastmcp/client/mixins/tools.py fastmcp_slim/fastmcp/utilities/json_schema_type.py loq.toml
+component-manager-auth   164 lines  fastmcp_slim/fastmcp/contrib/component_manager/README.md fastmcp_slim/fastmcp/contrib/component_manager/component_manager.py fastmcp_slim/fastmcp/server/http.py
+hashed-tool-visibility   269 lines  fastmcp_remote/fastmcp_remote/cli.py fastmcp_slim/fastmcp/server/providers/addressing.py fastmcp_slim/fastmcp/server/providers/aggregate.py fastmcp_slim/fastmcp/server/providers/base.py fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py fastmcp_slim/fastmcp/server/providers/proxy.py fastmcp_slim/fastmcp/server/providers/wrapped_provider.py fastmcp_slim/fastmcp/server/server.py
+injected-tool-auth       129 lines  fastmcp_slim/fastmcp/server/middleware/tool_injection.py fastmcp_slim/fastmcp/server/server.py
+openapi-undeclared-args  120 lines  fastmcp_slim/fastmcp/utilities/openapi/director.py
+sse-host-origin           86 lines  fastmcp_slim/fastmcp/server/http.py fastmcp_slim/fastmcp/server/mixins/transport.py
+transform-auth-recheck    85 lines  fastmcp_slim/fastmcp/server/server.py
+windows-cmd-installer    115 lines  fastmcp_slim/fastmcp/cli/install/claude_code.py fastmcp_slim/fastmcp/cli/install/gemini_cli.py fastmcp_slim/fastmcp/cli/install/shared.py
+
+## pairs
+component-manager-auth  x hashed-tool-visibility   shared=-  universal=-  imports=component_manager.py->server.py,http.py~>server.py
+component-manager-auth  x injected-tool-auth       shared=-  universal=-  imports=component_manager.py->server.py,http.py~>server.py
+component-manager-auth  x sse-host-origin          shared=http.py  universal=-  imports=transport.py->http.py
+component-manager-auth  x transform-auth-recheck   shared=-  universal=-  imports=component_manager.py->server.py,http.py~>server.py
+hashed-tool-visibility  x injected-tool-auth       shared=server.py  universal=-  imports=aggregate.py~>server.py,base.py~>server.py,fastmcp_provider.py~>server.py,proxy.py->server.py,server.py->aggregate.py,server.py~>addressing.py,server.py~>fastmcp_provider.py,server.py~>proxy.py,wrapped_provider.py~>server.py
+hashed-tool-visibility  x sse-host-origin          shared=-  universal=-  imports=http.py~>server.py,transport.py->base.py,transport.py->fastmcp_provider.py,transport.py->wrapped_provider.py,transport.py~>server.py
+hashed-tool-visibility  x transform-auth-recheck   shared=server.py  universal=-  imports=aggregate.py~>server.py,base.py~>server.py,fastmcp_provider.py~>server.py,proxy.py->server.py,server.py->aggregate.py,server.py~>addressing.py,server.py~>fastmcp_provider.py,server.py~>proxy.py,wrapped_provider.py~>server.py
+injected-tool-auth      x sse-host-origin          shared=-  universal=-  imports=http.py~>server.py,transport.py~>server.py
+injected-tool-auth      x transform-auth-recheck   shared=server.py  universal=-  imports=-
+sse-host-origin         x transform-auth-recheck   shared=-  universal=-  imports=http.py~>server.py,transport.py~>server.py
+
+lease-contending pairs: 4 on 2 files
+  fastmcp_slim/fastmcp/server/server.py: 3 pairs: [('hashed-tool-visibility', 'injected-tool-auth'), ('hashed-tool-visibility', 'transform-auth-recheck'), ('injected-tool-auth', 'transform-auth-recheck')]
+  fastmcp_slim/fastmcp/server/http.py: 1 pairs: [('component-manager-auth', 'sse-host-origin')]
+disjoint pairs (no shared source): 24, of which no import edge either: 18
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     61.1      26.1    2.34x        2.34x
+uniform      10    101.1      37.9    2.67x        3.05x
+uniform      20    181.1      67.9    2.67x        3.40x
+affine        5     61.1      24.9    2.45x        2.45x
+affine       10    101.1      37.9    2.67x        3.39x
+affine       20    181.1      67.9    2.67x        3.59x
+linear        5     61.1      24.2    2.53x        2.53x
+linear       10    101.1      37.9    2.67x        3.06x
+linear       20    181.1      67.9    2.67x        3.26x
+
+structure check: 3 pairs on the busiest hub (need 3), 24 disjoint pairs (need 2): PASS

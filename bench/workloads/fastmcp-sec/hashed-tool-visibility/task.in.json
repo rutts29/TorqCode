@@ -1,0 +1,42 @@
+{
+  "title": "Hidden app tools stay callable by their hashed name",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c3q8-4mcq-p7vg",
+    "labels": ["security-advisory", "medium"],
+    "advisory": "GHSA-c3q8-4mcq-p7vg",
+    "severity": "medium",
+    "published": "2026-10-16T15:19:28Z",
+    "affected": ">= 3.2.0, < 3.4.8; >= 4.0.0, < 4.0.11"
+  },
+  "fix": {
+    "commits": ["21dc2a03 (2026-10-04, PR #5415)"],
+    "backport": "PR #5416 (3.x)",
+    "port": "none: applies unchanged at the pin; source files only (tests and docs/apps/architecture.mdx left out)"
+  },
+  "novelty": {
+    "grep_at_pin": ["_check_hashed_target", "hashed_lookup_target", "_listed_name"],
+    "pr_searches": ["gh pr list -R PrefectHQ/fastmcp --state all --search \"hashed tool lookup visibility in:title,body\""],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5415 (merged 2026-10-04 14:26Z) on main and PR #5416 on 3.x; advisory published 2026-10-16 with a code proof of concept and the names of the vulnerable functions (not given to agents)."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/server/server.py",
+    "fastmcp_slim/fastmcp/server/providers/base.py",
+    "fastmcp_slim/fastmcp/server/providers/addressing.py",
+    "fastmcp_slim/fastmcp/server/providers/aggregate.py",
+    "fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py",
+    "fastmcp_slim/fastmcp/server/providers/proxy.py",
+    "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
+    "fastmcp_remote/fastmcp_remote/cli.py"
+  ],
+  "interface": ["hashed_backend_name", "FastMCPApp", "disable", "enable", "disable_components", "ToolTransform", "mount"],
+  "modules": [],
+  "leak": [["_check_hashed_target", "fastmcp_slim"], ["hashed_lookup_target", "fastmcp_slim"], ["is_app_tool_with_identity", "fastmcp_slim"]],
+  "expect_on_trunk": "ran by hash",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "an MCP server framework where app backend tools are also addressable by a deterministic hash of app and tool name, and that address skipped the server's enable/disable and transform visibility rules.",
+    "names": []
+  }
+}

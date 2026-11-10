@@ -1,0 +1,523 @@
+diff --git a/fastmcp_remote/fastmcp_remote/cli.py b/fastmcp_remote/fastmcp_remote/cli.py
+index 6c917ee..f72aacb 100644
+--- a/fastmcp_remote/fastmcp_remote/cli.py
++++ b/fastmcp_remote/fastmcp_remote/cli.py
+@@ -23,6 +23,7 @@ from fastmcp import Client
+ from fastmcp.client.auth import OAuth
+ from fastmcp.client.transports import SSETransport, StreamableHttpTransport
+ from fastmcp.server import create_proxy
++from fastmcp.server.providers.proxy import FastMCPProxy
+ from fastmcp.server.transforms import GetToolNext, Transform
+ from fastmcp.tools import Tool
+ from fastmcp.utilities.versions import VersionSpec
+@@ -259,15 +260,19 @@ def build_transport(config: RemoteConfig) -> SSETransport | StreamableHttpTransp
+     )
+ 
+ 
+-async def run(config: RemoteConfig) -> None:
+-    client = Client(build_transport(config))
++def build_proxy(client: Client, ignore_tools: Sequence[str]) -> FastMCPProxy:
+     server = create_proxy(
+         client,
+         name="fastmcp-remote",
+         provider_error_strategy="raise",
+     )
+-    if config.ignore_tools:
+-        server.add_transform(IgnoreTools(config.ignore_tools))
++    if ignore_tools:
++        server.add_transform(IgnoreTools(ignore_tools))
++    return server
++
++
++async def run(config: RemoteConfig) -> None:
++    server = build_proxy(Client(build_transport(config)), config.ignore_tools)
+     await server.run_async(
+         transport="stdio",
+         show_banner=config.show_banner,
+diff --git a/fastmcp_slim/fastmcp/server/providers/addressing.py b/fastmcp_slim/fastmcp/server/providers/addressing.py
+index 7a9b09d..5b8ef0a 100644
+--- a/fastmcp_slim/fastmcp/server/providers/addressing.py
++++ b/fastmcp_slim/fastmcp/server/providers/addressing.py
+@@ -4,9 +4,10 @@ Each FastMCPApp backend tool gets a deterministic hash computed from its
+ app name + tool name. The hash serves two purposes:
+ 
+ 1. **Backend-tool routing.** Tools with ``"app"`` in their visibility are
+-   callable via ``<hash>_<local_name>``. The dispatcher parses the prefix,
+-   then walks providers recursively (same pattern as the old ``get_app_tool``)
+-   to find a tool whose stored hash matches.
++   callable via ``<hash>_<local_name>``. The dispatcher parses the prefix
++   and calls ``get_tool_by_hash``, which finds the tool whose stored hash
++   matches and applies the same transforms, visibility, and auth as a lookup
++   by the tool's listed name.
+ 
+ 2. **Per-tool Prefab renderer URIs.** Each prefab tool gets a unique renderer
+    resource at ``ui://prefab/tool/<hash>/renderer.html``. ``list_resources``
+@@ -28,6 +29,10 @@ forwarding, so it must survive the wire.
+ from __future__ import annotations
+ 
+ import hashlib
++from typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from fastmcp.tools.base import Tool
+ 
+ #: Length of the hex hash prefix used in URIs and backend-tool names.
+ HASH_LENGTH = 12
+@@ -45,6 +50,26 @@ def hash_tool(app_name: str, tool_name: str) -> str:
+     return hashlib.sha256(payload).hexdigest()[:HASH_LENGTH]
+ 
+ 
++def tool_identity(tool: Tool) -> str | None:
++    """Read a tool's stored identity hash, if it carries one."""
++    meta = tool.meta
++    if not meta:
++        return None
++    fastmcp_meta = meta.get("fastmcp")
++    if not isinstance(fastmcp_meta, dict):
++        return None
++    identity = fastmcp_meta.get(TOOL_HASH_META_KEY)
++    return identity if isinstance(identity, str) else None
++
++
++def is_app_tool_with_identity(tool: Tool, tool_hash: str) -> bool:
++    """Whether a tool carries this identity hash and is callable by apps."""
++    meta = tool.meta or {}
++    ui_meta = meta.get("ui")
++    visibility = ui_meta.get("visibility", []) if isinstance(ui_meta, dict) else []
++    return tool_identity(tool) == tool_hash and "app" in visibility
++
++
+ def hashed_backend_name(app_name: str, tool_name: str) -> str:
+     """Format the universal name for a backend tool: ``<hash>_<local_name>``."""
+     return f"{hash_tool(app_name, tool_name)}_{tool_name}"
+diff --git a/fastmcp_slim/fastmcp/server/providers/aggregate.py b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+index 3334c7f..a31cb7a 100644
+--- a/fastmcp_slim/fastmcp/server/providers/aggregate.py
++++ b/fastmcp_slim/fastmcp/server/providers/aggregate.py
+@@ -286,9 +286,12 @@ class AggregateProvider(Provider):
+                 return r
+         return None
+ 
+-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
++    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+         """Query all child providers for a tool matching a hash.
+ 
++        Each child applies its own transforms, so a child that hides the tool
++        does not answer.
++
+         The hash identifies a tool by app name and registered name, with no
+         mount-point component, so composing one app into two branches yields
+         two distinct tools claiming the same identity. That is ambiguous
+diff --git a/fastmcp_slim/fastmcp/server/providers/base.py b/fastmcp_slim/fastmcp/server/providers/base.py
+index 1eb08f6..8119a5e 100644
+--- a/fastmcp_slim/fastmcp/server/providers/base.py
++++ b/fastmcp_slim/fastmcp/server/providers/base.py
+@@ -30,11 +30,17 @@ from __future__ import annotations
+ 
+ from collections.abc import AsyncIterator, Iterator, Sequence
+ from contextlib import asynccontextmanager, contextmanager
++from contextvars import ContextVar
++from dataclasses import dataclass
+ from functools import partial
+ from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+ 
+ from typing_extensions import Self
+ 
++from fastmcp.server.providers.addressing import (
++    is_app_tool_with_identity,
++    tool_identity,
++)
+ from fastmcp.server.transforms.visibility import Visibility
+ from fastmcp.utilities.async_utils import gather
+ from fastmcp.utilities.components import FastMCPComponent
+@@ -209,7 +215,15 @@ class Provider:
+         """
+ 
+         async def base(n: str, *, version: VersionSpec | None = None) -> Tool | None:
+-            return await self._get_tool(n, version)
++            found = hashed_lookup_target(self)
++            if found is None or n != found.name:
++                return await self._get_tool(n, version)
++            if version is None or version.matches(found.version):
++                return await self._check_hashed_target(found)
++            other = await self._get_tool(n, version)
++            if other is not None and tool_identity(other) == tool_identity(found):
++                return other
++            return None
+ 
+         chain: GetToolNext = cast("GetToolNext", base)
+         for transform in self.transforms:
+@@ -247,28 +261,74 @@ class Provider:
+         return None
+ 
+     async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+-        """Look up an app-visible tool by its deterministic hash.
++        """Get an app-visible tool by its identity hash, through `get_tool()`.
++
++        The identity hash survives renaming, so `_get_tool_by_hash()` finds
++        the tool beneath this provider's transforms. Its name above the
++        transforms comes from their listing, and the tool is then looked up
++        under that name with `get_tool()`, the same public lookup a name call
++        uses. While that lookup runs, the bottom of the chain answers the
++        found tool for its own name and looks up every other name as usual,
++        so transforms and `get_tool()` overrides decide exactly as they would
++        for a name call, while a different tool sharing the name cannot take
++        the found tool's place. A version constraint the found tool does not
++        meet is looked up as usual and accepted only for the same identity.
++        A nested lookup of that same name on this provider while the hashed
++        lookup runs resolves to the found tool; tasks started during the
++        lookup resolve names as usual once it finishes.
++
++        Note: Like `get_tool()`, this does NOT filter disabled components. The
++        Server (FastMCP) performs enabled filtering after all transforms.
++
++        Args:
++            tool_hash: The identity hash from a `<hash>_<local_name>` name.
++            tool_name: The local tool name from the same name.
+ 
+-        Same recursive-walk semantics as ``get_app_tool`` but matches on
+-        ``meta["fastmcp"]["tool_hash"]`` instead of the app name tag.
+-        Used by the dispatcher when receiving hashed backend-tool calls.
++        Returns:
++            The tool if found and not hidden (may be marked disabled), else None.
+         """
+-        from fastmcp.server.providers.addressing import TOOL_HASH_META_KEY
++        found = await self._get_tool_by_hash(tool_hash, tool_name)
++        if found is None:
++            return None
++        name = await _listed_name(self.transforms, found)
++        if name is None:
++            return None
+ 
++        state = _HashedLookup(provider=self, tool=found)
++        token = _hashed_lookup.set(state)
++        try:
++            tool = await self.get_tool(name)
++        finally:
++            state.active = False
++            _hashed_lookup.reset(token)
++
++        if tool is None or tool_identity(tool) != tool_hash:
++            return None
++        return tool
++
++    async def _check_hashed_target(self, tool: Tool) -> Tool | None:
++        """Apply this provider's own checks to the tool a hashed lookup found.
++
++        During `get_tool_by_hash()` the bottom of the `get_tool()` chain
++        answers the found tool in place of `_get_tool()`. A provider whose
++        `_get_tool()` checks the tool it returns, as the server does for auth,
++        overrides this to make the same check, so the found tool is checked
++        before any transform runs, as a name lookup checks it. The default
++        accepts the tool.
++        """
++        return tool
++
++    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
++        """Look up an app-visible tool by its identity hash, before transforms.
++
++        Matches on ``meta["fastmcp"]["tool_hash"]`` and requires ``"app"`` in
++        the tool's visibility. The default looks the tool up by its local name
++        via `_get_tool()`. Providers whose tools can be renamed beneath them
++        override this to search by identity instead.
++        """
+         tool = await self._get_tool(tool_name)
+-        if tool is not None:
+-            meta = tool.meta or {}
+-            fastmcp_meta = meta.get("fastmcp")
+-            ui_meta = meta.get("ui")
+-            visibility = (
+-                ui_meta.get("visibility", []) if isinstance(ui_meta, dict) else []
+-            )
+-            if (
+-                isinstance(fastmcp_meta, dict)
+-                and fastmcp_meta.get(TOOL_HASH_META_KEY) == tool_hash
+-                and "app" in visibility
+-            ):
+-                return tool
++        if tool is not None and is_app_tool_with_identity(tool, tool_hash):
++            return tool
+         return None
+ 
+     async def list_resources(self) -> Sequence[Resource]:
+@@ -712,3 +772,54 @@ class Provider:
+             )
+         )
+         return self
++
++
++@dataclass
++class _HashedLookup:
++    """A running `get_tool_by_hash()` on one provider.
++
++    Tasks started during the lookup copy the context that holds this object,
++    so `active` is cleared when the lookup ends rather than relying on the
++    context variable being reset in every copy.
++    """
++
++    provider: Provider
++    tool: Tool
++    active: bool = True
++
++
++_hashed_lookup: ContextVar[_HashedLookup | None] = ContextVar(
++    "_hashed_lookup", default=None
++)
++
++
++def hashed_lookup_target(provider: Provider) -> Tool | None:
++    """The tool a running `get_tool_by_hash()` on `provider` found, if any."""
++    current = _hashed_lookup.get()
++    if current is None or not current.active or current.provider is not provider:
++        return None
++    return current.tool
++
++
++async def _listed_name(transforms: Sequence[Transform], tool: Tool) -> str | None:
++    """The name `tool` is listed under after passing through `transforms`.
++
++    Each transform's listing gives the tool's name above it. A transform that
++    does not list the tool, such as a catalog transform that replaces the
++    listing, leaves the name unchanged, which is the name a lookup through it
++    would use. Returns None if a transform lists the identity under more
++    than one name.
++    """
++    identity = tool_identity(tool)
++    current = tool
++    for transform in transforms:
++        listed = [
++            t
++            for t in await transform.list_tools([current])
++            if tool_identity(t) == identity
++        ]
++        if len({t.name for t in listed}) > 1:
++            return None
++        if listed:
++            current = listed[0]
++    return current.name
+diff --git a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+index 46cb1d7..d71675b 100644
+--- a/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/fastmcp_provider.py
+@@ -464,8 +464,14 @@ class FastMCPProvider(Provider):
+         wrapped._original_name = hashed_backend_name(app_name, tool_name)
+         return wrapped
+ 
+-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+-        """Delegate to nested server's get_tool_by_hash, wrapping for middleware."""
++    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
++        """Delegate to nested server's get_tool_by_hash, wrapping for middleware.
++
++        The nested server applies its own transforms, visibility, and auth.
++        The call is forwarded under the hashed name so the nested server
++        resolves the same tool again rather than whatever its listed name
++        reaches.
++        """
+         raw_tool = await self.server.get_tool_by_hash(tool_hash, tool_name)
+         if raw_tool is None:
+             return None
+diff --git a/fastmcp_slim/fastmcp/server/providers/proxy.py b/fastmcp_slim/fastmcp/server/providers/proxy.py
+index 23f04a3..967c485 100644
+--- a/fastmcp_slim/fastmcp/server/providers/proxy.py
++++ b/fastmcp_slim/fastmcp/server/providers/proxy.py
+@@ -57,6 +57,7 @@ from fastmcp.resources.template import forward_uri
+ from fastmcp.server.context import Context
+ from fastmcp.server.dependencies import fastmcp_request_ctx, get_context
+ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
++from fastmcp.server.providers.addressing import is_app_tool_with_identity
+ from fastmcp.server.providers.aggregate import ProviderErrorStrategy
+ from fastmcp.server.providers.base import Provider
+ from fastmcp.server.server import FastMCP
+@@ -951,7 +952,7 @@ class ProxyProvider(Provider):
+             return None
+         return max(matching, key=version_sort_key)
+ 
+-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
++    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+         """Resolve an identity against the remote listing.
+ 
+         The base implementation looks the tool up by its registered name,
+@@ -965,28 +966,15 @@ class ProxyProvider(Provider):
+         on the same terms ``AggregateProvider`` refuses it, so a duplicated
+         app is caught wherever it is composed rather than only nearby.
+         """
+-        from fastmcp.server.providers.addressing import TOOL_HASH_META_KEY
+-
+         cache = self._tools_cache
+         if cache is None or not cache.is_fresh(self._cache_ttl):
+             await self._list_tools()
+             cache = self._tools_cache
+         assert cache is not None
+ 
+-        matches: list[Tool] = []
+-        for tool in cache.items:
+-            meta = tool.meta or {}
+-            fastmcp_meta = meta.get("fastmcp")
+-            ui_meta = meta.get("ui")
+-            visibility = (
+-                ui_meta.get("visibility", []) if isinstance(ui_meta, dict) else []
+-            )
+-            if (
+-                isinstance(fastmcp_meta, dict)
+-                and fastmcp_meta.get(TOOL_HASH_META_KEY) == tool_hash
+-                and "app" in visibility
+-            ):
+-                matches.append(tool)
++        matches = [
++            tool for tool in cache.items if is_app_tool_with_identity(tool, tool_hash)
++        ]
+ 
+         if not matches:
+             return None
+diff --git a/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py b/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
+index 1e0beed..b844c06 100644
+--- a/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
++++ b/fastmcp_slim/fastmcp/server/providers/wrapped_provider.py
+@@ -80,8 +80,8 @@ class _WrappedProvider(Provider):
+         """Delegate to inner, bypassing this wrapper's transforms."""
+         return await self._inner.get_app_tool(app_name, tool_name)
+ 
+-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+-        """Delegate to inner, bypassing this wrapper's transforms."""
++    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
++        """Delegate to inner's get_tool_by_hash (includes inner's transforms)."""
+         return await self._inner.get_tool_by_hash(tool_hash, tool_name)
+ 
+     async def _list_resources(self) -> Sequence[Resource]:
+diff --git a/fastmcp_slim/fastmcp/server/server.py b/fastmcp_slim/fastmcp/server/server.py
+index c6cfd10..24aba65 100644
+--- a/fastmcp_slim/fastmcp/server/server.py
++++ b/fastmcp_slim/fastmcp/server/server.py
+@@ -89,7 +89,12 @@ from fastmcp.server.middleware.middleware import (
+ from fastmcp.server.mixins import LifespanMixin, MCPOperationsMixin, TransportMixin
+ from fastmcp.server.mixins.extensions import ExtensionsMixin
+ from fastmcp.server.providers import LocalProvider, Provider
++from fastmcp.server.providers.addressing import (
++    parse_hashed_backend_name,
++    tool_identity,
++)
+ from fastmcp.server.providers.aggregate import AggregateProvider
++from fastmcp.server.providers.base import hashed_lookup_target
+ from fastmcp.server.telemetry import server_span
+ from fastmcp.server.transforms import (
+     ToolTransform,
+@@ -249,20 +254,6 @@ def _get_auth_context() -> tuple[bool, Any]:
+     return (False, get_access_token())
+ 
+ 
+-def _tool_identity(tool: Tool) -> str | None:
+-    """Read a tool's stable identity hash, if it carries one."""
+-    from fastmcp.server.providers.addressing import TOOL_HASH_META_KEY
+-
+-    meta = tool.meta
+-    if not meta:
+-        return None
+-    fastmcp_meta = meta.get("fastmcp")
+-    if not isinstance(fastmcp_meta, dict):
+-        return None
+-    identity = fastmcp_meta.get(TOOL_HASH_META_KEY)
+-    return identity if isinstance(identity, str) else None
+-
+-
+ @asynccontextmanager
+ async def default_lifespan(server: FastMCP[LifespanResultT]) -> AsyncIterator[Any]:
+     """Default lifespan context manager that does nothing.
+@@ -715,7 +706,7 @@ class FastMCP(
+         claimed_by: dict[str, list[Tool]] = {}
+         owners_of: dict[str, set[str | None]] = {}
+         for tool in await self.list_tools():
+-            identity = _tool_identity(tool)
++            identity = tool_identity(tool)
+             owners_of.setdefault(tool.name, set()).add(identity)
+             if identity is not None:
+                 claimed_by.setdefault(identity, []).append(tool)
+@@ -858,6 +849,10 @@ class FastMCP(
+             return None
+ 
+         # Component auth - return None if unauthorized (consistent with list filtering)
++        return await self._check_auth(tool)
++
++    async def _check_auth(self, tool: Tool) -> Tool | None:
++        """Return the tool if the current request may use it, else None."""
+         skip_auth, token = _get_auth_context()
+         if not skip_auth and tool.auth is not None:
+             ctx = AuthContext(token=token, component=tool)
+@@ -869,6 +864,10 @@ class FastMCP(
+ 
+         return tool
+ 
++    async def _check_hashed_target(self, tool: Tool) -> Tool | None:
++        """Check auth on the found tool, as `_get_tool()` does for a name."""
++        return await self._check_auth(tool)
++
+     async def get_tool(
+         self, name: str, version: VersionSpec | None = None
+     ) -> Tool | None:
+@@ -904,6 +903,12 @@ class FastMCP(
+             return None
+ 
+         all_tools = [t for t in await super().list_tools() if t.name == name]
++        # During a hashed lookup, only versions of the identity being looked
++        # up qualify; another tool listed under the same name does not.
++        found = hashed_lookup_target(self)
++        if found is not None:
++            identity = tool_identity(found)
++            all_tools = [t for t in all_tools if tool_identity(t) == identity]
+         all_tools = list(await apply_session_transforms(all_tools))
+         enabled = [t for t in all_tools if is_enabled(t)]
+ 
+@@ -1352,18 +1357,13 @@ class FastMCP(
+         # For mounted servers, the parent's provider sets fn_key to the
+         # namespaced key before delegating, ensuring correct Docket routing.
+ 
+-        from fastmcp.server.providers.addressing import (
+-            parse_hashed_backend_name,
+-        )
+-
+         # Two routing paths:
+-        #   1. Hashed-name path — backend tools that opted into
+-        #      app-callable visibility. Recognized by their
+-        #      `<hash>_<local_name>` format and resolved via the
+-        #      reverse-hash map. Address is known eagerly.
+-        #   2. Display-name path — everything else. Goes through normal
+-        #      `get_tool` aggregation/transforms. Address is determined
+-        #      after resolution by walking the registry.
++        #   1. Display-name path — the name this server lists the tool
++        #      under, resolved through `get_tool`.
++        #   2. Hashed-name path — backend tools that opted into
++        #      app-callable visibility, addressed as `<hash>_<local_name>`
++        #      and resolved through `get_tool_by_hash`. It applies the same
++        #      transforms, visibility, and auth as the display-name path.
+         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
+             if run_middleware:
+                 mw_context = MiddlewareContext[CallToolRequestParams](
+@@ -1419,27 +1419,13 @@ class FastMCP(
+                 # Try normal display-name resolution first.
+                 tool: Tool | None = await self.get_tool(name, version=version)
+ 
+-                # If that fails, try hashed-name dispatch. This walks
+-                # the provider tree recursively (same pattern as the old
+-                # get_app_tool) looking for a tool whose stored hash
+-                # matches the parsed prefix.
++                # If that fails, try hashed-name dispatch, which finds the
++                # tool whose stored hash matches the parsed prefix.
+                 if tool is None:
+                     hashed = parse_hashed_backend_name(name)
+                     if hashed is not None:
+                         digest, local_name = hashed
+                         tool = await self.get_tool_by_hash(digest, local_name)
+-                        if tool is not None:
+-                            # Auth still applies on the bypass path.
+-                            skip_auth, token = _get_auth_context()
+-                            if not skip_auth and tool.auth is not None:
+-                                try:
+-                                    auth_ctx = AuthContext(token=token, component=tool)
+-                                    if not await run_auth_checks(tool.auth, auth_ctx):
+-                                        raise NotFoundError(f"Unknown tool: {name!r}")
+-                                except AuthorizationError:
+-                                    raise NotFoundError(
+-                                        f"Unknown tool: {name!r}"
+-                                    ) from None
+ 
+                 if tool is None:
+                     raise NotFoundError(f"Unknown tool: {name!r}")

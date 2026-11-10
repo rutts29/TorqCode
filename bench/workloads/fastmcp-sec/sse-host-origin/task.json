@@ -1,0 +1,111 @@
+{
+  "id": "sse-host-origin",
+  "order": 6,
+  "title": "host_origin_protection is silently ignored on the SSE transport",
+  "upstream": {
+    "repo": "https://github.com/PrefectHQ/fastmcp",
+    "pin": "455c911ba93a0046acd37d916960d40ec53733ed",
+    "approach": "novel",
+    "issue": {
+      "number": 0,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6868-q46w-rmjv",
+      "labels": [
+        "security-advisory",
+        "medium"
+      ],
+      "advisory": "GHSA-6868-q46w-rmjv",
+      "severity": "medium",
+      "published": "2026-10-16T15:19:34Z",
+      "affected": ">= 3.4.3, < 3.4.8; >= 4.0.0, < 4.0.11"
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "_host_origin_guard_middleware",
+        "host_origin_protection: HostOriginProtection = False (in create_sse_app)"
+      ],
+      "pr_searches": [
+        "gh pr list -R PrefectHQ/fastmcp --state all --search \"SSE host origin protection in:title,body\""
+      ],
+      "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5427 (merged 2026-10-04 14:14Z) on main and PR #5428 on 3.x; advisory published 2026-10-16 with static and runtime proofs of concept and a suggested fix (install the guard, or raise)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "fastmcp_slim/fastmcp/server/http.py",
+      "fastmcp_slim/fastmcp/server/mixins/transport.py"
+    ],
+    "tests": [
+      "tests/test_hidden_sse_host_origin.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "fastmcp_slim/fastmcp/server/http.py",
+    "fastmcp_slim/fastmcp/server/mixins/transport.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_sse_host_origin.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_http_app_sse_rejects_hostile_origin_and_host_when_protection_is_on",
+        "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_sse_and_streamable_http_answer_hostile_requests_alike",
+        "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_create_sse_app_accepts_and_applies_guard_options",
+        "expect_on_trunk": "unexpected keyword argument 'host_origin_protection'|did not guard",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_sse_allowlists_and_invalid_mode",
+        "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_sse_follows_host_origin_settings",
+        "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_sse_host_origin.py::test_guard_also_covers_the_sse_connection_endpoint",
+        "expect_on_trunk": "hostile Origin|protection setting|unexpected keyword argument 'host_origin_protection'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "create_sse_app",
+    "host_origin_protection",
+    "allowed_hosts",
+    "allowed_origins",
+    "http_app",
+    "http_host_origin_protection"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "_host_origin_guard_middleware",
+      "path": "fastmcp_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 86,
+    "solution_patch_lines": 150,
+    "hidden_test_lines": 159,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an MCP server framework whose Host/Origin validation option (against DNS rebinding) was accepted for the legacy SSE transport but never installed, so SSE servers that opted in had no validation.",
+    "names": []
+  }
+}

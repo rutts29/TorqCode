@@ -1,0 +1,33 @@
+{
+  "title": "OpenAPI components forward undeclared header, cookie and query arguments",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qvjc-pw7p-hvg5",
+    "labels": ["security-advisory", "medium"],
+    "advisory": "GHSA-qvjc-pw7p-hvg5",
+    "severity": "medium",
+    "published": "2026-10-16T15:19:37Z",
+    "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+  },
+  "fix": {
+    "commits": ["d6919119 (2026-10-04, PR #5423)"],
+    "backport": "PR #5424 (3.x)",
+    "port": "director.py part applied unchanged. Left out: the 3-line change to providers/openapi/components.py that makes headers configured on the OpenAPI client take precedence over headers forwarded from the incoming MCP request in resource reads. It reverses an existing test (tests/client/test_openapi.py::test_client_overrides_server_headers, which upstream renamed and inverted in the same commit), so any agent implementing it would have to rewrite an existing assertion; the prompt declares it out of scope. The advisory's main flaw (undeclared <name>__<location> arguments reaching the request) is fully covered."
+  },
+  "novelty": {
+    "grep_at_pin": ["_prepare_parameter_map", "The parameter map is the only source"],
+    "pr_searches": ["gh pr list -R PrefectHQ/fastmcp --state all --search \"OpenAPI undeclared arguments in:title,body\""],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix. Public fix: PR #5423 (merged 2026-10-04 14:14Z) on main and PR #5424 on 3.x; advisory published 2026-10-16 (prose only, no code proof of concept)."
+  },
+  "source_files_expected": ["fastmcp_slim/fastmcp/utilities/openapi/director.py"],
+  "interface": ["FastMCP.from_openapi", "RequestDirector", "HTTPRoute", "build"],
+  "modules": [],
+  "leak": [["_prepare_parameter_map", "fastmcp_slim"]],
+  "expect_on_trunk": "undeclared arguments reached",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "an MCP server generated from an OpenAPI document, where tool arguments named <name>__header, __cookie or __query that the operation does not declare were still placed on the upstream HTTP request and overrode configured credentials.",
+    "names": []
+  }
+}

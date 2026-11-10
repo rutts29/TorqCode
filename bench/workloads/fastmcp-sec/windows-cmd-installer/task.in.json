@@ -1,0 +1,37 @@
+{
+  "title": "Command injection through the Claude Code and Gemini CLI installers on Windows",
+  "issue": {
+    "number": 0,
+    "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-57vm-5fr9-3r5x",
+    "labels": ["security-advisory", "high"],
+    "advisory": "GHSA-57vm-5fr9-3r5x (incomplete fix of CVE-2025-64340)",
+    "severity": "high",
+    "published": "2026-10-16T15:19:31Z",
+    "affected": "< 3.4.8; >= 4.0.0, < 4.0.11"
+  },
+  "fix": {
+    "commits": ["c9a9b900 (2026-10-04, PR #5419)"],
+    "backport": "PR #5420 (3.x)",
+    "port": "none: applies unchanged at the pin; source files only (tests left out)"
+  },
+  "novelty": {
+    "grep_at_pin": ["quote_windows_batch_argument", "windows_batch_command_line", "run_cli_command"],
+    "pr_searches": ["gh pr list -R PrefectHQ/fastmcp --state all --search \"Windows cmd wrapper install arguments in:title,body\""],
+    "findings": "Published, fixed advisory reproduced at a pin before its fix (an incomplete fix of CVE-2025-64340, whose fix b2d4cc90 validated only the server name). Public fix: PR #5419 (merged 2026-10-04 13:06Z) on main and PR #5420 on 3.x; advisory published 2026-10-16 with a fastmcp.json proof of concept. Chosen as a spare in place of GHSA-76mv-6cmh-q7fj (see AUTHORING.md)."
+  },
+  "source_files_expected": [
+    "fastmcp_slim/fastmcp/cli/install/shared.py",
+    "fastmcp_slim/fastmcp/cli/install/claude_code.py",
+    "fastmcp_slim/fastmcp/cli/install/gemini_cli.py"
+  ],
+  "interface": ["install_claude_code", "claude_code_command", "install_gemini_cli", "gemini_cli_command", "find_claude_command", "find_gemini_command", "subprocess.run"],
+  "modules": [],
+  "leak": [["quote_windows_batch_argument", "fastmcp_slim"], ["windows_batch_command_line", "fastmcp_slim"], ["run_cli_command", "fastmcp_slim"]],
+  "expect_on_trunk": "would treat|did not arrive literally|line break reached",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "a CLI installer that registers an MCP server with a client CLI by running it with subprocess, where on Windows the client is a .cmd wrapper run through cmd.exe and dependency, entrypoint and environment values from a project config were interpreted by cmd.exe.",
+    "names": []
+  }
+}
