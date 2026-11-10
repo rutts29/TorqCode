@@ -1,5 +1,8 @@
 # Walkthrough 2: the landing queue
 
+> **Read with `0.1.0-batched-lane-and-operations.md`.** This file describes the lane at `verify_width` 1, which is the default and is unchanged. Where it says "serial", "only the head moves" or "one verification", that is width 1; at width W the first W jobs verify at once, each on the commit of the job ahead.
+
+
 Milestone 2 adds one serial, verified landing lane. This walks `internal/queue` (the pure state machine, the part to know cold), `internal/engine/state.go` (where queue and leases meet), and the important parts of `internal/lander` (the worker that does the git and Docker work). Line numbers refer to the milestone 2 commit; function names are given too.
 
 Read walkthrough 1 first. The queue follows the same pattern: commands in, events out, state folded from events.
