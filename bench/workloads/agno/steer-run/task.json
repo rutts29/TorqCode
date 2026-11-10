@@ -1,0 +1,184 @@
+{
+  "id": "steer-run",
+  "order": 1,
+  "title": "Steer a running agent or team with new user input (Agent/Team.steer / asteer, RunSteeredEvent, steering managers)",
+  "upstream": {
+    "repo": "https://github.com/agno-agi/agno",
+    "pin": "f9272ec2dfd76b664ddf727b3abf564d62cbbea5",
+    "approach": "novel",
+    "issue": {
+      "number": 10513,
+      "url": "https://github.com/agno-agi/agno/issues/10513",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "def steer / asteer on Agent",
+        "RunSteeredEvent",
+        "agno.run.steering",
+        "steering_input"
+      ],
+      "pr_searches": [
+        "steer running agent",
+        "steering",
+        "RunSteered",
+        "set_steering_manager",
+        "10513"
+      ],
+      "findings": "At the pin a live run cannot receive input. Open issue, no maintainer comment; the issue author fixed the design in detail (Agent.steer(run_id, text) / asteer returning bool, a per-run inbox read before the next model request, pending input keeps a finishing run going and overrides stop_after_tool_call, an atomic take-or-close at finish, a RunSteered event with message id and content, an in-memory manager pluggable with set_steering_manager). The spec follows it and fixes the manager interface. Covers Agent and Team (Team.steer / asteer, TeamRunSteeredEvent), run and arun, streaming or not. Cut: the human-in-the-loop interplay (holding input across a pause until continue_run), which needs the pause and continue paths of both Agent and Team to carry an inbox across processes and is the part of the design the issue leaves least settled; the issue's own follow-ups (Redis manager, AgentOS route, interfaces) were already out of its first PR.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 10514,
+          "state": "open",
+          "opened": "2026-09-23",
+          "note": "the issue author's PR, opened one minute after the issue: Agent and Team steering, steering_management package, cookbook (+1403/-13). Not read beyond its file list; the reference solution is independent."
+        }
+      ],
+      "issue_timeline": "gh api repos/agno-agi/agno/issues/10513/timeline: #10514 (PR), mirror issue DeadantCo/agno#987"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/agno/agno/agent/_response.py",
+      "libs/agno/agno/agent/_run.py",
+      "libs/agno/agno/agent/agent.py",
+      "libs/agno/agno/models/base.py",
+      "libs/agno/agno/models/response.py",
+      "libs/agno/agno/run/agent.py",
+      "libs/agno/agno/run/steering.py",
+      "libs/agno/agno/run/team.py",
+      "libs/agno/agno/team/_response.py",
+      "libs/agno/agno/team/_run.py",
+      "libs/agno/agno/team/team.py"
+    ],
+    "tests": [
+      "tests/unit/test_hidden_steer_run.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/agno/agno/agent/_response.py",
+    "libs/agno/agno/agent/_run.py",
+    "libs/agno/agno/agent/agent.py",
+    "libs/agno/agno/models/base.py",
+    "libs/agno/agno/models/response.py",
+    "libs/agno/agno/run/agent.py",
+    "libs/agno/agno/run/steering.py",
+    "libs/agno/agno/run/team.py",
+    "libs/agno/agno/team/_response.py",
+    "libs/agno/agno/team/_run.py",
+    "libs/agno/agno/team/team.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit/test_hidden_steer_run.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_input_from_a_tool_is_delivered_before_the_next_request",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_pending_input_keeps_a_finishing_run_going",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_pending_input_overrides_stop_after_tool_call",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_stream_emits_run_steered_events",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_async_runs_and_asteer",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_steering_manager_is_pluggable",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_team_runs_can_be_steered",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_steer_run.py::test_team_async_steering_and_finishing_run",
+        "expect_on_trunk": "has no attribute 'a?steer'|No module named 'agno.run.steering'|cannot import name 'RunSteeredEvent'|cannot import name 'TeamRunSteeredEvent'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "steer",
+    "asteer",
+    "RunSteeredEvent",
+    "RunEvent",
+    "run_steered",
+    "message_id",
+    "content",
+    "steering",
+    "BaseSteeringManager",
+    "InMemorySteeringManager",
+    "get_steering_manager",
+    "set_steering_manager",
+    "open",
+    "push",
+    "take",
+    "close",
+    "close_if_empty",
+    "stop_after_tool_call",
+    "run_id",
+    "Team",
+    "TeamRunSteeredEvent",
+    "TeamRunEvent",
+    "agno.run.team"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "agno.run.steering"
+  ],
+  "leak_check": [
+    {
+      "token": "RunSteeredEvent",
+      "path": "libs/agno"
+    },
+    {
+      "token": "InMemorySteeringManager",
+      "path": "libs/agno"
+    },
+    {
+      "token": "set_steering_manager",
+      "path": "libs/agno"
+    },
+    {
+      "token": "TeamRunSteeredEvent",
+      "path": "libs/agno"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 305,
+    "solution_patch_lines": 853,
+    "hidden_test_lines": 324,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "sending new user input to an agent run that is still executing: a per-run inbox read before each model request, which keeps a finishing run going when input is pending, closes atomically when the run finishes so late input is refused, emits an event when input is delivered, and lives in a pluggable manager.",
+    "names": [
+      "steer",
+      "asteer",
+      "RunSteeredEvent",
+      "set_steering_manager"
+    ]
+  }
+}

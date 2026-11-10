@@ -1,0 +1,311 @@
+diff --git a/libs/agno/agno/agent/_response.py b/libs/agno/agno/agent/_response.py
+index 5bcd95d..f9a06ea 100644
+--- a/libs/agno/agno/agent/_response.py
++++ b/libs/agno/agno/agent/_response.py
+@@ -22,7 +22,7 @@ from pydantic import BaseModel
+ if TYPE_CHECKING:
+     from agno.agent.agent import Agent
+ 
+-from agno.agent._tools import result_store_kwargs
++from agno.agent._tools import build_tools_resolver, result_store_kwargs
+ from agno.agent.followup import FollowupCall, prepare_followup_call
+ from agno.exceptions import RunCancelledException
+ from agno.media import Audio
+@@ -1067,6 +1067,13 @@ def handle_model_response_stream(
+         tools=tools,
+         tool_choice=agent.tool_choice,
+         tool_call_limit=agent.tool_call_limit,
++        tools_resolver=build_tools_resolver(
++            agent,
++            run_response=run_response,
++            run_context=run_context,
++            session=session,
++            user_id=run_context.user_id if run_context else None,
++        ),
+         stream_model_response=stream_model_response,
+         run_response=run_response,
+         send_media_to_model=agent.send_media_to_model,
+@@ -1231,6 +1238,14 @@ async def ahandle_model_response_stream(
+         tools=tools,
+         tool_choice=agent.tool_choice,
+         tool_call_limit=agent.tool_call_limit,
++        tools_resolver=build_tools_resolver(
++            agent,
++            run_response=run_response,
++            run_context=run_context,
++            session=session,
++            user_id=run_context.user_id if run_context else None,
++            async_mode=True,
++        ),
+         stream_model_response=stream_model_response,
+         run_response=run_response,
+         send_media_to_model=agent.send_media_to_model,
+diff --git a/libs/agno/agno/agent/_run.py b/libs/agno/agno/agent/_run.py
+index ea092a8..8f915c0 100644
+--- a/libs/agno/agno/agent/_run.py
++++ b/libs/agno/agno/agent/_run.py
+@@ -32,7 +32,7 @@ if TYPE_CHECKING:
+ from agno.agent._init import _initialize_session_state
+ from agno.agent._run_options import resolve_run_options
+ from agno.agent._session import initialize_session, update_session_metrics
+-from agno.agent._tools import result_store_kwargs
++from agno.agent._tools import build_tools_resolver, result_store_kwargs
+ from agno.exceptions import (
+     InputCheckError,
+     OutputCheckError,
+@@ -561,6 +561,13 @@ def _run(
+                     tools=_tools,
+                     tool_choice=agent.tool_choice,
+                     tool_call_limit=agent.tool_call_limit,
++                    tools_resolver=build_tools_resolver(
++                        agent,
++                        run_response=run_response,
++                        run_context=run_context,
++                        session=agent_session,
++                        user_id=user_id,
++                    ),
+                     response_format=response_format,
+                     run_response=run_response,
+                     send_media_to_model=agent.send_media_to_model,
+@@ -1712,6 +1719,14 @@ async def _arun(
+                     tools=_tools,
+                     tool_choice=agent.tool_choice,
+                     tool_call_limit=agent.tool_call_limit,
++                    tools_resolver=build_tools_resolver(
++                        agent,
++                        run_response=run_response,
++                        run_context=run_context,
++                        session=agent_session,
++                        user_id=user_id,
++                        async_mode=True,
++                    ),
+                     response_format=response_format,
+                     send_media_to_model=agent.send_media_to_model,
+                     run_response=run_response,
+@@ -3717,6 +3732,9 @@ def _continue_run(
+                     tools=tools,
+                     tool_choice=agent.tool_choice,
+                     tool_call_limit=agent.tool_call_limit,
++                    tools_resolver=build_tools_resolver(
++                        agent, run_response=run_response, run_context=run_context, session=session, user_id=user_id
++                    ),
+                     run_response=run_response,
+                     send_media_to_model=agent.send_media_to_model,
+                     compression_manager=agent.compression_manager if agent.compress_tool_results else None,
+@@ -4967,6 +4985,14 @@ async def _acontinue_run(
+                     tools=_tools,
+                     tool_choice=agent.tool_choice,
+                     tool_call_limit=agent.tool_call_limit,
++                    tools_resolver=build_tools_resolver(
++                        agent,
++                        run_response=run_response,
++                        run_context=run_context,
++                        session=agent_session,
++                        user_id=user_id,
++                        async_mode=True,
++                    ),
+                     run_response=run_response,
+                     send_media_to_model=agent.send_media_to_model,
+                     compression_manager=agent.compression_manager if agent.compress_tool_results else None,
+diff --git a/libs/agno/agno/agent/_tools.py b/libs/agno/agno/agent/_tools.py
+index 6d13ea5..3021632 100644
+--- a/libs/agno/agno/agent/_tools.py
++++ b/libs/agno/agno/agent/_tools.py
+@@ -659,6 +659,54 @@ def parse_tools(
+     return _functions
+ 
+ 
++def build_tools_resolver(
++    agent: Agent,
++    run_response: RunOutput,
++    run_context: Optional[RunContext],
++    session: AgentSession,
++    user_id: Optional[str] = None,
++    async_mode: bool = False,
++) -> Optional[Callable[[], Any]]:
++    """With refresh_tools_per_step, a callable the model loop uses to re-resolve the tools before each later
++    request: the same pipeline as at run start (get_tools, then determine_tools_for_model)."""
++    if not agent.refresh_tools_per_step or run_context is None or agent.model is None:
++        return None
++    model = agent.model
++
++    if async_mode:
++
++        async def aresolve() -> List[Union[Function, dict]]:
++            processed = await aget_tools(
++                agent, run_response=run_response, run_context=run_context, session=session, user_id=user_id
++            )
++            return determine_tools_for_model(
++                agent,
++                model=model,
++                processed_tools=processed,
++                run_response=run_response,
++                run_context=run_context,
++                session=session,
++                async_mode=True,
++            )
++
++        return aresolve
++
++    def resolve() -> List[Union[Function, dict]]:
++        processed = get_tools(
++            agent, run_response=run_response, run_context=run_context, session=session, user_id=user_id
++        )
++        return determine_tools_for_model(
++            agent,
++            model=model,
++            processed_tools=processed,
++            run_response=run_response,
++            run_context=run_context,
++            session=session,
++        )
++
++    return resolve
++
++
+ def determine_tools_for_model(
+     agent: Agent,
+     model: Model,
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..748d85a 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -406,6 +406,8 @@ class Agent:
+     callable_tools_cache_key: Optional[Callable[..., Optional[str]]] = None
+     # Custom cache key function for knowledge callable factory
+     callable_knowledge_cache_key: Optional[Callable[..., Optional[str]]] = None
++    # If True, re-resolve the tools (factory, add_tool/set_tools changes) before every model request after the first
++    refresh_tools_per_step: bool = False
+ 
+     # Keep this agent out of the registry while allowing it to run.
+     _registry_excluded: bool = field(default=False, init=False, repr=False, compare=False)
+@@ -522,6 +524,7 @@ class Agent:
+         cache_callables: bool = True,
+         callable_tools_cache_key: Optional[Callable[..., Optional[str]]] = None,
+         callable_knowledge_cache_key: Optional[Callable[..., Optional[str]]] = None,
++        refresh_tools_per_step: bool = False,
+         sandbox: Optional["Sandbox"] = None,
+     ):
+         if sandbox is not None:
+@@ -741,6 +744,7 @@ class Agent:
+         self.cache_callables = cache_callables
+         self.callable_tools_cache_key = callable_tools_cache_key
+         self.callable_knowledge_cache_key = callable_knowledge_cache_key
++        self.refresh_tools_per_step = refresh_tools_per_step
+         self._callable_tools_cache: Dict[str, List[Any]] = {}
+         self._callable_knowledge_cache: Dict[str, Any] = {}
+ 
+diff --git a/libs/agno/agno/models/base.py b/libs/agno/agno/models/base.py
+index c7950ea..8de7618 100644
+--- a/libs/agno/agno/models/base.py
++++ b/libs/agno/agno/models/base.py
+@@ -4,6 +4,7 @@ import json
+ from abc import ABC, abstractmethod
+ from dataclasses import dataclass, field
+ from hashlib import md5
++from inspect import isawaitable
+ from pathlib import Path
+ from time import sleep, time
+ from types import AsyncGeneratorType, GeneratorType
+@@ -655,6 +656,7 @@ class Model(ABC):
+         tools: Optional[List[Union[Function, dict]]] = None,
+         tool_choice: Optional[Union[str, Dict[str, Any]]] = None,
+         tool_call_limit: Optional[int] = None,
++        tools_resolver: Optional[Callable[[], Any]] = None,
+         run_response: Optional[Union[RunOutput, TeamRunOutput]] = None,
+         send_media_to_model: bool = True,
+         compression_manager: Optional["CompressionManager"] = None,
+@@ -702,7 +704,16 @@ class Model(ABC):
+         _compress_tool_results = compression_manager is not None and compression_manager.compress_tool_results
+         _compression_manager = compression_manager if _compress_tool_results else None
+ 
++        _first_request = True
+         while True:
++            # Re-resolve the tools before every request after the first (Agent(refresh_tools_per_step=True))
++            if tools_resolver is not None and not _first_request:
++                _refreshed = tools_resolver()
++                if _refreshed is not None:
++                    tools = _refreshed
++                    _tool_dicts = self._format_tools(tools)
++                    _functions = {tool.name: tool for tool in tools if isinstance(tool, Function)}
++            _first_request = False
+             # Compress tool results if compression is enabled and threshold is met
+             if _compression_manager is not None and _compression_manager.should_compress(
+                 messages, tools, model=self, response_format=response_format
+@@ -888,6 +899,7 @@ class Model(ABC):
+         tools: Optional[List[Union[Function, dict]]] = None,
+         tool_choice: Optional[Union[str, Dict[str, Any]]] = None,
+         tool_call_limit: Optional[int] = None,
++        tools_resolver: Optional[Callable[[], Any]] = None,
+         run_response: Optional[Union[RunOutput, TeamRunOutput]] = None,
+         send_media_to_model: bool = True,
+         compression_manager: Optional["CompressionManager"] = None,
+@@ -926,7 +938,17 @@ class Model(ABC):
+ 
+         function_call_count = 0
+ 
++        _first_request = True
+         while True:
++            # Re-resolve the tools before every request after the first (Agent(refresh_tools_per_step=True))
++            if tools_resolver is not None and not _first_request:
++                _resolved = tools_resolver()
++                _refreshed = await _resolved if isawaitable(_resolved) else _resolved
++                if _refreshed is not None:
++                    tools = _refreshed
++                    _tool_dicts = self._format_tools(tools)
++                    _functions = {tool.name: tool for tool in tools if isinstance(tool, Function)}
++            _first_request = False
+             # Compress existing tool results BEFORE making API call to avoid context overflow
+             if _compression_manager is not None and await _compression_manager.ashould_compress(
+                 messages, tools, model=self, response_format=response_format
+@@ -1371,6 +1393,7 @@ class Model(ABC):
+         tools: Optional[List[Union[Function, dict]]] = None,
+         tool_choice: Optional[Union[str, Dict[str, Any]]] = None,
+         tool_call_limit: Optional[int] = None,
++        tools_resolver: Optional[Callable[[], Any]] = None,
+         stream_model_response: bool = True,
+         run_response: Optional[Union[RunOutput, TeamRunOutput]] = None,
+         send_media_to_model: bool = True,
+@@ -1417,7 +1440,16 @@ class Model(ABC):
+ 
+         function_call_count = 0
+ 
++        _first_request = True
+         while True:
++            # Re-resolve the tools before every request after the first (Agent(refresh_tools_per_step=True))
++            if tools_resolver is not None and not _first_request:
++                _refreshed = tools_resolver()
++                if _refreshed is not None:
++                    tools = _refreshed
++                    _tool_dicts = self._format_tools(tools)
++                    _functions = {tool.name: tool for tool in tools if isinstance(tool, Function)}
++            _first_request = False
+             # Compress existing tool results BEFORE invoke
+             if _compression_manager is not None and _compression_manager.should_compress(
+                 messages, tools, model=self, response_format=response_format
+@@ -1652,6 +1684,7 @@ class Model(ABC):
+         tools: Optional[List[Union[Function, dict]]] = None,
+         tool_choice: Optional[Union[str, Dict[str, Any]]] = None,
+         tool_call_limit: Optional[int] = None,
++        tools_resolver: Optional[Callable[[], Any]] = None,
+         stream_model_response: bool = True,
+         run_response: Optional[Union[RunOutput, TeamRunOutput]] = None,
+         send_media_to_model: bool = True,
+@@ -1698,7 +1731,17 @@ class Model(ABC):
+ 
+         function_call_count = 0
+ 
++        _first_request = True
+         while True:
++            # Re-resolve the tools before every request after the first (Agent(refresh_tools_per_step=True))
++            if tools_resolver is not None and not _first_request:
++                _resolved = tools_resolver()
++                _refreshed = await _resolved if isawaitable(_resolved) else _resolved
++                if _refreshed is not None:
++                    tools = _refreshed
++                    _tool_dicts = self._format_tools(tools)
++                    _functions = {tool.name: tool for tool in tools if isinstance(tool, Function)}
++            _first_request = False
+             # Compress existing tool results BEFORE making API call to avoid context overflow
+             if _compression_manager is not None and await _compression_manager.ashould_compress(
+                 messages, tools, model=self, response_format=response_format

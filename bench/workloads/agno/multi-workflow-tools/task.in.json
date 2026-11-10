@@ -1,0 +1,23 @@
+{
+  "title": "Several workflows as tools on one agent (WorkflowTools(tool_name=...), MultiWorkflowTools)",
+  "issue": {"number": 9293, "url": "https://github.com/agno-agi/agno/issues/9293", "labels": []},
+  "novelty": {
+    "grep_at_pin": ["MultiWorkflowTools", "tool_name parameter of WorkflowTools (absent: names are hard-coded run_workflow/think/analyze)", "workflow name in the run tool's description (absent)"],
+    "pr_searches": ["multiple WorkflowTools", "WorkflowTools tool_name", "MultiWorkflowTools", "Toolkit name prefix", "9293"],
+    "findings": "At the pin WorkflowTools registers fixed names, so a second instance is dropped by the agent's duplicate-name check. Open issue, no maintainer comment. The issue lists three acceptable APIs (auto-prefix, explicit tool_name, a multi-workflow toolkit) and the think/analyze collision; the spec settles on explicit tool_name (think/analyze renamed with it) plus MultiWorkflowTools with derived or given keys and one shared think/analyze, and the workflow name and description in the run tool's description (the issue's point 3).",
+    "attempts": [
+      {"kind": "pr", "number": 9303, "state": "open", "opened": "2026-08-02", "note": "fix: support multiple WorkflowTools on one Agent with unique tool names (tools/workflow.py, +325/-39). Not read beyond its title and file list; the reference solution is independent."},
+      {"kind": "pr", "number": 10859, "state": "open", "opened": "2026-10-06", "note": "opt-in tool name prefix on Toolkit (issue #9408), a generic layer that would also cover this; cross-referenced in the timeline"}
+    ],
+    "issue_timeline": "gh api repos/agno-agi/agno/issues/9293/timeline: #9303 (PR), #9408 (issue), #10859 (PR), mirror issue DeadantCo/agno#720"
+  },
+  "source_files_expected": ["libs/agno/agno/tools/workflow.py"],
+  "interface": ["tool_name", "MultiWorkflowTools", "workflows", "enable_run_workflow", "enable_think", "enable_analyze", "async_mode", "multi_workflow_tools", "run_workflow_", "workflow_results", "workflow_thoughts", "workflow_analysis", "input_data", "additional_data", "description"],
+  "modules": [],
+  "leak": [["MultiWorkflowTools", "libs/agno"], ["multi_workflow_tools", "libs/agno"]],
+  "expect_on_trunk": "unexpected keyword argument 'tool_name'|cannot import name 'MultiWorkflowTools'|Run the workflow",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "letting one agent call several workflows as separate tools: an explicit tool name for the single-workflow toolkit that also renames its companion planning and review tools, and a toolkit holding many workflows that derives one tool name per workflow from its id or name, with shared planning and review tools.",
+            "names": ["tool_name", "MultiWorkflowTools", "run_workflow_"]}
+}

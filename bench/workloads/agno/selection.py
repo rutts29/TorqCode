@@ -176,12 +176,18 @@ def main() -> int:
     kept = check(entries, ign, globs)
     words = [f"--ignore={ROOT}/{p}" for p in ign] + [shlex.quote(f"--ignore-glob={ROOT}/{g}") for g in globs]
     words += [shlex.quote(f"--deselect={n}") for n in DESELECT]
-    cmd = f"uv run --no-sync pytest {ROOT} " + " ".join(words)
+    # The selection travels as PYTEST_ADDOPTS in repo.json's env, which reaches every place the suite runs (the
+    # gate, validation, agent containers, the harness's suites and the fleet verifier), so the command pasted
+    # into agents' instructions stays short. pytest shlex-splits PYTEST_ADDOPTS, so the quoting carries over.
+    addopts = " ".join(words)
+    cmd = f"uv run --no-sync pytest {ROOT}"
     print(cmd)
+    print(f"PYTEST_ADDOPTS={addopts}")
     print(f"# {len(kept)} test files kept; {len(ign)} ignores, {len(globs)} globs, {len(DESELECT)} deselects; "
-          f"{len(cmd)} characters", file=sys.stderr)
+          f"command {len(cmd)} characters, PYTEST_ADDOPTS {len(addopts)} characters", file=sys.stderr)
     if "--write" in sys.argv:
         cfg["verifier"] = cmd
+        cfg.setdefault("env", {})["PYTEST_ADDOPTS"] = addopts
         path.write_text(json.dumps(cfg, indent=2) + "\n")
     return 0
 

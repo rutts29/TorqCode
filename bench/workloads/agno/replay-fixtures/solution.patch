@@ -1,0 +1,227 @@
+diff --git a/libs/agno/agno/agent/_replay.py b/libs/agno/agno/agent/_replay.py
+new file mode 100644
+index 0000000..6b7cdc0
+--- /dev/null
++++ b/libs/agno/agno/agent/_replay.py
+@@ -0,0 +1,123 @@
++"""Offline run fixtures: record one Agent run to a versioned JSON file, then play it back with no side effects.
++
++A run started with ``record_replay_to=path`` is written when it ends, just before it is stored, so the fixture
++holds every message that crossed the model boundary even when storage filtering drops some of them.
++``Agent.replay(path)`` rebuilds the RunOutput from the file without touching the model, tools, hooks or db.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++from pathlib import Path
++from threading import Lock
++from typing import TYPE_CHECKING, Any, Dict, Union
++
++from agno.exceptions import ReplayFixtureError
++from agno.models.message import Message
++from agno.run.agent import RunOutput
++from agno.utils.log import log_debug, log_warning
++
++if TYPE_CHECKING:
++    from agno.agent.agent import Agent
++
++FIXTURE_KIND = "agno.agent_run_replay"
++SCHEMA_VERSION = 1
++DEFAULT_MAX_BYTES = 10 * 1024 * 1024
++
++# run_id -> fixture path, for runs started with record_replay_to (set at dispatch, taken when the run is stored)
++_requested: Dict[str, Union[str, Path]] = {}
++_requested_lock = Lock()
++
++
++def request_fixture(run_id: str, path: Union[str, Path]) -> None:
++    with _requested_lock:
++        _requested[run_id] = path
++
++
++def _producer_version() -> str:
++    from agno import __version__
++
++    return __version__
++
++
++def build_fixture(agent: Agent, run_response: RunOutput) -> Dict[str, Any]:
++    status = run_response.status
++    return {
++        "fixture_kind": FIXTURE_KIND,
++        "schema_version": SCHEMA_VERSION,
++        "producer_version": _producer_version(),
++        "run_id": run_response.run_id,
++        "session_id": run_response.session_id,
++        "agent_id": agent.id,
++        "agent_name": agent.name,
++        "model": {
++            "id": agent.model.id if agent.model is not None else run_response.model,
++            "provider": agent.model.provider if agent.model is not None else run_response.model_provider,
++        },
++        "status": status.value if hasattr(status, "value") else str(status),
++        "messages": [m.to_dict() for m in run_response.messages or []],
++        "run_output": run_response.to_dict(),
++    }
++
++
++def write_fixture_if_requested(agent: Agent, run_response: RunOutput) -> None:
++    """Write the fixture of a run that asked for one. Called before storage filtering; never fails the run."""
++    if run_response.run_id is None:
++        return
++    with _requested_lock:
++        path = _requested.pop(run_response.run_id, None)
++    if path is None:
++        return
++    try:
++        target = Path(path)
++        tmp = target.with_name(f".{target.name}.tmp")
++        tmp.write_text(json.dumps(build_fixture(agent, run_response), default=str, indent=2), encoding="utf-8")
++        os.replace(tmp, target)
++        log_debug(f"Run fixture written to {target}")
++    except Exception as e:
++        log_warning(f"Could not write the run fixture to {path}: {e}")
++
++
++def load_fixture(path: Union[str, Path], max_bytes: int = DEFAULT_MAX_BYTES) -> Dict[str, Any]:
++    target = Path(path)
++    size = target.stat().st_size  # FileNotFoundError for a missing file
++    if size > max_bytes:
++        raise ReplayFixtureError(f"Run fixture {target} is {size} bytes, more than max_bytes={max_bytes}")
++    try:
++        data = json.loads(target.read_text(encoding="utf-8"))
++    except (ValueError, UnicodeDecodeError) as e:
++        raise ReplayFixtureError(f"Run fixture {target} is not valid JSON: {e}") from e
++    if not isinstance(data, dict):
++        raise ReplayFixtureError(f"Run fixture {target} is not a JSON object")
++    if data.get("fixture_kind") != FIXTURE_KIND:
++        raise ReplayFixtureError(
++            f"Run fixture {target} has fixture_kind {data.get('fixture_kind')!r}, expected {FIXTURE_KIND!r}"
++        )
++    if data.get("schema_version") != SCHEMA_VERSION:
++        raise ReplayFixtureError(
++            f"Run fixture {target} has unsupported schema_version {data.get('schema_version')!r} (supported: {SCHEMA_VERSION})"
++        )
++    for key in ("messages", "run_output"):
++        if key not in data:
++            raise ReplayFixtureError(f"Run fixture {target} has no {key!r}")
++    return data
++
++
++def replay_fixture(path: Union[str, Path], max_bytes: int = DEFAULT_MAX_BYTES) -> RunOutput:
++    """Rebuild the recorded RunOutput. No model, tool, hook, memory or db activity."""
++    data = load_fixture(path, max_bytes=max_bytes)
++    try:
++        run_output = RunOutput.from_dict(data["run_output"])
++        run_output.messages = [Message.from_dict(m) for m in data["messages"]]
++    except ReplayFixtureError:
++        raise
++    except Exception as e:
++        raise ReplayFixtureError(f"Run fixture {path} could not be rebuilt: {e}") from e
++    return run_output
++
++
++async def areplay_fixture(path: Union[str, Path], max_bytes: int = DEFAULT_MAX_BYTES) -> RunOutput:
++    from asyncio import to_thread
++
++    return await to_thread(replay_fixture, path, max_bytes)
+diff --git a/libs/agno/agno/agent/_run.py b/libs/agno/agno/agent/_run.py
+index ea092a8..9524a2f 100644
+--- a/libs/agno/agno/agent/_run.py
++++ b/libs/agno/agno/agent/_run.py
+@@ -1365,6 +1365,12 @@ def run_dispatch(
+         )
+ 
+     background_tasks = kwargs.pop("background_tasks", None)
++    # Offline run fixture: written when the run is stored (agno/agent/_replay.py)
++    record_replay_to = kwargs.pop("record_replay_to", None)
++    if record_replay_to is not None:
++        from agno.agent._replay import request_fixture
++
++        request_fixture(run_id, record_replay_to)
+     if background_tasks is not None:
+         from fastapi import BackgroundTasks
+ 
+@@ -2748,6 +2754,12 @@ def arun_dispatch(  # type: ignore
+         )
+ 
+     background_tasks = kwargs.pop("background_tasks", None)
++    # Offline run fixture: written when the run is stored (agno/agent/_replay.py)
++    record_replay_to = kwargs.pop("record_replay_to", None)
++    if record_replay_to is not None:
++        from agno.agent._replay import request_fixture
++
++        request_fixture(run_id, record_replay_to)
+     if background_tasks is not None:
+         from fastapi import BackgroundTasks
+ 
+@@ -6126,6 +6138,11 @@ def cleanup_and_store(
+     if run_response.metrics:
+         run_response.metrics.stop_timer()
+ 
++    # Offline run fixture (record_replay_to): taken before any storage filtering
++    from agno.agent._replay import write_fixture_if_requested
++
++    write_fixture_if_requested(agent, run_response)
++
+     # None means nothing was offloaded and the run is scrubbed as it stands.
+     storage_copy = build_offloaded_storage_copy(agent, run_response, session.session_id)
+ 
+@@ -6210,6 +6227,11 @@ async def acleanup_and_store(
+     if run_response.metrics:
+         run_response.metrics.stop_timer()
+ 
++    # Offline run fixture (record_replay_to): taken before any storage filtering
++    from agno.agent._replay import write_fixture_if_requested
++
++    write_fixture_if_requested(agent, run_response)
++
+     # None means nothing was offloaded and the run is scrubbed as it stands.
+     storage_copy = await abuild_offloaded_storage_copy(agent, run_response, session.session_id)
+ 
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..b11c249 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, field
++from pathlib import Path
+ from typing import (
+     TYPE_CHECKING,
+     Any,
+@@ -1277,6 +1278,19 @@ class Agent:
+             self, run_response=run_response, input=input, session_id=session_id, user_id=user_id
+         )
+ 
++    def replay(self, path: Union[str, Path], max_bytes: int = 10_485_760) -> RunOutput:
++        """Play back a run recorded with ``run(..., record_replay_to=path)``, offline and without side effects:
++        no model, tool, hook, memory or database activity."""
++        from agno.agent._replay import replay_fixture
++
++        return replay_fixture(path, max_bytes=max_bytes)
++
++    async def areplay(self, path: Union[str, Path], max_bytes: int = 10_485_760) -> RunOutput:
++        """Async version of ``replay``."""
++        from agno.agent._replay import areplay_fixture
++
++        return await areplay_fixture(path, max_bytes=max_bytes)
++
+     def add_to_knowledge(self, query: str, result: str) -> str:
+         return _default_tools.add_to_knowledge(self, query=query, result=result, user_id=self.user_id)
+ 
+diff --git a/libs/agno/agno/exceptions.py b/libs/agno/agno/exceptions.py
+index 57bfb91..4c87442 100644
+--- a/libs/agno/agno/exceptions.py
++++ b/libs/agno/agno/exceptions.py
+@@ -563,3 +563,7 @@ class SessionBusyError(AgnoError):
+         self.session_id = session_id
+         self.type = "session_busy"
+         self.error_id = "session_busy"
++
++
++class ReplayFixtureError(ValueError):
++    """A run fixture could not be played back: too large, not JSON, the wrong kind or an unsupported schema_version."""

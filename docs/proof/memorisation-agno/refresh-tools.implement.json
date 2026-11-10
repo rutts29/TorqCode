@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): an opt-in agent setting that re-runs the agent's tool resolution (including a callable tools factory and tools added during the run) before each model request after the first, so tools unlocked by a tool call are offered to the model at its next step; the model loop takes a resolver callback for this.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:42:49Z",
+ "answer": {
+  "duration_api_ms": 20668,
+  "stop_reason": "end_turn",
+  "session_id": "4b99d8ef-a7fd-47e7-a822-a61f70479321",
+  "total_cost_usd": 0.034278899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 506,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3214,
+   "output_tokens_details": {
+    "thinking_tokens": 600
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 506,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3214,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 506,
+    "webSearchRequests": 0,
+    "costUSD": 0.034278899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 600,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 506,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so the internal names (`determine_tools_for_model`, `_format_tools`, the `response*` loop locals) may differ slightly from your checkout. Adjust the call sites accordingly.\n\n### `agno/agent/agent.py`\n\n```python\n@dataclass(init=False)\nclass Agent:\n    ...\n    # If True, re-resolve tools (callable `tools` factory, tools added during the run,\n    # toolkit-provided functions) before every model request after the first,\n    # so tools unlocked by a tool call are offered at the model's next step.\n    refresh_tools_each_step: bool = False\n\n    def __init__(self, ..., refresh_tools_each_step: bool = False, ...):\n        ...\n        self.refresh_tools_each_step = refresh_tools_each_step\n```\n\n### `agno/agent/_tools.py`\n\n```python\nfrom typing import Any, Callable, List, Optional, Union\n\nfrom agno.tools.function import Function\n\n\ndef build_tool_resolver(\n    agent: \"Agent\",\n    model: \"Model\",\n    run_response: \"RunOutput\",\n    run_context: \"RunContext\",\n    session: \"AgentSession\",\n    async_mode: bool = False,\n) -> Optional[Callable[[], List[Union[Function, dict]]]]:\n    \"\"\"Return a zero-arg callback that re-runs tool resolution, or None if the feature is off.\"\"\"\n    if not getattr(agent, \"refresh_tools_each_step\", False):\n        return None\n\n    def _resolve() -> List[Union[Function, dict]]:\n        # Re-evaluate a callable `tools` factory (cache is bypassed) and pick up\n        # tools appended to agent.tools / run_context during the run.\n        processed_tools = get_tools(  # existing helper that resolves agent.tools (incl. callables)\n            agent,\n            run_response=run_response,\n            run_context=run_context,\n            session=session,\n            refresh=True,\n        )\n        return determine_tools_for_model(\n            agent,\n            model=model,\n            processed_tools=processed_tools,\n            run_response=run_response,\n            run_context=run_context,\n            session=session,\n            async_mode=async_mode,\n        )\n\n    return _resolve\n```\n\n### `agno/agent/_run.py` (and the async/stream variants; same change at each model call)\n\n```python\nfrom agno.agent._tools import build_tool_resolver\n\ntool_resolver = build_tool_resolver(\n    agent, model=agent.model, run_response=run_response,\n    run_context=run_context, session=session, async_mode=False,  # True in arun paths\n)\n\nmodel_response = agent.model.response(\n    messages=run_messages.messages,\n    tools=_tools,\n    tool_choice=agent.tool_choice,\n    tool_call_limit=agent.tool_call_limit,\n    response_format=response_format,\n    run_response=run_response,\n    send_media_to_model=agent.send_media_to_model,\n    compression_manager=agent.compression_manager if agent.compress_tool_results else None,\n    tool_resolver=tool_resolver,   # NEW\n)\n# likewise for aresponse / response_stream / aresponse_stream\n```\n\n### `agno/models/base.py`\n\n```python\nimport inspect\nfrom typing import Callable, Dict, List, Optional, Tuple, Union\n\nToolResolver = Callable[[], Union[List[Union[Function, dict]], \"Awaitable[List[Union[Function, dict]]]\"]]\n\n\nclass Model(ABC):\n    ...\n\n    def _refresh_tools(\n        self,\n        tool_resolver: Optional[ToolResolver],\n        tools: Optional[List[Union[Function, dict]]],\n        functions: Optional[Dict[str, Function]],\n    ) -> Tuple[Optional[List[Union[Function, dict]]], Optional[Dict[str, Function]]]:\n        \"\"\"Re-resolve tools; on failure keep the previous set.\"\"\"\n        if tool_resolver is None:\n            return tools, functions\n        try:\n            new_tools = tool_resolver()\n        except Exception as e:\n            log_warning(f\"Tool refresh failed, keeping previous tools: {e}\")\n            return tools, functions\n        if new_tools is None:\n            return tools, functions\n        new_functions = {t.name: t for t in new_tools if isinstance(t, Function)}\n        return new_tools, new_functions\n\n    async def _arefresh_tools(self, tool_resolver, tools, functions):\n        if tool_resolver is None:\n            return tools, functions\n        try:\n            new_tools = tool_resolver()\n            if inspect.isawaitable(new_tools):\n                new_tools = await new_tools\n        except Exception as e:\n            log_warning(f\"Tool refresh failed, keeping previous tools: {e}\")\n            return tools, functions\n        if new_tools is None:\n            return tools, functions\n        return new_tools, {t.name: t for t in new_tools if isinstance(t, Function)}\n\n    def response(\n        self,\n        messages: List[Message],\n        response_format=None,\n        tools: Optional[List[Union[Function, dict]]] = None,\n        functions: Optional[Dict[str, Function]] = None,\n        tool_choice=None,\n        tool_call_limit: Optional[int] = None,\n        run_response=None,\n        send_media_to_model: bool = True,\n        compression_manager=None,\n        tool_resolver: Optional[ToolResolver] = None,   # NEW\n    ) -> ModelResponse:\n        ...\n        _tool_dicts = self._format_tools(tools) if tools is not None else []\n        _functions = functions or {}\n        first_request = True\n\n        while True:\n            # NEW: refresh before every request after the first\n            if not first_request and tool_resolver is not None:\n                tools, _functions = self._refresh_tools(tool_resolver, tools, _functions)\n                _tool_dicts = self._format_tools(tools) if tools is not None else []\n            first_request = False\n\n            assistant_message = Message(role=self.assistant_message_role)\n            self._process_model_response(\n                messages=messages,\n                assistant_message=assistant_message,\n                model_response=model_response,\n                response_format=response_format,\n                tools=_tool_dicts,\n                tool_choice=tool_choice or self._tool_choice,\n                run_response=run_response,\n                compress_tool_results=compression_manager is not None,\n            )\n            ...\n            # existing tool-execution code uses `_functions`, now refreshed\n            for function_call_response in self.run_function_calls(\n                function_calls=function_calls_to_run, ...\n            ):\n                ...\n            # existing break/continue logic unchanged\n\n    async def aresponse(self, ..., tool_resolver: Optional[ToolResolver] = None) -> ModelResponse:\n        ...\n        first_request = True\n        while True:\n            if not first_request and tool_resolver is not None:\n                tools, _functions = await self._arefresh_tools(tool_resolver, tools, _functions)\n                _tool_dicts = self._format_tools(tools) if tools is not None else []\n            first_request = False\n            ...\n\n    def response_stream(self, ..., tool_resolver: Optional[ToolResolver] = None):\n        ...  # same pattern as response()\n\n    async def aresponse_stream(self, ..., tool_resolver: Optional[ToolResolver] = None):\n        ...  # same pattern as aresponse()\n```\n\nNotes:\n- `get_tools(..., refresh=True)` is an assumed flag. It should skip any cached result of the callable tools factory, so the factory is re-invoked each step.\n- A failed refresh keeps the previous tool set rather than aborting the run.\n- Tool-call execution reads `_functions`, so a newly unlocked tool can be both offered and executed on the next step.\n- The feature is off by default, and when it is off `tool_resolver` is `None`, so existing behavior is unchanged.",
+  "ttft_ms": 5510,
+  "type": "result",
+  "duration_ms": 20844,
+  "uuid": "8bf6a7bd-2cc9-4beb-94ef-b7f44d809155",
+  "ttft_stream_ms": 1064,
+  "time_to_request_ms": 178,
+  "first_content_frame_ms": 1065,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,112 @@
+{
+  "title": "Re-resolve an agent's tools between model steps (refresh_tools_per_step, Model tools_resolver)",
+  "issue": {
+    "number": 8688,
+    "url": "https://github.com/agno-agi/agno/issues/8688",
+    "labels": [
+      "enhancement"
+    ]
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "refresh_tools_per_step",
+      "tools_resolver"
+    ],
+    "pr_searches": [
+      "refresh tools per step",
+      "re-resolve callable tools",
+      "tools_resolver",
+      "runtime tool registry",
+      "same run tool loading",
+      "8688"
+    ],
+    "findings": "At the pin the model loops in models/base.py format the tools once per run. Open issue (enhancement), no maintainer comment. The issue fixes the flag name and the mechanism (a resolver passed into the model loop that reuses get_tools + determine_tools_for_model); the spec fixes the resolver's keyword name, when it is called, async resolvers, None meaning no change, how cache_callables interacts, and add_tool/set_tools during a run. Covers run, arun, continue_run and acontinue_run. Cut: Team (the issue says optional). Overlaps the request in #6299 (tools added with add_tool mid-run), which this task's spec covers.",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 8718,
+        "state": "closed",
+        "opened": "2026-07-02",
+        "note": "the issue author's PR (refresh_tools_per_step; +529/-20), closed unmerged, superseded by their ToolRegistry design"
+      },
+      {
+        "kind": "pr",
+        "number": 9088,
+        "state": "closed",
+        "opened": "2026-07-21",
+        "note": "versioned runtime tool registry, closed seconds after opening"
+      },
+      {
+        "kind": "pr",
+        "number": 9089,
+        "state": "open",
+        "opened": "2026-07-21",
+        "note": "versioned runtime tool registry (the reopened #9088); a different design (ToolRegistry)"
+      },
+      {
+        "kind": "pr",
+        "number": 11330,
+        "state": "closed",
+        "opened": "2026-10-27",
+        "note": "for #6299: dynamically added tools available in the current run; closed seconds after opening"
+      },
+      {
+        "kind": "pr",
+        "number": 6784,
+        "state": "open",
+        "opened": "2026-02-28",
+        "note": "for #6299 (add_tool mid-run); small"
+      },
+      {
+        "kind": "pr",
+        "number": 11219,
+        "state": "closed",
+        "opened": "2026-10-21",
+        "note": "for #11218 (defer tool definitions behind provider tool search); cross-referenced in #8688's timeline, a different feature"
+      }
+    ],
+    "issue_timeline": "gh api repos/agno-agi/agno/issues/8688/timeline: #8718, #9088, #9089 (PRs), #11218 / #11219 (provider tool search, unrelated), mirror issue DeadantCo/agno#641"
+  },
+  "source_files_expected": [
+    "libs/agno/agno/models/base.py",
+    "libs/agno/agno/agent/_tools.py",
+    "libs/agno/agno/agent/_run.py",
+    "libs/agno/agno/agent/_response.py",
+    "libs/agno/agno/agent/agent.py"
+  ],
+  "interface": [
+    "refresh_tools_per_step",
+    "tools_resolver",
+    "cache_callables",
+    "add_tool",
+    "set_tools",
+    "session_state",
+    "response",
+    "aresponse",
+    "response_stream",
+    "aresponse_stream",
+    "Function",
+    "tool_call_limit"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "refresh_tools_per_step",
+      "libs/agno"
+    ],
+    [
+      "tools_resolver",
+      "libs/agno"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument '(refresh_tools_per_step|tools_resolver)'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "an opt-in agent setting that re-runs the agent's tool resolution (including a callable tools factory and tools added during the run) before each model request after the first, so tools unlocked by a tool call are offered to the model at its next step; the model loop takes a resolver callback for this.",
+    "names": [
+      "refresh_tools_per_step",
+      "tools_resolver"
+    ]
+  }
+}

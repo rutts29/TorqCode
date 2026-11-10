@@ -1,0 +1,100 @@
+# validate agno 2026-11-10T10:35:36Z
+# pin f9272ec2dfd76b664ddf727b3abf564d62cbbea5; tasks: steer-run output-parse-error workflow-hooks replay-fixtures background-summary refresh-tools trailing-context multi-workflow-tools; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (f9272ec2dfd7)
+## 2. trunk full suite
+  7948 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   steer-run: 'RunSteeredEvent'
+  ok   steer-run: 'InMemorySteeringManager'
+  ok   steer-run: 'set_steering_manager'
+  ok   steer-run: 'TeamRunSteeredEvent'
+  ok   output-parse-error: 'OutputParseError'
+  ok   output-parse-error: 'on_output_parse_error'
+  ok   workflow-hooks: 'is_continue'
+  ok   replay-fixtures: 'record_replay_to'
+  ok   replay-fixtures: 'ReplayFixtureError'
+  ok   replay-fixtures: 'agno.agent_run_replay'
+  ok   background-summary: 'session_summary_in_background'
+  ok   background-summary: 'wait_for_session_summaries'
+  ok   refresh-tools: 'refresh_tools_per_step'
+  ok   refresh-tools: 'tools_resolver'
+  ok   trailing-context: 'dynamic_context_as_message'
+  ok   trailing-context: '<dynamic_context>'
+  ok   multi-workflow-tools: 'MultiWorkflowTools'
+  ok   multi-workflow-tools: 'multi_workflow_tools'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  background-summary: 9 tests
+  ok  multi-workflow-tools: 8 tests
+  ok  output-parse-error: 12 tests
+  ok  refresh-tools: 9 tests
+  ok  replay-fixtures: 6 tests
+  ok  steer-run: 8 tests
+  ok  trailing-context: 8 tests
+  ok  workflow-hooks: 9 tests
+PASS  check_tests.py
+  ok  background-summary: 20 in prompt, 24 already on trunk, 13 stdlib or pytest
+  ok  multi-workflow-tools: 23 in prompt, 12 already on trunk, 9 stdlib or pytest
+  ok  output-parse-error: 27 in prompt, 18 already on trunk, 7 stdlib or pytest
+  ok  refresh-tools: 16 in prompt, 17 already on trunk, 9 stdlib or pytest
+  ok  replay-fixtures: 26 in prompt, 13 already on trunk, 16 stdlib or pytest
+  ok  steer-run: 27 in prompt, 7 already on trunk, 10 stdlib or pytest
+  ok  trailing-context: 18 in prompt, 14 already on trunk, 18 stdlib or pytest
+  ok  workflow-hooks: 23 in prompt, 15 already on trunk, 10 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 69 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  steer-run: solution.patch applies on trunk
+PASS  steer-run: own hidden pass, others still fail, full suite otherwise green
+PASS  output-parse-error: solution.patch applies on trunk
+PASS  output-parse-error: own hidden pass, others still fail, full suite otherwise green
+PASS  workflow-hooks: solution.patch applies on trunk
+PASS  workflow-hooks: own hidden pass, others still fail, full suite otherwise green
+PASS  replay-fixtures: solution.patch applies on trunk
+PASS  replay-fixtures: own hidden pass, others still fail, full suite otherwise green
+PASS  background-summary: solution.patch applies on trunk
+PASS  background-summary: own hidden pass, others still fail, full suite otherwise green
+PASS  refresh-tools: solution.patch applies on trunk
+PASS  refresh-tools: own hidden pass, others still fail, full suite otherwise green
+PASS  trailing-context: solution.patch applies on trunk
+PASS  trailing-context: own hidden pass, others still fail, full suite otherwise green
+PASS  multi-workflow-tools: solution.patch applies on trunk
+PASS  multi-workflow-tools: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (steer-run output-parse-error workflow-hooks replay-fixtures background-summary refresh-tools trailing-context multi-workflow-tools): all apply
+  8017 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (multi-workflow-tools trailing-context refresh-tools background-summary replay-fixtures workflow-hooks output-parse-error steer-run): all apply
+  8017 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (replay-fixtures background-summary workflow-hooks trailing-context refresh-tools output-parse-error multi-workflow-tools steer-run): all apply
+  8017 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  steer-run: 305 lines, 11 files
+  output-parse-error: 148 lines, 8 files
+  workflow-hooks: 271 lines, 2 files
+  replay-fixtures: 128 lines, 4 files
+  background-summary: 170 lines, 3 files
+  refresh-tools: 133 lines, 5 files
+  trailing-context: 99 lines, 8 files
+  multi-workflow-tools: 172 lines, 1 files
+PASS  every solution is 60-400 lines
+8.9    1.36x        1.82x
+affine       10    120.0      87.6    1.37x        2.51x
+affine       20    200.0     145.1    1.38x        3.33x
+linear        5     80.0      57.8    1.38x        1.87x
+linear       10    120.0      85.1    1.41x        2.63x
+linear       20    200.0     140.3    1.43x        3.31x
+
+structure check: 15 pairs on the busiest hub (need 3), 13 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+ALL CHECKS PASSED

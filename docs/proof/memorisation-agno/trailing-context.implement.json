@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): an opt-in mode in which an agent or team sends the current time and approximate location as a separate message just before the user's message, instead of inside the system prompt, so the system prompt stays identical across requests for provider prompt caching; the extra message is not kept in the run output or history.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:43:17Z",
+ "answer": {
+  "duration_api_ms": 21192,
+  "stop_reason": "end_turn",
+  "session_id": "db3bddd8-88ea-4428-8a4e-6cb731f84f65",
+  "total_cost_usd": 0.029486900000000003,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 503,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 2736,
+   "output_tokens_details": {
+    "thinking_tokens": 697
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 503,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2736,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 503,
+    "webSearchRequests": 0,
+    "costUSD": 0.029486900000000003,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 697,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 503,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm writing this from memory, so the hook points in `agent.py` and `team.py` (the function names and where messages are assembled) are approximate. Adjust them to the real call sites.\n\n### `agno/models/message.py` (changed)\n\n```python\nclass Message(BaseModel):\n    ...\n    # Ephemeral messages are sent to the model but never stored in\n    # RunOutput.messages, session history, or memory.\n    ephemeral: bool = False\n```\n\n### `agno/utils/environment_context.py` (new)\n\n```python\nfrom datetime import datetime\nfrom typing import Optional\nfrom zoneinfo import ZoneInfo\n\nfrom agno.models.message import Message\n\n\ndef _resolve_now(timezone_identifier: Optional[str]) -> datetime:\n    if timezone_identifier:\n        try:\n            return datetime.now(ZoneInfo(timezone_identifier))\n        except Exception:\n            pass\n    return datetime.now().astimezone()\n\n\ndef _approximate_location() -> Optional[str]:\n    \"\"\"Coarse (city/region/country) location via IP lookup. Best effort.\"\"\"\n    try:\n        import httpx\n\n        data = httpx.get(\"https://ipinfo.io/json\", timeout=2).json()\n        parts = [data.get(\"city\"), data.get(\"region\"), data.get(\"country\")]\n        return \", \".join(p for p in parts if p) or None\n    except Exception:\n        return None\n\n\ndef build_environment_text(\n    add_datetime: bool,\n    add_location: bool,\n    timezone_identifier: Optional[str] = None,\n) -> Optional[str]:\n    lines = []\n    if add_datetime:\n        now = _resolve_now(timezone_identifier)\n        lines.append(f\"The current time is {now.strftime('%Y-%m-%d %H:%M:%S %Z (UTC%z)')}.\")\n    if add_location:\n        loc = _approximate_location()\n        if loc:\n            lines.append(f\"The user's approximate location is {loc}.\")\n    if not lines:\n        return None\n    return \"<environment>\\n\" + \"\\n\".join(lines) + \"\\n</environment>\"\n\n\ndef build_environment_message(\n    add_datetime: bool,\n    add_location: bool,\n    timezone_identifier: Optional[str] = None,\n) -> Optional[Message]:\n    text = build_environment_text(add_datetime, add_location, timezone_identifier)\n    if text is None:\n        return None\n    return Message(role=\"user\", content=text, ephemeral=True)\n\n\ndef insert_before_last_user_message(messages: list, env_message: Message) -> None:\n    \"\"\"Insert env_message immediately before the final user message (in place).\"\"\"\n    for i in range(len(messages) - 1, -1, -1):\n        if messages[i].role == \"user\" and not messages[i].from_history and not messages[i].ephemeral:\n            messages.insert(i, env_message)\n            return\n    messages.append(env_message)\n\n\ndef strip_ephemeral(messages: list) -> list:\n    return [m for m in messages if not getattr(m, \"ephemeral\", False)]\n```\n\n### `agno/agent/agent.py` (changed)\n\n```python\n@dataclass(init=False)\nclass Agent:\n    ...\n    add_datetime_to_context: bool = False\n    add_location_to_context: bool = False\n    timezone_identifier: Optional[str] = None\n\n    # NEW: when True, datetime/location are sent as a separate ephemeral message\n    # right before the user message instead of in the system prompt, keeping the\n    # system prompt byte-identical across requests (provider prompt caching).\n    # Only has an effect if add_datetime_to_context / add_location_to_context is set.\n    environment_as_user_message: bool = False\n\n    def __init__(self, ..., environment_as_user_message: bool = False, ...):\n        ...\n        self.environment_as_user_message = environment_as_user_message\n```\n\nIn the system-message builder, skip the dynamic parts when the mode is on:\n\n```python\ndef get_system_message(agent, ...):\n    ...\n    if agent.add_datetime_to_context and not agent.environment_as_user_message:\n        ...  # existing datetime block\n    if agent.add_location_to_context and not agent.environment_as_user_message:\n        ...  # existing location block\n```\n\nIn the run-message assembly (after system, history, and user messages are built):\n\n```python\nfrom agno.utils.environment_context import (\n    build_environment_message,\n    insert_before_last_user_message,\n    strip_ephemeral,\n)\n\ndef get_run_messages(agent, ...):\n    ...\n    if agent.environment_as_user_message and (\n        agent.add_datetime_to_context or agent.add_location_to_context\n    ):\n        env_msg = build_environment_message(\n            agent.add_datetime_to_context,\n            agent.add_location_to_context,\n            agent.timezone_identifier,\n        )\n        if env_msg is not None:\n            insert_before_last_user_message(run_messages.messages, env_msg)\n    return run_messages\n```\n\nWhere the run output and session are populated from `run_messages.messages` (both sync and async, streaming and non-streaming):\n\n```python\nrun_response.messages = strip_ephemeral(run_messages.messages)\n# history persistence / memory updates should also use strip_ephemeral(...)\n```\n\nThe model still receives the ephemeral message because filtering happens only when results are stored, not when the request is built.\n\n### `agno/team/team.py` (changed)\n\n```python\n@dataclass(init=False)\nclass Team:\n    ...\n    environment_as_user_message: bool = False\n\n    def __init__(self, ..., environment_as_user_message: bool = False, ...):\n        ...\n        self.environment_as_user_message = environment_as_user_message\n```\n\nThe team's system-message builder gets the same two `and not team.environment_as_user_message` guards. Its run-message assembly gets the same insertion block, and `run_response.messages` uses `strip_ephemeral` as above.\n\n### Usage\n\n```python\nagent = Agent(\n    model=Claude(id=\"claude-sonnet-5-5\"),\n    add_datetime_to_context=True,\n    add_location_to_context=True,\n    timezone_identifier=\"Europe/Berlin\",\n    environment_as_user_message=True,\n)\n```",
+  "ttft_ms": 9175,
+  "type": "result",
+  "duration_ms": 21323,
+  "uuid": "2c48b525-f878-49f1-ae09-c46a2a054b05",
+  "ttft_stream_ms": 3126,
+  "time_to_request_ms": 141,
+  "first_content_frame_ms": 3127,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

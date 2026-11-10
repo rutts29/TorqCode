@@ -1,0 +1,156 @@
+{
+  "id": "background-summary",
+  "order": 5,
+  "title": "Session summaries created in the background (session_summary_in_background, wait_for_session_summaries)",
+  "upstream": {
+    "repo": "https://github.com/agno-agi/agno",
+    "pin": "f9272ec2dfd76b664ddf727b3abf564d62cbbea5",
+    "approach": "novel",
+    "issue": {
+      "number": 8746,
+      "url": "https://github.com/agno-agi/agno/issues/8746",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "session_summary_in_background",
+        "wait_for_session_summaries",
+        "await_session_summaries"
+      ],
+      "pr_searches": [
+        "session summary background",
+        "background session summary",
+        "summary non-blocking streaming",
+        "8746"
+      ],
+      "findings": "At the pin every run variant in agent/_run.py calls the session summary manager inline before RunCompleted. Open issue, no maintainer comment. The issue proposes following astart_memory_task and lists three design points for a maintainer; the spec settles them: an Agent flag (the issue's first suggestion), no summary events when backgrounded, the job re-reads the latest stored session and sets only its summary, and sync runs are backgrounded too (on the agent's thread pool) rather than left inline. It adds the wait handles a caller (and a test) needs. Covers run, arun, continue_run and acontinue_run (the issue names the continue paths). Cut: Team (the issue is about Agent runs).",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 8762,
+          "state": "closed",
+          "opened": "2026-07-05",
+          "note": "closed unmerged; touched team/_managers.py only (+32/-163)"
+        },
+        {
+          "kind": "pr",
+          "number": 9093,
+          "state": "open",
+          "opened": "2026-07-21",
+          "note": "fix: run session summary generation in the background on streaming runs (agent/_managers.py, agent/_run.py; +541/-134). Not read beyond its file list."
+        }
+      ],
+      "issue_timeline": "gh api repos/agno-agi/agno/issues/8746/timeline: #8762 (PR, closed), #9093 (PR, open), mirror issue DeadantCo/agno#645"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/agno/agno/agent/_managers.py",
+      "libs/agno/agno/agent/_run.py",
+      "libs/agno/agno/agent/agent.py"
+    ],
+    "tests": [
+      "tests/unit/test_hidden_background_summary.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/agno/agno/agent/_managers.py",
+    "libs/agno/agno/agent/_run.py",
+    "libs/agno/agno/agent/agent.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit/test_hidden_background_summary.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_sync_run_returns_before_the_summary_is_ready",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_sync_stream_emits_run_completed_without_summary_events",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_background_summary_does_not_clobber_later_session_changes",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_timeouts_and_errors_in_the_background",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_async_run_returns_before_the_summary_is_ready",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_async_stream_has_no_summary_events_and_awaits_sync_jobs_too",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_default_stays_inline_with_events",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_continue_run_creates_the_summary_in_the_background",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_background_summary.py::test_acontinue_run_creates_the_summary_in_the_background",
+        "expect_on_trunk": "unexpected keyword argument 'session_summary_in_background'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "session_summary_in_background",
+    "wait_for_session_summaries",
+    "await_session_summaries",
+    "enable_session_summaries",
+    "session_summary_manager",
+    "background_executor",
+    "timeout",
+    "summary",
+    "session_state",
+    "RunCompletedEvent",
+    "SessionSummaryStartedEvent",
+    "SessionSummaryCompletedEvent"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "session_summary_in_background",
+      "path": "libs/agno"
+    },
+    {
+      "token": "wait_for_session_summaries",
+      "path": "libs/agno"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 170,
+    "solution_patch_lines": 308,
+    "hidden_test_lines": 298,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an opt-in mode in which an agent generates its conversation summary in a background thread or asyncio task after a run, so the run returns and its completion event is emitted without waiting; the background job stores the summary into the latest saved session without overwriting newer changes, and the agent offers blocking and awaitable ways to wait for pending summaries.",
+    "names": [
+      "session_summary_in_background",
+      "wait_for_session_summaries",
+      "await_session_summaries"
+    ]
+  }
+}

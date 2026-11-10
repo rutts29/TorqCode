@@ -1,0 +1,853 @@
+diff --git a/libs/agno/agno/agent/_response.py b/libs/agno/agno/agent/_response.py
+index 5bcd95d..82fdbb9 100644
+--- a/libs/agno/agno/agent/_response.py
++++ b/libs/agno/agno/agent/_response.py
+@@ -32,9 +32,17 @@ from agno.models.message import Message
+ from agno.models.response import ModelResponse, ModelResponseEvent
+ from agno.reasoning.step import NextAction, ReasoningStep, ReasoningSteps
+ from agno.run import RunContext
+-from agno.run.agent import RUN_OUTPUT_EVENT_TYPES, Followups, RunEvent, RunOutput, RunOutputEvent
++from agno.run.agent import (
++    RUN_OUTPUT_EVENT_TYPES,
++    Followups,
++    RunEvent,
++    RunOutput,
++    RunOutputEvent,
++    RunSteeredEvent,
++)
+ from agno.run.messages import RunMessages
+ from agno.run.requirement import RunRequirement
++from agno.run.steering import build_steering_input
+ from agno.run.team import TEAM_RUN_OUTPUT_EVENT_TYPES, TeamRunOutput, TeamRunOutputEvent
+ from agno.session import AgentSession
+ from agno.tools.function import Function
+@@ -1079,6 +1087,7 @@ def handle_model_response_stream(
+             run_messages=run_messages,
+             run_context=run_context,
+         ),
++        steering_input=build_steering_input(run_response.run_id),
+     ):
+         # Handle LLM request events and compression events from ModelResponse
+         if isinstance(model_response_event, ModelResponse):
+@@ -1117,6 +1126,24 @@ def handle_model_response_stream(
+                     )
+                 continue
+ 
++            # Steering input sent with Agent.steer() was added to the conversation
++            if model_response_event.event == ModelResponseEvent.run_steered.value:
++                if stream_events:
++                    yield handle_event(  # type: ignore
++                        RunSteeredEvent(
++                            run_id=run_response.run_id,
++                            session_id=run_response.session_id,
++                            agent_id=agent.id,  # type: ignore
++                            agent_name=agent.name,  # type: ignore
++                            message_id=(model_response_event.provider_data or {}).get("message_id"),
++                            content=model_response_event.content,
++                        ),
++                        run_response,
++                        events_to_skip=agent.events_to_skip,  # type: ignore
++                        store_events=agent.store_events,
++                    )
++                continue
++
+             # Handle compression events
+             if model_response_event.event == ModelResponseEvent.compression_started.value:
+                 if stream_events:
+@@ -1243,6 +1270,7 @@ async def ahandle_model_response_stream(
+             run_messages=run_messages,
+             run_context=run_context,
+         ),
++        steering_input=build_steering_input(run_response.run_id),
+     )  # type: ignore
+ 
+     async for model_response_event in model_response_stream:  # type: ignore
+@@ -1283,6 +1311,24 @@ async def ahandle_model_response_stream(
+                     )
+                 continue
+ 
++            # Steering input sent with Agent.steer() was added to the conversation
++            if model_response_event.event == ModelResponseEvent.run_steered.value:
++                if stream_events:
++                    yield handle_event(  # type: ignore
++                        RunSteeredEvent(
++                            run_id=run_response.run_id,
++                            session_id=run_response.session_id,
++                            agent_id=agent.id,  # type: ignore
++                            agent_name=agent.name,  # type: ignore
++                            message_id=(model_response_event.provider_data or {}).get("message_id"),
++                            content=model_response_event.content,
++                        ),
++                        run_response,
++                        events_to_skip=agent.events_to_skip,  # type: ignore
++                        store_events=agent.store_events,
++                    )
++                continue
++
+             # Handle compression events
+             if model_response_event.event == ModelResponseEvent.compression_started.value:
+                 if stream_events:
+diff --git a/libs/agno/agno/agent/_run.py b/libs/agno/agno/agent/_run.py
+index ea092a8..b31998d 100644
+--- a/libs/agno/agno/agent/_run.py
++++ b/libs/agno/agno/agent/_run.py
+@@ -81,6 +81,7 @@ from agno.run.concurrency import SSE_KEEPALIVE_INTERVAL_SECONDS, background_run_
+ from agno.run.messages import RunMessages
+ from agno.run.requirement import RunRequirement
+ from agno.run.status_persist import apersist_run_transition
++from agno.run.steering import build_steering_input, close_inbox, open_inbox
+ from agno.session import AgentSession
+ from agno.session._utils import resolve_run_index
+ from agno.tools.function import Function
+@@ -415,6 +416,7 @@ def _run(
+     from agno.agent._tools import determine_tools_for_model
+ 
+     register_run(run_context.run_id)
++    open_inbox(run_context.run_id)
+     log_debug(f"Agent Run Start: {run_response.run_id}", center=True)
+ 
+     memory_future = None
+@@ -573,6 +575,7 @@ def _run(
+                         run_messages=run_messages,
+                         run_context=run_context,
+                     ),
++                    steering_input=build_steering_input(run_response.run_id),
+                 )
+ 
+                 # Check for cancellation after model call
+@@ -770,6 +773,8 @@ def _run(
+         disconnect_connectable_tools(agent)
+         # Always clean up the run tracking
+         cleanup_run(run_response.run_id)  # type: ignore
++        # The run's steering inbox closes with the run
++        close_inbox(run_response.run_id)
+ 
+     return run_response
+ 
+@@ -823,6 +828,7 @@ def _run_stream(
+     from agno.agent._tools import determine_tools_for_model
+ 
+     register_run(run_context.run_id)
++    open_inbox(run_context.run_id)
+     log_debug(f"Agent Run Start: {run_response.run_id}", center=True)
+ 
+     memory_future = None
+@@ -1316,6 +1322,8 @@ def _run_stream(
+         disconnect_connectable_tools(agent)
+         # Always clean up the run tracking
+         cleanup_run(run_response.run_id)  # type: ignore
++        # The run's steering inbox closes with the run
++        close_inbox(run_response.run_id)
+ 
+ 
+ def run_dispatch(
+@@ -1561,6 +1569,7 @@ async def _arun(
+     from agno.agent._tools import determine_tools_for_model
+ 
+     await aregister_run(run_context.run_id)
++    open_inbox(run_context.run_id)
+     log_debug(f"Agent Run Start: {run_response.run_id}", center=True)
+ 
+     memory_task = None
+@@ -1724,6 +1733,7 @@ async def _arun(
+                         run_messages=run_messages,
+                         run_context=run_context,
+                     ),
++                    steering_input=build_steering_input(run_response.run_id),
+                 )
+ 
+                 # Check for cancellation after model call
+@@ -1950,6 +1960,8 @@ async def _arun(
+ 
+         # Always clean up the run tracking
+         await acleanup_run(run_response.run_id)  # type: ignore
++        # The run's steering inbox closes with the run
++        close_inbox(run_response.run_id)
+ 
+     return run_response
+ 
+@@ -2169,6 +2181,7 @@ async def _arun_stream(
+     from agno.agent._tools import determine_tools_for_model
+ 
+     await aregister_run(run_context.run_id)
++    open_inbox(run_context.run_id)
+     log_debug(f"Agent Run Start: {run_response.run_id}", center=True)
+ 
+     memory_task = None
+@@ -2706,6 +2719,8 @@ async def _arun_stream(
+ 
+         # Always clean up the run tracking
+         await acleanup_run(run_response.run_id)  # type: ignore
++        # The run's steering inbox closes with the run
++        close_inbox(run_response.run_id)
+ 
+ 
+ def arun_dispatch(  # type: ignore
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..a123195 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -914,6 +914,23 @@ class Agent:
+     async def acancel_run(run_id: str) -> bool:
+         return await _run.acancel_run(run_id)
+ 
++    @staticmethod
++    def steer(run_id: str, message: str) -> bool:
++        """Send new user input to a live run. The model sees it before its next request.
++
++        Returns False when no live run with that id accepts input (unknown, finished or paused).
++        """
++        from agno.run.steering import get_steering_manager
++
++        return get_steering_manager().push(run_id, message)
++
++    @staticmethod
++    async def asteer(run_id: str, message: str) -> bool:
++        """Async version of ``steer``."""
++        from agno.run.steering import get_steering_manager
++
++        return get_steering_manager().push(run_id, message)
++
+     # ---------------------------------------------------------------
+     # Session forking — copy a session into a new independent session
+     # ---------------------------------------------------------------
+diff --git a/libs/agno/agno/models/base.py b/libs/agno/agno/models/base.py
+index c7950ea..16214ce 100644
+--- a/libs/agno/agno/models/base.py
++++ b/libs/agno/agno/models/base.py
+@@ -660,6 +660,7 @@ class Model(ABC):
+         compression_manager: Optional["CompressionManager"] = None,
+         result_store: Optional["ResultStore"] = None,
+         after_tool_results: Optional[Callable[["ModelResponse"], None]] = None,
++        steering_input: Optional[Callable[[bool], List[Message]]] = None,
+     ) -> ModelResponse:
+         """
+         Generate a response from the model.
+@@ -835,8 +836,12 @@ class Model(ABC):
+                 for function_call_result in function_call_results:
+                     function_call_result.log(metrics=True, use_compressed_content=_compress_tool_results)
+ 
++                # Steering: input sent to this live run is added before the next model request
++                _steered = steering_input(False) if steering_input is not None else []
++                messages.extend(_steered)
++
+                 # Check if we should stop after tool calls
+-                if any(m.stop_after_tool_call for m in function_call_results):
++                if any(m.stop_after_tool_call for m in function_call_results) and not _steered:
+                     break
+ 
+                 # Per-turn checkpoint hook: post-gather barrier. Tool results have been
+@@ -871,6 +876,11 @@ class Model(ABC):
+                 continue
+ 
+             # No tool calls or finished processing them
++            # Pending steering input keeps a finishing run going; with none, the inbox closes
++            _steered = steering_input(True) if steering_input is not None else []
++            if _steered:
++                messages.extend(_steered)
++                continue
+             break
+ 
+         log_debug(f"{self.get_provider()} Response End", center=True, symbol="-")
+@@ -893,6 +903,7 @@ class Model(ABC):
+         compression_manager: Optional["CompressionManager"] = None,
+         result_store: Optional["ResultStore"] = None,
+         after_tool_results: Optional[Callable[["ModelResponse"], Awaitable[None]]] = None,
++        steering_input: Optional[Callable[[bool], List[Message]]] = None,
+     ) -> ModelResponse:
+         """
+         Generate an asynchronous response from the model.
+@@ -1058,8 +1069,12 @@ class Model(ABC):
+                 for function_call_result in function_call_results:
+                     function_call_result.log(metrics=True, use_compressed_content=_compress_tool_results)
+ 
++                # Steering: input sent to this live run is added before the next model request
++                _steered = steering_input(False) if steering_input is not None else []
++                messages.extend(_steered)
++
+                 # Check if we should stop after tool calls
+-                if any(m.stop_after_tool_call for m in function_call_results):
++                if any(m.stop_after_tool_call for m in function_call_results) and not _steered:
+                     break
+ 
+                 # Per-turn checkpoint hook: post-gather barrier. Tool results have been
+@@ -1094,6 +1109,11 @@ class Model(ABC):
+                 continue
+ 
+             # No tool calls or finished processing them
++            # Pending steering input keeps a finishing run going; with none, the inbox closes
++            _steered = steering_input(True) if steering_input is not None else []
++            if _steered:
++                messages.extend(_steered)
++                continue
+             break
+ 
+         log_debug(f"{self.get_provider()} Async Response End", center=True, symbol="-")
+@@ -1377,6 +1397,7 @@ class Model(ABC):
+         compression_manager: Optional["CompressionManager"] = None,
+         result_store: Optional["ResultStore"] = None,
+         after_tool_results: Optional[Callable[["ModelResponse"], None]] = None,
++        steering_input: Optional[Callable[[bool], List[Message]]] = None,
+     ) -> Iterator[Union[ModelResponse, RunOutputEvent, TeamRunOutputEvent]]:
+         """
+         Generate a streaming response from the model.
+@@ -1566,8 +1587,18 @@ class Model(ABC):
+                 for function_call_result in function_call_results:
+                     function_call_result.log(metrics=True, use_compressed_content=_compress_tool_results)
+ 
++                # Steering: input sent to this live run is added before the next model request
++                _steered = steering_input(False) if steering_input is not None else []
++                messages.extend(_steered)
++                for _message in _steered:
++                    yield ModelResponse(
++                        event=ModelResponseEvent.run_steered.value,
++                        content=_message.content,
++                        provider_data={"message_id": _message.id},
++                    )
++
+                 # Check if we should stop after tool calls
+-                if any(m.stop_after_tool_call for m in function_call_results):
++                if any(m.stop_after_tool_call for m in function_call_results) and not _steered:
+                     break
+ 
+                 # Per-turn checkpoint hook: post-gather barrier. Tool results have been
+@@ -1602,6 +1633,17 @@ class Model(ABC):
+                 continue
+ 
+             # No tool calls or finished processing them
++            # Pending steering input keeps a finishing run going; with none, the inbox closes
++            _steered = steering_input(True) if steering_input is not None else []
++            if _steered:
++                messages.extend(_steered)
++                for _message in _steered:
++                    yield ModelResponse(
++                        event=ModelResponseEvent.run_steered.value,
++                        content=_message.content,
++                        provider_data={"message_id": _message.id},
++                    )
++                continue
+             break
+ 
+         log_debug(f"{self.get_provider()} Response Stream End", center=True, symbol="-")
+@@ -1658,6 +1700,7 @@ class Model(ABC):
+         compression_manager: Optional["CompressionManager"] = None,
+         result_store: Optional["ResultStore"] = None,
+         after_tool_results: Optional[Callable[["ModelResponse"], Awaitable[None]]] = None,
++        steering_input: Optional[Callable[[bool], List[Message]]] = None,
+     ) -> AsyncIterator[Union[ModelResponse, RunOutputEvent, TeamRunOutputEvent]]:
+         """
+         Generate an asynchronous streaming response from the model.
+@@ -1847,8 +1890,18 @@ class Model(ABC):
+                 for function_call_result in function_call_results:
+                     function_call_result.log(metrics=True, use_compressed_content=_compress_tool_results)
+ 
++                # Steering: input sent to this live run is added before the next model request
++                _steered = steering_input(False) if steering_input is not None else []
++                messages.extend(_steered)
++                for _message in _steered:
++                    yield ModelResponse(
++                        event=ModelResponseEvent.run_steered.value,
++                        content=_message.content,
++                        provider_data={"message_id": _message.id},
++                    )
++
+                 # Check if we should stop after tool calls
+-                if any(m.stop_after_tool_call for m in function_call_results):
++                if any(m.stop_after_tool_call for m in function_call_results) and not _steered:
+                     break
+ 
+                 # Per-turn checkpoint hook: post-gather barrier. Tool results have been
+@@ -1883,6 +1936,17 @@ class Model(ABC):
+                 continue
+ 
+             # No tool calls or finished processing them
++            # Pending steering input keeps a finishing run going; with none, the inbox closes
++            _steered = steering_input(True) if steering_input is not None else []
++            if _steered:
++                messages.extend(_steered)
++                for _message in _steered:
++                    yield ModelResponse(
++                        event=ModelResponseEvent.run_steered.value,
++                        content=_message.content,
++                        provider_data={"message_id": _message.id},
++                    )
++                continue
+             break
+ 
+         log_debug(f"{self.get_provider()} Async Response Stream End", center=True, symbol="-")
+diff --git a/libs/agno/agno/models/response.py b/libs/agno/agno/models/response.py
+index ec046e3..8d13716 100644
+--- a/libs/agno/agno/models/response.py
++++ b/libs/agno/agno/models/response.py
+@@ -21,6 +21,7 @@ class ModelResponseEvent(str, Enum):
+     model_request_started = "ModelRequestStarted"
+     model_request_completed = "ModelRequestCompleted"
+     fallback_model_activated = "FallbackModelActivated"
++    run_steered = "RunSteered"
+ 
+ 
+ @dataclass
+diff --git a/libs/agno/agno/run/agent.py b/libs/agno/agno/run/agent.py
+index e3bc8aa..7438ea3 100644
+--- a/libs/agno/agno/run/agent.py
++++ b/libs/agno/agno/run/agent.py
+@@ -155,6 +155,7 @@ class RunEvent(str, Enum):
+ 
+     run_paused = "RunPaused"
+     run_continued = "RunContinued"
++    run_steered = "RunSteered"
+ 
+     pre_hook_started = "PreHookStarted"
+     pre_hook_completed = "PreHookCompleted"
+@@ -319,6 +320,15 @@ class RunPausedEvent(BaseAgentRunEvent):
+         return [requirement for requirement in self.requirements if not requirement.is_resolved()]
+ 
+ 
++@dataclass
++class RunSteeredEvent(BaseAgentRunEvent):
++    """New user input sent to the live run with Agent.steer() was added to the conversation."""
++
++    event: str = RunEvent.run_steered.value
++    message_id: Optional[str] = None
++    content: Optional[str] = None
++
++
+ @dataclass
+ class RunContinuedEvent(BaseAgentRunEvent):
+     # The external agent's permission request or question this continuation answered.
+@@ -560,6 +570,7 @@ RunOutputEvent = Union[
+     RunCancelledEvent,
+     RunPausedEvent,
+     RunContinuedEvent,
++    RunSteeredEvent,
+     PreHookStartedEvent,
+     PreHookCompletedEvent,
+     PostHookStartedEvent,
+@@ -607,6 +618,7 @@ RUN_EVENT_TYPE_REGISTRY = {
+     RunEvent.run_cancelled.value: RunCancelledEvent,
+     RunEvent.run_paused.value: RunPausedEvent,
+     RunEvent.run_continued.value: RunContinuedEvent,
++    RunEvent.run_steered.value: RunSteeredEvent,
+     RunEvent.pre_hook_started.value: PreHookStartedEvent,
+     RunEvent.pre_hook_completed.value: PreHookCompletedEvent,
+     RunEvent.post_hook_started.value: PostHookStartedEvent,
+diff --git a/libs/agno/agno/run/steering.py b/libs/agno/agno/run/steering.py
+new file mode 100644
+index 0000000..eaa939c
+--- /dev/null
++++ b/libs/agno/agno/run/steering.py
+@@ -0,0 +1,107 @@
++"""Steering: new user input for a run that is still executing.
++
++Each live run has an inbox in the steering manager. ``Agent.steer(run_id, text)`` pushes into it; the model loop
++takes pending input before its next request and adds it as user messages. When the model is about to finish,
++the loop takes pending input or closes the inbox in one atomic step, so accepted input is never dropped and a
++steer that arrives too late is refused.
++"""
++
++from abc import ABC, abstractmethod
++from threading import Lock
++from typing import Callable, Dict, List, Optional
++
++from agno.models.message import Message
++from agno.utils.log import logger
++
++
++class BaseSteeringManager(ABC):
++    """Where run inboxes live. Subclass for a store shared between processes."""
++
++    @abstractmethod
++    def open(self, run_id: str) -> None:
++        """A run starts: create its open, empty inbox."""
++
++    @abstractmethod
++    def push(self, run_id: str, content: str) -> bool:
++        """Accept input for a run whose inbox exists and is open."""
++
++    @abstractmethod
++    def take(self, run_id: str, close_if_empty: bool = False) -> List[str]:
++        """Return and remove all pending input, oldest first. With close_if_empty and nothing pending, close the
++        inbox in the same atomic step."""
++
++    @abstractmethod
++    def close(self, run_id: str) -> None:
++        """The run ended: discard its inbox."""
++
++
++class InMemorySteeringManager(BaseSteeringManager):
++    """The default: inboxes in this process's memory, safe across threads."""
++
++    def __init__(self) -> None:
++        self._lock = Lock()
++        self._pending: Dict[str, List[str]] = {}
++        self._open: Dict[str, bool] = {}
++
++    def open(self, run_id: str) -> None:
++        with self._lock:
++            self._pending[run_id] = []
++            self._open[run_id] = True
++
++    def push(self, run_id: str, content: str) -> bool:
++        with self._lock:
++            if not self._open.get(run_id, False):
++                return False
++            self._pending[run_id].append(content)
++            return True
++
++    def take(self, run_id: str, close_if_empty: bool = False) -> List[str]:
++        with self._lock:
++            pending = self._pending.get(run_id) or []
++            if pending:
++                self._pending[run_id] = []
++            elif close_if_empty and run_id in self._open:
++                self._open[run_id] = False
++            return list(pending)
++
++    def close(self, run_id: str) -> None:
++        with self._lock:
++            self._pending.pop(run_id, None)
++            self._open.pop(run_id, None)
++
++
++_steering_manager: BaseSteeringManager = InMemorySteeringManager()
++
++
++def set_steering_manager(manager: BaseSteeringManager) -> None:
++    """Use a custom steering manager (for example one shared between processes)."""
++    global _steering_manager
++    _steering_manager = manager
++    logger.info(f"Steering manager set to {type(manager).__name__}")
++
++
++def get_steering_manager() -> BaseSteeringManager:
++    return _steering_manager
++
++
++def open_inbox(run_id: Optional[str]) -> None:
++    if run_id is not None:
++        get_steering_manager().open(run_id)
++
++
++def close_inbox(run_id: Optional[str]) -> None:
++    if run_id is not None:
++        get_steering_manager().close(run_id)
++
++
++def build_steering_input(run_id: Optional[str]) -> Optional[Callable[[bool], List[Message]]]:
++    """What the model loop calls before a request: pending input as user messages. ``finishing=True`` when the
++    model has answered without tool calls, which closes the inbox if nothing is pending."""
++    if run_id is None:
++        return None
++
++    def take(finishing: bool) -> List[Message]:
++        texts = get_steering_manager().take(run_id, close_if_empty=finishing)
++        return [Message(role="user", content=text) for text in texts]
++
++    return take
+diff --git a/libs/agno/agno/run/team.py b/libs/agno/agno/run/team.py
+index 31ceed1..25590e1 100644
+--- a/libs/agno/agno/run/team.py
++++ b/libs/agno/agno/run/team.py
+@@ -177,6 +177,7 @@ class TeamRunEvent(str, Enum):
+ 
+     run_paused = "TeamRunPaused"
+     run_continued = "TeamRunContinued"
++    run_steered = "TeamRunSteered"
+ 
+     # Task mode events
+     task_iteration_started = "TeamTaskIterationStarted"
+@@ -342,6 +343,15 @@ class RunPausedEvent(BaseTeamRunEvent):
+         return [t for t in self.tools if t.requires_user_input] if self.tools else []
+ 
+ 
++@dataclass
++class TeamRunSteeredEvent(BaseTeamRunEvent):
++    """New user input sent to the live team run with Team.steer() was added to the conversation."""
++
++    event: str = TeamRunEvent.run_steered.value
++    message_id: Optional[str] = None
++    content: Optional[str] = None
++
++
+ @dataclass
+ class RunContinuedEvent(BaseTeamRunEvent):
+     """Event sent when a paused team run is continued"""
+@@ -648,6 +658,7 @@ TeamRunOutputEvent = Union[
+     RunCancelledEvent,
+     RunPausedEvent,
+     RunContinuedEvent,
++    TeamRunSteeredEvent,
+     PreHookStartedEvent,
+     PreHookCompletedEvent,
+     PostHookStartedEvent,
+@@ -697,6 +708,7 @@ TEAM_RUN_EVENT_TYPE_REGISTRY = {
+     TeamRunEvent.run_cancelled.value: RunCancelledEvent,
+     TeamRunEvent.run_paused.value: RunPausedEvent,
+     TeamRunEvent.run_continued.value: RunContinuedEvent,
++    TeamRunEvent.run_steered.value: TeamRunSteeredEvent,
+     TeamRunEvent.pre_hook_started.value: PreHookStartedEvent,
+     TeamRunEvent.pre_hook_completed.value: PreHookCompletedEvent,
+     TeamRunEvent.post_hook_started.value: PostHookStartedEvent,
+diff --git a/libs/agno/agno/team/_response.py b/libs/agno/agno/team/_response.py
+index 591c03a..09139d8 100644
+--- a/libs/agno/agno/team/_response.py
++++ b/libs/agno/agno/team/_response.py
+@@ -31,6 +31,7 @@ from agno.run import RunContext
+ from agno.run.agent import RUN_OUTPUT_EVENT_TYPES, RunOutput, RunOutputEvent
+ from agno.run.messages import RunMessages
+ from agno.run.requirement import RunRequirement
++from agno.run.steering import build_steering_input
+ from agno.run.team import (
+     TEAM_RUN_OUTPUT_EVENT_TYPES,
+     TeamRunEvent,
+@@ -1031,6 +1032,7 @@ def _handle_model_response_stream(
+         after_tool_results=build_team_after_tool_results_callback(
+             team, run_response, session, run_messages, run_context
+         ),
++        steering_input=build_steering_input(run_response.run_id),
+     ):
+         # Handle LLM request events and compression events from ModelResponse
+         if isinstance(model_response_event, ModelResponse):
+@@ -1069,6 +1071,26 @@ def _handle_model_response_stream(
+                     )
+                 continue
+ 
++            # Steering input sent with Team.steer() was added to the conversation
++            if model_response_event.event == ModelResponseEvent.run_steered.value:
++                if stream_events:
++                    from agno.run.team import TeamRunSteeredEvent
++
++                    yield handle_event(  # type: ignore
++                        TeamRunSteeredEvent(
++                            run_id=run_response.run_id,
++                            session_id=run_response.session_id,
++                            team_id=team.id,
++                            team_name=team.name,
++                            message_id=(model_response_event.provider_data or {}).get("message_id"),
++                            content=model_response_event.content,
++                        ),
++                        run_response,
++                        events_to_skip=team.events_to_skip,
++                        store_events=team.store_events,
++                    )
++                continue
++
+             # Handle compression events
+             if model_response_event.event == ModelResponseEvent.compression_started.value:
+                 if stream_events:
+@@ -1192,6 +1214,7 @@ async def _ahandle_model_response_stream(
+         after_tool_results=abuild_team_after_tool_results_callback(
+             team, run_response, session, run_messages, run_context
+         ),
++        steering_input=build_steering_input(run_response.run_id),
+     )  # type: ignore
+     async for model_response_event in model_stream:
+         # Handle LLM request events and compression events from ModelResponse
+@@ -1231,6 +1254,26 @@ async def _ahandle_model_response_stream(
+                     )
+                 continue
+ 
++            # Steering input sent with Team.steer() was added to the conversation
++            if model_response_event.event == ModelResponseEvent.run_steered.value:
++                if stream_events:
++                    from agno.run.team import TeamRunSteeredEvent
++
++                    yield handle_event(  # type: ignore
++                        TeamRunSteeredEvent(
++                            run_id=run_response.run_id,
++                            session_id=run_response.session_id,
++                            team_id=team.id,
++                            team_name=team.name,
++                            message_id=(model_response_event.provider_data or {}).get("message_id"),
++                            content=model_response_event.content,
++                        ),
++                        run_response,
++                        events_to_skip=team.events_to_skip,
++                        store_events=team.store_events,
++                    )
++                continue
++
+             # Handle compression events
+             if model_response_event.event == ModelResponseEvent.compression_started.value:
+                 if stream_events:
+diff --git a/libs/agno/agno/team/_run.py b/libs/agno/agno/team/_run.py
+index 89e5408..2d1f58a 100644
+--- a/libs/agno/agno/team/_run.py
++++ b/libs/agno/agno/team/_run.py
+@@ -82,6 +82,7 @@ from agno.run.cancel import (
+ from agno.run.concurrency import SSE_KEEPALIVE_INTERVAL_SECONDS, background_run_slot
+ from agno.run.messages import RunMessages
+ from agno.run.status_persist import apersist_run_transition
++from agno.run.steering import build_steering_input, close_inbox, open_inbox
+ from agno.run.team import (
+     RunCancelledEvent as TeamRunCancelledEvent,
+ )
+@@ -400,6 +401,7 @@ def _run_tasks(
+                 after_tool_results=build_team_after_tool_results_callback(
+                     team, run_response, session, run_messages, run_context
+                 ),
++                steering_input=build_steering_input(run_response.run_id),
+             )
+ 
+             raise_if_cancelled(run_response.run_id)  # type: ignore
+@@ -569,6 +571,7 @@ def _run_tasks(
+                     pass
+         _disconnect_connectable_tools(team)
+         cleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+     return run_response
+ 
+@@ -1078,6 +1081,7 @@ def _run_tasks_stream(
+ 
+         _disconnect_connectable_tools(team)
+         cleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+ 
+ def _run(
+@@ -1268,6 +1272,7 @@ def _run(
+                     after_tool_results=build_team_after_tool_results_callback(
+                         team, run_response, session, run_messages, run_context
+                     ),
++                    steering_input=build_steering_input(run_response.run_id),
+                 )
+ 
+                 # Check for cancellation after model call
+@@ -1437,6 +1442,7 @@ def _run(
+         _disconnect_connectable_tools(team)
+         # Always clean up the run tracking
+         cleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+     return run_response  # Defensive fallback for type-checker; all paths return inside the loop
+ 
+ 
+@@ -1897,6 +1903,7 @@ def _run_stream(
+         _disconnect_connectable_tools(team)
+         # Always clean up the run tracking
+         cleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+ 
+ def run_dispatch(
+@@ -1962,6 +1969,7 @@ def run_dispatch(
+     try:
+         # Register run for cancellation tracking (after validation succeeds)
+         register_run(run_id)  # type: ignore
++        open_inbox(run_id)
+ 
+         # Normalise hook & guardrails
+         if not team._hooks_normalised:
+@@ -2078,6 +2086,7 @@ def run_dispatch(
+         run_response.metrics.start_timer()
+     except Exception:
+         cleanup_run(run_id)
++        close_inbox(run_id)
+         raise
+ 
+     if opts.stream:
+@@ -2159,6 +2168,7 @@ async def _arun_tasks(
+     try:
+         # Register run for cancellation tracking
+         await aregister_run(run_context.run_id)
++        open_inbox(run_context.run_id)
+ 
+         # Setup session
+         team_session = await _asetup_session(
+@@ -2297,6 +2307,7 @@ async def _arun_tasks(
+                 after_tool_results=abuild_team_after_tool_results_callback(
+                     team, run_response, team_session, run_messages, run_context
+                 ),
++                steering_input=build_steering_input(run_response.run_id),
+             )  # type: ignore
+ 
+             await araise_if_cancelled(run_response.run_id)  # type: ignore
+@@ -2484,6 +2495,7 @@ async def _arun_tasks(
+                 except asyncio.CancelledError:
+                     pass
+         await acleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+     return run_response
+ 
+@@ -2541,6 +2553,7 @@ async def _arun_tasks_stream(
+     try:
+         # Register run for cancellation tracking
+         await aregister_run(run_context.run_id)
++        open_inbox(run_context.run_id)
+ 
+         # Setup session
+         team_session = await _asetup_session(
+@@ -3040,6 +3053,7 @@ async def _arun_tasks_stream(
+                 pass
+ 
+         await acleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+ 
+ async def _arun(
+@@ -3116,6 +3130,7 @@ async def _arun(
+     try:
+         # Register run for cancellation tracking
+         await aregister_run(run_context.run_id)
++        open_inbox(run_context.run_id)
+ 
+         # Setup session: read/create, load state, resolve dependencies
+         team_session = await _asetup_session(
+@@ -3255,6 +3270,7 @@ async def _arun(
+                     after_tool_results=abuild_team_after_tool_results_callback(
+                         team, run_response, team_session, run_messages, run_context
+                     ),
++                    steering_input=build_steering_input(run_response.run_id),
+                 )  # type: ignore
+ 
+                 # Check for cancellation after model call
+@@ -3446,6 +3462,7 @@ async def _arun(
+ 
+         # Always clean up the run tracking
+         await acleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+     return run_response
+ 
+@@ -3692,6 +3709,7 @@ async def _arun_stream(
+     try:
+         # Register run for cancellation tracking
+         await aregister_run(run_context.run_id)
++        open_inbox(run_context.run_id)
+ 
+         # Setup session: read/create, load state, resolve dependencies
+         team_session = await _asetup_session(
+@@ -4127,6 +4145,7 @@ async def _arun_stream(
+ 
+         # Always clean up the run tracking
+         await acleanup_run(run_response.run_id)  # type: ignore
++        close_inbox(run_response.run_id)
+ 
+ 
+ def arun_dispatch(  # type: ignore
+diff --git a/libs/agno/agno/team/team.py b/libs/agno/agno/team/team.py
+index 8219300..a0946e7 100644
+--- a/libs/agno/agno/team/team.py
++++ b/libs/agno/agno/team/team.py
+@@ -834,6 +834,20 @@ class Team:
+     async def acancel_run(run_id: str) -> bool:
+         return await _run.acancel_run(run_id=run_id)
+ 
++    @staticmethod
++    def steer(run_id: str, message: str) -> bool:
++        """Send new user input to a live team run. The team's model sees it before its next request."""
++        from agno.run.steering import get_steering_manager
++
++        return get_steering_manager().push(run_id, message)
++
++    @staticmethod
++    async def asteer(run_id: str, message: str) -> bool:
++        """Async version of ``steer``."""
++        from agno.run.steering import get_steering_manager
++
++        return get_steering_manager().push(run_id, message)
++
+     def fork_session(
+         self,
+         *,

@@ -1,0 +1,419 @@
+diff --git a/libs/agno/agno/workflow/_hooks.py b/libs/agno/agno/workflow/_hooks.py
+new file mode 100644
+index 0000000..5c8e77c
+--- /dev/null
++++ b/libs/agno/agno/workflow/_hooks.py
+@@ -0,0 +1,164 @@
++"""Workflow-level pre- and post-hooks.
++
++Pre-hooks run after the session is loaded and before the first step; post-hooks run once the run (or the
++resumed run) has reached a final or paused status, before it is returned. Both also run on continue_run /
++acontinue_run, with is_continue=True. A hook receives the arguments it declares by name, as Agent hooks do.
++"""
++
++from inspect import iscoroutinefunction
++from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
++
++from agno.exceptions import InputCheckError, OutputCheckError
++from agno.run import RunContext
++from agno.utils.hooks import copy_args_for_background, filter_hook_args, get_hook_name, should_run_hook_in_background
++from agno.utils.log import log_exception, log_warning
++
++if TYPE_CHECKING:
++    from agno.run.workflow import WorkflowRunOutput
++    from agno.workflow.types import WorkflowExecutionInput
++    from agno.workflow.workflow import Workflow
++
++
++def hook_args(
++    workflow: "Workflow",
++    run_context: RunContext,
++    run_input: Optional["WorkflowExecutionInput"],
++    run_output: "WorkflowRunOutput",
++    *,
++    is_continue: bool,
++) -> Dict[str, Any]:
++    return {
++        "workflow": workflow,
++        "run_context": run_context,
++        "session_state": run_context.session_state,
++        "dependencies": run_context.dependencies,
++        "metadata": run_context.metadata,
++        "run_id": run_output.run_id,
++        "session_id": run_context.session_id,
++        "user_id": run_context.user_id,
++        "run_input": run_input,
++        "run_output": run_output,
++        "is_continue": is_continue,
++    }
++
++
++def _dispatch_to_background(hook: Callable[..., Any], args: Dict[str, Any], background_tasks: Optional[Any]) -> bool:
++    if background_tasks is None or not should_run_hook_in_background(hook):
++        return False
++    background_tasks.add_task(hook, **filter_hook_args(hook, copy_args_for_background(args)))
++    return True
++
++
++def run_hooks(
++    hooks: Optional[List[Callable[..., Any]]], args: Dict[str, Any], background_tasks: Optional[Any] = None
++) -> None:
++    """Run hooks in order (sync). Async hooks are skipped; check errors stop the run, other errors are logged."""
++    for i, hook in enumerate(hooks or []):
++        if _dispatch_to_background(hook, args, background_tasks):
++            continue
++        if iscoroutinefunction(hook):
++            log_warning(
++                f"Async hook '{get_hook_name(hook)}' cannot be used with sync run(). Use arun() instead. Skipping hook."
++            )
++            continue
++        try:
++            hook(**filter_hook_args(hook, args))
++        except (InputCheckError, OutputCheckError):
++            raise
++        except Exception:
++            log_exception(f"Workflow hook #{i + 1} ({get_hook_name(hook)}) failed")
++
++
++async def arun_hooks(
++    hooks: Optional[List[Callable[..., Any]]], args: Dict[str, Any], background_tasks: Optional[Any] = None
++) -> None:
++    """Run hooks in order (async): sync hooks are called, async hooks awaited."""
++    for i, hook in enumerate(hooks or []):
++        if _dispatch_to_background(hook, args, background_tasks):
++            continue
++        try:
++            result = hook(**filter_hook_args(hook, args))
++            if iscoroutinefunction(hook):
++                await result
++        except (InputCheckError, OutputCheckError):
++            raise
++        except Exception:
++            log_exception(f"Workflow hook #{i + 1} ({get_hook_name(hook)}) failed")
++
++
++def _fresh(args: Dict[str, Any], output: Optional["WorkflowRunOutput"] = None) -> Dict[str, Any]:
++    """The arguments as of now: the run may have replaced session_state while it ran."""
++    run_context: RunContext = args["run_context"]
++    fresh = {**args, "session_state": run_context.session_state}
++    if output is not None:
++        fresh["run_output"] = output
++    return fresh
++
++
++def _record_input(args: Dict[str, Any]) -> None:
++    """A pre-hook may have changed the input: the run records it, so a continued run resumes with it."""
++    if args.get("run_input") is not None:
++        args["run_output"].input = args["run_input"].input
++
++
++def run_pre_hooks(workflow: "Workflow", args: Dict[str, Any], background_tasks: Optional[Any] = None) -> None:
++    if workflow.pre_hooks:
++        run_hooks(workflow.pre_hooks, _fresh(args), background_tasks)
++        _record_input(args)
++
++
++async def arun_pre_hooks(workflow: "Workflow", args: Dict[str, Any], background_tasks: Optional[Any] = None) -> None:
++    if workflow.pre_hooks:
++        await arun_hooks(workflow.pre_hooks, _fresh(args), background_tasks)
++        _record_input(args)
++
++
++def run_with_hooks(
++    workflow: "Workflow",
++    execute: Callable[[], "WorkflowRunOutput"],
++    args: Dict[str, Any],
++    background_tasks: Optional[Any] = None,
++) -> "WorkflowRunOutput":
++    """Pre-hooks, the (non-streaming) run, then post-hooks on its finished or paused output."""
++    run_pre_hooks(workflow, args, background_tasks)
++    output = execute()
++    run_hooks(workflow.post_hooks, _fresh(args, output), background_tasks)
++    return output
++
++
++async def arun_with_hooks(
++    workflow: "Workflow",
++    pending: Awaitable["WorkflowRunOutput"],
++    args: Dict[str, Any],
++    background_tasks: Optional[Any] = None,
++    pre: bool = True,
++) -> "WorkflowRunOutput":
++    """Async version. `pre=False` when the executor runs the pre-hooks itself, after loading the session."""
++    if pre:
++        await arun_pre_hooks(workflow, args, background_tasks)
++    output = await pending
++    await arun_hooks(workflow.post_hooks, _fresh(args, output), background_tasks)
++    return output
++
++
++def stream_with_hooks(
++    workflow: "Workflow", events: Iterator[Any], args: Dict[str, Any], background_tasks: Optional[Any] = None
++) -> Iterator[Any]:
++    """Pre-hooks before the first event, every event of the run, then post-hooks before the stream ends."""
++    run_pre_hooks(workflow, args, background_tasks)
++    yield from events
++    run_hooks(workflow.post_hooks, _fresh(args), background_tasks)
++
++
++async def astream_with_hooks(
++    workflow: "Workflow",
++    events: AsyncIterator[Any],
++    args: Dict[str, Any],
++    background_tasks: Optional[Any] = None,
++    pre: bool = True,
++) -> AsyncIterator[Any]:
++    if pre:
++        await arun_pre_hooks(workflow, args, background_tasks)
++    async for event in events:
++        yield event
++    await arun_hooks(workflow.post_hooks, _fresh(args), background_tasks)
+diff --git a/libs/agno/agno/workflow/workflow.py b/libs/agno/agno/workflow/workflow.py
+index 2028768..2592985 100644
+--- a/libs/agno/agno/workflow/workflow.py
++++ b/libs/agno/agno/workflow/workflow.py
+@@ -129,6 +129,14 @@ from agno.utils.print_response.workflow import (
+     print_response_stream,
+ )
+ from agno.utils.string import generate_id_from_name
++from agno.workflow._hooks import (
++    arun_pre_hooks,
++    arun_with_hooks,
++    astream_with_hooks,
++    hook_args,
++    run_with_hooks,
++    stream_with_hooks,
++)
+ from agno.workflow.agent import WorkflowAgent
+ from agno.workflow.condition import Condition
+ from agno.workflow.loop import Loop
+@@ -659,6 +667,11 @@ class Workflow:
+     # Agentic Workflow - WorkflowAgent that decides when to run the workflow
+     agent: Optional[WorkflowAgent] = None  # type: ignore
+ 
++    # Hooks run at the workflow boundary: pre-hooks before the first step, post-hooks once the run is finished
++    # or paused. Both also run on continue_run / acontinue_run (is_continue=True).
++    pre_hooks: Optional[List[Callable[..., Any]]] = None
++    post_hooks: Optional[List[Callable[..., Any]]] = None
++
+     # Default session_id to use for this workflow (autogenerated if not set)
+     session_id: Optional[str] = None
+     # Default user_id to use for this workflow
+@@ -751,12 +764,16 @@ class Workflow:
+         telemetry: bool = True,
+         add_workflow_history_to_steps: bool = False,
+         num_history_runs: int = 3,
++        pre_hooks: Optional[List[Callable[..., Any]]] = None,
++        post_hooks: Optional[List[Callable[..., Any]]] = None,
+     ):
+         self.id = id
+         self.name = name
+         self.description = description
+         self.steps = steps
+         self.agent = agent
++        self.pre_hooks = pre_hooks
++        self.post_hooks = post_hooks
+         self.session_id = session_id
+         self.session_state = session_state
+         self.overwrite_db_session_state = overwrite_db_session_state
+@@ -3952,6 +3969,13 @@ class Workflow:
+             session_id=session_id, user_id=user_id, session_state=run_context.session_state
+         )
+ 
++        # Workflow pre-hooks: the session is loaded, no step has run yet
++        await arun_pre_hooks(
++            self,
++            hook_args(self, run_context, execution_input, workflow_run_response, is_continue=False),
++            background_tasks,
++        )
++
+         workflow_run_response.status = RunStatus.running
+ 
+         if callable(self.steps):
+@@ -4317,6 +4341,13 @@ class Workflow:
+             session_id=session_id, user_id=user_id, session_state=run_context.session_state
+         )
+ 
++        # Workflow pre-hooks: the session is loaded, no step has run yet
++        await arun_pre_hooks(
++            self,
++            hook_args(self, run_context, execution_input, workflow_run_response, is_continue=False),
++            background_tasks,
++        )
++
+         workflow_run_response.status = RunStatus.running
+ 
+         workflow_started_event = WorkflowStartedEvent(
+@@ -6956,24 +6987,36 @@ class Workflow:
+             kwargs["remove_last_output"] = True
+             start_index = paused_step_index
+ 
++        hooks = hook_args(self, run_context, execution_input, run_response, is_continue=True)
++        background_tasks = kwargs.get("background_tasks")
+         if stream:
+-            return self._continue_execute_stream(
+-                session=session,
+-                execution_input=execution_input,
+-                workflow_run_response=run_response,
+-                run_context=run_context,
+-                start_step_index=start_index,
+-                stream_events=stream_events or False,
+-                **kwargs,
++            return stream_with_hooks(
++                self,
++                self._continue_execute_stream(
++                    session=session,
++                    execution_input=execution_input,
++                    workflow_run_response=run_response,
++                    run_context=run_context,
++                    start_step_index=start_index,
++                    stream_events=stream_events or False,
++                    **kwargs,
++                ),
++                hooks,
++                background_tasks,
+             )
+         else:
+-            return self._continue_execute(
+-                session=session,
+-                execution_input=execution_input,
+-                workflow_run_response=run_response,
+-                run_context=run_context,
+-                start_step_index=start_index,
+-                **kwargs,
++            return run_with_hooks(
++                self,
++                lambda: self._continue_execute(
++                    session=session,
++                    execution_input=execution_input,
++                    workflow_run_response=run_response,
++                    run_context=run_context,
++                    start_step_index=start_index,
++                    **kwargs,
++                ),
++                hooks,
++                background_tasks,
+             )
+ 
+     def _continue_execute(
+@@ -9018,8 +9061,10 @@ class Workflow:
+                 **kwargs,
+             )
+ 
++        hooks = hook_args(self, run_context, execution_input, run_response, is_continue=True)
++        background_tasks = kwargs.get("background_tasks")
+         if stream:
+-            return self._acontinue_execute_stream(
++            events = self._acontinue_execute_stream(
+                 session=session,
+                 execution_input=execution_input,
+                 workflow_run_response=run_response,
+@@ -9028,8 +9073,9 @@ class Workflow:
+                 stream_events=stream_events or False,
+                 **kwargs,
+             )
++            return astream_with_hooks(self, events, hooks, background_tasks)
+         else:
+-            return await self._acontinue_execute(
++            pending = self._acontinue_execute(
+                 session=session,
+                 execution_input=execution_input,
+                 workflow_run_response=run_response,
+@@ -9037,6 +9083,7 @@ class Workflow:
+                 start_step_index=start_index,
+                 **kwargs,
+             )
++            return await arun_with_hooks(self, pending, hooks, background_tasks)
+ 
+     async def _acontinue_execute(
+         self,
+@@ -10740,28 +10787,39 @@ class Workflow:
+         workflow_run_response.metrics = WorkflowMetrics(steps={})
+         workflow_run_response.metrics.start_timer()
+ 
++        hooks = hook_args(self, run_context, inputs, workflow_run_response, is_continue=False)
+         if stream:
+-            return self._execute_stream(
+-                session=workflow_session,
+-                execution_input=inputs,  # type: ignore[arg-type]
+-                workflow_run_response=workflow_run_response,
+-                stream_events=stream_events,
+-                run_context=run_context,
+-                background_tasks=background_tasks,
+-                add_dependencies_to_context=resolved["add_dependencies_to_context"],
+-                add_session_state_to_context=resolved["add_session_state_to_context"],
+-                **kwargs,
++            return stream_with_hooks(
++                self,
++                self._execute_stream(
++                    session=workflow_session,
++                    execution_input=inputs,  # type: ignore[arg-type]
++                    workflow_run_response=workflow_run_response,
++                    stream_events=stream_events,
++                    run_context=run_context,
++                    background_tasks=background_tasks,
++                    add_dependencies_to_context=resolved["add_dependencies_to_context"],
++                    add_session_state_to_context=resolved["add_session_state_to_context"],
++                    **kwargs,
++                ),
++                hooks,
++                background_tasks,
+             )
+         else:
+-            return self._execute(
+-                session=workflow_session,
+-                execution_input=inputs,  # type: ignore[arg-type]
+-                workflow_run_response=workflow_run_response,
+-                run_context=run_context,
+-                background_tasks=background_tasks,
+-                add_dependencies_to_context=resolved["add_dependencies_to_context"],
+-                add_session_state_to_context=resolved["add_session_state_to_context"],
+-                **kwargs,
++            return run_with_hooks(
++                self,
++                lambda: self._execute(
++                    session=workflow_session,
++                    execution_input=inputs,  # type: ignore[arg-type]
++                    workflow_run_response=workflow_run_response,
++                    run_context=run_context,
++                    background_tasks=background_tasks,
++                    add_dependencies_to_context=resolved["add_dependencies_to_context"],
++                    add_session_state_to_context=resolved["add_session_state_to_context"],
++                    **kwargs,
++                ),
++                hooks,
++                background_tasks,
+             )
+ 
+     @overload
+@@ -11021,8 +11079,10 @@ class Workflow:
+         workflow_run_response.metrics = WorkflowMetrics(steps={})
+         workflow_run_response.metrics.start_timer()
+ 
++        # Pre-hooks run inside the executors, once the session is loaded; post-hooks after them
++        hooks = hook_args(self, run_context, inputs, workflow_run_response, is_continue=False)
+         if stream:
+-            return self._aexecute_stream(  # type: ignore
++            events = self._aexecute_stream(
+                 execution_input=inputs,
+                 workflow_run_response=workflow_run_response,
+                 session_id=session_id,
+@@ -11037,8 +11097,9 @@ class Workflow:
+                 add_session_state_to_context=resolved["add_session_state_to_context"],
+                 **kwargs,
+             )
++            return astream_with_hooks(self, events, hooks, background_tasks, pre=False)  # type: ignore
+         else:
+-            return self._aexecute(  # type: ignore
++            pending = self._aexecute(
+                 execution_input=inputs,
+                 workflow_run_response=workflow_run_response,
+                 session_id=session_id,
+@@ -11052,6 +11113,7 @@ class Workflow:
+                 add_session_state_to_context=resolved["add_session_state_to_context"],
+                 **kwargs,
+             )
++            return arun_with_hooks(self, pending, hooks, background_tasks, pre=False)  # type: ignore
+ 
+     def _prepare_steps(self):
+         """Prepare the steps for execution"""

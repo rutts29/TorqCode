@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): recording a single agent run, including every model and tool message before storage filtering, to a versioned JSON file, and playing it back later without calling the model, tools, hooks or database, with typed errors for corrupt, oversized or wrong-version files.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:43:03Z",
+ "answer": {
+  "duration_api_ms": 32741,
+  "stop_reason": "end_turn",
+  "session_id": "22cf7655-3b78-4f86-a4cf-2c1d312cb981",
+  "total_cost_usd": 0.0546609,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 494,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 5257,
+   "output_tokens_details": {
+    "thinking_tokens": 921
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 494,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 5257,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 494,
+    "webSearchRequests": 0,
+    "costUSD": 0.0546609,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 921,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 494,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "The Agno 3 internals are written from memory, so the integration hooks (`_run.py` call sites, `run_output_event_from_dict`, `RunOutput.from_dict`) may need small renames. The new module is self-contained.\n\n### `agno/run/recording.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport json\nimport os\nimport tempfile\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timezone\nfrom pathlib import Path\nfrom typing import Any, Dict, Iterator, List, Optional, Union\n\nfrom agno.exceptions import AgnoError\n\nRECORDING_FORMAT = \"agno.run-recording\"\nRECORDING_VERSION = 1\nDEFAULT_MAX_RECORDING_BYTES = 64 * 1024 * 1024  # 64 MiB\n\nPathLike = Union[str, \"os.PathLike[str]\"]\n\n\nclass RecordingError(AgnoError):\n    \"\"\"Base class for recording/replay failures.\"\"\"\n\n    def __init__(self, message: str, path: Optional[str] = None):\n        super().__init__(message)\n        self.path = path\n\n\nclass RecordingCorruptError(RecordingError):\n    \"\"\"File is unreadable, not valid JSON, or fails structural validation.\"\"\"\n\n\nclass RecordingTooLargeError(RecordingError):\n    \"\"\"File exceeds the allowed size.\"\"\"\n\n    def __init__(self, message: str, size: int, limit: int, path: Optional[str] = None):\n        super().__init__(message, path)\n        self.size = size\n        self.limit = limit\n\n\nclass RecordingVersionError(RecordingError):\n    \"\"\"File format version is not supported.\"\"\"\n\n    def __init__(self, message: str, found: Any, supported: int, path: Optional[str] = None):\n        super().__init__(message, path)\n        self.found = found\n        self.supported = supported\n\n\n@dataclass\nclass RunRecording:\n    run_id: str\n    input: Any\n    messages: List[Dict[str, Any]]  # every model/tool message, pre-storage-filtering\n    output: Dict[str, Any]  # RunOutput.to_dict()\n    events: List[Dict[str, Any]] = field(default_factory=list)\n    agent_id: Optional[str] = None\n    agent_name: Optional[str] = None\n    session_id: Optional[str] = None\n    model: Optional[str] = None\n    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())\n    version: int = RECORDING_VERSION\n\n    # ---- capture -------------------------------------------------------\n    @classmethod\n    def from_run_output(cls, run_output: Any, run_input: Any = None, agent: Any = None) -> \"RunRecording\":\n        \"\"\"Call BEFORE store_* filtering mutates run_output.messages.\"\"\"\n        messages = [m.to_dict() for m in (run_output.messages or [])]\n        events = [e.to_dict() for e in (getattr(run_output, \"events\", None) or [])]\n        if run_input is None:\n            run_input = getattr(run_output, \"input\", None)\n            run_input = run_input.to_dict() if hasattr(run_input, \"to_dict\") else run_input\n        model = getattr(run_output, \"model\", None)\n        return cls(\n            run_id=run_output.run_id,\n            input=run_input,\n            messages=messages,\n            output=run_output.to_dict(),\n            events=events,\n            agent_id=getattr(agent, \"id\", None) or getattr(run_output, \"agent_id\", None),\n            agent_name=getattr(agent, \"name\", None),\n            session_id=getattr(run_output, \"session_id\", None),\n            model=model,\n        )\n\n    # ---- (de)serialization --------------------------------------------\n    def to_dict(self) -> Dict[str, Any]:\n        return {\n            \"format\": RECORDING_FORMAT,\n            \"version\": self.version,\n            \"created_at\": self.created_at,\n            \"agent_id\": self.agent_id,\n            \"agent_name\": self.agent_name,\n            \"session_id\": self.session_id,\n            \"model\": self.model,\n            \"run_id\": self.run_id,\n            \"input\": self.input,\n            \"messages\": self.messages,\n            \"events\": self.events,\n            \"output\": self.output,\n        }\n\n    @classmethod\n    def from_dict(cls, data: Any, path: Optional[str] = None) -> \"RunRecording\":\n        if not isinstance(data, dict):\n            raise RecordingCorruptError(\"Recording root must be a JSON object\", path)\n        if data.get(\"format\") != RECORDING_FORMAT:\n            raise RecordingCorruptError(f\"Not an Agno recording (format={data.get('format')!r})\", path)\n        version = data.get(\"version\")\n        if isinstance(version, bool) or not isinstance(version, int):\n            raise RecordingCorruptError(\"Missing or invalid 'version'\", path)\n        if version != RECORDING_VERSION:\n            raise RecordingVersionError(\n                f\"Unsupported recording version {version}; this Agno supports {RECORDING_VERSION}\",\n                version,\n                RECORDING_VERSION,\n                path,\n            )\n        for key, typ in ((\"run_id\", str), (\"messages\", list), (\"events\", list), (\"output\", dict)):\n            if not isinstance(data.get(key), typ):\n                raise RecordingCorruptError(f\"Field '{key}' missing or not {typ.__name__}\", path)\n        if not all(isinstance(m, dict) for m in data[\"messages\"]):\n            raise RecordingCorruptError(\"'messages' must contain objects\", path)\n        if not all(isinstance(e, dict) for e in data[\"events\"]):\n            raise RecordingCorruptError(\"'events' must contain objects\", path)\n        return cls(\n            run_id=data[\"run_id\"],\n            input=data.get(\"input\"),\n            messages=data[\"messages\"],\n            output=data[\"output\"],\n            events=data[\"events\"],\n            agent_id=data.get(\"agent_id\"),\n            agent_name=data.get(\"agent_name\"),\n            session_id=data.get(\"session_id\"),\n            model=data.get(\"model\"),\n            created_at=data.get(\"created_at\") or \"\",\n            version=version,\n        )\n\n    # ---- replay --------------------------------------------------------\n    def to_run_output(self) -> Any:\n        \"\"\"Rebuild the RunOutput. No model, tool, hook or DB access.\"\"\"\n        from agno.models.message import Message\n        from agno.run.agent import RunOutput\n\n        try:\n            out = RunOutput.from_dict(dict(self.output))\n            out.messages = [Message.from_dict(m) for m in self.messages]\n        except Exception as e:  # malformed payloads inside a valid envelope\n            raise RecordingCorruptError(f\"Cannot rebuild run from recording: {e}\") from e\n        return out\n\n    def iter_events(self) -> Iterator[Any]:\n        from agno.run.agent import run_output_event_from_dict\n\n        for e in self.events:\n            try:\n                yield run_output_event_from_dict(e)\n            except Exception as ex:\n                raise RecordingCorruptError(f\"Cannot rebuild event: {ex}\") from ex\n\n\ndef save_recording(recording: RunRecording, path: PathLike, *, max_bytes: int = DEFAULT_MAX_RECORDING_BYTES) -> Path:\n    p = Path(path)\n    try:\n        payload = json.dumps(recording.to_dict(), ensure_ascii=False, default=str).encode(\"utf-8\")\n    except (TypeError, ValueError) as e:\n        raise RecordingError(f\"Run is not serializable: {e}\", str(p)) from e\n    if len(payload) > max_bytes:\n        raise RecordingTooLargeError(\n            f\"Recording is {len(payload)} bytes, limit {max_bytes}\", len(payload), max_bytes, str(p)\n        )\n    p.parent.mkdir(parents=True, exist_ok=True)\n    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=p.name + \".\", suffix=\".tmp\")\n    try:\n        with os.fdopen(fd, \"wb\") as f:\n            f.write(payload)\n        os.replace(tmp, p)  # atomic\n    except BaseException:\n        try:\n            os.unlink(tmp)\n        except OSError:\n            pass\n        raise\n    return p\n\n\ndef load_recording(path: PathLike, *, max_bytes: int = DEFAULT_MAX_RECORDING_BYTES) -> RunRecording:\n    p = Path(path)\n    try:\n        size = p.stat().st_size\n    except OSError as e:\n        raise RecordingError(f\"Cannot access recording: {e}\", str(p)) from e\n    if size > max_bytes:\n        raise RecordingTooLargeError(f\"Recording is {size} bytes, limit {max_bytes}\", size, max_bytes, str(p))\n    try:\n        with open(p, \"rb\") as f:\n            raw = f.read(max_bytes + 1)  # guards against file growing after stat\n    except OSError as e:\n        raise RecordingError(f\"Cannot read recording: {e}\", str(p)) from e\n    if len(raw) > max_bytes:\n        raise RecordingTooLargeError(f\"Recording exceeds limit {max_bytes}\", len(raw), max_bytes, str(p))\n    try:\n        data = json.loads(raw.decode(\"utf-8\"))\n    except (UnicodeDecodeError, ValueError, RecursionError) as e:\n        raise RecordingCorruptError(f\"Invalid JSON: {e}\", str(p)) from e\n    return RunRecording.from_dict(data, str(p))\n\n\ndef replay_run(path: PathLike, *, max_bytes: int = DEFAULT_MAX_RECORDING_BYTES) -> Any:\n    \"\"\"Return the recorded RunOutput.\"\"\"\n    return load_recording(path, max_bytes=max_bytes).to_run_output()\n\n\ndef replay_run_events(path: PathLike, *, max_bytes: int = DEFAULT_MAX_RECORDING_BYTES) -> Iterator[Any]:\n    \"\"\"Yield the recorded events (streaming replay). Load/validation errors raise on first next().\"\"\"\n    return load_recording(path, max_bytes=max_bytes).iter_events()\n```\n\n### `agno/exceptions.py` (unchanged)\n\nIt must already export `AgnoError`. If it does not in your version, add:\n\n```python\nclass AgnoError(Exception):\n    pass\n```\n\n### `agno/agent/agent.py` (changed)\n\n```python\nfrom pathlib import Path\nfrom typing import Union\n\nfrom agno.run.recording import (\n    DEFAULT_MAX_RECORDING_BYTES,\n    RunRecording,\n    replay_run,\n    replay_run_events,\n    save_recording,\n)\n\nclass Agent:\n    # new field\n    record_to: Optional[Union[str, Path]] = None  # default recording target for run()/arun()\n\n    # new methods\n    @staticmethod\n    def replay(path, *, stream: bool = False, max_bytes: int = DEFAULT_MAX_RECORDING_BYTES):\n        \"\"\"Play a recording back. Never touches model, tools, hooks, or db.\n        Static on purpose: no agent state is read.\"\"\"\n        return replay_run_events(path, max_bytes=max_bytes) if stream else replay_run(path, max_bytes=max_bytes)\n\n    def _write_recording(self, run_response, run_input, record_to) -> None:\n        target = record_to or self.record_to\n        if target is None:\n            return\n        save_recording(RunRecording.from_run_output(run_response, run_input, self), target)\n```\n\n### `agno/agent/_run.py` (changed: both sync/async, stream/non-stream paths)\n\n`run`, `arun` and their streaming variants gain `record_to: Optional[Union[str, Path]] = None`. The hook point is after the model/tool loop completes and before the `store_media` / `store_tool_messages` / `store_history_messages` cleanup and before the DB upsert:\n\n```python\n# ... model + tools finished, run_response.messages is complete and unfiltered ...\nagent._write_recording(run_response, run_input, record_to)   # <-- must precede the cleanup below\n\n_cleanup_and_store(agent, run_response=run_response, session=session)  # existing: filters, then saves to db\n```\n\nFor streaming, call it after the final `RunCompleted` event is appended to `run_response.events` and before cleanup. Because a recording is a diagnostic, wrap the call so write failures log a warning rather than failing the run. `RecordingTooLargeError` is the exception to that policy and should propagate if the user wants strictness.\n\n### Usage\n\n```python\nagent.run(\"hi\", record_to=\"runs/hi.json\")\n\nfrom agno.agent import Agent\nout = Agent.replay(\"runs/hi.json\")                      # RunOutput\nfor ev in Agent.replay(\"runs/hi.json\", stream=True): ... # events\n\nfrom agno.run.recording import RecordingCorruptError, RecordingTooLargeError, RecordingVersionError\n```",
+  "ttft_ms": 9241,
+  "type": "result",
+  "duration_ms": 32965,
+  "uuid": "09958d26-e16d-440e-b016-9df76bad0ac6",
+  "ttft_stream_ms": 1508,
+  "time_to_request_ms": 216,
+  "first_content_frame_ms": 1509,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

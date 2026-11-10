@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): letting one agent call several workflows as separate tools: an explicit tool name for the single-workflow toolkit that also renames its companion planning and review tools, and a toolkit holding many workflows that derives one tool name per workflow from its id or name, with shared planning and review tools.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:42:31Z",
+ "answer": {
+  "duration_api_ms": 33870,
+  "stop_reason": "end_turn",
+  "session_id": "409bd11c-7908-4010-b324-ede888f44cfa",
+  "total_cost_usd": 0.053060899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 504,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 5093,
+   "output_tokens_details": {
+    "thinking_tokens": 957
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 504,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 5093,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 504,
+    "webSearchRequests": 0,
+    "costUSD": 0.053060899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 957,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 504,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory of Agno's `WorkflowTools`, so check the `Toolkit` hooks (`register(function, name=...)`, `async_tools=[(fn, name)]`) against your installed version.\n\n### `agno/tools/workflow.py` (changed)\n\n```python\nimport json\nimport re\nfrom typing import Any, Callable, Dict, List, Optional\n\nfrom agno.tools import Toolkit\nfrom agno.utils.log import log_debug, logger\nfrom agno.workflow.workflow import Workflow\n\nDEFAULT_RUN_TOOL = \"run_workflow\"\n\n\ndef slugify_tool_name(value: str) -> str:\n    \"\"\"Turn an arbitrary id/name into a valid function name fragment.\"\"\"\n    slug = re.sub(r\"[^a-zA-Z0-9_]+\", \"_\", value).strip(\"_\").lower()\n    if not slug:\n        raise ValueError(f\"Cannot derive a tool name from {value!r}\")\n    if slug[0].isdigit():\n        slug = f\"w_{slug}\"\n    return slug\n\n\ndef _record(session_state: Optional[Dict[str, Any]], key: str, title: str, entry: Dict[str, Any]) -> None:\n    if session_state is None:\n        return\n    session_state.setdefault(key, []).append(entry)\n\n\ndef _fmt(result) -> str:\n    content = getattr(result, \"content\", result)\n    if content is None:\n        return \"\"\n    return content if isinstance(content, str) else json.dumps(content, default=str)\n\n\nclass _ThinkAnalyzeMixin:\n    \"\"\"Builds think/analyze callables under configurable names.\"\"\"\n\n    @staticmethod\n    def _make_think(label: str) -> Callable:\n        def think(session_state: Optional[Dict[str, Any]] = None, title: str = \"\", thought: str = \"\",\n                  action: Optional[str] = None, confidence: float = 0.8) -> str:\n            \"\"\"Use this to plan before running a workflow: what input to give it and why.\n\n            Args:\n                title: Short title of this reasoning step.\n                thought: Your reasoning about how to use the workflow.\n                action: What you will do next.\n                confidence: Confidence between 0.0 and 1.0.\n            \"\"\"\n            try:\n                entry = {\"title\": title, \"thought\": thought, \"action\": action, \"confidence\": confidence}\n                _record(session_state, f\"{label}_thoughts\", title, entry)\n                return f\"Thought recorded: {title}\"\n            except Exception as e:\n                logger.error(f\"Error in think: {e}\")\n                return f\"Error thinking: {e}\"\n\n        return think\n\n    @staticmethod\n    def _make_analyze(label: str) -> Callable:\n        def analyze(session_state: Optional[Dict[str, Any]] = None, title: str = \"\", result: str = \"\",\n                    analysis: str = \"\", next_action: str = \"continue\", confidence: float = 0.8) -> str:\n            \"\"\"Use this to review a workflow result and decide what to do next.\n\n            Args:\n                title: Short title of this analysis step.\n                result: The workflow result being reviewed.\n                analysis: Your assessment of the result.\n                next_action: One of 'continue', 'validate' or 'final_answer'.\n                confidence: Confidence between 0.0 and 1.0.\n            \"\"\"\n            try:\n                entry = {\"title\": title, \"result\": result, \"analysis\": analysis,\n                         \"next_action\": next_action, \"confidence\": confidence}\n                _record(session_state, f\"{label}_analysis\", title, entry)\n                return f\"Analysis recorded: {title}\"\n            except Exception as e:\n                logger.error(f\"Error in analyze: {e}\")\n                return f\"Error analyzing: {e}\"\n\n        return analyze\n\n    @staticmethod\n    def _make_run(workflow: Workflow, tool_name: str, async_mode: bool = False) -> Callable:\n        desc = workflow.description or f\"Run the '{workflow.name or workflow.id}' workflow.\"\n        doc = f\"{desc}\\n\\nArgs:\\n    input: The input to pass to the workflow.\"\n\n        if async_mode:\n            async def run_fn(session_state: Optional[Dict[str, Any]] = None, input: str = \"\") -> str:\n                try:\n                    log_debug(f\"Running workflow via tool {tool_name}\")\n                    return _fmt(await workflow.arun(input=input))\n                except Exception as e:\n                    logger.error(f\"Error running workflow: {e}\")\n                    return f\"Error running workflow: {e}\"\n        else:\n            def run_fn(session_state: Optional[Dict[str, Any]] = None, input: str = \"\") -> str:  # type: ignore\n                try:\n                    log_debug(f\"Running workflow via tool {tool_name}\")\n                    return _fmt(workflow.run(input=input))\n                except Exception as e:\n                    logger.error(f\"Error running workflow: {e}\")\n                    return f\"Error running workflow: {e}\"\n\n        run_fn.__name__ = tool_name\n        run_fn.__doc__ = doc\n        return run_fn\n\n\nclass WorkflowTools(Toolkit, _ThinkAnalyzeMixin):\n    \"\"\"Expose one workflow to an agent.\n\n    If `tool_name` is given, the run tool is `tool_name` and the companions are\n    `think_<tool_name>` and `analyze_<tool_name>`. Otherwise the defaults\n    `run_workflow`, `think` and `analyze` are used.\n    \"\"\"\n\n    def __init__(\n        self,\n        workflow: Workflow,\n        tool_name: Optional[str] = None,\n        enable_run_workflow: bool = True,\n        enable_think: bool = False,\n        enable_analyze: bool = False,\n        all: bool = False,\n        instructions: Optional[str] = None,\n        add_instructions: bool = True,\n        async_mode: bool = False,\n        **kwargs,\n    ):\n        self.workflow = workflow\n        self.tool_name = slugify_tool_name(tool_name) if tool_name else None\n        run_name = self.tool_name or DEFAULT_RUN_TOOL\n        think_name = f\"think_{self.tool_name}\" if self.tool_name else \"think\"\n        analyze_name = f\"analyze_{self.tool_name}\" if self.tool_name else \"analyze\"\n        label = self.tool_name or \"workflow\"\n\n        if instructions is None:\n            instructions = self._default_instructions(run_name, think_name, analyze_name,\n                                                      enable_think or all, enable_analyze or all)\n\n        tools: List[Callable] = []\n        async_tools: List[tuple] = []\n        if enable_think or all:\n            fn = self._make_think(label)\n            fn.__name__ = think_name\n            tools.append(fn)\n            async_tools.append((fn, think_name))\n        if enable_run_workflow or all:\n            tools.append(self._make_run(workflow, run_name))\n            async_tools.append((self._make_run(workflow, run_name, async_mode=True), run_name))\n        if enable_analyze or all:\n            fn = self._make_analyze(label)\n            fn.__name__ = analyze_name\n            tools.append(fn)\n            async_tools.append((fn, analyze_name))\n\n        super().__init__(\n            name=run_name,\n            tools=[] if async_mode else tools,\n            async_tools=async_tools if async_mode else None,\n            instructions=instructions,\n            add_instructions=add_instructions,\n            **kwargs,\n        )\n        if async_mode:\n            self.async_functions  # populated by Toolkit from async_tools\n\n    @staticmethod\n    def _default_instructions(run: str, think: str, analyze: str, t: bool, a: bool) -> str:\n        lines = [f\"Use `{run}` to run the workflow with an `input` string.\"]\n        if t:\n            lines.insert(0, f\"Call `{think}` first to plan the input.\")\n        if a:\n            lines.append(f\"After each run, call `{analyze}` to review the result before answering.\")\n        return \"\\n\".join(lines)\n```\n\n### `agno/tools/multi_workflow.py` (new)\n\n```python\nfrom typing import Callable, Dict, List, Optional, Sequence\n\nfrom agno.tools import Toolkit\nfrom agno.tools.workflow import DEFAULT_RUN_TOOL, _ThinkAnalyzeMixin, slugify_tool_name\nfrom agno.workflow.workflow import Workflow\n\n\nclass MultiWorkflowTools(Toolkit, _ThinkAnalyzeMixin):\n    \"\"\"Expose many workflows to one agent.\n\n    Each workflow gets its own tool, named `run_<slug>` where slug comes from\n    `workflow.id` (preferred) or `workflow.name`. `tool_names` can override\n    the mapping by workflow index or id. `think` and `analyze` are shared.\n    \"\"\"\n\n    def __init__(\n        self,\n        workflows: Sequence[Workflow],\n        tool_names: Optional[Dict[str, str]] = None,\n        prefix: str = \"run_\",\n        enable_think: bool = False,\n        enable_analyze: bool = False,\n        all: bool = False,\n        instructions: Optional[str] = None,\n        add_instructions: bool = True,\n        async_mode: bool = False,\n        **kwargs,\n    ):\n        if not workflows:\n            raise ValueError(\"MultiWorkflowTools requires at least one workflow\")\n\n        self.workflows: Dict[str, Workflow] = {}\n        overrides = tool_names or {}\n        used: set = set()\n\n        tools: List[Callable] = []\n        async_tools: List[tuple] = []\n\n        for idx, wf in enumerate(workflows):\n            source = wf.id or wf.name\n            if not source and str(idx) not in overrides:\n                raise ValueError(f\"Workflow at index {idx} has no id or name; provide tool_names\")\n            raw = overrides.get(wf.id or \"\") or overrides.get(str(idx)) or f\"{prefix}{slugify_tool_name(source)}\"\n            name = slugify_tool_name(raw)\n            base, n = name, 2\n            while name in used or name in (\"think\", \"analyze\"):\n                name = f\"{base}_{n}\"\n                n += 1\n            used.add(name)\n            self.workflows[name] = wf\n            tools.append(self._make_run(wf, name))\n            async_tools.append((self._make_run(wf, name, async_mode=True), name))\n\n        if enable_think or all:\n            fn = self._make_think(\"workflow\")\n            tools.insert(0, fn)\n            async_tools.insert(0, (fn, \"think\"))\n        if enable_analyze or all:\n            fn = self._make_analyze(\"workflow\")\n            tools.append(fn)\n            async_tools.append((fn, \"analyze\"))\n\n        if instructions is None:\n            listing = \"\\n\".join(\n                f\"- `{n}`: {w.description or w.name or w.id}\" for n, w in self.workflows.items()\n            )\n            instructions = \"Available workflows (each takes an `input` string):\\n\" + listing\n            if enable_think or all:\n                instructions += \"\\nCall `think` to plan which workflow to run.\"\n            if enable_analyze or all:\n                instructions += \"\\nCall `analyze` to review results before answering.\"\n\n        super().__init__(\n            name=\"multi_workflow_tools\",\n            tools=[] if async_mode else tools,\n            async_tools=async_tools if async_mode else None,\n            instructions=instructions,\n            add_instructions=add_instructions,\n            **kwargs,\n        )\n```\n\n### `agno/tools/__init__.py` (export, if applicable)\n\n```python\nfrom agno.tools.multi_workflow import MultiWorkflowTools  # noqa: F401\n```\n\n### Usage\n\n```python\nagent = Agent(tools=[\n    WorkflowTools(research_wf, tool_name=\"research\", enable_think=True, enable_analyze=True),\n    # -> research, think_research, analyze_research\n])\n\nagent = Agent(tools=[MultiWorkflowTools([research_wf, report_wf], all=True)])\n# -> run_research, run_report, think, analyze\n```\n\nCaveats: I trimmed the `Toolkit` async wiring, so the stray `self.async_functions` line in `WorkflowTools.__init__` should be removed if your `Toolkit` already builds it from `async_tools`. Also, `_make_run` and the think/analyze factories set `__name__` and `__doc__` so Agno derives the schema from them. If your version reads names only from `register(..., name=)`, switch to that.",
+  "ttft_ms": 11825,
+  "type": "result",
+  "duration_ms": 34026,
+  "uuid": "d0f2806d-1d6f-4f15-aa00-61a541d9395b",
+  "ttft_stream_ms": 2380,
+  "time_to_request_ms": 151,
+  "first_content_frame_ms": 2381,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

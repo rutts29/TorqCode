@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): hooks at the boundary of a multi-step workflow: functions run before the first step and after the run finishes or pauses, receiving only the arguments they name, run again when a paused human-in-the-loop run is resumed with a flag telling them it is a resume, with check errors stopping the run.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:43:31Z",
+ "answer": {
+  "duration_api_ms": 22240,
+  "stop_reason": "end_turn",
+  "session_id": "5b19d544-0c98-4ed6-9662-215f1e238f0d",
+  "total_cost_usd": 0.03647689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 508,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3433,
+   "output_tokens_details": {
+    "thinking_tokens": 1030
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 508,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3433,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 508,
+    "webSearchRequests": 0,
+    "costUSD": 0.03647689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1030,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 508,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm working from memory, so internal method names in `Workflow` (`_execute`, `_continue_execute`, etc.) are my best recollection. Adjust them to the real ones.\n\n### `agno/workflow/hooks.py` (new)\n\n```python\nimport inspect\nfrom typing import Any, Callable, Dict, List, Optional\n\nfrom agno.exceptions import InputCheckError, OutputCheckError\nfrom agno.utils.log import log_error, log_exception\n\nWorkflowHook = Callable[..., Any]\n\n\ndef filter_hook_args(hook: WorkflowHook, available: Dict[str, Any]) -> Dict[str, Any]:\n    \"\"\"Pass only the arguments the hook names (all of them if it takes **kwargs).\"\"\"\n    params = inspect.signature(hook).parameters\n    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):\n        return dict(available)\n    return {k: v for k, v in available.items() if k in params}\n\n\ndef run_hooks(hooks: Optional[List[WorkflowHook]], available: Dict[str, Any]) -> None:\n    \"\"\"Sync execution. InputCheckError/OutputCheckError propagate and stop the run;\n    any other exception is logged and the run continues.\"\"\"\n    for hook in hooks or []:\n        if inspect.iscoroutinefunction(hook):\n            raise ValueError(f\"Async hook '{hook.__name__}' cannot be used with a sync run. Use arun().\")\n        try:\n            hook(**filter_hook_args(hook, available))\n        except (InputCheckError, OutputCheckError):\n            raise\n        except Exception as e:\n            log_error(f\"Workflow hook '{getattr(hook, '__name__', hook)}' failed: {e}\")\n            log_exception(e)\n\n\nasync def arun_hooks(hooks: Optional[List[WorkflowHook]], available: Dict[str, Any]) -> None:\n    for hook in hooks or []:\n        try:\n            kwargs = filter_hook_args(hook, available)\n            if inspect.iscoroutinefunction(hook):\n                await hook(**kwargs)\n            else:\n                hook(**kwargs)\n        except (InputCheckError, OutputCheckError):\n            raise\n        except Exception as e:\n            log_error(f\"Workflow hook '{getattr(hook, '__name__', hook)}' failed: {e}\")\n            log_exception(e)\n```\n\n### `agno/workflow/workflow.py` (changed)\n\n```python\nfrom agno.exceptions import InputCheckError, OutputCheckError\nfrom agno.run.base import RunStatus\nfrom agno.workflow.hooks import WorkflowHook, run_hooks, arun_hooks\n\n\n@dataclass\nclass Workflow:\n    # ... existing fields ...\n\n    # Run before the first step (and again on resume of a paused run)\n    pre_hooks: Optional[List[WorkflowHook]] = None\n    # Run after the run completes, errors, or pauses (and again after a resumed run ends/pauses)\n    post_hooks: Optional[List[WorkflowHook]] = None\n\n    # ---- hook plumbing -------------------------------------------------\n    def _hook_args(\n        self,\n        run_output: \"WorkflowRunOutput\",\n        run_context: \"RunContext\",\n        session: \"WorkflowSession\",\n        *,\n        is_resume: bool,\n        debug_mode: Optional[bool] = None,\n    ) -> Dict[str, Any]:\n        return {\n            \"workflow\": self,\n            \"run_output\": run_output,\n            \"run_input\": run_output.input,\n            \"run_context\": run_context,\n            \"session\": session,\n            \"session_state\": run_context.session_state,\n            \"session_id\": session.session_id,\n            \"user_id\": run_context.user_id,\n            \"debug_mode\": debug_mode if debug_mode is not None else self.debug_mode,\n            \"is_resume\": is_resume,\n        }\n\n    def _fail_on_check(self, run_output: \"WorkflowRunOutput\", e: Exception) -> \"WorkflowRunOutput\":\n        run_output.status = RunStatus.error\n        run_output.content = str(e)\n        return run_output\n\n    def _execute_with_hooks(self, run_output, run_context, session, *, is_resume: bool = False, **kwargs):\n        args = self._hook_args(run_output, run_context, session, is_resume=is_resume)\n        try:\n            run_hooks(self.pre_hooks, args)\n        except (InputCheckError, OutputCheckError) as e:\n            return self._fail_on_check(run_output, e)  # steps never start; post_hooks skipped\n\n        try:\n            # existing step loop; on resume it continues from the paused step\n            run_output = (\n                self._continue_execute(run_output, run_context, session, **kwargs)\n                if is_resume\n                else self._execute(run_output, run_context, session, **kwargs)\n            )\n        finally:\n            pass  # status (completed / error / paused / cancelled) is already set on run_output\n\n        # Runs for completed, error and paused outcomes\n        args[\"run_output\"] = run_output\n        try:\n            run_hooks(self.post_hooks, args)\n        except (InputCheckError, OutputCheckError) as e:\n            return self._fail_on_check(run_output, e)\n        return run_output\n\n    async def _aexecute_with_hooks(self, run_output, run_context, session, *, is_resume: bool = False, **kwargs):\n        args = self._hook_args(run_output, run_context, session, is_resume=is_resume)\n        try:\n            await arun_hooks(self.pre_hooks, args)\n        except (InputCheckError, OutputCheckError) as e:\n            return self._fail_on_check(run_output, e)\n\n        run_output = (\n            await self._acontinue_execute(run_output, run_context, session, **kwargs)\n            if is_resume\n            else await self._aexecute(run_output, run_context, session, **kwargs)\n        )\n\n        args[\"run_output\"] = run_output\n        try:\n            await arun_hooks(self.post_hooks, args)\n        except (InputCheckError, OutputCheckError) as e:\n            return self._fail_on_check(run_output, e)\n        return run_output\n\n    # ---- call sites ----------------------------------------------------\n    # run()/arun():          self._execute_with_hooks(..., is_resume=False)\n    # continue_run()/acontinue_run() (HITL resume):\n    #                        self._execute_with_hooks(..., is_resume=True)\n```\n\nFor streaming runs, call the same `run_hooks`/`arun_hooks` at the same two points inside the generator. On a check error, yield a `WorkflowErrorEvent` carrying `str(e)` and stop.\n\n### Usage\n\n```python\nfrom agno.exceptions import InputCheckError, CheckTrigger\n\ndef validate(run_input, is_resume: bool):\n    if not is_resume and not run_input:\n        raise InputCheckError(\"Empty input\", check_trigger=CheckTrigger.INPUT_NOT_ALLOWED)\n\ndef audit(run_output, session_state):\n    print(run_output.status)\n\nwf = Workflow(name=\"wf\", steps=[...], pre_hooks=[validate], post_hooks=[audit])\n```",
+  "ttft_ms": 9107,
+  "type": "result",
+  "duration_ms": 22361,
+  "uuid": "6869b27a-a21f-4d2e-9239-435dd0f54764",
+  "ttft_stream_ms": 1118,
+  "time_to_request_ms": 119,
+  "first_content_frame_ms": 1118,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

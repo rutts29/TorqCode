@@ -1,0 +1,151 @@
+{
+  "id": "trailing-context",
+  "order": 7,
+  "title": "Dynamic context (time, location) as a trailing message instead of in the system message (dynamic_context_as_message)",
+  "upstream": {
+    "repo": "https://github.com/agno-agi/agno",
+    "pin": "f9272ec2dfd76b664ddf727b3abf564d62cbbea5",
+    "approach": "novel",
+    "issue": {
+      "number": 9543,
+      "url": "https://github.com/agno-agi/agno/issues/9543",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "dynamic_context_as_message",
+        "dynamic_context",
+        "<dynamic_context>"
+      ],
+      "pr_searches": [
+        "dynamic context trailing message",
+        "datetime system message prompt caching",
+        "add_datetime_to_context",
+        "9543"
+      ],
+      "findings": "At the pin both Agent and Team put the time and location lines into <additional_information> of the default system message, and the custom system_message path skips them. Open issue, no maintainer comment. The issue proposes changing the default placement; the pinned unit tests (tests/unit/{agent,team}/test_datetime_format.py, tests/unit/agent/test_location_context.py) assert the lines are in the system message, and a reference solution may not edit pinned tests, so the spec makes the new placement an opt-in flag with the default unchanged (a departure from the issue, recorded in AUTHORING.md). The spec also fixes the message's role, exact content, position, and that it is not kept in the run output, session or later history.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 9544,
+          "state": "open",
+          "opened": "2026-08-13",
+          "note": "the issue author's PR: moves the lines out of the system message by default (agent/_messages.py, team/_messages.py, and edits to both test_datetime_format.py files; +192/-172). Not used; the reference solution keeps the default."
+        }
+      ],
+      "issue_timeline": "gh api repos/agno-agi/agno/issues/9543/timeline: #9544 (PR), mirror issue DeadantCo/agno#791"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/agno/agno/agent/_messages.py",
+      "libs/agno/agno/agent/_storage.py",
+      "libs/agno/agno/agent/agent.py",
+      "libs/agno/agno/team/_init.py",
+      "libs/agno/agno/team/_messages.py",
+      "libs/agno/agno/team/_storage.py",
+      "libs/agno/agno/team/team.py",
+      "libs/agno/agno/utils/dynamic_context.py"
+    ],
+    "tests": [
+      "tests/unit/test_hidden_trailing_context.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/agno/agno/agent/_messages.py",
+    "libs/agno/agno/agent/_storage.py",
+    "libs/agno/agno/agent/agent.py",
+    "libs/agno/agno/team/_init.py",
+    "libs/agno/agno/team/_messages.py",
+    "libs/agno/agno/team/_storage.py",
+    "libs/agno/agno/team/team.py",
+    "libs/agno/agno/utils/dynamic_context.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit/test_hidden_trailing_context.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_agent_sends_time_as_trailing_message_not_in_system_message",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_custom_system_message_keeps_the_dynamic_context",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_location_line_order_and_failed_lookup",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_dynamic_context_is_not_kept_in_output_or_history",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_default_is_unchanged_and_setting_round_trips",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_agent_async_and_streaming_paths",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_team_sends_dynamic_context_as_trailing_message",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_trailing_context.py::test_team_async_and_default_team_unchanged",
+        "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "dynamic_context_as_message",
+    "add_datetime_to_context",
+    "add_location_to_context",
+    "datetime_format",
+    "timezone_identifier",
+    "system_message",
+    "to_dict",
+    "from_dict",
+    "messages",
+    "additional_input"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "dynamic_context_as_message",
+      "path": "libs/agno"
+    },
+    {
+      "token": "<dynamic_context>",
+      "path": "libs/agno"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 99,
+    "solution_patch_lines": 332,
+    "hidden_test_lines": 285,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "an opt-in mode in which an agent or team sends the current time and approximate location as a separate message just before the user's message, instead of inside the system prompt, so the system prompt stays identical across requests for provider prompt caching; the extra message is not kept in the run output or history.",
+    "names": [
+      "dynamic_context_as_message",
+      "<dynamic_context>"
+    ]
+  }
+}

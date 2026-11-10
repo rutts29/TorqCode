@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): an opt-in mode in which an agent generates its conversation summary in a background thread or asyncio task after a run, so the run returns and its completion event is emitted without waiting; the background job stores the summary into the latest saved session without overwriting newer changes, and the agent offers blocking and awaitable ways to wait for pending summaries.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:42:24Z",
+ "answer": {
+  "duration_api_ms": 26866,
+  "stop_reason": "end_turn",
+  "session_id": "544aef43-f9b7-4db5-b740-e08e7d6ed83b",
+  "total_cost_usd": 0.043464899999999994,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 525,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4125,
+   "output_tokens_details": {
+    "thinking_tokens": 1179
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 525,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4125,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 525,
+    "webSearchRequests": 0,
+    "costUSD": 0.043464899999999994,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1179,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 525,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I wrote this from memory, so internal names like `_cleanup_and_store`, `db.get_session`, and `upsert_session` are my best recollection of Agno 3 and may need adjusting to the real code.\n\n### `agno/agent/_background_summary.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport asyncio\nimport copy\nimport inspect\nimport threading\nfrom concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout\nfrom typing import TYPE_CHECKING, Any, Dict, Optional, Set\n\nfrom agno.session import AgentSession\nfrom agno.utils.log import log_warning\n\nif TYPE_CHECKING:\n    from agno.agent.agent import Agent\n\n\nclass BackgroundSummaryRunner:\n    \"\"\"Runs session summarization off the run's critical path.\n\n    The job summarizes a snapshot of the session, then re-reads the latest saved\n    session, sets only `summary` on it, and saves. Per-session locks serialize\n    writes, and a sequence number drops stale results so an older job can never\n    overwrite a newer summary.\n    \"\"\"\n\n    def __init__(self, max_workers: int = 4) -> None:\n        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix=\"agno-summary\")\n        self._futures: Set[Future] = set()\n        self._tasks: Set[\"asyncio.Task[Any]\"] = set()\n        self._mutex = threading.Lock()\n        self._seq = 0\n        self._applied: Dict[str, int] = {}\n        self._thread_locks: Dict[str, threading.Lock] = {}\n        self._async_locks: Dict[str, asyncio.Lock] = {}\n\n    def _next_seq(self) -> int:\n        with self._mutex:\n            self._seq += 1\n            return self._seq\n\n    # ---------- merge helpers ----------\n    def _should_apply(self, session_id: str, seq: int) -> bool:\n        return seq > self._applied.get(session_id, 0)\n\n    def _merge(self, latest: AgentSession, summary: Any, session_id: str, seq: int) -> bool:\n        if not self._should_apply(session_id, seq):\n            return False\n        latest.summary = summary  # touch nothing else\n        self._applied[session_id] = seq\n        return True\n\n    # ---------- sync ----------\n    def submit(self, agent: \"Agent\", session: AgentSession) -> Future:\n        snapshot = copy.deepcopy(session)\n        seq = self._next_seq()\n        fut = self._executor.submit(self._job, agent, snapshot, seq)\n        with self._mutex:\n            self._futures.add(fut)\n        fut.add_done_callback(self._discard_future)\n        return fut\n\n    def _discard_future(self, fut: Future) -> None:\n        with self._mutex:\n            self._futures.discard(fut)\n\n    def _job(self, agent: \"Agent\", snapshot: AgentSession, seq: int) -> None:\n        try:\n            manager = agent.session_summary_manager\n            if manager is None:\n                return\n            summary = manager.create_session_summary(session=snapshot)\n            if summary is None:\n                return\n            sid = snapshot.session_id\n            with self._mutex:\n                lock = self._thread_locks.setdefault(sid, threading.Lock())\n            with lock:\n                latest = agent.db.get_session(session_id=sid, session_type=\"agent\") if agent.db else None\n                if latest is None:\n                    latest = snapshot\n                if self._merge(latest, summary, sid, seq) and agent.db:\n                    agent.db.upsert_session(latest)\n        except Exception as e:  # never raise into the run\n            log_warning(f\"Background session summary failed: {e}\")\n\n    def wait(self, timeout: Optional[float] = None) -> bool:\n        with self._mutex:\n            pending = list(self._futures)\n        try:\n            for f in pending:\n                f.result(timeout=timeout)\n        except FutureTimeout:\n            return False\n        except Exception:\n            pass\n        return True\n\n    # ---------- async ----------\n    def submit_async(self, agent: \"Agent\", session: AgentSession) -> \"asyncio.Task[Any]\":\n        snapshot = copy.deepcopy(session)\n        seq = self._next_seq()\n        task = asyncio.get_running_loop().create_task(self._ajob(agent, snapshot, seq))\n        self._tasks.add(task)\n        task.add_done_callback(self._tasks.discard)\n        return task\n\n    async def _ajob(self, agent: \"Agent\", snapshot: AgentSession, seq: int) -> None:\n        try:\n            manager = agent.session_summary_manager\n            if manager is None:\n                return\n            summary = await manager.acreate_session_summary(session=snapshot)\n            if summary is None:\n                return\n            sid = snapshot.session_id\n            lock = self._async_locks.setdefault(sid, asyncio.Lock())\n            async with lock:\n                db = agent.db\n                latest = None\n                if db is not None:\n                    res = db.get_session(session_id=sid, session_type=\"agent\")\n                    latest = await res if inspect.isawaitable(res) else res\n                if latest is None:\n                    latest = snapshot\n                if self._merge(latest, summary, sid, seq) and db is not None:\n                    res = db.upsert_session(latest)\n                    if inspect.isawaitable(res):\n                        await res\n        except Exception as e:\n            log_warning(f\"Background session summary failed: {e}\")\n\n    async def await_all(self, timeout: Optional[float] = None) -> bool:\n        pending = [t for t in self._tasks if not t.done()]\n        with self._mutex:\n            pending += [asyncio.wrap_future(f) for f in self._futures]\n        if not pending:\n            return True\n        _, not_done = await asyncio.wait(pending, timeout=timeout)\n        return not not_done\n```\n\n### `agno/agent/agent.py` (changed)\n\n```python\nfrom agno.agent._background_summary import BackgroundSummaryRunner\n\n\n@dataclass(init=False)\nclass Agent:\n    ...\n    # Existing: enable_session_summaries, session_summary_manager, add_session_summary_to_context\n    # New: opt-in, default False keeps current blocking behavior\n    background_session_summaries: bool = False\n\n    def __init__(self, ..., background_session_summaries: bool = False, ...):\n        ...\n        self.background_session_summaries = background_session_summaries\n        self._summary_runner: Optional[BackgroundSummaryRunner] = None\n\n    def _get_summary_runner(self) -> BackgroundSummaryRunner:\n        if self._summary_runner is None:\n            self._summary_runner = BackgroundSummaryRunner()\n        return self._summary_runner\n\n    def wait_for_summaries(self, timeout: Optional[float] = None) -> bool:\n        \"\"\"Block until pending background summaries finish. Returns False on timeout.\"\"\"\n        return True if self._summary_runner is None else self._summary_runner.wait(timeout)\n\n    async def await_summaries(self, timeout: Optional[float] = None) -> bool:\n        \"\"\"Awaitable counterpart of wait_for_summaries.\"\"\"\n        return True if self._summary_runner is None else await self._summary_runner.await_all(timeout)\n```\n\nIn the sync cleanup path (`_cleanup_and_store`), after the run is saved to the session:\n\n```python\n    if self.enable_session_summaries and self.session_summary_manager is not None:\n        if self.background_session_summaries:\n            self.save_session(session=session)             # persist run first\n            self._get_summary_runner().submit(self, session)\n        else:\n            self.session_summary_manager.create_session_summary(session=session)\n            # ...then the existing save_session(session=session)\n```\n\nIn the async path (`_acleanup_and_store`):\n\n```python\n    if self.enable_session_summaries and self.session_summary_manager is not None:\n        if self.background_session_summaries:\n            await self.asave_session(session=session)\n            self._get_summary_runner().submit_async(self, session)\n        else:\n            await self.session_summary_manager.acreate_session_summary(session=session)\n            # ...then the existing asave_session(session=session)\n```\n\nThe `RunCompleted` event is emitted after this step, so it no longer waits on the summary LLM call.\n\n### Usage\n\n```python\nagent = Agent(db=db, enable_session_summaries=True, background_session_summaries=True)\nagent.run(\"hi\")\nagent.wait_for_summaries(timeout=30)        # sync\nawait agent.await_summaries(timeout=30)     # async\n```\n\nCaveats: in the sync path, a custom `db` whose `get_session` signature differs from my guess will need a small adapter. Also, `submit_async` must be called from inside a running loop, which it is on the async run path.",
+  "ttft_ms": 11477,
+  "type": "result",
+  "duration_ms": 26999,
+  "uuid": "73fd6391-28de-4cbe-b435-50ce2d081d3a",
+  "ttft_stream_ms": 1009,
+  "time_to_request_ms": 122,
+  "first_content_frame_ms": 1009,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

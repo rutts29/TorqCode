@@ -1,0 +1,76 @@
+{
+  "title": "Opt-in failure when an output_schema reply does not parse (on_output_parse_error, OutputParseError)",
+  "issue": {
+    "number": 10752,
+    "url": "https://github.com/agno-agi/agno/issues/10752",
+    "labels": []
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "OutputParseError",
+      "on_output_parse_error"
+    ],
+    "pr_searches": [
+      "output_schema parse failure",
+      "structured output parse error",
+      "OutputParseError",
+      "10752"
+    ],
+    "findings": "At the pin a reply that does not parse into output_schema leaves the run COMPLETED with the raw string and a warning log, for Agent and Team. Open issue, no maintainer comment; the author left the flag's name to the maintainers and offered both outcomes (typed error, or RunStatus.error with the parse error in the output). The spec takes both as one three-valued setting, fixes the exception's name, attributes and message prefix, counts empty and None replies and dict-schema replies as failures, and routes the failure through the run's existing error handling so retries fire. Covers Agent run, arun, continue_run and acontinue_run, streaming or not, and Team run and arun, streaming or not. Not covered: Team continue_run, because at the pin a continued team run is never converted to output_schema (its run context carries no schema), so there is no parse to fail, and the fallback-model side of the issue, which the author themself scoped out (#8630).",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 10782,
+        "state": "open",
+        "opened": "2026-10-03",
+        "note": "[feat] Add opt-in structured output parse failure reporting (agent and team _response/_run/_storage, exceptions.py; +1559/-32). Not read beyond its file list."
+      }
+    ],
+    "issue_timeline": "gh api repos/agno-agi/agno/issues/10752/timeline: #10782 (PR)"
+  },
+  "source_files_expected": [
+    "libs/agno/agno/agent/_response.py",
+    "libs/agno/agno/agent/_run.py",
+    "libs/agno/agno/team/_response.py",
+    "libs/agno/agno/team/_run.py",
+    "libs/agno/agno/exceptions.py",
+    "libs/agno/agno/agent/agent.py",
+    "libs/agno/agno/team/team.py"
+  ],
+  "interface": [
+    "OutputParseError",
+    "on_output_parse_error",
+    "content",
+    "schema_name",
+    "output_schema",
+    "parse_response",
+    "retries",
+    "delay_between_retries",
+    "get_last_run_output",
+    "status",
+    "content_type",
+    "messages"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "OutputParseError",
+      "libs/agno"
+    ],
+    [
+      "on_output_parse_error",
+      "libs/agno"
+    ]
+  ],
+  "expect_on_trunk": "unexpected keyword argument 'on_output_parse_error'|cannot import name 'OutputParseError'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {
+    "description": "an opt-in setting on agents and teams that turns a reply which does not parse into the requested structured-output schema into a failed run or a typed exception, instead of a completed run carrying the raw string, with retries applying to it.",
+    "names": [
+      "OutputParseError",
+      "on_output_parse_error",
+      "schema_name"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Workflow pre_hooks / post_hooks, also run on continue_run (is_continue)",
+  "issue": {"number": 9298, "url": "https://github.com/agno-agi/agno/issues/9298", "labels": []},
+  "novelty": {
+    "grep_at_pin": ["pre_hooks / post_hooks in libs/agno/agno/workflow/ (absent)", "is_continue (absent from the package)"],
+    "pr_searches": ["workflow pre_hooks", "workflow post_hooks", "workflow hooks continue_run", "workflow_pre_hooks", "9298"],
+    "findings": "At the pin Workflow has no hook surface; only _run_hooks_in_background / propagate_run_hooks_in_background, which forward a flag to step agents. Open issue, no maintainer comment, no PR for it. The task is the issue's parts 1 and 2 (instance-level hooks with Agent semantics; the same hooks on continue_run / acontinue_run with an is_continue signal). Part 3 (AgentOS-level workflow_pre_hooks / workflow_post_hooks merged at resolution and from_dict time) is cut: it needs a running AgentOS and its HTTP routes. Also cut: workflow-agent mode (agent=) and background / websocket runs, which run through AgentOS-shaped paths. The spec fixes what the issue left open: the hook argument set (by name, as Agent), timing on streams (pre before the first step, post after the last event), that post-hooks run on a paused run, that a rejected continue runs no hooks, that a pre-hook's input change is recorded on run_output.input, and no new events.",
+    "attempts": [
+      {"kind": "pr", "number": 9102, "state": "open", "opened": "2026-07-22", "note": "for sibling issue #9084 (pre-hooks on Agent/Team continue_run); no workflow file. Pattern only."},
+      {"kind": "pr", "number": 9085, "state": "closed", "opened": "2026-07-21", "note": "for sibling issue #9084 (Agent/Team continue_run pre-hooks), closed unmerged; no workflow file."}
+    ],
+    "issue_timeline": "gh api repos/agno-agi/agno/issues/9298/timeline: #9084 (issue), mirror issue DeadantCo/agno#722. No PR references #9298."
+  },
+  "source_files_expected": ["libs/agno/agno/workflow/workflow.py"],
+  "interface": ["pre_hooks", "post_hooks", "workflow", "run_context", "session_state", "dependencies", "metadata", "run_id", "session_id", "user_id", "run_input", "run_output", "is_continue", "continue_run", "acontinue_run", "background_tasks", "add_task", "run_in_background", "hook", "InputCheckError", "OutputCheckError", "WorkflowExecutionInput", "input", "additional_data"],
+  "modules": [],
+  "leak": [["is_continue", "libs/agno/agno"]],
+  "expect_on_trunk": "unexpected keyword argument '(pre|post)_hooks'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {"description": "hooks at the boundary of a multi-step workflow: functions run before the first step and after the run finishes or pauses, receiving only the arguments they name, run again when a paused human-in-the-loop run is resumed with a flag telling them it is a resume, with check errors stopping the run.",
+            "names": ["pre_hooks", "post_hooks", "is_continue"]}
+}

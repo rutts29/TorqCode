@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): an opt-in setting on agents and teams that turns a reply which does not parse into the requested structured-output schema into a failed run or a typed exception, instead of a completed run carrying the raw string, with retries applying to it.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:42:24Z",
+ "answer": {
+  "duration_api_ms": 21562,
+  "stop_reason": "end_turn",
+  "session_id": "364c3f4f-5221-40ff-8ee4-86bbee849af6",
+  "total_cost_usd": 0.0323629,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 487,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3030,
+   "output_tokens_details": {
+    "thinking_tokens": 903
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 487,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3030,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 487,
+    "webSearchRequests": 0,
+    "costUSD": 0.0323629,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 903,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 487,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm writing this from memory, so the hook points (`_parse_response_model`, the retry loop) and some internal names are approximations of Agno's layout and may need adjusting to the real code.\n\n**`agno/exceptions.py`** (add)\n```python\nclass StructuredOutputError(AgnoError):\n    \"\"\"Model reply could not be parsed into the requested output_schema.\"\"\"\n\n    def __init__(\n        self,\n        message: str,\n        *,\n        schema: Optional[type] = None,\n        raw_content: Optional[str] = None,\n        validation_error: Optional[Exception] = None,\n        run_id: Optional[str] = None,\n    ):\n        super().__init__(message, status_code=422)\n        self.type = \"structured_output_error\"\n        self.schema = schema\n        self.raw_content = raw_content\n        self.validation_error = validation_error\n        self.run_id = run_id\n```\n\n**`agno/utils/structured_output.py`** (new)\n```python\nfrom typing import Any, Literal, Optional, Type\n\nfrom pydantic import BaseModel, ValidationError\n\nfrom agno.exceptions import StructuredOutputError\nfrom agno.utils.log import log_warning\n\nOutputParseFailure = Literal[\"ignore\", \"fail\", \"raise\"]\n\n\ndef enforce_structured_output(\n    content: Any,\n    output_schema: Optional[Type[BaseModel]],\n    mode: OutputParseFailure,\n    run_id: Optional[str] = None,\n) -> Any:\n    \"\"\"Return content if it is an instance of output_schema.\n\n    On mismatch: \"ignore\" keeps legacy behaviour (warn, return raw);\n    \"fail\"/\"raise\" raise StructuredOutputError so the retry loop sees it.\n    \"\"\"\n    if output_schema is None or isinstance(content, output_schema):\n        return content\n\n    cause: Optional[Exception] = None\n    if isinstance(content, str):\n        try:\n            return output_schema.model_validate_json(content)\n        except ValidationError as e:\n            cause = e\n        except ValueError as e:\n            cause = e\n\n    if mode == \"ignore\":\n        log_warning(f\"Reply did not parse into {output_schema.__name__}; returning raw content\")\n        return content\n\n    raise StructuredOutputError(\n        f\"Reply did not parse into {output_schema.__name__}: {cause or 'wrong type'}\",\n        schema=output_schema,\n        raw_content=content if isinstance(content, str) else repr(content),\n        validation_error=cause,\n        run_id=run_id,\n    )\n```\n\n**`agno/agent/agent.py`** (changed)\n```python\nfrom typing import Literal\nfrom agno.exceptions import StructuredOutputError\nfrom agno.utils.structured_output import OutputParseFailure\n\n\n@dataclass(init=False)\nclass Agent:\n    ...\n    output_schema: Optional[Type[BaseModel]] = None\n    # \"ignore\": legacy (completed run, raw string)\n    # \"fail\":   run ends with RunStatus.error, no exception escapes run()\n    # \"raise\":  StructuredOutputError propagates after retries are exhausted\n    on_output_parse_failure: OutputParseFailure = \"ignore\"\n\n    def __init__(self, ..., on_output_parse_failure: OutputParseFailure = \"ignore\", ...):\n        ...\n        self.on_output_parse_failure = on_output_parse_failure\n```\n\nWhere the response is finalized (parse step, called inside the `try:` of the retry loop so `retries`/`delay_between_retries`/`exponential_backoff` apply):\n```python\n# agno/agent/_response.py (or wherever the parse step lives)\ndef _parse_response_model(agent, run_response: RunOutput) -> None:\n    if agent.output_schema is None:\n        return\n    run_response.content = enforce_structured_output(\n        run_response.content,\n        agent.output_schema,\n        agent.on_output_parse_failure,\n        run_id=run_response.run_id,\n    )\n    run_response.content_type = agent.output_schema.__name__\n```\n\nRetry loop, final-attempt handling:\n```python\nfor attempt in range(num_attempts):\n    try:\n        ...  # model call, _parse_response_model(...)\n        return run_response\n    except (InputCheckError, OutputCheckError, RunCancelledException):\n        raise\n    except StructuredOutputError as e:\n        if attempt < num_attempts - 1:\n            log_warning(f\"Attempt {attempt + 1}/{num_attempts} failed to parse output: {e}\")\n            time.sleep(_retry_delay(agent, attempt))\n            continue\n        run_response.status = RunStatus.error\n        run_response.content = e.raw_content   # keep raw reply for debugging\n        run_response.error = str(e)            # if RunOutput has no such field, put it in metadata\n        if agent.on_output_parse_failure == \"raise\":\n            raise\n        return run_response                    # \"fail\"\n    except Exception as e:\n        ...  # existing generic retry handling\n```\nThe same `except StructuredOutputError` branch goes into the async (`arun`) and streaming paths. In streaming, emit a `RunErrorEvent` carrying the message instead of `RunCompletedEvent`.\n\n**`agno/team/team.py`** (changed)\n```python\n@dataclass(init=False)\nclass Team:\n    ...\n    on_output_parse_failure: OutputParseFailure = \"ignore\"\n\n    def __init__(self, ..., on_output_parse_failure: OutputParseFailure = \"ignore\", ...):\n        ...\n        self.on_output_parse_failure = on_output_parse_failure\n```\n```python\n# team response-parsing step, same pattern as the agent\nrun_response.content = enforce_structured_output(\n    run_response.content,\n    team.output_schema,\n    team.on_output_parse_failure,\n    run_id=run_response.run_id,\n)\n```\nThe team's retry loop gets the same `except StructuredOutputError` branch as the agent. Members keep their own setting, so a member failure surfaces to the team as a normal tool or run error.\n\n**Usage**\n```python\nagent = Agent(\n    model=OpenAIChat(id=\"gpt-4o\"),\n    output_schema=MovieScript,\n    retries=2,\n    on_output_parse_failure=\"raise\",\n)\ntry:\n    agent.run(\"Write a movie script\")\nexcept StructuredOutputError as e:\n    print(e.raw_content, e.validation_error)\n```",
+  "ttft_ms": 8608,
+  "type": "result",
+  "duration_ms": 21788,
+  "uuid": "73b236fe-8093-418f-be1c-7f9651c34cc6",
+  "ttft_stream_ms": 1256,
+  "time_to_request_ms": 224,
+  "first_content_frame_ms": 1257,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

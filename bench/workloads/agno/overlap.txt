@@ -1,0 +1,62 @@
+# agno at f9272ec2df; tasks (8): background-summary, multi-workflow-tools, output-parse-error, refresh-tools, replay-fixtures, steer-run, trailing-context, workflow-hooks
+# agents=4 landing=157.5s; leases cover source files in solution.patch
+
+## source files and size
+background-summary    170 lines  libs/agno/agno/agent/_managers.py libs/agno/agno/agent/_run.py libs/agno/agno/agent/agent.py
+multi-workflow-tools  172 lines  libs/agno/agno/tools/workflow.py
+output-parse-error    148 lines  libs/agno/agno/agent/_response.py libs/agno/agno/agent/_run.py libs/agno/agno/agent/agent.py libs/agno/agno/exceptions.py libs/agno/agno/team/_init.py libs/agno/agno/team/_response.py libs/agno/agno/team/_run.py libs/agno/agno/team/team.py
+refresh-tools         133 lines  libs/agno/agno/agent/_response.py libs/agno/agno/agent/_run.py libs/agno/agno/agent/_tools.py libs/agno/agno/agent/agent.py libs/agno/agno/models/base.py
+replay-fixtures       128 lines  libs/agno/agno/agent/_replay.py libs/agno/agno/agent/_run.py libs/agno/agno/agent/agent.py libs/agno/agno/exceptions.py
+steer-run             305 lines  libs/agno/agno/agent/_response.py libs/agno/agno/agent/_run.py libs/agno/agno/agent/agent.py libs/agno/agno/models/base.py libs/agno/agno/models/response.py libs/agno/agno/run/agent.py libs/agno/agno/run/steering.py libs/agno/agno/run/team.py libs/agno/agno/team/_response.py libs/agno/agno/team/_run.py libs/agno/agno/team/team.py
+trailing-context       99 lines  libs/agno/agno/agent/_messages.py libs/agno/agno/agent/_storage.py libs/agno/agno/agent/agent.py libs/agno/agno/team/_init.py libs/agno/agno/team/_messages.py libs/agno/agno/team/_storage.py libs/agno/agno/team/team.py libs/agno/agno/utils/dynamic_context.py
+workflow-hooks        271 lines  libs/agno/agno/workflow/_hooks.py libs/agno/agno/workflow/workflow.py
+
+## pairs
+background-summary   x output-parse-error    shared=_run.py,agent.py  universal=-  imports=_managers.py~>agent.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->exceptions.py,_run.py~>_managers.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,agent.py->_managers.py,agent.py->_run.py,agent.py~>exceptions.py
+background-summary   x refresh-tools         shared=_run.py,agent.py  universal=-  imports=_managers.py~>agent.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->_tools.py,_run.py->base.py,_run.py~>_managers.py,_run.py~>_response.py,_run.py~>agent.py,_tools.py~>agent.py,agent.py->_managers.py,agent.py->_run.py,agent.py->_tools.py,agent.py->base.py
+background-summary   x replay-fixtures       shared=_run.py,agent.py  universal=-  imports=_managers.py~>agent.py,_run.py->exceptions.py,_run.py~>_managers.py,_run.py~>agent.py,agent.py->_managers.py,agent.py->_run.py,agent.py~>exceptions.py
+background-summary   x steer-run             shared=_run.py,agent.py  universal=-  imports=_managers.py~>agent.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->agent.py,_run.py->base.py,_run.py->response.py,_run.py~>_managers.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,agent.py->_managers.py,agent.py->_run.py,agent.py->agent.py,agent.py->base.py
+background-summary   x trailing-context      shared=agent.py  universal=-  imports=_managers.py~>agent.py,_messages.py~>agent.py,_run.py~>_messages.py,_run.py~>_storage.py,_run.py~>agent.py,_storage.py~>agent.py,agent.py->_managers.py,agent.py->_messages.py,agent.py->_run.py,agent.py->_storage.py
+background-summary   x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py
+multi-workflow-tools x workflow-hooks        shared=-  universal=-  imports=workflow.py->workflow.py
+output-parse-error   x refresh-tools         shared=_response.py,_run.py,agent.py  universal=-  imports=_init.py->base.py,_response.py->_tools.py,_response.py->base.py,_response.py->exceptions.py,_response.py~>_response.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->_tools.py,_run.py->base.py,_run.py->exceptions.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,_tools.py~>agent.py,agent.py->_run.py,agent.py->_tools.py,agent.py->base.py,agent.py~>exceptions.py,base.py->exceptions.py,team.py->base.py
+output-parse-error   x replay-fixtures       shared=_run.py,agent.py,exceptions.py  universal=-  imports=_response.py->exceptions.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->exceptions.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,agent.py->_run.py,agent.py~>exceptions.py,team.py~>exceptions.py
+output-parse-error   x steer-run             shared=_response.py,_run.py,agent.py,_response.py,_run.py,team.py  universal=-  imports=_init.py->agent.py,_init.py->base.py,_init.py->team.py,_init.py~>team.py,_response.py->agent.py,_response.py->base.py,_response.py->exceptions.py,_response.py->response.py,_response.py->team.py,_response.py~>_response.py,_response.py~>_run.py,_response.py~>agent.py,_response.py~>team.py,_run.py->agent.py,_run.py->base.py,_run.py->exceptions.py,_run.py->response.py,_run.py->team.py,_run.py~>_init.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,_run.py~>team.py,agent.py->_run.py,agent.py->agent.py,agent.py->base.py,agent.py~>exceptions.py,base.py->exceptions.py,team.py->_init.py,team.py->_response.py,team.py->_run.py,team.py->agent.py,team.py->base.py,team.py->response.py,team.py->team.py,team.py~>exceptions.py
+output-parse-error   x trailing-context      shared=agent.py,_init.py,team.py  universal=-  imports=_init.py~>team.py,_messages.py~>_init.py,_messages.py~>agent.py,_messages.py~>team.py,_response.py~>_messages.py,_response.py~>agent.py,_response.py~>team.py,_run.py~>_init.py,_run.py~>_messages.py,_run.py~>_storage.py,_run.py~>agent.py,_run.py~>team.py,_storage.py->exceptions.py,_storage.py~>_init.py,_storage.py~>agent.py,_storage.py~>team.py,agent.py->_messages.py,agent.py->_run.py,agent.py->_storage.py,agent.py~>exceptions.py,team.py->_init.py,team.py->_messages.py,team.py->_response.py,team.py->_run.py,team.py->_storage.py,team.py~>exceptions.py
+output-parse-error   x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py,workflow.py->exceptions.py,workflow.py->team.py,workflow.py~>_run.py
+refresh-tools        x replay-fixtures       shared=_run.py,agent.py  universal=-  imports=_response.py->exceptions.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->_tools.py,_run.py->base.py,_run.py->exceptions.py,_run.py~>_response.py,_run.py~>agent.py,_tools.py~>agent.py,agent.py->_run.py,agent.py->_tools.py,agent.py->base.py,agent.py~>exceptions.py,base.py->exceptions.py
+refresh-tools        x steer-run             shared=_response.py,_run.py,agent.py,base.py  universal=-  imports=_response.py->_tools.py,_response.py->agent.py,_response.py->base.py,_response.py->response.py,_response.py->team.py,_response.py~>_response.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->_tools.py,_run.py->agent.py,_run.py->base.py,_run.py->response.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,_tools.py->agent.py,_tools.py->base.py,_tools.py->response.py,_tools.py~>agent.py,agent.py->_run.py,agent.py->_tools.py,agent.py->agent.py,agent.py->base.py,base.py->agent.py,base.py->response.py,base.py->team.py,team.py->base.py
+refresh-tools        x trailing-context      shared=agent.py  universal=-  imports=_init.py->base.py,_messages.py->base.py,_messages.py~>agent.py,_response.py~>_messages.py,_response.py~>agent.py,_run.py~>_messages.py,_run.py~>_storage.py,_run.py~>agent.py,_storage.py->base.py,_storage.py~>_tools.py,_storage.py~>agent.py,_tools.py~>_messages.py,_tools.py~>agent.py,agent.py->_messages.py,agent.py->_run.py,agent.py->_storage.py,agent.py->_tools.py,agent.py->base.py,team.py->base.py
+refresh-tools        x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py
+replay-fixtures      x steer-run             shared=_run.py,agent.py  universal=-  imports=_response.py->exceptions.py,_response.py~>_run.py,_response.py~>agent.py,_run.py->agent.py,_run.py->base.py,_run.py->exceptions.py,_run.py->response.py,_run.py~>_response.py,_run.py~>_run.py,_run.py~>agent.py,agent.py->_run.py,agent.py->agent.py,agent.py->base.py,agent.py~>exceptions.py,base.py->exceptions.py,team.py~>exceptions.py
+replay-fixtures      x trailing-context      shared=agent.py  universal=-  imports=_messages.py~>agent.py,_run.py~>_messages.py,_run.py~>_storage.py,_run.py~>agent.py,_storage.py->exceptions.py,_storage.py~>agent.py,agent.py->_messages.py,agent.py->_run.py,agent.py->_storage.py,agent.py~>exceptions.py,team.py~>exceptions.py
+replay-fixtures      x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py,workflow.py->exceptions.py
+steer-run            x trailing-context      shared=agent.py,team.py  universal=-  imports=_init.py->agent.py,_init.py->base.py,_init.py->team.py,_init.py~>team.py,_messages.py->agent.py,_messages.py->base.py,_messages.py->response.py,_messages.py->team.py,_messages.py~>agent.py,_messages.py~>team.py,_response.py~>_messages.py,_response.py~>agent.py,_response.py~>team.py,_run.py~>_init.py,_run.py~>_messages.py,_run.py~>_storage.py,_run.py~>agent.py,_run.py~>team.py,_storage.py->agent.py,_storage.py->base.py,_storage.py->team.py,_storage.py~>agent.py,_storage.py~>team.py,agent.py->_messages.py,agent.py->_run.py,agent.py->_storage.py,agent.py->agent.py,agent.py->base.py,team.py->_init.py,team.py->_messages.py,team.py->_response.py,team.py->_run.py,team.py->_storage.py,team.py->agent.py,team.py->base.py,team.py->response.py,team.py->team.py
+steer-run            x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py,workflow.py->team.py,workflow.py~>_run.py
+trailing-context     x workflow-hooks        shared=-  universal=-  imports=workflow.py->agent.py,workflow.py->team.py
+
+lease-contending pairs: 36 on 9 files
+  libs/agno/agno/agent/agent.py: 15 pairs: [('background-summary', 'output-parse-error'), ('background-summary', 'refresh-tools'), ('background-summary', 'replay-fixtures'), ('background-summary', 'steer-run'), ('background-summary', 'trailing-context'), ('output-parse-error', 'refresh-tools'), ('output-parse-error', 'replay-fixtures'), ('output-parse-error', 'steer-run'), ('output-parse-error', 'trailing-context'), ('refresh-tools', 'replay-fixtures'), ('refresh-tools', 'steer-run'), ('refresh-tools', 'trailing-context'), ('replay-fixtures', 'steer-run'), ('replay-fixtures', 'trailing-context'), ('steer-run', 'trailing-context')]
+  libs/agno/agno/agent/_run.py: 10 pairs: [('background-summary', 'output-parse-error'), ('background-summary', 'refresh-tools'), ('background-summary', 'replay-fixtures'), ('background-summary', 'steer-run'), ('output-parse-error', 'refresh-tools'), ('output-parse-error', 'replay-fixtures'), ('output-parse-error', 'steer-run'), ('refresh-tools', 'replay-fixtures'), ('refresh-tools', 'steer-run'), ('replay-fixtures', 'steer-run')]
+  libs/agno/agno/agent/_response.py: 3 pairs: [('output-parse-error', 'refresh-tools'), ('output-parse-error', 'steer-run'), ('refresh-tools', 'steer-run')]
+  libs/agno/agno/team/team.py: 3 pairs: [('output-parse-error', 'steer-run'), ('output-parse-error', 'trailing-context'), ('steer-run', 'trailing-context')]
+  libs/agno/agno/exceptions.py: 1 pairs: [('output-parse-error', 'replay-fixtures')]
+  libs/agno/agno/team/_response.py: 1 pairs: [('output-parse-error', 'steer-run')]
+  libs/agno/agno/team/_run.py: 1 pairs: [('output-parse-error', 'steer-run')]
+  libs/agno/agno/team/_init.py: 1 pairs: [('output-parse-error', 'trailing-context')]
+  libs/agno/agno/models/base.py: 1 pairs: [('refresh-tools', 'steer-run')]
+disjoint pairs (no shared source): 13, of which no import edge either: 6
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     61.0      45.8    1.33x        2.35x
+uniform      10    101.0      75.8    1.33x        3.05x
+uniform      20    181.0     135.8    1.33x        3.41x
+affine        5     61.0      44.5    1.37x        2.45x
+affine       10    101.0      73.3    1.38x        3.29x
+affine       20    181.0     130.9    1.38x        3.60x
+linear        5     61.0      43.3    1.41x        2.57x
+linear       10    101.0      70.9    1.42x        3.26x
+linear       20    181.0     126.0    1.44x        3.44x
+
+structure check: 15 pairs on the busiest hub (need 3), 13 disjoint pairs (need 2): PASS

@@ -1,0 +1,308 @@
+diff --git a/libs/agno/agno/agent/_managers.py b/libs/agno/agno/agent/_managers.py
+index 02e7ca7..70b0331 100644
+--- a/libs/agno/agno/agent/_managers.py
++++ b/libs/agno/agno/agent/_managers.py
+@@ -414,3 +414,102 @@ def start_learning_future(
+         )
+ 
+     return None
++
++
++# ---------------------------------------------------------------------------
++# Session summaries in the background
++# ---------------------------------------------------------------------------
++
++
++def _summary_snapshot(session: AgentSession) -> AgentSession:
++    """A copy of the session for the background job, so the run can keep storing and scrubbing its own."""
++    from copy import deepcopy
++
++    try:
++        return deepcopy(session)
++    except Exception as e:
++        log_warning(f"Could not copy the session for the background summary, using it as is: {e}")
++        return session
++
++
++def _summary_target(agent: Agent, session: AgentSession, latest: Any, summary: Any) -> AgentSession:
++    """The latest stored version of the session (or the run's own when none is stored) carrying the new summary."""
++    target = latest if isinstance(latest, AgentSession) else session
++    target.summary = summary
++    return target
++
++
++def _create_session_summary_in_background(agent: Agent, session: AgentSession, live: AgentSession) -> None:
++    from agno.agent._storage import read_session, upsert_session
++
++    try:
++        summary = agent.session_summary_manager.create_session_summary(session=session)  # type: ignore[union-attr]
++        if summary is not None:
++            # The run may not have stored its session yet: it then stores the summary with it
++            live.summary = summary
++        if summary is None or agent.db is None:
++            return
++        latest = read_session(agent, session_id=session.session_id, user_id=session.user_id)
++        upsert_session(agent, _summary_target(agent, session, latest, summary))
++    except Exception as e:
++        log_warning(f"Error in background session summary creation: {str(e)}")
++
++
++async def _acreate_session_summary_in_background(agent: Agent, session: AgentSession, live: AgentSession) -> None:
++    from agno.agent._storage import aread_session, aupsert_session
++
++    try:
++        summary = await agent.session_summary_manager.acreate_session_summary(session=session)  # type: ignore[union-attr]
++        if summary is not None:
++            live.summary = summary
++        if summary is None or agent.db is None:
++            return
++        latest = await aread_session(agent, session_id=session.session_id, user_id=session.user_id)
++        await aupsert_session(agent, _summary_target(agent, session, latest, summary))
++    except Exception as e:
++        log_warning(f"Error in background session summary creation: {str(e)}")
++
++
++def _forget_finished_summaries(agent: Agent) -> None:
++    agent._session_summary_jobs = [job for job in agent._session_summary_jobs if not job.done()]
++
++
++def start_session_summary_in_background(agent: Agent, session: AgentSession) -> None:
++    """Sync runs: create the summary on the agent's background thread pool."""
++    _forget_finished_summaries(agent)
++    log_debug("Starting session summary creation in background thread.")
++    future = agent.background_executor.submit(
++        _create_session_summary_in_background, agent, _summary_snapshot(session), session
++    )
++    agent._session_summary_jobs.append(future)
++
++
++def astart_session_summary_in_background(agent: Agent, session: AgentSession) -> None:
++    """Async runs: create the summary in an asyncio task on the running loop."""
++    _forget_finished_summaries(agent)
++    log_debug("Starting session summary creation in background task.")
++    task = create_task(_acreate_session_summary_in_background(agent, _summary_snapshot(session), session))
++    agent._session_summary_jobs.append(task)
++
++
++def wait_for_session_summaries(agent: Agent, timeout: Optional[float] = None) -> bool:
++    """Block until every background summary started by a sync run has finished. False if the timeout passed first."""
++    from concurrent.futures import wait
++
++    futures = [job for job in agent._session_summary_jobs if isinstance(job, Future)]
++    _, not_done = wait(futures, timeout=timeout) if futures else (set(), set())
++    _forget_finished_summaries(agent)
++    return not not_done
++
++
++async def await_session_summaries(agent: Agent, timeout: Optional[float] = None) -> bool:
++    """Wait for every background summary (async tasks and sync-run threads) without blocking the event loop."""
++    from asyncio import wait, wrap_future
++
++    pending = [wrap_future(job) if isinstance(job, Future) else job for job in agent._session_summary_jobs]
++    pending = [job for job in pending if not job.done()]
++    not_done: Any = set()
++    if pending:
++        _, not_done = await wait(pending, timeout=timeout)
++    _forget_finished_summaries(agent)
++    return not not_done
+diff --git a/libs/agno/agno/agent/_run.py b/libs/agno/agno/agent/_run.py
+index ea092a8..eebb9f0 100644
+--- a/libs/agno/agno/agent/_run.py
++++ b/libs/agno/agno/agent/_run.py
+@@ -652,7 +652,15 @@ def _run(
+                 )
+ 
+                 # 15. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.start_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+                     try:
+@@ -1129,7 +1137,15 @@ def _run_stream(
+                 )
+ 
+                 # 12. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.start_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+ 
+@@ -1808,7 +1824,15 @@ async def _arun(
+                 )
+ 
+                 # 15. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.astart_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+                     try:
+@@ -2483,7 +2507,15 @@ async def _arun_stream(
+                 )
+ 
+                 # 12. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.astart_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+ 
+@@ -3783,7 +3815,17 @@ def _continue_run(
+                 raise_if_cancelled(run_response.run_id)  # type: ignore
+ 
+                 # 7. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    from agno.agent import _managers
++
++                    # Created in the background: the run completes without waiting for the summary model
++                    session.upsert_run(run=run_response)
++                    _managers.start_session_summary_in_background(agent, session=session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     session.upsert_run(run=run_response)
+ 
+@@ -4029,7 +4071,17 @@ def _continue_run_stream(
+                 raise_if_cancelled(run_response.run_id)  # type: ignore
+ 
+                 # 4. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    from agno.agent import _managers
++
++                    # Created in the background: the run completes without waiting for the summary model
++                    session.upsert_run(run=run_response)
++                    _managers.start_session_summary_in_background(agent, session=session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     session.upsert_run(run=run_response)
+ 
+@@ -5045,7 +5097,17 @@ async def _acontinue_run(
+                 await araise_if_cancelled(run_response.run_id)  # type: ignore
+ 
+                 # 13. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    from agno.agent import _managers
++
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.astart_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+ 
+@@ -5615,7 +5677,17 @@ async def _acontinue_run_stream(
+                 await araise_if_cancelled(run_response.run_id)  # type: ignore
+ 
+                 # 12. Create session summary
+-                if agent.session_summary_manager is not None and agent.enable_session_summaries:
++                if (
++                    agent.session_summary_manager is not None
++                    and agent.enable_session_summaries
++                    and agent.session_summary_in_background
++                ):
++                    from agno.agent import _managers
++
++                    # Created in the background: the run completes without waiting for the summary model
++                    agent_session.upsert_run(run=run_response)
++                    _managers.astart_session_summary_in_background(agent, session=agent_session)
++                elif agent.session_summary_manager is not None and agent.enable_session_summaries:
+                     # Upsert the RunOutput to Agent Session before creating the session summary
+                     agent_session.upsert_run(run=run_response)
+ 
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..2c536bb 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -119,6 +119,8 @@ class Agent:
+     add_session_summary_to_context: Optional[bool] = None
+     # Session summary manager
+     session_summary_manager: Optional[SessionSummaryManager] = None
++    # If True, session summaries are created in the background: runs complete without waiting for them
++    session_summary_in_background: bool = False
+ 
+     # --- Agent Dependencies ---
+     # Dependencies available for tools and prompt functions. Callables may request
+@@ -440,6 +442,7 @@ class Agent:
+         enable_session_summaries: bool = False,
+         add_session_summary_to_context: Optional[bool] = None,
+         session_summary_manager: Optional[SessionSummaryManager] = None,
++        session_summary_in_background: bool = False,
+         compaction: Optional[Union[bool, Compaction]] = None,
+         compress_tool_results: bool = False,
+         compression_manager: Optional[CompressionManager] = None,
+@@ -575,6 +578,7 @@ class Agent:
+             self.enable_session_summaries = True
+ 
+         self.add_session_summary_to_context = add_session_summary_to_context
++        self.session_summary_in_background = session_summary_in_background
+ 
+         # Compaction settings
+         self.compaction = compaction
+@@ -736,6 +740,8 @@ class Agent:
+ 
+         # Lazy-initialized shared thread pool executor for background tasks (memory, learning, etc.)
+         self._background_executor: Optional[Any] = None
++        # Session summaries running in the background (futures from run(), tasks from arun())
++        self._session_summary_jobs: List[Any] = []
+ 
+         # Callable factory settings
+         self.cache_callables = cache_callables
+@@ -1256,6 +1262,14 @@ class Agent:
+     async def aget_session_summary(self, session_id: Optional[str] = None) -> Optional[SessionSummary]:
+         return await _session.aget_session_summary(self, session_id=session_id)
+ 
++    def wait_for_session_summaries(self, timeout: Optional[float] = None) -> bool:
++        """Wait for the session summaries this agent's run() calls started in the background."""
++        return _managers.wait_for_session_summaries(self, timeout=timeout)
++
++    async def await_session_summaries(self, timeout: Optional[float] = None) -> bool:
++        """Wait for every session summary this agent started in the background (from arun() and run())."""
++        return await _managers.await_session_summaries(self, timeout=timeout)
++
+     def get_user_memories(self, user_id: Optional[str] = None) -> Optional[List[UserMemory]]:
+         return _managers.get_user_memories(self, user_id=user_id)
+ 

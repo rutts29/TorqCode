@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Agno (agno-agi/agno, the Python agent framework, version 3): sending new user input to an agent run that is still executing: a per-run inbox read before each model request, which keeps a finishing run going when input is pending, closes atomically when the run finishes so late input is refused, emits an event when input is delivered, and lives in a pluggable manager.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T09:43:06Z",
+ "answer": {
+  "duration_api_ms": 27068,
+  "stop_reason": "end_turn",
+  "session_id": "cf93747a-a13e-4cc2-b630-892e9f603e60",
+  "total_cost_usd": 0.04401689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 503,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 4189,
+   "output_tokens_details": {
+    "thinking_tokens": 859
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 503,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 4189,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 503,
+    "webSearchRequests": 0,
+    "costUSD": 0.04401689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 859,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 503,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm writing this from memory without seeing the repo. The new module and the `InboxManager` API are self-contained. The hook points in `agno/agent/agent.py`, `agno/run/agent.py` and `agno/models/base.py` are sketches, so adjust names and locations to the real code.\n\n### `agno/run/inbox.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport threading\nfrom abc import ABC, abstractmethod\nfrom dataclasses import dataclass, field\nfrom time import time\nfrom typing import Dict, List, Optional, Union\n\nfrom agno.media import Audio, File, Image, Video\n\n\nclass RunInboxClosedError(RuntimeError):\n    \"\"\"Raised when input is sent to a run that is finished or unknown.\"\"\"\n\n\n@dataclass\nclass InboxItem:\n    content: Union[str, dict, list]\n    images: Optional[List[Image]] = None\n    audio: Optional[List[Audio]] = None\n    videos: Optional[List[Video]] = None\n    files: Optional[List[File]] = None\n    role: str = \"user\"\n    created_at: int = field(default_factory=lambda: int(time()))\n\n\nclass RunInbox(ABC):\n    \"\"\"Per-run queue of input sent while the run is executing.\"\"\"\n\n    @abstractmethod\n    def put(self, item: InboxItem) -> bool:\n        \"\"\"Enqueue. Returns False if the inbox is closed (late input is refused).\"\"\"\n\n    @abstractmethod\n    def drain(self) -> List[InboxItem]:\n        \"\"\"Remove and return all pending items. Non-blocking.\"\"\"\n\n    @abstractmethod\n    def close_if_empty(self) -> List[InboxItem]:\n        \"\"\"Atomically: if items are pending, return them and stay open;\n        otherwise close and return []. After a close, put() returns False.\"\"\"\n\n    @abstractmethod\n    def close(self) -> List[InboxItem]:\n        \"\"\"Close unconditionally. Returns any items never delivered.\"\"\"\n\n    @property\n    @abstractmethod\n    def closed(self) -> bool: ...\n\n\nclass InboxManager(ABC):\n    \"\"\"Pluggable registry of run inboxes (in-memory, Redis, DB, ...).\"\"\"\n\n    @abstractmethod\n    def open(self, run_id: str) -> RunInbox: ...\n\n    @abstractmethod\n    def get(self, run_id: str) -> Optional[RunInbox]: ...\n\n    @abstractmethod\n    def release(self, run_id: str) -> None: ...\n\n    def send(self, run_id: str, item: InboxItem) -> None:\n        inbox = self.get(run_id)\n        if inbox is None or not inbox.put(item):\n            raise RunInboxClosedError(f\"Run {run_id} is not accepting input\")\n\n    # Async variants: default to the sync implementations; override for networked backends.\n    async def aopen(self, run_id: str) -> RunInbox:\n        return self.open(run_id)\n\n    async def aget(self, run_id: str) -> Optional[RunInbox]:\n        return self.get(run_id)\n\n    async def asend(self, run_id: str, item: InboxItem) -> None:\n        self.send(run_id, item)\n\n    async def arelease(self, run_id: str) -> None:\n        self.release(run_id)\n\n\nclass InMemoryRunInbox(RunInbox):\n    def __init__(self) -> None:\n        self._items: List[InboxItem] = []\n        self._closed = False\n        self._lock = threading.Lock()\n\n    def put(self, item: InboxItem) -> bool:\n        with self._lock:\n            if self._closed:\n                return False\n            self._items.append(item)\n            return True\n\n    def drain(self) -> List[InboxItem]:\n        with self._lock:\n            items, self._items = self._items, []\n            return items\n\n    def close_if_empty(self) -> List[InboxItem]:\n        with self._lock:\n            if self._items:\n                items, self._items = self._items, []\n                return items\n            self._closed = True\n            return []\n\n    def close(self) -> List[InboxItem]:\n        with self._lock:\n            self._closed = True\n            items, self._items = self._items, []\n            return items\n\n    @property\n    def closed(self) -> bool:\n        return self._closed\n\n\nclass InMemoryInboxManager(InboxManager):\n    def __init__(self) -> None:\n        self._inboxes: Dict[str, RunInbox] = {}\n        self._lock = threading.Lock()\n\n    def open(self, run_id: str) -> RunInbox:\n        with self._lock:\n            inbox = InMemoryRunInbox()\n            self._inboxes[run_id] = inbox\n            return inbox\n\n    def get(self, run_id: str) -> Optional[RunInbox]:\n        with self._lock:\n            return self._inboxes.get(run_id)\n\n    def release(self, run_id: str) -> None:\n        with self._lock:\n            inbox = self._inboxes.pop(run_id, None)\n        if inbox is not None:\n            inbox.close()\n```\n\n### `agno/run/agent.py` (changed)\n\n```python\nclass RunEvent(str, Enum):\n    ...\n    run_input_delivered = \"RunInputDelivered\"\n\n\n@dataclass\nclass RunInputDeliveredEvent(BaseAgentRunEvent):\n    event: str = RunEvent.run_input_delivered.value\n    contents: List[Union[str, dict, list]] = field(default_factory=list)\n    count: int = 0\n```\n\nAlso add it to the `RunOutputEvent` union and to the event-name-to-class map used by `run_output_event_from_dict`.\n\n### `agno/agent/agent.py` (changed)\n\n```python\nfrom agno.run.inbox import (\n    InboxItem, InboxManager, InMemoryInboxManager, RunInboxClosedError,\n)\nfrom agno.run.agent import RunInputDeliveredEvent\nfrom agno.models.message import Message\n\n\nclass Agent:\n    # new field (dataclass-style init param)\n    inbox_manager: Optional[InboxManager] = None   # default: InMemoryInboxManager() when first needed\n\n    def _get_inbox_manager(self) -> InboxManager:\n        if self.inbox_manager is None:\n            self.inbox_manager = InMemoryInboxManager()\n        return self.inbox_manager\n\n    # ---- public API ----\n    def send_input(self, run_id: str, input: Union[str, dict, list], **media) -> None:\n        \"\"\"Deliver new user input to a running run.\n        Raises RunInboxClosedError if the run has finished or is unknown.\"\"\"\n        self._get_inbox_manager().send(run_id, InboxItem(content=input, **media))\n\n    async def asend_input(self, run_id: str, input: Union[str, dict, list], **media) -> None:\n        await self._get_inbox_manager().asend(run_id, InboxItem(content=input, **media))\n\n    # ---- internals ----\n    def _apply_inbox_items(self, items, run_messages, run_response):\n        \"\"\"Append items as user messages; returns the delivered event (or None).\"\"\"\n        if not items:\n            return None\n        for it in items:\n            run_messages.messages.append(\n                Message(role=it.role, content=it.content,\n                        images=it.images, audio=it.audio, videos=it.videos, files=it.files)\n            )\n        return RunInputDeliveredEvent(\n            run_id=run_response.run_id, agent_id=self.id, agent_name=self.name,\n            session_id=run_response.session_id,\n            contents=[i.content for i in items], count=len(items),\n        )\n\n    def _drain_inbox_hook(self, inbox, run_messages, run_response, events: list):\n        \"\"\"Called by the model loop immediately before EVERY model request.\"\"\"\n        ev = self._apply_inbox_items(inbox.drain(), run_messages, run_response)\n        if ev is not None:\n            events.append(ev)   # yielded/stored by the caller when streaming events\n            run_response.events = (run_response.events or []) + [ev]\n```\n\nChanges in the run loop (`_run` / `_run_stream` and their async twins):\n\n```python\ndef _run(self, run_response, run_messages, ...):\n    inbox = self._get_inbox_manager().open(run_response.run_id)\n    try:\n        while True:\n            # model.response() calls `before_request` before each model invocation\n            # (first call and after each tool-call round).\n            model_response = self.model.response(\n                messages=run_messages.messages,\n                before_request=lambda: self._drain_inbox_hook(\n                    inbox, run_messages, run_response, pending_events),\n                ...\n            )\n            # Run is about to finish: atomically either pick up late input and keep going,\n            # or close the inbox so later send_input() is refused.\n            late = inbox.close_if_empty()\n            if not late:\n                break\n            ev = self._apply_inbox_items(late, run_messages, run_response)\n            run_response.events = (run_response.events or []) + [ev]\n            # loop: another model request with the new input\n    finally:\n        undelivered = inbox.close()          # error/cancel paths: refuse further input\n        self._get_inbox_manager().release(run_response.run_id)\n```\n\nIn the streaming variants, `yield` the `RunInputDeliveredEvent` (via `handle_event`, respecting `stream_events`) at both the hook point and the `close_if_empty` path.\n\n### `agno/models/base.py` (changed)\n\n```python\ndef response(self, messages, ..., before_request: Optional[Callable[[], None]] = None):\n    while True:\n        if before_request is not None:\n            before_request()          # may append to `messages`\n        assistant_message, has_tool_calls = self._model_call(messages, ...)\n        ...\n        if not has_tool_calls:\n            break\n        # run tools, append tool messages, loop -> before_request fires again\n```\n\nApply the same to `aresponse`, `response_stream` and `aresponse_stream`.\n\nLate input is refused because `close_if_empty` closes the inbox under the same lock that `put` takes. Any `put` therefore either lands before the close, in which case the run continues and delivers it, or sees `closed` and raises `RunInboxClosedError`.",
+  "ttft_ms": 7784,
+  "type": "result",
+  "duration_ms": 27280,
+  "uuid": "a83858ad-1f7c-4472-a75b-48ea5df6ffd2",
+  "ttft_stream_ms": 1170,
+  "time_to_request_ms": 203,
+  "first_content_frame_ms": 1171,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

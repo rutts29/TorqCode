@@ -1,0 +1,527 @@
+diff --git a/libs/agno/agno/agent/_response.py b/libs/agno/agno/agent/_response.py
+index 5bcd95d..9f18a01 100644
+--- a/libs/agno/agno/agent/_response.py
++++ b/libs/agno/agno/agent/_response.py
+@@ -901,6 +901,17 @@ def get_response_format(
+ # ---------------------------------------------------------------------------
+ 
+ 
++def report_output_parse_failure(owner: Any, content: Any, output_schema: Any, reason: str) -> None:
++    """A reply did not parse into the output_schema: raise OutputParseError unless the owner (an Agent or a Team)
++    ignores parse failures. The run's error handling turns it into a failed (or retried) run."""
++    if getattr(owner, "on_output_parse_error", "ignore") == "ignore" or not owner.parse_response:
++        return
++    from agno.exceptions import OutputParseError
++
++    schema_name = "dict" if isinstance(output_schema, dict) else output_schema.__name__
++    raise OutputParseError(content=content, schema_name=schema_name, reason=reason)
++
++
+ def convert_response_to_structured_format(
+     agent: Agent, run_response: Union[RunOutput, ModelResponse], run_context: Optional[RunContext] = None
+ ):
+@@ -909,21 +920,27 @@ def convert_response_to_structured_format(
+ 
+     # Convert the response to the structured format if needed
+     if output_schema is not None:
++        content = run_response.content
+         # If the output schema is a dict, do not convert it into a BaseModel
+         if isinstance(output_schema, dict):
+-            if isinstance(run_response.content, str):
+-                parsed_dict = parse_response_dict_str(run_response.content)
++            if isinstance(content, str) and content:
++                parsed_dict = parse_response_dict_str(content)
+                 if parsed_dict is not None:
+                     run_response.content = parsed_dict
+                     if isinstance(run_response, RunOutput):
+                         run_response.content_type = "dict"
+                 else:
+                     log_warning("Failed to parse JSON response against the provided output schema.")
++                    report_output_parse_failure(agent, content, output_schema, "the reply is not a JSON object")
++            elif not isinstance(content, dict):
++                report_output_parse_failure(agent, content, output_schema, "the reply is empty")
+         # If the output schema is a Pydantic model and parse_response is True, parse it into a BaseModel
+-        elif not isinstance(run_response.content, output_schema):
+-            if isinstance(run_response.content, str) and agent.parse_response:
++        elif not isinstance(content, output_schema):
++            if isinstance(content, str) and content and agent.parse_response:
++                reason = "the reply does not parse into the schema"
++                structured_output = None
+                 try:
+-                    structured_output = parse_response_model_str(run_response.content, output_schema)
++                    structured_output = parse_response_model_str(content, output_schema)
+ 
+                     # Update RunOutput
+                     if structured_output is not None:
+@@ -933,9 +950,14 @@ def convert_response_to_structured_format(
+                     else:
+                         log_warning("Failed to convert response to output_schema")
+                 except Exception as e:
++                    reason = str(e)
+                     log_warning(f"Failed to convert response to output model: {str(e)}")
++                if structured_output is None:
++                    report_output_parse_failure(agent, content, output_schema, reason)
+             else:
+                 log_warning("Something went wrong. Run response content is not a string")
++                if not content:
++                    report_output_parse_failure(agent, content, output_schema, "the reply is empty")
+ 
+ 
+ # ---------------------------------------------------------------------------
+diff --git a/libs/agno/agno/agent/_run.py b/libs/agno/agno/agent/_run.py
+index ea092a8..73132da 100644
+--- a/libs/agno/agno/agent/_run.py
++++ b/libs/agno/agno/agent/_run.py
+@@ -36,6 +36,7 @@ from agno.agent._tools import result_store_kwargs
+ from agno.exceptions import (
+     InputCheckError,
+     OutputCheckError,
++    OutputParseError,
+     RunCancelledException,
+     RunNotContinuableError,
+     RunNotFoundError,
+@@ -743,6 +744,11 @@ def _run(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -755,6 +761,9 @@ def _run(
+                         user_id=user_id,
+                     )
+ 
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response
+     finally:
+         # Cancel background futures on error (wait_for_open_threads handles waiting on success)
+@@ -1289,6 +1298,11 @@ def _run_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -1302,6 +1316,8 @@ def _run_stream(
+                     )
+ 
+                 yield run_error
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
+     finally:
+         # Cancel background futures on error (wait_for_thread_tasks_stream handles waiting on success)
+         for future in (memory_future, learning_future):
+@@ -1915,6 +1931,11 @@ async def _arun(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -1927,6 +1948,9 @@ async def _arun(
+                         user_id=user_id,
+                     )
+ 
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response
+     finally:
+         # Always disconnect connectable tools
+@@ -2669,6 +2693,11 @@ async def _arun_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -2683,6 +2712,8 @@ async def _arun_stream(
+ 
+                 # Yield the error event
+                 yield run_error
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
+     finally:
+         # Always disconnect connectable tools
+         disconnect_connectable_tools(agent)
+@@ -3861,6 +3892,11 @@ def _continue_run(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -3868,6 +3904,9 @@ def _continue_run(
+                     agent, run_response=run_response, session=session, run_context=run_context, user_id=user_id
+                 )
+ 
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response
+     finally:
+         # Always disconnect connectable tools
+@@ -4178,6 +4217,11 @@ def _continue_run_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -4186,6 +4230,8 @@ def _continue_run_stream(
+                 )
+ 
+                 yield run_error
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
+     finally:
+         # Always disconnect connectable tools
+         disconnect_connectable_tools(agent)
+@@ -5173,6 +5219,11 @@ async def _acontinue_run(
+                 if run_response.content is None:  # type: ignore
+                     run_response.content = str(e)  # type: ignore
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -5185,6 +5236,9 @@ async def _acontinue_run(
+                         user_id=user_id,
+                     )
+ 
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response  # type: ignore
+ 
+     finally:
+@@ -5812,6 +5866,11 @@ async def _acontinue_run_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Agent run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+@@ -5826,6 +5885,8 @@ async def _acontinue_run_stream(
+ 
+                 # Yield the error event
+                 yield run_error
++                if isinstance(e, OutputParseError) and agent.on_output_parse_error == "raise":
++                    raise e
+     finally:
+         # Always disconnect connectable tools
+         disconnect_connectable_tools(agent)
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..273ba91 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -38,6 +38,7 @@ from agno.compaction.compaction import Compaction
+ from agno.compression.manager import CompressionManager
+ from agno.db.base import AsyncBaseDb, BaseDb, ComponentType, UserMemory
+ from agno.eval.base import BaseEval
++from agno.exceptions import check_output_parse_error_mode
+ from agno.filters import FilterExpr
+ from agno.guardrails import BaseGuardrail
+ from agno.knowledge.protocol import KnowledgeProtocol
+@@ -329,6 +330,9 @@ class Agent:
+     # If True, the response from the Model is converted into the output_schema
+     # Otherwise, the response is returned as a JSON string
+     parse_response: bool = True
++    # What to do when a reply does not parse into the output_schema: "ignore" (keep the raw content and complete),
++    # "error" (end the run with status error), or "raise" (as "error", then raise OutputParseError)
++    on_output_parse_error: Literal["ignore", "error", "raise"] = "ignore"
+     # Use model enforced structured_outputs if supported (e.g. OpenAIChat)
+     structured_outputs: Optional[bool] = None
+     # Instead of providing the model with the Pydantic output schema, add a JSON description of the output schema to the system message instead.
+@@ -503,6 +507,7 @@ class Agent:
+         input_schema: Optional[Type[BaseModel]] = None,
+         output_schema: Optional[Union[Type[BaseModel], Dict[str, Any]]] = None,
+         parse_response: bool = True,
++        on_output_parse_error: Literal["ignore", "error", "raise"] = "ignore",
+         output_model: Optional[Union[Model, str]] = None,
+         output_model_prompt: Optional[str] = None,
+         structured_outputs: Optional[bool] = None,
+@@ -684,6 +689,7 @@ class Agent:
+         self.input_schema = input_schema
+         self.output_schema = output_schema
+         self.parse_response = parse_response
++        self.on_output_parse_error = check_output_parse_error_mode(on_output_parse_error)  # type: ignore[assignment]
+         self.output_model = output_model  # type: ignore[assignment]
+         self.output_model_prompt = output_model_prompt
+ 
+diff --git a/libs/agno/agno/exceptions.py b/libs/agno/agno/exceptions.py
+index 57bfb91..86064a8 100644
+--- a/libs/agno/agno/exceptions.py
++++ b/libs/agno/agno/exceptions.py
+@@ -421,6 +421,28 @@ class OutputCheckError(Exception):
+         self.additional_data = additional_data
+ 
+ 
++OUTPUT_PARSE_ERROR_MODES = ("ignore", "error", "raise")
++
++
++class OutputParseError(Exception):
++    """A reply did not parse into the run's output_schema (raised when on_output_parse_error is "error" or "raise")."""
++
++    def __init__(self, content: Any, schema_name: str, reason: Optional[str] = None):
++        message = f"Response did not match output_schema '{schema_name}'"
++        if reason:
++            message += f": {reason}"
++        super().__init__(message)
++        self.content = content
++        self.schema_name = schema_name
++        self.type = "output_parse_error"
++
++
++def check_output_parse_error_mode(value: Any) -> str:
++    if value not in OUTPUT_PARSE_ERROR_MODES:
++        raise ValueError(f"on_output_parse_error must be one of {OUTPUT_PARSE_ERROR_MODES}, got {value!r}")
++    return value
++
++
+ @dataclass
+ class RetryableModelProviderError(Exception):
+     original_error: Optional[str] = None
+diff --git a/libs/agno/agno/team/_init.py b/libs/agno/agno/team/_init.py
+index aa637d3..94a3ef8 100644
+--- a/libs/agno/agno/team/_init.py
++++ b/libs/agno/agno/team/_init.py
+@@ -33,6 +33,7 @@ from agno.agent.followup import FollowupConfig, resolve_followup_settings
+ from agno.compression.manager import CompressionManager
+ from agno.db.base import AsyncBaseDb, BaseDb
+ from agno.eval.base import BaseEval
++from agno.exceptions import check_output_parse_error_mode
+ from agno.filters import FilterExpr
+ from agno.guardrails import BaseGuardrail
+ from agno.knowledge.protocol import KnowledgeProtocol
+@@ -146,6 +147,7 @@ def __init__(
+     output_model_prompt: Optional[str] = None,
+     use_json_mode: bool = False,
+     parse_response: bool = True,
++    on_output_parse_error: Literal["ignore", "error", "raise"] = "ignore",
+     db: Optional[Union[BaseDb, AsyncBaseDb]] = None,
+     checkpoint: Optional[Literal["runs", "tool-batch", "tools"]] = None,
+     enable_agentic_memory: bool = False,
+@@ -330,6 +332,7 @@ def __init__(
+     team.output_model_prompt = output_model_prompt
+     team.use_json_mode = use_json_mode
+     team.parse_response = parse_response
++    team.on_output_parse_error = check_output_parse_error_mode(on_output_parse_error)  # type: ignore[assignment]
+ 
+     team.db = db
+     team.checkpoint = checkpoint
+diff --git a/libs/agno/agno/team/_response.py b/libs/agno/agno/team/_response.py
+index 591c03a..a011034 100644
+--- a/libs/agno/agno/team/_response.py
++++ b/libs/agno/agno/team/_response.py
+@@ -68,6 +68,8 @@ from agno.utils.reasoning import (
+ )
+ from agno.utils.string import parse_response_dict_str, parse_response_model_str
+ 
++from agno.agent._response import report_output_parse_failure  # noqa: E402
++
+ if TYPE_CHECKING:
+     from agno.reasoning.manager import ReasoningEvent
+     from agno.team.team import Team
+@@ -1682,7 +1684,7 @@ def _convert_response_to_structured_format(
+                 # Content is already a dict - just set content_type
+                 if hasattr(run_response, "content_type"):
+                     run_response.content_type = "dict"
+-            elif isinstance(run_response.content, str):
++            elif isinstance(run_response.content, str) and run_response.content:
+                 parsed_dict = parse_response_dict_str(run_response.content)
+                 if parsed_dict is not None:
+                     run_response.content = parsed_dict
+@@ -1690,9 +1692,16 @@ def _convert_response_to_structured_format(
+                         run_response.content_type = "dict"
+                 else:
+                     log_warning("Failed to parse JSON response")
++                    report_output_parse_failure(
++                        team, run_response.content, output_schema, "the reply is not a JSON object"
++                    )
++            else:
++                report_output_parse_failure(team, run_response.content, output_schema, "the reply is empty")
+         # If the output schema is a Pydantic model and parse_response is True, parse it into a BaseModel
+         elif not isinstance(run_response.content, output_schema):
+-            if isinstance(run_response.content, str) and team.parse_response:
++            if isinstance(run_response.content, str) and run_response.content and team.parse_response:
++                reason = "the reply does not parse into the schema"
++                parsed_response_content = None
+                 try:
+                     parsed_response_content = parse_response_model_str(run_response.content, output_schema)
+ 
+@@ -1704,9 +1713,14 @@ def _convert_response_to_structured_format(
+                     else:
+                         log_warning("Failed to convert response to output_schema")
+                 except Exception as e:
++                    reason = str(e)
+                     log_warning(f"Failed to convert response to output model: {str(e)}")
++                if parsed_response_content is None:
++                    report_output_parse_failure(team, run_response.content, output_schema, reason)
+             else:
+                 log_warning("Something went wrong. Team run response content is not a string")
++                if not run_response.content:
++                    report_output_parse_failure(team, run_response.content, output_schema, "the reply is empty")
+     elif team._member_response_model is not None:
+         # Handle dict schema from member
+         if isinstance(team._member_response_model, dict):
+diff --git a/libs/agno/agno/team/_run.py b/libs/agno/agno/team/_run.py
+index 89e5408..e259dd3 100644
+--- a/libs/agno/agno/team/_run.py
++++ b/libs/agno/agno/team/_run.py
+@@ -31,6 +31,7 @@ from agno.agent._tools import result_store_kwargs
+ from agno.exceptions import (
+     InputCheckError,
+     OutputCheckError,
++    OutputParseError,
+     RunCancelledException,
+     RunNotContinuableError,
+     RunNotFoundError,
+@@ -1417,11 +1418,19 @@ def _run(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Team run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+                 _cleanup_and_store(team, run_response=run_response, session=session)
+ 
++                if isinstance(e, OutputParseError) and team.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response
+     finally:
+         # Cancel background futures on error (wait_for_open_threads handles waiting on success)
+@@ -1879,10 +1888,17 @@ def _run_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Team run: {str(e)}")
+ 
+                 _cleanup_and_store(team, run_response=run_response, session=session)
+                 yield run_error
++                if isinstance(e, OutputParseError) and team.on_output_parse_error == "raise":
++                    raise e
+     finally:
+         # Cancel background futures on error (wait_for_thread_tasks_stream handles waiting on success)
+         for future in (memory_future, learning_future):
+@@ -3419,11 +3435,19 @@ async def _arun(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Team run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+                 await _acleanup_and_store(team, run_response=run_response, session=team_session)
+ 
++                if isinstance(e, OutputParseError) and team.on_output_parse_error == "raise":
++                    raise e
++
+                 return run_response
+     finally:
+         # Always disconnect connectable tools
+@@ -4099,12 +4123,19 @@ async def _arun_stream(
+                 if run_response.content is None:
+                     run_response.content = str(e)
+ 
++                if isinstance(e, OutputParseError):
++                    # The raw reply stays in the messages; the output carries the parse error
++                    run_response.content = str(e)
++                    run_response.content_type = "str"
++
+                 log_error(f"Error in Team run: {str(e)}")
+ 
+                 # Cleanup and store the run response and session
+                 await _acleanup_and_store(team, run_response=run_response, session=team_session)
+ 
+                 yield run_error
++                if isinstance(e, OutputParseError) and team.on_output_parse_error == "raise":
++                    raise e
+ 
+     finally:
+         # Always disconnect connectable tools
+diff --git a/libs/agno/agno/team/team.py b/libs/agno/agno/team/team.py
+index 8219300..af76f89 100644
+--- a/libs/agno/agno/team/team.py
++++ b/libs/agno/agno/team/team.py
+@@ -309,6 +309,8 @@ class Team:
+     use_json_mode: bool = False
+     # If True, parse the response
+     parse_response: bool = True
++    # What to do when a reply does not parse into the output_schema: "ignore", "error" or "raise" (see Agent)
++    on_output_parse_error: Literal["ignore", "error", "raise"] = "ignore"
+ 
+     # --- History ---
+     # Enable the agent to manage memories of the user.
+@@ -547,6 +549,7 @@ class Team:
+         output_model_prompt: Optional[str] = None,
+         use_json_mode: bool = False,
+         parse_response: bool = True,
++        on_output_parse_error: Literal["ignore", "error", "raise"] = "ignore",
+         db: Optional[Union[BaseDb, AsyncBaseDb]] = None,
+         checkpoint: Optional[Literal["runs", "tool-batch", "tools"]] = None,
+         enable_agentic_memory: bool = False,
+@@ -666,6 +669,7 @@ class Team:
+             output_model_prompt=output_model_prompt,
+             use_json_mode=use_json_mode,
+             parse_response=parse_response,
++            on_output_parse_error=on_output_parse_error,
+             db=db,
+             checkpoint=checkpoint,
+             enable_agentic_memory=enable_agentic_memory,

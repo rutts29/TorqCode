@@ -1,0 +1,22 @@
+{
+  "title": "Dynamic context (time, location) as a trailing message instead of in the system message (dynamic_context_as_message)",
+  "issue": {"number": 9543, "url": "https://github.com/agno-agi/agno/issues/9543", "labels": []},
+  "novelty": {
+    "grep_at_pin": ["dynamic_context_as_message", "dynamic_context", "<dynamic_context>"],
+    "pr_searches": ["dynamic context trailing message", "datetime system message prompt caching", "add_datetime_to_context", "9543"],
+    "findings": "At the pin both Agent and Team put the time and location lines into <additional_information> of the default system message, and the custom system_message path skips them. Open issue, no maintainer comment. The issue proposes changing the default placement; the pinned unit tests (tests/unit/{agent,team}/test_datetime_format.py, tests/unit/agent/test_location_context.py) assert the lines are in the system message, and a reference solution may not edit pinned tests, so the spec makes the new placement an opt-in flag with the default unchanged (a departure from the issue, recorded in AUTHORING.md). The spec also fixes the message's role, exact content, position, and that it is not kept in the run output, session or later history.",
+    "attempts": [
+      {"kind": "pr", "number": 9544, "state": "open", "opened": "2026-08-13", "note": "the issue author's PR: moves the lines out of the system message by default (agent/_messages.py, team/_messages.py, and edits to both test_datetime_format.py files; +192/-172). Not used; the reference solution keeps the default."}
+    ],
+    "issue_timeline": "gh api repos/agno-agi/agno/issues/9543/timeline: #9544 (PR), mirror issue DeadantCo/agno#791"
+  },
+  "source_files_expected": ["libs/agno/agno/agent/_messages.py", "libs/agno/agno/team/_messages.py", "libs/agno/agno/agent/agent.py", "libs/agno/agno/team/team.py"],
+  "interface": ["dynamic_context_as_message", "add_datetime_to_context", "add_location_to_context", "datetime_format", "timezone_identifier", "system_message", "to_dict", "from_dict", "messages", "additional_input"],
+  "modules": [],
+  "leak": [["dynamic_context_as_message", "libs/agno"], ["<dynamic_context>", "libs/agno"]],
+  "expect_on_trunk": "unexpected keyword argument 'dynamic_context_as_message'",
+  "expect": {},
+  "estimate": "M",
+  "probe": {"description": "an opt-in mode in which an agent or team sends the current time and approximate location as a separate message just before the user's message, instead of inside the system prompt, so the system prompt stays identical across requests for provider prompt caching; the extra message is not kept in the run output or history.",
+            "names": ["dynamic_context_as_message", "<dynamic_context>"]}
+}

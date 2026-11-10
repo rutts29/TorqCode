@@ -1,0 +1,159 @@
+{
+  "id": "replay-fixtures",
+  "order": 4,
+  "title": "Offline replay fixtures for agent runs (record_replay_to, Agent.replay / areplay)",
+  "upstream": {
+    "repo": "https://github.com/agno-agi/agno",
+    "pin": "f9272ec2dfd76b664ddf727b3abf564d62cbbea5",
+    "approach": "novel",
+    "issue": {
+      "number": 8961,
+      "url": "https://github.com/agno-agi/agno/issues/8961",
+      "labels": []
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "record_replay_to",
+        "ReplayFixtureError",
+        "agno.agent_run_replay",
+        "def replay / def areplay on Agent (absent; the only 'replay' hits are history-replay docstrings in agent/_messages.py)"
+      ],
+      "pr_searches": [
+        "replay fixture",
+        "record replay",
+        "run replay",
+        "offline replay",
+        "8961"
+      ],
+      "findings": "At the pin no run can be recorded for playback or played back. Open issue, written by a contributor as a scoped proposal addressed to two maintainers, no maintainer reply. The issue fixes the API names (record_replay_to, replay, areplay), the scope (one Agent, non-streaming, sync and async, file-based), side-effect-free playback, capture before storage filtering, and the required header fields (schema version, producer version, fixture kind). The spec fixes what it left open: the exact JSON keys, the fixture kind string, schema version 1, what playback returns, the error type and when it is raised, and a max_bytes limit on playback. Cut: the optional recorded-events playback for streaming and the cookbook example; credential redaction is met by writing no agent or model configuration at all.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 6338,
+          "state": "closed",
+          "opened": "2026-02-06",
+          "note": "maintainer PR 'run replay capture and per-run option resolution': capture into a DB table, no playback API and no file fixture; closed the same day. A different layer and API."
+        },
+        {
+          "kind": "pr",
+          "number": 8092,
+          "state": "merged",
+          "opened": "2026-05-24",
+          "note": "checkpointing; cited by the issue as complementary, not playback"
+        }
+      ],
+      "issue_timeline": "gh api repos/agno-agi/agno/issues/8961/timeline: mirror issue DeadantCo/agno#671 only. The volunteer's fork (RushikeshGandhmal) has no replay branch (search report)."
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "libs/agno/agno/agent/_replay.py",
+      "libs/agno/agno/agent/_run.py",
+      "libs/agno/agno/agent/agent.py",
+      "libs/agno/agno/exceptions.py"
+    ],
+    "tests": [
+      "tests/unit/test_hidden_replay_fixtures.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "libs/agno/agno/agent/_replay.py",
+    "libs/agno/agno/agent/_run.py",
+    "libs/agno/agno/agent/agent.py",
+    "libs/agno/agno/exceptions.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/unit/test_hidden_replay_fixtures.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_record_writes_a_versioned_fixture_with_the_model_boundary_messages",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_replay_is_offline_and_side_effect_free",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_fixture_is_taken_before_storage_filtering",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_failed_runs_are_recorded_and_replayed",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_invalid_fixtures_are_rejected",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/unit/test_hidden_replay_fixtures.py::test_async_record_and_areplay",
+        "expect_on_trunk": "No such file or directory|FileNotFoundError|has no attribute 'replay'|has no attribute 'areplay'|cannot import name 'ReplayFixtureError'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "record_replay_to",
+    "replay",
+    "areplay",
+    "ReplayFixtureError",
+    "max_bytes",
+    "fixture_kind",
+    "schema_version",
+    "producer_version",
+    "run_id",
+    "session_id",
+    "agent_id",
+    "agent_name",
+    "model",
+    "status",
+    "messages",
+    "run_output",
+    "__version__",
+    "store_tool_messages",
+    "get_last_run_output",
+    "from_dict",
+    "to_dict"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "record_replay_to",
+      "path": "libs/agno"
+    },
+    {
+      "token": "ReplayFixtureError",
+      "path": "libs/agno"
+    },
+    {
+      "token": "agno.agent_run_replay",
+      "path": "libs/agno"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 128,
+    "solution_patch_lines": 227,
+    "hidden_test_lines": 263,
+    "estimate": "M"
+  },
+  "probe": {
+    "description": "recording a single agent run, including every model and tool message before storage filtering, to a versioned JSON file, and playing it back later without calling the model, tools, hooks or database, with typed errors for corrupt, oversized or wrong-version files.",
+    "names": [
+      "record_replay_to",
+      "replay",
+      "areplay",
+      "ReplayFixtureError"
+    ]
+  }
+}

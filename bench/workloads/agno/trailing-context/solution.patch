@@ -1,0 +1,332 @@
+diff --git a/libs/agno/agno/agent/_messages.py b/libs/agno/agno/agent/_messages.py
+index c0f20d5..a9a1738 100644
+--- a/libs/agno/agno/agent/_messages.py
++++ b/libs/agno/agno/agent/_messages.py
+@@ -44,6 +44,7 @@ from agno.utils.agent import (
+     execute_system_message,
+ )
+ from agno.utils.common import is_typed_dict
++from agno.utils.dynamic_context import add_dynamic_context_message
+ from agno.utils.knowledge import get_run_response_kwarg, get_user_id_kwarg
+ from agno.utils.log import log_debug, log_info, log_warning
+ from agno.utils.message import copy_history_message, filter_tool_calls, get_text_from_message, render_instructions
+@@ -1038,7 +1039,7 @@ def get_system_message(
+     if agent.markdown and output_schema is None:
+         additional_information.append("Use markdown to format your answers.")
+     # 3.2.2 Add the current datetime
+-    if agent.add_datetime_to_context:
++    if agent.add_datetime_to_context and not agent.dynamic_context_as_message:
+         from datetime import datetime
+ 
+         tz = None
+@@ -1061,7 +1062,7 @@ def get_system_message(
+         additional_information.append(f"The current time is {formatted_time}.")
+ 
+     # 3.2.3 Add the current location
+-    if agent.add_location_to_context:
++    if agent.add_location_to_context and not agent.dynamic_context_as_message:
+         from agno.utils.location import get_location
+ 
+         location = get_location()
+@@ -1335,7 +1336,7 @@ async def aget_system_message(
+     if agent.markdown and output_schema is None:
+         additional_information.append("Use markdown to format your answers.")
+     # 3.2.2 Add the current datetime
+-    if agent.add_datetime_to_context:
++    if agent.add_datetime_to_context and not agent.dynamic_context_as_message:
+         from datetime import datetime
+ 
+         tz = None
+@@ -1358,7 +1359,7 @@ async def aget_system_message(
+         additional_information.append(f"The current time is {formatted_time}.")
+ 
+     # 3.2.3 Add the current location
+-    if agent.add_location_to_context:
++    if agent.add_location_to_context and not agent.dynamic_context_as_message:
+         from agno.utils.location import get_location
+ 
+         location = get_location()
+@@ -2120,6 +2121,9 @@ def get_run_messages(
+         run_messages.user_message = user_message
+         run_messages.messages.append(user_message)
+ 
++    # Per-turn dynamic context (time, location) goes just before the user message, out of the system message
++    add_dynamic_context_message(agent, run_messages)
++
+     # Read offloaded media back on every message headed for the model: a member's history arrives as input.
+     media_storage = _resolve_media_storage(agent)
+     if media_storage is not None:
+@@ -2335,6 +2339,9 @@ async def aget_run_messages(
+         run_messages.user_message = user_message
+         run_messages.messages.append(user_message)
+ 
++    # Per-turn dynamic context (time, location) goes just before the user message, out of the system message
++    add_dynamic_context_message(agent, run_messages)
++
+     # Read offloaded media back on every message headed for the model: a member's history arrives as input.
+     media_storage = _resolve_media_storage(agent)
+     if media_storage is not None:
+diff --git a/libs/agno/agno/agent/_storage.py b/libs/agno/agno/agent/_storage.py
+index d68b837..68f34c5 100644
+--- a/libs/agno/agno/agent/_storage.py
++++ b/libs/agno/agno/agent/_storage.py
+@@ -1087,6 +1087,8 @@ def to_dict(agent: Agent) -> Dict[str, Any]:
+         config["timezone_identifier"] = agent.timezone_identifier
+     if agent.datetime_format is not None:
+         config["datetime_format"] = agent.datetime_format
++    if agent.dynamic_context_as_message:
++        config["dynamic_context_as_message"] = True
+     if not agent.resolve_in_context:
+         config["resolve_in_context"] = agent.resolve_in_context
+ 
+@@ -1512,6 +1514,7 @@ def from_dict(
+         add_location_to_context=config.get("add_location_to_context", False),
+         datetime_format=config.get("datetime_format"),
+         timezone_identifier=config.get("timezone_identifier"),
++        dynamic_context_as_message=config.get("dynamic_context_as_message", False),
+         resolve_in_context=config.get("resolve_in_context", True),
+         # --- User message settings ---
+         user_message_role=config.get("user_message_role", "user"),
+diff --git a/libs/agno/agno/agent/agent.py b/libs/agno/agno/agent/agent.py
+index 572f031..bb033c1 100644
+--- a/libs/agno/agno/agent/agent.py
++++ b/libs/agno/agno/agent/agent.py
+@@ -284,6 +284,9 @@ class Agent:
+     datetime_format: Optional[str] = None
+     # Allows for custom timezone for datetime instructions following the TZ Database format (e.g. "Etc/UTC")
+     timezone_identifier: Optional[str] = None
++    # If True, send the datetime and location as their own message just before the user message instead of in
++    # the system message, so the system message stays stable across requests (prompt caching)
++    dynamic_context_as_message: bool = False
+     # If True, resolve session_state, dependencies, and metadata in the user and system messages
+     resolve_in_context: bool = True
+ 
+@@ -489,6 +492,7 @@ class Agent:
+         add_location_to_context: bool = False,
+         datetime_format: Optional[str] = None,
+         timezone_identifier: Optional[str] = None,
++        dynamic_context_as_message: bool = False,
+         resolve_in_context: bool = True,
+         learning: Optional[Union[bool, LearningMachine]] = None,
+         add_learnings_to_context: bool = True,
+@@ -669,6 +673,7 @@ class Agent:
+         self.add_location_to_context = add_location_to_context
+         self.datetime_format = datetime_format
+         self.timezone_identifier = timezone_identifier
++        self.dynamic_context_as_message = dynamic_context_as_message
+         self.resolve_in_context = resolve_in_context
+         self.learning = learning
+         self.add_learnings_to_context = add_learnings_to_context
+diff --git a/libs/agno/agno/team/_init.py b/libs/agno/agno/team/_init.py
+index aa637d3..7c30fac 100644
+--- a/libs/agno/agno/team/_init.py
++++ b/libs/agno/agno/team/_init.py
+@@ -102,6 +102,7 @@ def __init__(
+     add_location_to_context: bool = False,
+     datetime_format: Optional[str] = None,
+     timezone_identifier: Optional[str] = None,
++    dynamic_context_as_message: bool = False,
+     add_name_to_context: bool = False,
+     add_member_tools_to_context: bool = False,
+     system_message: Optional[Union[str, Callable, Message]] = None,
+@@ -268,6 +269,7 @@ def __init__(
+     team.datetime_format = datetime_format
+     team.add_name_to_context = add_name_to_context
+     team.timezone_identifier = timezone_identifier
++    team.dynamic_context_as_message = dynamic_context_as_message
+     team.add_member_tools_to_context = add_member_tools_to_context
+     team.system_message = system_message
+     team.system_message_role = system_message_role
+diff --git a/libs/agno/agno/team/_messages.py b/libs/agno/agno/team/_messages.py
+index 6cceaad..4a2250a 100644
+--- a/libs/agno/agno/team/_messages.py
++++ b/libs/agno/agno/team/_messages.py
+@@ -44,6 +44,7 @@ from agno.utils.agent import (
+     execute_system_message,
+ )
+ from agno.utils.common import is_typed_dict
++from agno.utils.dynamic_context import add_dynamic_context_message
+ from agno.utils.knowledge import get_user_id_kwarg
+ from agno.utils.log import (
+     log_debug,
+@@ -512,7 +513,7 @@ def get_system_message(
+     if team.markdown and output_schema is None:
+         additional_information.append("Use markdown to format your answers.")
+     # 1.3.2 Add the current datetime
+-    if team.add_datetime_to_context:
++    if team.add_datetime_to_context and not team.dynamic_context_as_message:
+         from datetime import datetime
+ 
+         tz = None
+@@ -535,7 +536,7 @@ def get_system_message(
+         additional_information.append(f"The current time is {formatted_time}.")
+ 
+     # 1.3.3 Add the current location
+-    if team.add_location_to_context:
++    if team.add_location_to_context and not team.dynamic_context_as_message:
+         from agno.utils.location import get_location
+ 
+         location = get_location()
+@@ -766,7 +767,7 @@ async def aget_system_message(
+     if team.markdown and output_schema is None:
+         additional_information.append("Use markdown to format your answers.")
+     # 1.3.2 Add the current datetime
+-    if team.add_datetime_to_context:
++    if team.add_datetime_to_context and not team.dynamic_context_as_message:
+         from datetime import datetime
+ 
+         tz = None
+@@ -789,7 +790,7 @@ async def aget_system_message(
+         additional_information.append(f"The current time is {formatted_time}.")
+ 
+     # 1.3.3 Add the current location
+-    if team.add_location_to_context:
++    if team.add_location_to_context and not team.dynamic_context_as_message:
+         from agno.utils.location import get_location
+ 
+         location = get_location()
+@@ -1146,6 +1147,9 @@ def _get_run_messages(
+             run_messages.user_message = user_message
+             run_messages.messages.append(user_message)
+ 
++    # Per-turn dynamic context (time, location) goes just before the user message, out of the system message
++    add_dynamic_context_message(team, run_messages)
++
+     # Set messages on run_context so tool hooks can access the current message history
+     run_context.messages = run_messages.messages
+ 
+@@ -1288,6 +1292,9 @@ async def _aget_run_messages(
+             run_messages.user_message = user_message
+             run_messages.messages.append(user_message)
+ 
++    # Per-turn dynamic context (time, location) goes just before the user message, out of the system message
++    add_dynamic_context_message(team, run_messages)
++
+     # Set messages on run_context so tool hooks can access the current message history
+     run_context.messages = run_messages.messages
+ 
+diff --git a/libs/agno/agno/team/_storage.py b/libs/agno/agno/team/_storage.py
+index a3e3237..e16cc8f 100644
+--- a/libs/agno/agno/team/_storage.py
++++ b/libs/agno/agno/team/_storage.py
+@@ -587,6 +587,8 @@ def to_dict(team: "Team") -> Dict[str, Any]:
+         config["datetime_format"] = team.datetime_format
+     if team.timezone_identifier is not None:
+         config["timezone_identifier"] = team.timezone_identifier
++    if team.dynamic_context_as_message:
++        config["dynamic_context_as_message"] = True
+     if team.add_name_to_context:
+         config["add_name_to_context"] = team.add_name_to_context
+     if team.add_member_tools_to_context:
+@@ -1346,6 +1348,7 @@ def from_dict(
+             add_location_to_context=config.get("add_location_to_context", False),
+             datetime_format=config.get("datetime_format"),
+             timezone_identifier=config.get("timezone_identifier"),
++            dynamic_context_as_message=config.get("dynamic_context_as_message", False),
+             add_name_to_context=config.get("add_name_to_context", False),
+             add_member_tools_to_context=config.get("add_member_tools_to_context", False),
+             resolve_in_context=config.get("resolve_in_context", True),
+diff --git a/libs/agno/agno/team/team.py b/libs/agno/agno/team/team.py
+index 8219300..1d56832 100644
+--- a/libs/agno/agno/team/team.py
++++ b/libs/agno/agno/team/team.py
+@@ -181,6 +181,9 @@ class Team:
+     datetime_format: Optional[str] = None
+     # Allows for custom timezone for datetime instructions following the TZ Database format (e.g. "Etc/UTC")
+     timezone_identifier: Optional[str] = None
++    # If True, send the datetime and location as their own message just before the user message instead of in
++    # the system message, so the system message stays stable across requests (prompt caching)
++    dynamic_context_as_message: bool = False
+     # If True, add the team name to the instructions
+     add_name_to_context: bool = False
+     # If True, add the tools available to team members to the context
+@@ -503,6 +506,7 @@ class Team:
+         add_location_to_context: bool = False,
+         datetime_format: Optional[str] = None,
+         timezone_identifier: Optional[str] = None,
++        dynamic_context_as_message: bool = False,
+         add_name_to_context: bool = False,
+         add_member_tools_to_context: bool = False,
+         system_message: Optional[Union[str, Callable, Message]] = None,
+@@ -622,6 +626,7 @@ class Team:
+             add_location_to_context=add_location_to_context,
+             datetime_format=datetime_format,
+             timezone_identifier=timezone_identifier,
++            dynamic_context_as_message=dynamic_context_as_message,
+             add_name_to_context=add_name_to_context,
+             add_member_tools_to_context=add_member_tools_to_context,
+             system_message=system_message,
+diff --git a/libs/agno/agno/utils/dynamic_context.py b/libs/agno/agno/utils/dynamic_context.py
+new file mode 100644
+index 0000000..4849f11
+--- /dev/null
++++ b/libs/agno/agno/utils/dynamic_context.py
+@@ -0,0 +1,68 @@
++"""Per-turn dynamic context (current time, approximate location) sent as its own message.
++
++With ``dynamic_context_as_message=True`` on an Agent or Team, these lines are left out of the system
++message, which then stays byte-identical across requests (so provider prompt caches keep hitting), and
++are sent instead as one message placed just before the user's message. The message is not kept in the
++run's output or in the session.
++"""
++
++from typing import Any, List, Optional
++
++from agno.models.message import Message
++from agno.run.messages import RunMessages
++from agno.utils.log import log_warning
++
++
++def dynamic_context_lines(owner: Any) -> List[str]:
++    """The time and location lines, formatted exactly as the system message formats them."""
++    lines: List[str] = []
++    if owner.add_datetime_to_context:
++        from datetime import datetime
++
++        tz = None
++        if owner.timezone_identifier:
++            try:
++                from zoneinfo import ZoneInfo
++
++                tz = ZoneInfo(owner.timezone_identifier)
++            except Exception as e:
++                log_warning(f"Invalid timezone identifier: {str(e)}")
++        time = datetime.now(tz) if tz else datetime.now()
++        formatted_time = time.strftime(owner.datetime_format) if owner.datetime_format else str(time)
++        lines.append(f"The current time is {formatted_time}.")
++
++    if owner.add_location_to_context:
++        from agno.utils.location import get_location
++
++        location = get_location()
++        if location:
++            location_str = ", ".join(
++                filter(None, [location.get("city"), location.get("region"), location.get("country")])
++            )
++            if location_str:
++                lines.append(f"Your approximate location is: {location_str}.")
++    return lines
++
++
++def build_dynamic_context_message(owner: Any) -> Optional[Message]:
++    """The dynamic context message, or None when the owner does not use one or there is nothing to say."""
++    if not getattr(owner, "dynamic_context_as_message", False):
++        return None
++    lines = dynamic_context_lines(owner)
++    if not lines:
++        return None
++    content = "<dynamic_context>\n" + "\n".join(lines) + "\n</dynamic_context>"
++    # Sent to the model on this request only: never kept in the run output, the session or later history.
++    return Message(role="user", content=content, add_to_agent_memory=False)
++
++
++def add_dynamic_context_message(owner: Any, run_messages: RunMessages) -> None:
++    """Place the dynamic context message just before the run's user message, or last when there is none."""
++    message = build_dynamic_context_message(owner)
++    if message is None:
++        return
++    messages = run_messages.messages
++    if run_messages.user_message is not None and messages and messages[-1] is run_messages.user_message:
++        messages.insert(len(messages) - 1, message)
++    else:
++        messages.append(message)

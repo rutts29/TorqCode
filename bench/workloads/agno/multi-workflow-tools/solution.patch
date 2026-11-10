@@ -1,0 +1,253 @@
+diff --git a/libs/agno/agno/tools/workflow.py b/libs/agno/agno/tools/workflow.py
+index 244de74..2e8f826 100644
+--- a/libs/agno/agno/tools/workflow.py
++++ b/libs/agno/agno/tools/workflow.py
+@@ -1,11 +1,13 @@
+ import json
++import re
+ from textwrap import dedent
+-from typing import Any, Dict, Optional
++from typing import Any, Callable, Dict, List, Optional, Union
+ 
+ from pydantic import BaseModel, Field
+ 
+ from agno.run import RunContext
+ from agno.tools import Toolkit
++from agno.tools.function import Function
+ from agno.utils.log import log_debug, log_error
+ from agno.workflow.workflow import Workflow, WorkflowRunOutput
+ 
+@@ -15,6 +17,93 @@ class RunWorkflowInput(BaseModel):
+     additional_data: Optional[Dict[str, Any]] = Field(default=None, description="The additional data for the workflow.")
+ 
+ 
++_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
++
++
++def _validate_tool_name(value: Any, what: str = "tool_name") -> str:
++    if not isinstance(value, str) or not _TOOL_NAME_RE.match(value):
++        raise ValueError(f"Invalid {what} {value!r}: must match [A-Za-z0-9_-] and be 1 to 64 characters long")
++    return value
++
++
++def _derive_workflow_key(workflow: Workflow) -> str:
++    source = workflow.id or workflow.name
++    if not source:
++        raise ValueError("Every workflow in MultiWorkflowTools needs an id or a name to derive its tool name")
++    key = re.sub(r"[^a-z0-9]+", "_", source.lower()).strip("_")
++    if not key:
++        raise ValueError(f"Cannot derive a tool name from workflow {source!r}")
++    return key
++
++
++def _workflow_tool_description(workflow: Workflow) -> str:
++    label = workflow.name or workflow.id
++    description = f"Run the workflow '{label}'."
++    if workflow.description:
++        description += f" {workflow.description}"
++    return description + (
++        " Pass the input for the workflow as `input.input_data`, and optional extra data as `input.additional_data`."
++    )
++
++
++def _record_workflow_result(run_context: RunContext, result: WorkflowRunOutput) -> str:
++    if run_context.session_state is None:
++        run_context.session_state = {}
++    run_context.session_state.setdefault("workflow_results", []).append(result.to_dict())
++    return json.dumps(result.to_dict(), indent=2)
++
++
++def _workflow_run_kwargs(run_context: RunContext, input: RunWorkflowInput) -> Dict[str, Any]:
++    if run_context.session_state is None:
++        run_context.session_state = {}
++    return dict(
++        input=input.input_data,
++        user_id=run_context.user_id,
++        session_id=run_context.session_id,
++        session_state=run_context.session_state,
++        additional_data=input.additional_data,
++    )
++
++
++def _make_run_function(workflow: Workflow, async_mode: bool) -> Callable[..., Any]:
++    """A run tool bound to one workflow."""
++    if async_mode:
++
++        async def arun_workflow(run_context: RunContext, input: RunWorkflowInput) -> str:
++            if isinstance(input, dict):
++                input = RunWorkflowInput.model_validate(input)
++            try:
++                log_debug(f"Running workflow {workflow.name or workflow.id} with input: {input.input_data}")
++                result = await workflow.arun(**_workflow_run_kwargs(run_context, input))
++                return _record_workflow_result(run_context, result)
++            except Exception as e:
++                log_error(f"Error running workflow: {str(e)}")
++                return f"Error running workflow: {e}"
++
++        return arun_workflow
++
++    def run_workflow(run_context: RunContext, input: RunWorkflowInput) -> str:
++        if isinstance(input, dict):
++            input = RunWorkflowInput.model_validate(input)
++        try:
++            log_debug(f"Running workflow {workflow.name or workflow.id} with input: {input.input_data}")
++            result = workflow.run(**_workflow_run_kwargs(run_context, input))
++            return _record_workflow_result(run_context, result)
++        except Exception as e:
++            log_error(f"Error running workflow: {str(e)}")
++            return f"Error running workflow: {e}"
++
++    return run_workflow
++
++
++def _describe_registered(toolkit: Toolkit, name: str, description: str) -> None:
++    """Give a registered run tool its workflow-specific description."""
++    for functions in (toolkit.functions, toolkit.async_functions):
++        f: Optional[Function] = functions.get(name)
++        if f is not None:
++            f.description = description
++
++
+ class WorkflowTools(Toolkit):
+     def __init__(
+         self,
+@@ -28,8 +117,15 @@ class WorkflowTools(Toolkit):
+         add_few_shot: bool = False,
+         few_shot_examples: Optional[str] = None,
+         async_mode: bool = False,
++        tool_name: Optional[str] = None,
+         **kwargs,
+     ):
++        if tool_name is not None:
++            _validate_tool_name(tool_name)
++        run_name = tool_name or "run_workflow"
++        think_name = f"{tool_name}_think" if tool_name else "think"
++        analyze_name = f"{tool_name}_analyze" if tool_name else "analyze"
++
+         # Add instructions for using this toolkit
+         if instructions is None:
+             self.instructions = self.DEFAULT_INSTRUCTIONS
+@@ -52,19 +148,20 @@ class WorkflowTools(Toolkit):
+ 
+         if enable_think or all:
+             if async_mode:
+-                self.register(self.async_think, name="think")
++                self.register(self.async_think, name=think_name)
+             else:
+-                self.register(self.think, name="think")
++                self.register(self.think, name=think_name)
+         if enable_run_workflow or all:
+             if async_mode:
+-                self.register(self.async_run_workflow, name="run_workflow")
++                self.register(self.async_run_workflow, name=run_name)
+             else:
+-                self.register(self.run_workflow, name="run_workflow")
++                self.register(self.run_workflow, name=run_name)
++            _describe_registered(self, run_name, _workflow_tool_description(workflow))
+         if enable_analyze or all:
+             if async_mode:
+-                self.register(self.async_analyze, name="analyze")
++                self.register(self.async_analyze, name=analyze_name)
+             else:
+-                self.register(self.analyze, name="analyze")
++                self.register(self.analyze, name=analyze_name)
+ 
+     def think(self, run_context: RunContext, thought: str) -> str:
+         """Use this tool as a scratchpad to reason about the workflow execution, refine your approach, brainstorm workflow inputs, or revise your plan.
+@@ -283,3 +380,96 @@ class WorkflowTools(Toolkit):
+         - If workflow execution fails or produces unexpected results, acknowledge limitations and explain what went wrong.
+         - Synthesize information from multiple workflow runs if you execute the workflow several times with different inputs.\
+     """)
++
++
++class MultiWorkflowTools(Toolkit):
++    """Several workflows as tools of one agent: one `run_workflow_<key>` tool per workflow, and an
++    optional shared `think` and `analyze` tool."""
++
++    def __init__(
++        self,
++        workflows: Union[Dict[str, Workflow], List[Workflow]],
++        enable_run_workflow: bool = True,
++        enable_think: bool = False,
++        enable_analyze: bool = False,
++        all: bool = False,
++        instructions: Optional[str] = None,
++        add_instructions: bool = True,
++        async_mode: bool = False,
++        **kwargs,
++    ):
++        if isinstance(workflows, dict):
++            keyed = [(_validate_tool_name(key, "workflow key"), wf) for key, wf in workflows.items()]
++        else:
++            keyed = [(_derive_workflow_key(wf), wf) for wf in workflows]
++        if not keyed:
++            raise ValueError("MultiWorkflowTools needs at least one workflow")
++        keys = [key for key, _ in keyed]
++        duplicates = sorted({key for key in keys if keys.count(key) > 1})
++        if duplicates:
++            raise ValueError(f"Two workflows share the tool key(s) {duplicates}; pass a dict with distinct keys")
++
++        self.workflows: Dict[str, Workflow] = dict(keyed)
++        self.instructions = instructions if instructions is not None else self._default_instructions()
++
++        super().__init__(
++            name="multi_workflow_tools",
++            instructions=self.instructions,
++            add_instructions=add_instructions,
++            auto_register=False,
++            **kwargs,
++        )
++
++        if enable_think or all:
++            self.register(self.async_think if async_mode else self.think, name="think")
++        if enable_run_workflow or all:
++            for key, workflow in self.workflows.items():
++                name = f"run_workflow_{key}"
++                self.register(_make_run_function(workflow, async_mode), name=name)
++                _describe_registered(self, name, _workflow_tool_description(workflow))
++        if enable_analyze or all:
++            self.register(self.async_analyze if async_mode else self.analyze, name="analyze")
++
++    def _default_instructions(self) -> str:
++        lines = [
++            "You can run several workflows. Each has its own tool; choose the one whose workflow fits the request.",
++            "## Workflow tools:",
++        ]
++        for key, workflow in self.workflows.items():
++            label = workflow.name or workflow.id
++            line = f"- `run_workflow_{key}`: runs the workflow '{label}'"
++            if workflow.description:
++                line += f": {workflow.description}"
++            lines.append(line)
++        lines.append(
++            "Use `think` to plan before running a workflow and `analyze` to check its results, when those tools are available."
++        )
++        return "\n".join(lines)
++
++    def think(self, run_context: RunContext, thought: str) -> str:
++        """Use this tool as a scratchpad to reason about which workflow to run and with what input.
++        Args:
++            thought: Your thought process and reasoning about workflow execution.
++        """
++        return WorkflowTools.think(self, run_context, thought)  # type: ignore[arg-type]
++
++    async def async_think(self, run_context: RunContext, thought: str) -> str:
++        """Use this tool as a scratchpad to reason about which workflow to run and with what input.
++        Args:
++            thought: Your thought process and reasoning about workflow execution.
++        """
++        return WorkflowTools.think(self, run_context, thought)  # type: ignore[arg-type]
++
++    def analyze(self, run_context: RunContext, analysis: str) -> str:
++        """Use this tool to evaluate whether the workflow results are correct and sufficient.
++        Args:
++            analysis: Your analysis of the workflow execution results.
++        """
++        return WorkflowTools.analyze(self, run_context, analysis)  # type: ignore[arg-type]
++
++    async def async_analyze(self, run_context: RunContext, analysis: str) -> str:
++        """Use this tool to evaluate whether the workflow results are correct and sufficient.
++        Args:
++            analysis: Your analysis of the workflow execution results.
++        """
++        return WorkflowTools.analyze(self, run_context, analysis)  # type: ignore[arg-type]
