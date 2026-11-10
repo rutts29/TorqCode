@@ -8,8 +8,11 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -232,6 +235,80 @@ class KilledSession(unittest.TestCase):
         stream.apply_transcript(inv, {"m1": ("m", {"input": 0, "output": 5, "cache_read": 0, "cache_write_1h": 0, "cache_write_5m": 0})})
         self.assertEqual(inv["tokens"], before)
         self.assertFalse(inv["tokens_truncated"])
+
+
+class KilledByTheBudget(unittest.TestCase):
+    """Protocol A7 item 8 through the code that runs it, Runner.invoke: an invocation the active-time budget kills writes no
+    result line, so its tokens must come from the transcript Claude Code keeps in the container (looked up by the session
+    id), with the stream's opening snapshot only for the message the kill cut off. The pilot counted the stream alone,
+    about tenfold too few output tokens. Only docker is replaced: the budget, the kill decision, the stream parse and the
+    transcript lookup are the harness's own."""
+
+    SESSION = "6f1c2a9e-0000-4000-8000-00000000a7a7"
+
+    def invoke(self, transcript: str) -> tuple[dict, list[str], list[str]]:
+        stream_lines = [assistant("m1", usage(2, 3, 1000, 100)), assistant("m2", usage(2, 5, 1100, 50)),
+                        assistant("m3", usage(2, 4, 1200, 20), {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep 999"}})]
+        signals, scripts = [], []
+
+        class Session:  # stands in for `docker exec ... claude -p`: writes its stream, then runs until signalled
+            def __init__(self, cmd, stdin, stdout, stderr, env):
+                self.returncode, self.stdin = None, io.BytesIO()
+                stdout.write(("\n".join(json.dumps(e) for e in stream_lines) + "\n").encode())
+                stdout.flush()
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    time.sleep(min(timeout or 0, 0.01))
+                    raise subprocess.TimeoutExpired("claude", timeout)
+                return self.returncode
+
+        procs = []
+
+        def popen(*a, **kw):
+            procs.append(Session(*a, **kw))
+            return procs[-1]
+
+        def stop_session(agent, session, sig):
+            signals.append((session, sig))
+            procs[-1].returncode = -15
+
+        def sh(script, **kw):
+            scripts.append(script)
+            return subprocess.CompletedProcess(script, 0, stdout=transcript, stderr="")
+
+        tmp = Path(tempfile.mkdtemp())
+        runner = driver.Runner.__new__(driver.Runner)
+        runner.cfg = types.SimpleNamespace(fake=True, fake_plan={}, seed=1, fake_own_suite=[], model="claude-sonnet-5-5", effort="medium", max_turns=5)
+        runner.workload = types.SimpleNamespace(agent_env=lambda: {}, fake_kinds=lambda: {}, own_suite_command=lambda: "true", fake_test_dir=lambda: "tests")
+        runner.run_dir, runner.t0, runner.tracked = tmp, time.monotonic(), None
+        runner.stop_session = stop_session
+        setup = types.SimpleNamespace(name="S2", invocation_timeout=lambda: 0.5, agent_env=lambda a, t: {}, claude_flags=lambda a: [])
+        agent = types.SimpleNamespace(name="agent-1", container="c", cpu_s=lambda: 0.0, sh=sh)
+        with mock.patch.object(driver.subprocess, "Popen", popen), mock.patch.object(driver.budget, "POLL_S", 0.01):
+            inv = runner.invoke(agent, setup, {"id": "t"}, "do it", self.SESSION, 0, resume=False)
+        return inv, signals, scripts
+
+    def transcript(self) -> str:
+        return "\n".join(json.dumps(e) for e in [assistant("m1", usage(2, 40, 1000, 100)), assistant("m1", usage(2, 400, 1000, 100)),
+                                                  assistant("m2", usage(2, 250, 1100, 50))])
+
+    def test_a_budget_kill_counts_the_transcripts_final_usage(self):
+        inv, signals, scripts = self.invoke(self.transcript())
+        self.assertEqual(signals[0], (self.SESSION, "TERM"))
+        self.assertEqual((inv["killed_by"], inv["exit"], inv["has_result"], inv["failed"]), ("active_budget", 124, False, True))
+        self.assertTrue(any(f'-name "{self.SESSION}.jsonl"' in s for s in scripts), scripts)  # looked up by this session's id
+        self.assertEqual(inv["message_tokens"]["output"], 3 + 5 + 4)  # what the stream alone says
+        self.assertEqual(inv["usage_source"], "transcript_last_usage")
+        self.assertEqual(inv["tokens"]["output"], 400 + 250 + 4)  # m3 was cut off: its snapshot is all there is
+        self.assertTrue(inv["tokens_truncated"])
+
+    def test_with_no_transcript_in_the_container_the_lower_bound_stands_and_says_so(self):
+        inv, _, _ = self.invoke("")
+        self.assertEqual((inv["usage_source"], inv["tokens"]["output"], inv["tokens_truncated"]), ("messages_lower_bound", 12, True))
 
 
 # ---- 6. label -------------------------------------------------------------------------------------------------------

@@ -8,6 +8,9 @@ import fnmatch
 import json
 from pathlib import Path
 
+import friendliness
+from common import concurrency
+
 FLEET_TOOL = "mcp__fleet__"
 
 
@@ -124,6 +127,38 @@ def edit_warnings(events: list[dict]) -> dict:
             "cleared": sum(e["type"] == "edit_warn_cleared" for e in events)}
 
 
+def batched(events: list[dict], jobs: list[dict], verify_dir: Path) -> dict:
+    """The batched lane (verify_width > 1, docs/design/0.1.0-batched-verification.md) from fleet's log, its jobs and the
+    verifier's slots.jsonl. At width 1 every figure here is the serial lane's: nothing behind the head, no invalidation,
+    no hand-off, at most one verification at once.
+      landings_behind_head   landed jobs whose verification was built on a job ahead of them (speculative_on)
+      invalidations          job_verify_invalidated: a verification thrown away because the job it built on did not land
+      baselines              where each verification's trunk baseline came from (slots.jsonl `baseline`): handoff from
+                             the job ahead, cached, or computed by its own containers ("handoff unavailable: computed" too)
+      full_suites_per_verification   the 0.1.0 gate's count (friendliness.suite_runs) over job_verify_started
+      peak_verifications     most verifications holding a test slot at once, and the seconds at each level"""
+    slots_path = verify_dir / "slots.jsonl"
+    slots = [json.loads(l) for l in slots_path.read_text().splitlines() if l.strip()] if slots_path.exists() else []
+    inval = [e["payload"] for e in events if e["type"] == "job_verify_invalidated"]
+    behind = [j["id"] for j in jobs if j["state"] == "landed" and j.get("speculative_on")]
+    sources = collections.Counter(s.get("baseline") or "none recorded" for s in slots)
+    attempts = sum(e["type"] == "job_verify_started" for e in events)
+    counted = friendliness.suite_runs(verify_dir)
+    peak, spent = concurrency([(s["started_at"], s["ended_at"]) for s in slots])
+    return {
+        "landings_behind_head": len(behind), "landings_behind_head_jobs": behind,
+        "invalidations": {"count": len(inval), "seconds": round(sum(p.get("seconds") or 0 for p in inval), 2),
+                          "by_reason": dict(collections.Counter(p.get("reason") or "?" for p in inval)),
+                          "jobs": [{k: p.get(k) for k in ("job", "attempt", "built_on", "reason", "seconds")} for p in inval]},
+        "baselines": {"handed_off": sources.get("handoff", 0), "cached": sources.get("cached", 0),
+                      "computed": sum(n for k, n in sources.items() if "computed" in k), "by_source": dict(sources)},
+        "verification_attempts": attempts, "verifications_holding_a_slot": len(slots),
+        "full_suite_runs": counted[0] if counted else None, "baseline_runs": counted[1] if counted else None,
+        "full_suites_per_verification": round(counted[0] / attempts, 3) if counted and attempts else None,
+        "peak_verifications": peak, "time_at_verifications_s": spent,
+    }
+
+
 def compute(events: list[dict], jobs: list[dict], run_dir: Path, *, claimed: dict, parked: list[dict], releases: list[dict],
             live_at_end: list[dict], daemon_errors: int) -> dict:
     by_type = collections.Counter(e["type"] for e in events)
@@ -159,6 +194,7 @@ def compute(events: list[dict], jobs: list[dict], run_dir: Path, *, claimed: dic
         "releases_after_session": releases,
         "leases_live_at_end": [{"id": l["id"], "agent": l["agent"], "status": l["status"]} for l in live_at_end],
         "workspace_events": {"created": by_type["workspace_created"], "destroyed": by_type["workspace_destroyed"]},
+        "batched": batched(events, jobs, run_dir / "fleet-repo" / ".fleet" / "verify"),
         "events_by_type": dict(by_type),
         "daemon_errors": daemon_errors,
     }

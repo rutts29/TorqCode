@@ -155,6 +155,11 @@ class S3Fleet(Setup):
         cfg = json.loads((self.dir / "config.json").read_text())
         cfg.update(workspace_root=str(self.run_dir / "ws"), test_slot_lock=str(self.sandbox.slot_lock), socket_path=str(socket),
                    verifier_dir=fleet_config.pop("verifier_dir", str(ROOT / "verifier")), verifier_tag=tag, **fleet_config)
+        # fleetd flocks test_slot_lock, test_slot_lock.1, ... for verify_width: the harness's own slot files, so the verifier,
+        # the agents' suites and the scorer share the run's test slots. Width 1 is fleetd's default and is left unwritten, so
+        # a one-slot run's config is the one it always was.
+        if self.verify_width() > 1:
+            cfg["verify_width"] = self.verify_width()
         (self.dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
         # The dependency build uses the network and has nothing to do with what S3 is compared on, so
         # one built copy is shared between runs. Same lockfile, same bytes: fleetd keys it by hash.
@@ -176,6 +181,12 @@ class S3Fleet(Setup):
         self._watcher = threading.Thread(target=self._watch, name="s3-parked", daemon=True)
         self._watcher.start()
         log(f"fleet: fleetd up on {socket}; trunk {self.base_sha[:12]}")
+
+    def verify_width(self) -> int:
+        w = self.cfg.verify_width or self.cfg.test_slots
+        if not 1 <= w <= self.cfg.test_slots:
+            raise SystemExit(f"verify_width {w} must be between 1 and the run's test slots ({self.cfg.test_slots})")
+        return w
 
     def workspace_for(self, agent_name: str) -> Path:
         info = json.loads(self._fleet("workspace", "create", agent_name, "--standalone", "--trunk-url", TRUNK_SEEN).stdout)

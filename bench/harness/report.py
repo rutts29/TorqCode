@@ -13,7 +13,7 @@ from pathlib import Path
 import budget
 import friendliness
 import pricing
-from common import SCHEMA_VERSION, Config
+from common import SCHEMA_VERSION, Config, concurrency
 from stream import TOKEN_CLASSES, add_tokens, sub_tokens, tokens_total, zero_tokens
 
 # The shape of a real key or login token, sk-ant-oat01-... A repo's docs and an agent's test fixtures may hold
@@ -149,14 +149,35 @@ def duplicated_reads(rows: list[dict]) -> dict:
     return {"read_tool": shared("files_read"), "bash_paths_approx": shared("files_in_bash")}
 
 
+def audit_intervals(intervals, slots: int = 1) -> dict:
+    """The slot audit over (start, end, label) intervals of every full-suite run. `overlaps` counts neighbours in start order
+    that overlap, which is zero exactly when no two runs overlapped; with one slot that is the whole test. With N slots the
+    test is the peak: never more than N runs at once. `over_limit_s` is the time spent above N; both are kept at one slot too."""
+    intervals = sorted(intervals)
+    overlaps = [(a[2], b[2]) for a, b in zip(intervals, intervals[1:]) if b[0] < a[1]]
+    peak, spent = concurrency(intervals)
+    over = round(sum(v for k, v in spent.items() if int(k) > slots), 3)
+    return {"full_suite_runs": len(intervals), "overlaps": len(overlaps), "overlap_pairs": overlaps[:10], "slots": slots,
+            "peak": peak, "held": peak <= slots, "over_limit_s": over, "time_at_concurrency_s": spent,
+            "intervals": [[round(s, 3), round(e, 3), label] for s, e, label in intervals]}
+
+
 def slot_audit(sandbox, agent_tests: dict) -> dict:
-    """Prove the fixed test slot held: no two full-suite runs overlapped in time."""
+    """Prove the test slots held: never more full-suite runs at once than there are slots (one, unless --test-slots), across
+    the harness's suites (the landing lane, the scorer), fleet's verifier (imported into sandbox.suites) and the agents' own."""
     intervals = [(s.started_at, s.ended_at, s.label) for s in sandbox.suites]
     for agent, runs in agent_tests.items():
         intervals += [(r["slot_start"], r["ended_at"], f"{agent}:pytest") for r in runs if r.get("full_suite")]
-    intervals.sort()
-    overlaps = [(a[2], b[2]) for a, b in zip(intervals, intervals[1:]) if b[0] < a[1]]
-    return {"full_suite_runs": len(intervals), "overlaps": len(overlaps), "overlap_pairs": overlaps[:10]}
+    return audit_intervals(intervals, getattr(sandbox, "test_slots", 1))
+
+
+def slot_line(slot: dict) -> str:
+    """The summary's words for the audit. One slot: the words it always had."""
+    n = slot.get("slots", 1)
+    if n == 1:
+        return f"{slot['full_suite_runs']} full-suite runs, {slot['overlaps']} overlaps"
+    return (f"{slot['full_suite_runs']} full-suite runs on {n} slots, at most {slot['peak']} at once"
+            f"{'' if slot['held'] else ' (MORE THAN THE SLOTS)'}; seconds at each level {slot['time_at_concurrency_s']}")
 
 
 # A task with one of these says nothing about the agent or the setup: the harness, the login or the run failed.
@@ -237,6 +258,7 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
             "tasks": [t["id"] for t in tasks], "order": cfg.order, "order_resolved": cfg.order_resolved,
             "setup_position": cfg.setup_position, "invocation_timeout_s": setup.invocation_timeout(),
             "active_time_budget": True, "hard_stop_s": int(setup.invocation_timeout() * budget.HARD_FACTOR), "order_seed": cfg.order_seed,
+            "test_slots": cfg.test_slots, "verify_width": setup.verify_width() if hasattr(setup, "verify_width") else None,
         },
         "environment": {**env, "load_start": round(load_start[0], 2), "load_end": round(os.getloadavg()[0], 2),
                         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_at))},
@@ -365,7 +387,7 @@ def summary(run: dict) -> str:
         f"- Tokens per hidden-test-passing task: {_k(run['tokens_per_landed_change'])}; wasted (never landed): {_k(run['wasted_tokens_total'])}; rework (fix rounds): {_k(run['rework_tokens_total'])} over {run['rework_rounds']} rounds",
         f"- Conflicts: {run['merge_conflicts']}; red suites at landing: {run['red_suites']}; rejections: {run['rejections_by_reason'] or 'none'}",
         f"- Broken-trunk events: {run['broken_trunk_events']}; regressions on final trunk: {run['regressions_count']}; agent-written tests: {run['scoring']['agent_written_tests']}",
-        f"- Test slot: {run['slot']['full_suite_runs']} full-suite runs, {run['slot']['overlaps']} overlaps; files seen by more than one task: {run['duplicated_reads']['read_tool']['files_seen_by_more_than_one_task']} via Read, about {run['duplicated_reads']['bash_paths_approx']['files_seen_by_more_than_one_task']} via Bash",
+        f"- Test slot: {slot_line(run['slot'])}; files seen by more than one task: {run['duplicated_reads']['read_tool']['files_seen_by_more_than_one_task']} via Read, about {run['duplicated_reads']['bash_paths_approx']['files_seen_by_more_than_one_task']} via Bash",
         f"- Egress: allowed {run['egress']['allowed_tunnels_by_host']}, blocked {run['egress']['blocked_total']} {sorted({b['host'] for b in run['egress']['blocked']}) or ''}",
         f"- Account: 5-hour {run['account']['before'].get('five_hour_pct', '-')}% -> {run['account']['after'].get('five_hour_pct', '-')}%, weekly {run['account']['before'].get('seven_day_pct', '-')}% -> {run['account']['after'].get('seven_day_pct', '-')}%",
     ]
@@ -407,7 +429,17 @@ def _fleet_summary(f: dict) -> list[str]:
         f"- Fleet early warnings: {(f.get('edit_warnings') or {}).get('by_via') or 'none'}; cleared {(f.get('edit_warnings') or {}).get('cleared', 0)}; out-of-lease rejections at the fence: {f['lease_compliance']['out_of_lease_rejections']}",
         f"- Fleet hook: {f['hook_calls']} calls, {f['edit_checks']} edit checks, {f['edit_denials']} denied; needs-human: {f['human_interventions']} (each one a human intervention, rejected automatically)",
         f"- Fleet tools: {tools or 'none'}; board and digest returned {board_bytes} bytes in all",
+        *_batched_line(f.get("batched")),
     ]
+
+
+def _batched_line(b: dict | None) -> list[str]:
+    if not b:
+        return []  # a run from before the batched lane's measures
+    inv = b["invalidations"]
+    return [f"- Fleet lane: {b['landings_behind_head']} landings verified behind the head; {inv['count']} invalidated verifications ({inv['seconds']} s); "
+            f"baselines handed off {b['baselines']['handed_off']}, cached {b['baselines']['cached']}, computed {b['baselines']['computed']}; "
+            f"full suites per verification {b['full_suites_per_verification']}; at most {b['peak_verifications']} verifications at once {b['time_at_verifications_s']}"]
 
 
 def _bootstrap_ci(pairs_a: dict[str, list[float]], pairs_b: dict[str, list[float]], draws: int = 4000, seed: int = 20261106) -> tuple[float, float]:

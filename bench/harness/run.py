@@ -59,6 +59,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--max-turns", type=int, default=None, help="default: the workload's, from bench/harness/workloads.json")
     p.add_argument("--task-timeout", type=int, default=None, help="seconds for one agent invocation; default: the workload's")
     p.add_argument("--suite-timeout", type=int, default=None, help="seconds for one full-suite run; default: the workload's, from its gate when it has one")
+    p.add_argument("--test-slots", type=int, default=1, help="how many full-suite runs may execute at once across a setup, in every setup: "
+                   "the agents' own suites, the landing lane's suite (S0/S2/S4), fleet's verifier (S3) and the scorer; recorded in run.json")
+    p.add_argument("--verify-width", type=int, default=None, help="S3: fleetd's verify_width (verifications at once); default --test-slots; at most --test-slots")
     p.add_argument("--max-fix-rounds", type=int, default=5, help="resumes per task after a rejection, in every setup")
     p.add_argument("--union-changelog", action="store_true", help="merge CHANGELOG.md with git's union driver")
     p.add_argument("--out", required=True, type=Path)
@@ -71,6 +74,11 @@ def main(argv: list[str]) -> int:
     fake.add_argument("--fake-own-suite", default="proxy-isatty,prompt-case", help="tasks whose fake runs the full suite itself")
     a = p.parse_args(argv)
 
+    if a.test_slots < 1:
+        p.error("--test-slots: want 1 or more")
+    if a.verify_width is not None and not 1 <= a.verify_width <= a.test_slots:
+        p.error(f"--verify-width {a.verify_width}: want 1 to --test-slots ({a.test_slots}); fleetd's verifications take test slots, "
+                "so a width above the slots would let the verifier alone run more full suites at once than every other setup may")
     setups = a.setup.split(",")
     known = {"S0", "S1", "S2", "S3", "S4"}
     if set(setups) - known or len(set(setups)) != len(setups):
@@ -102,7 +110,7 @@ def main(argv: list[str]) -> int:
             max_fix_rounds=a.max_fix_rounds, out=a.out / setup if len(setups) > 1 else a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
             fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
             probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=order, order_seed=order_seed,
-            allow_dirty=a.allow_dirty, label=a.label,
+            allow_dirty=a.allow_dirty, label=a.label, test_slots=a.test_slots, verify_width=a.verify_width,
             setup_position=f"{position}/{len(setups)}: {','.join(setups)}",
         )
     from driver import Runner  # after the argument parse, so `report` needs nothing else

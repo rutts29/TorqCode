@@ -13,6 +13,10 @@ What it does on each task is set by BENCH_FAKE_PLAN (JSON: task id -> kind):
   broken    first attempt also breaks an existing test; fixed when resumed with the failure.
   hopeless  breaks an existing test on every attempt, so it exhausts the retry budget.
   hang      sleeps until the harness's timeout kills it, with no result line.
+  killed    like hang, killed mid-turn by the active-time budget, but first writes three messages to the stream with the
+            opening usage snapshot the CLI streams (output 3, 5 and 4 tokens) and, as Claude Code does, a session transcript
+            under ~/.claude/projects holding the final usage of the two that finished (output 400 and 250): the harness
+            must count 400 + 250 + 4 output tokens, not 12 (protocol A7 item 8).
 On a resume (any kind but hopeless) it does what a sensible engineer does: reset to origin/main and
 redo the change cleanly.
 
@@ -80,6 +84,28 @@ def tool(session: str, name: str, **tool_input) -> str:
         "content": [{"type": "tool_use", "id": use_id, "name": name, "input": tool_input}],
     })
     return use_id
+
+
+def killed_usage(output: int) -> dict:
+    return {"input_tokens": 2, "output_tokens": output, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 100,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100}}
+
+
+KILLED_STREAM = (("msg_killed_1", 3), ("msg_killed_2", 5), ("msg_killed_3", 4))  # (id, output at the message's start)
+KILLED_TRANSCRIPT = (("msg_killed_1", 400), ("msg_killed_2", 250))               # (id, output when it ended); the third never did
+
+
+def killed_session(session: str) -> None:
+    for mid, output in KILLED_STREAM:
+        emit(type="assistant", session_id=session, message={"id": mid, "model": MODEL, "usage": killed_usage(output),
+                                                             "content": [{"type": "text", "text": "working"}]})
+    project = os.path.expanduser("~/.claude/projects/-workspace")
+    os.makedirs(project, exist_ok=True)
+    with open(f"{project}/{session}.jsonl", "w") as f:
+        for mid, output in KILLED_TRANSCRIPT:
+            f.write(json.dumps({"type": "assistant", "sessionId": session, "message": {
+                "id": mid, "model": MODEL, "usage": killed_usage(output), "content": [{"type": "text", "text": "working"}]}}) + "\n")
+    time.sleep(3600)
 
 
 def sh(*cmd: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -317,6 +343,8 @@ def main() -> int:
          permissionMode=arg("--permission-mode"), claude_code_version="fake", apiKeySource="none",
          tools=["Read", "Edit", "Bash"], mcp_servers=[])
     t0 = time.time()
+    if kind == "killed":
+        killed_session(session)
     tool(session, "Read", file_path="/workspace/CHANGELOG.md")
     tool(session, "Read", file_path=f"/workspace/{task}-notes.md")
     if plan.get("kinds", {}).get(task) == "conflict" or task == plan.get("retry_event_task"):

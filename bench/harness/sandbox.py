@@ -55,6 +55,54 @@ def docker(*args: str, check: bool = True, timeout: float | None = 120, **kw) ->
     kw.setdefault("text", True)
     return subprocess.run(["docker", *args], check=check, timeout=timeout, env=docker_env(), **kw)
 
+# fleetd's verifier and every harness taker poll the slot files at this period when there are several (N > 1); see take_slot.
+SLOT_POLL_S = 0.2
+
+
+def slot_files(first: Path, n: int) -> list[Path]:
+    """The N test-slot lock files, named as fleetd names them for verify_width (internal/verify takeSlot): the first is
+    `first` itself, then first.1 ... first.<N-1>. One slot is the one lock file it always was."""
+    return [first if i == 0 else first.with_name(f"{first.name}.{i}") for i in range(max(n, 1))]
+
+
+def take_slot(files: list[Path], poll_s: float = SLOT_POLL_S) -> tuple[int, int]:
+    """Hold one of the test slots; returns (fd, index). Closing fd releases it (the kernel drops an flock however the holder ends).
+
+    One slot: a blocking flock on its file, exactly as before there were several. Several: fleetd's own scheme, the same in
+    every taker (the harness's suite runs, the agents' pytest plugin, fleetd's verifier): try each file non-blocking, then
+    sleep `poll_s` and try again. fleetd tries its first verify_width files from the first; the harness's takers try all N
+    from the last, so with verify_width below the slots they leave the verifier's files for last instead of taking the one
+    file the verifier can use while a slot it cannot use sits free. So no slot sits idle while anyone waits (a waiter never blocks on one busy file
+    while another is free), and no taker is favoured by its code: a blocked flock would beat fleetd's 200 ms poller to every
+    release and tilt the verifier's share against S3. It is not FIFO across processes; nothing shared by fleetd, the harness
+    and read-only agent containers can queue them without changing fleetd. A waiter loses a release only to another poller of
+    the same period, so the chance of losing m in a row shrinks geometrically: starvation has probability zero, but the
+    wait is not bounded. A single blocking flock (one slot) has the same property: the kernel wakes every waiter to race."""
+    if len(files) == 1:
+        fd = os.open(files[0], os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, 0
+    fds = [os.open(f, os.O_RDONLY) for f in files]
+    try:
+        while True:
+            for i in reversed(range(len(fds))):
+                try:
+                    fcntl.flock(fds[i], fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                fd, fds[i] = fds[i], -1
+                return fd, i
+            time.sleep(poll_s)
+    finally:
+        for fd in fds:
+            if fd != -1:
+                os.close(fd)
+
+
 def claude_binary_sha256() -> str:
     h = hashlib.sha256()
     with open(CLAUDE_BINARY, "rb") as f:
@@ -133,6 +181,7 @@ class Sandbox:
     run_dir: Path
     fake: bool
     suite_timeout_s: int
+    test_slots: int = 1  # how many full-suite runs may execute at once across the whole setup (run.py --test-slots)
     network: str = ""
     proxy: str = ""
     agents: list[Agent] = field(default_factory=list)
@@ -146,18 +195,32 @@ class Sandbox:
 
     @property
     def slot_lock(self) -> Path:
+        """The first test slot's lock file; fleetd's test_slot_lock, whose verify_width siblings are slot_files()."""
         return self.run_dir / "slot" / "lock"
+
+    @property
+    def slot_files(self) -> list[Path]:
+        return slot_files(self.slot_lock, self.test_slots)
 
     def preflight(self) -> None:
         for image in (self.workload.image, PROXY_IMAGE):
             docker("image", "inspect", image)
+        if self.test_slots > 1:
+            # An image built before the plugin knew about several slots takes only the first lock: its agents' full suites
+            # would queue on one slot while the others run the verifier's, and the run would not be the one asked for.
+            probe = docker("run", "--rm", "--network", "none", "--entrypoint", "sh", self.workload.image, "-c",
+                           f"grep -qs {SLOTS_AWARE_MARKER} {' '.join(PLUGIN_PATHS)}", check=False)
+            if probe.returncode != 0:
+                raise SystemExit(f"--test-slots {self.test_slots}: the test-slot plugin in {self.workload.image} takes one slot only; "
+                                 "rebuild the agent image from this tree (bench/agent-image/Dockerfile or Dockerfile.uv)")
         if not self.fake and not CLAUDE_BINARY.exists():
             raise SystemExit(f"pinned Claude Code binary not found: {CLAUDE_BINARY}")
 
     def up(self) -> None:
         self.preflight()
         self.slot_lock.parent.mkdir(parents=True, exist_ok=True)
-        self.slot_lock.touch()
+        for f in self.slot_files:
+            f.touch()
         proxy_dir = self.run_dir / "proxy"
         proxy_dir.mkdir(exist_ok=True)
         self.network = f"fleet-bench-{self.run_id}"
@@ -206,17 +269,16 @@ class Sandbox:
             raise RuntimeError(f"a copy of {self.workload.leak_target} is readable in {agent.name}:\n{p.stdout}")
 
     def run_suite(self, tree: Path, label: str, *nodes: str, extra_targets: tuple[str, ...] = ()) -> SuiteResult:
-        """One test run in a clean, networkless container, inside the single test slot. By default the workload's
-        whole suite plus extra_targets, or only the given test ids."""
+        """One test run in a clean, networkless container, inside one of the test slots (take_slot). By default the
+        workload's whole suite plus extra_targets, or only the given test ids."""
         with self._suite_lock:
             self._suite_seq += 1
             seq = self._suite_seq
         out = self.run_dir / "suites" / f"{seq:03d}-{label}"
         out.mkdir(parents=True)
         requested = time.monotonic()
-        fd = os.open(self.slot_lock, os.O_RDONLY)
+        fd, _ = take_slot(self.slot_files)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
             started_at, t0 = time.time(), time.monotonic()
             result = self._suite_container(tree, out, seq, label, nodes, extra_targets)
             wall = time.monotonic() - t0
@@ -286,3 +348,6 @@ class Sandbox:
             docker("network", "rm", self.network, check=False)
 
 HARNESS_FAKE = ROOT / "bench" / "harness" / "fake_agent.py"
+# Where the images put the pytest plugin (bench/agent-image/Dockerfile, Dockerfile.uv), and the name only an N-aware one defines.
+PLUGIN_PATHS = ("/usr/local/lib/python3.13/site-packages/bench_slot.py", "/opt/bench/py/bench_slot.py")
+SLOTS_AWARE_MARKER = "SLOT_FILES_AWARE"

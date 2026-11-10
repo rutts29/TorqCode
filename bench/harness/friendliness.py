@@ -189,6 +189,24 @@ def _attempt_suite_runs(verify_dir: Path) -> dict[tuple[str, int], dict]:
     return attempts
 
 
+def suite_runs(verify_dir: Path) -> tuple[int, int] | None:
+    """(full-suite runs, of them baselines) fleet's verifier started, over every verification attempt on record, or None when an
+    attempt's count is not recorded. The one count: the 0.1.0 gate's runs per attempt and extras.fleet.batched both use it."""
+    per = _attempt_suite_runs(verify_dir) if verify_dir.is_dir() else {}
+    if not (per and all(a["containers"] is not None or "candidate_ran" in a for a in per.values())):
+        return None
+    suites = baselines = 0
+    for a in per.values():
+        if a["containers"] is not None:
+            runs = a["containers"] + a["inline_baseline"]
+            baselines += max(0, a["containers"] - 1) + a["inline_baseline"]
+        else:
+            runs = a.get("candidate_ran", False) + a["inline_baseline"]
+            baselines += a["inline_baseline"]
+        suites += runs
+    return suites, baselines
+
+
 def _verifications(run: dict, run_dir: Path | None, fleet: dict | None) -> dict:
     if fleet is None:
         # S0/S2/S4: each landing-lane suite run is a verification and a full suite.
@@ -200,18 +218,9 @@ def _verifications(run: dict, run_dir: Path | None, fleet: dict | None) -> dict:
     out = {"attempts": attempts, "landings": landed, "attempts_per_landing": round(attempts / landed, 3) if landed else None,
            "full_suite_runs": None, "full_suite_runs_per_landing": None, "full_suite_runs_per_attempt": None, "baseline_runs": None,
            "source": "extras.fleet.verification_attempts; suite runs: not recorded in this run"}
-    verify_dir = run_dir / "fleet-repo" / ".fleet" / "verify" if run_dir else None
-    per = _attempt_suite_runs(verify_dir) if verify_dir and verify_dir.is_dir() else {}
-    if per and all(a["containers"] is not None or "candidate_ran" in a for a in per.values()):
-        suites = baselines = 0
-        for a in per.values():
-            if a["containers"] is not None:
-                runs = a["containers"] + a["inline_baseline"]
-                baselines += max(0, a["containers"] - 1) + a["inline_baseline"]
-            else:
-                runs = a.get("candidate_ran", False) + a["inline_baseline"]
-                baselines += a["inline_baseline"]
-            suites += runs
+    counted = suite_runs(run_dir / "fleet-repo" / ".fleet" / "verify") if run_dir else None
+    if counted:
+        suites, baselines = counted
         out.update(full_suite_runs=suites, baseline_runs=baselines, full_suite_runs_per_landing=round(suites / landed, 3) if landed else None,
                    full_suite_runs_per_attempt=round(suites / attempts, 3) if attempts else None,
                    source="verify/slots.jsonl containers (+ timings.baseline_seconds of verify/<job>-<attempt>.json) over extras.fleet landings")

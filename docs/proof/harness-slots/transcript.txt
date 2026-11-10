@@ -1,0 +1,297 @@
+
+== machine
+2026-11-10T01:43:24Z
+commit 6a0c567 + this change, uncommitted: 17 paths; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2337         694          58        5080        5408
+0.64 0.92 1.31 1/432 104980
+
+== unit tests of the harness
+----------------------------------------------------------------------
+Ran 129 tests in 3.390s
+
+OK
+
+== the Rich agent image from this tree: its test-slot plugin knows several slots
+   fleet-bench-agent:dev 33f93fd3dee8 -> d44128d355a6
+   ok: the image's plugin is bench/agent-image/bench_slot.py byte for byte (an image id is not a content fingerprint: each rebuild gets a new one)
+
+== an image with the pristine one-slot plugin: the real preflight refuses it at two slots, accepts it at one
+   fleet-bench-agent:stale-slot-proof at 1 slot(s): accepted
+   fleet-bench-agent:dev at 2 slot(s): accepted
+   fleet-bench-agent:stale-slot-proof at 2 slot(s): refused: --test-slots 2: the test-slot plugin in fleet-bench-agent:stale-slot-proof takes one slot only; rebuild the agent image from this tree (bench/agent-image/Dockerfile or Dockerfile.uv)
+   ok: refused at two slots, accepted at one; the N-aware image accepted at two
+
+== the audit: three runs at once on two slots is refused; two is not
+   ## assertions: slot-books on books-bad.json
+         audit: peak 3 on 2 slots, seconds at each level {'0': 2.0, '1': 4.0, '2': 2.0, '3': 6.0}
+   FAIL  test slots held: never more than 2 full-suite runs at once, and some ran: {'full_suite_runs': 4, 'peak': 3, 'time_at_concurrency_s': {'0': 2.0, '1': 4.0, '2': 2.0, '3': 6.0}}
+   ## slot-books: 1 FAILED
+   ok: refused (exit 1)
+   ## assertions: slot-books on books-good.json
+         audit: peak 2 on 2 slots, seconds at each level {'1': 5.0, '2': 9.0}
+   PASS  test slots held: never more than 2 full-suite runs at once, and some ran: {'full_suite_runs': 4, 'peak': 2, 'time_at_concurrency_s': {'1': 5.0, '2': 9.0}}
+   ## slot-books: ok
+   ok: two at once on two slots passes
+
+== run.py refuses a verify width above the test slots
+run.py: error: --verify-width 2: want 1 to --test-slots (1); fleetd's verifications take test slots, so a width above the slots would let the verifier alone run more full suites at once than every other setup may
+   ok: refused before anything started (exit 2)
+
+== S3, one test slot, verify_width 1: the 0.0.2-style arm
+   run.py --setup S3 --out /home/dev/fleet/.work/hs/s3w1
+   exit 0 after 284 s; load 1.64 2.05 1.75; 5564 MB available
+   - Wall-clock: 164.3 s until every agent stopped; 164.3 s to the last landing (protocol §3); reported throttle waits 1.5 s; load 0.75 at start, 1.64 at end
+   - Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+   - Fleet lane: 0 landings verified behind the head; 0 invalidated verifications (0 s); baselines handed off 0, cached 9, computed 1; full suites per verification 1.1; at most 1 verifications at once {'0': 20.04, '1': 137.907}
+## assertions: S3-w1 on s3w1
+PASS  one test slot, verify_width 1: (1, 1)
+PASS  fleetd's config has no verify_width: fleetd's default, one: None
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 22
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 4 created and destroyed: {'created': 4, 'destroyed': 4}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: (10, 108.2)
+PASS  no test-run overlap, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 22, 'overlaps': 0, 'overlap_pairs': []}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 7, 'agent-2': 2, 'agent-3': 4, 'agent-4': 3}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  all 8 tasks landed: []
+PASS  all 8 tasks pass their hidden tests: []
+PASS  no broken-trunk events, no regressions
+PASS  trunk history is one commit per task: ['tty-interactive', 'live-empty', 'print-empty-end', 'progress-disabled', 'proxy-isatty', 'softwrap-style', 'prompt-case', 'panel-title-bg']
+PASS  the three rich/console.py tasks each held a lease on it: [{'lease': 'L1', 'agent': 'agent-1', 'from': 11, 'to': 31}, {'lease': 'L3', 'agent': 'agent-3', 'from': 33, 'to': 60}, {'lease': 'L6', 'agent': 'agent-2', 'from': 62, 'to': 98}]
+PASS  the leases serialised them: each hold ended before the next began: [('agent-1', 11, 31), ('agent-3', 33, 60), ('agent-2', 62, 98)]
+PASS  two of them waited for it: they took turns: [('agent-3', 12), ('agent-2', 17)]
+PASS  so nothing conflicted at rebase: {'verification_failed': 1}
+PASS  every task's CHANGELOG line survived, merged by rule: []
+PASS  no conflict markers in CHANGELOG.md
+PASS  the failing change was rejected and counted: [{'reason': 'verification_failed', 'job': 'J8', 'message': 'failed verification 2 times: pass_to_pass_failed: 4 test(s) that passed on trunk do not pass on the candidate', 'files': [], 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property']}]
+PASS  after two verification attempts (the flaky retry): 2
+PASS  it was fixed in the session and landed, with no resume: 0
+PASS  every landing has its queue-wait and verify times: [{'job': 'J1', 'task': 'tty-interactive', 'agent': 'agent-1', 'state': 'landed', 'reason': None, 'queue_wait_s': 0.22, 'verify_s': 24.15, 'total_s': 24.4, 'verify_attempts': 1, 'flaky': []}]
+PASS  the shared phases carry them too
+PASS  lease compliance from the landed diff is 100%, as it must be: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+PASS  digest and board calls and bytes are per agent: {'agent-1': {'board_intents': {'calls': 3, 'bytes': 1196}, 'trunk_digest': {'calls': 3, 'bytes': 1960}}, 'agent-2': {'board_intents': {'calls': 1, 'bytes': 114}, 'trunk_digest': {'calls': 1, 'bytes': 59}}, 'agent-3': {'board_intents': {'calls': 2, 'bytes': 691}, 'trunk_digest': {'calls': 2, 'bytes': 1176}}, 'agent-4': {'board_intents': {'calls': 2, 'bytes': 591}, 'trunk_digest': {'calls': 2, 'bytes': 902}}}
+PASS  task order is on record
+      landings: [('tty-interactive', 0.22, 24.15), ('live-empty', 23.84, 13.71), ('print-empty-end', 13.51, 12.67), ('progress-disabled', 21.41, 12.84), ('proxy-isatty', 19.79, 12.81), ('softwrap-style', 25.67, 13.47), ('prompt-case', 35.35, 19.4), ('panel-title-bg', 0.18, 13.29)]
+PASS  nothing was verified behind the head, and at most one verification at once: {'landings_behind_head': 0, 'landings_behind_head_jobs': [], 'invalidations': {'count': 0, 'seconds': 0, 'by_reason': {}, 'jobs': []}, 'baselines': {'handed_off': 0, 'cached': 9, 'computed': 1, 'by_source': {'computed': 1, 'cached': 9}}, 'verification_attempts': 10, 'verifications_holding_a_slot': 10, 'full_suite_runs': 11, 'baseline_runs': 1, 'full_suites_per_verification': 1.1, 'peak_verifications': 1, 'time_at_verifications_s': {'0': 20.04, '1': 137.907}}
+PASS  landings are in queue order: [1, 2, 3, 4, 5, 6, 7, 9]
+PASS  each landing is on the one before it, the first on the base: [('J1', '8d35a7c2', '236a6cac'), ('J2', '236a6cac', '5a0cee3a'), ('J3', '5a0cee3a', '4223a4b1'), ('J4', '4223a4b1', 'b72a9bca'), ('J5', 'b72a9bca', 'b4e873e4'), ('J6', 'b4e873e4', '67d535d8'), ('J7', '67d535d8', '78402772'), ('J9', '78402772', 'dba2d5e0')]
+PASS  trunk's history is exactly the landed chain: 8
+## S3-w1: ok
+
+== normaliser: two runs of the pristine tree do not differ
+   /home/dev/fleet/.work/hs/s3b1/run.json: harness 6a0c5673a3, tree clean
+   /home/dev/fleet/.work/hs/s3b2/run.json: harness 6a0c5673a3, tree clean
+   added: 0 path(s)
+   removed: 0 path(s)
+   changed (not volatile): 0 path(s)
+
+== S3 at one slot measures what the pristine tree's S3 measured
+   /home/dev/fleet/.work/hs/s3b1 -> /home/dev/fleet/.work/hs/s3w1
+   added: 26 path(s), not allowed: 0
+     .config.test_slots
+     .config.verify_width
+     .environment.tree_dirty_paths[]
+     .extras.fleet.batched.baseline_runs
+     .extras.fleet.batched.baselines.by_source.cached
+     .extras.fleet.batched.baselines.by_source.computed
+     .extras.fleet.batched.baselines.cached
+     .extras.fleet.batched.baselines.computed
+     .extras.fleet.batched.baselines.handed_off
+     .extras.fleet.batched.full_suite_runs
+     .extras.fleet.batched.full_suites_per_verification
+     .extras.fleet.batched.invalidations.count
+     .extras.fleet.batched.invalidations.seconds
+     .extras.fleet.batched.landings_behind_head
+     .extras.fleet.batched.peak_verifications
+     .extras.fleet.batched.time_at_verifications_s.0
+     .extras.fleet.batched.time_at_verifications_s.1
+     .extras.fleet.batched.verification_attempts
+     .extras.fleet.batched.verifications_holding_a_slot
+     .slot.held
+     .slot.intervals[][]
+     .slot.over_limit_s
+     .slot.peak
+     .slot.slots
+     .slot.time_at_concurrency_s.0
+     .slot.time_at_concurrency_s.1
+   removed: 0 path(s)
+   changed (not volatile): 4 path(s), not allowed: 0
+     .environment.agent_image
+     .environment.fleet_sha256
+     .environment.fleetd_sha256
+     .environment.tree_dirty
+       .environment.agent_image: 'sha256:2de1ca8b512841294472bd3e1c0561a18c06f9d2ef71a725ed1966d39bcc9ffe' -> 'sha256:d44128d355a6f1e67db73126abcf4d7ea5c1f3e6ddc1ff0d8adeebd5772abc4a'
+       .environment.fleet_sha256: '0e66ff2a4594065e1a2e57a8055dcb9d21ec541ba109f6349a3ff3bae5b95ec1' -> 'a089adecef07100be110d0c6acffc0685a4781f71e503533d3a0057f8836f87a'
+       .environment.fleetd_sha256: 'c2b44daedc9c6ba501233f86d3df5d37907190408b7a0a60e0fed1b4890f7161' -> '5c41b05792354fba28759774f8c071447990bdeea21b02a9e6b4f48fc1a956b2'
+       .environment.tree_dirty: False -> True
+
+== S2, one test slot
+   run.py --setup S2 --out /home/dev/fleet/.work/hs/s2s1
+   exit 0 after 259 s; load 1.36 1.68 1.67; 5588 MB available
+   - Wall-clock: 145.9 s until every agent stopped; 145.9 s to the last landing (protocol §3); reported throttle waits 3.0 s; load 1.64 at start, 1.36 at end
+   - Test slot: 22 full-suite runs, 0 overlaps; files seen by more than one task: 2 via Read, about 2 via Bash
+## assertions: S2 on s2s1
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slot held: no two full-suite runs overlapped: 22
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 25 invocations of the known usage: {'input': 2500, 'cache_write': 5000, 'cache_read': 25000, 'output': 1250}
+PASS  cost equals invocations x $0.01: 0.25
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  all 8 tasks landed
+PASS  all 8 tasks pass their hidden tests: []
+PASS  trunk has one commit per task
+PASS  no broken-trunk events
+PASS  no regressions on the final trunk: []
+PASS  the deliberately broken task was caught by the suite and sent back: ['red_suite', 'conflict', 'conflict', 'conflict']
+PASS  the failure named the broken test: ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape']
+PASS  the rejection counted only after the lane's full-suite rerun also failed: [{'task': 'panel-title-bg', 'at': 'land-panel-title-bg', 'first_exit': 1, 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property'], 'failed_count': 4, 'rerun_exit': 1, 'rerun_passed': False}]
+PASS  four agents
+PASS  rebase conflicts happened and were resolved: 16
+PASS  the two console.py conflict tasks did conflict in rich/console.py: ['CHANGELOG.md', 'rich/console.py']
+PASS  rework tokens are reported
+PASS  wasted tokens are zero when everything lands
+## S2: ok
+
+== S2 at one slot measures what the pristine tree's S2 measured
+   /home/dev/fleet/.work/hs/s2b1/run.json: harness 6a0c5673a3, tree clean
+   /home/dev/fleet/.work/hs/s2b1 -> /home/dev/fleet/.work/hs/s2s1
+   added: 10 path(s), not allowed: 0
+     .config.test_slots
+     .config.verify_width
+     .environment.tree_dirty_paths[]
+     .slot.held
+     .slot.intervals[][]
+     .slot.over_limit_s
+     .slot.peak
+     .slot.slots
+     .slot.time_at_concurrency_s.0
+     .slot.time_at_concurrency_s.1
+   removed: 0 path(s)
+   changed (not volatile): 2 path(s), not allowed: 0
+     .environment.agent_image
+     .environment.tree_dirty
+       .environment.agent_image: 'sha256:2de1ca8b512841294472bd3e1c0561a18c06f9d2ef71a725ed1966d39bcc9ffe' -> 'sha256:d44128d355a6f1e67db73126abcf4d7ea5c1f3e6ddc1ff0d8adeebd5772abc4a'
+       .environment.tree_dirty: False -> True
+
+== S3, two test slots, verify_width 2: the batched lane under the harness
+   run.py --setup S3 --test-slots 2 --out /home/dev/fleet/.work/hs/s3w2
+   exit 0 after 224 s; load 1.28 1.62 1.66; 5579 MB available
+   - Wall-clock: 105.3 s until every agent stopped; 105.3 s to the last landing (protocol §3); reported throttle waits 1.5 s; load 1.36 at start, 1.28 at end
+   - Test slot: 22 full-suite runs on 2 slots, at most 2 at once; seconds at each level {'0': 5.137, '1': 141.321, '2': 58.811}; files seen by more than one task: 1 via Read, about 2 via Bash
+   - Fleet lane: 5 landings verified behind the head; 0 invalidated verifications (0 s); baselines handed off 6, cached 3, computed 1; full suites per verification 1.1; at most 2 verifications at once {'0': 2.027, '1': 51.56, '2': 45.752}
+## assertions: S3-w2 on s3w2
+PASS  the run had two test slots and verify_width 2: (2, 2)
+PASS  fleetd ran with verify_width 2 on the harness's slot files: (2, '/home/dev/fleet/.work/hs/s3w2/slot/lock')
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slots held: never more than 2 full-suite runs at once, and some ran: {'full_suite_runs': 22, 'peak': 2, 'time_at_concurrency_s': {'0': 5.137, '1': 141.321, '2': 58.811}}
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 8 invocations of the known usage: {'input': 800, 'cache_write': 1600, 'cache_read': 8000, 'output': 400}
+PASS  cost equals invocations x $0.01: 0.08
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  every lease is released at the end: []
+PASS  workspace events are in the log: 4 created and destroyed: {'created': 4, 'destroyed': 4}
+PASS  fleetd logged no error: 0
+PASS  verifier runs are in the slot audit and in the CPU books: every verification that held a slot: (10, 10, 10, 104.9)
+PASS  never more than 2 test runs at once, across the verifier, the agents' pytest and the scorer: {'full_suite_runs': 22, 'peak': 2, 'time_at_concurrency_s': {'0': 5.137, '1': 141.321, '2': 58.811}}
+PASS  the tools went through the real MCP server and hook: {'agent-1': 7, 'agent-2': 2, 'agent-3': 4, 'agent-4': 3}
+PASS  the only human actions are the harness's counted automatic rejections: []
+PASS  all 8 tasks landed: []
+PASS  all 8 tasks pass their hidden tests: []
+PASS  no broken-trunk events, no regressions
+PASS  trunk history is one commit per task: ['tty-interactive', 'live-empty', 'print-empty-end', 'progress-disabled', 'proxy-isatty', 'softwrap-style', 'prompt-case', 'panel-title-bg']
+PASS  the three rich/console.py tasks each held a lease on it: [{'lease': 'L1', 'agent': 'agent-1', 'from': 11, 'to': 34}, {'lease': 'L3', 'agent': 'agent-3', 'from': 36, 'to': 63}, {'lease': 'L6', 'agent': 'agent-2', 'from': 65, 'to': 101}]
+PASS  the leases serialised them: each hold ended before the next began: [('agent-1', 11, 34), ('agent-3', 36, 63), ('agent-2', 65, 101)]
+PASS  two of them waited for it: they took turns: [('agent-3', 15), ('agent-2', 17)]
+PASS  so nothing conflicted at rebase: {'verification_failed': 1}
+PASS  every task's CHANGELOG line survived, merged by rule: []
+PASS  no conflict markers in CHANGELOG.md
+PASS  the failing change was rejected and counted: [{'reason': 'verification_failed', 'job': 'J8', 'message': 'failed verification 2 times: pass_to_pass_failed: 4 test(s) that passed on trunk do not pass on the candidate', 'files': [], 'failed': ['tests/test_markup.py::test_escape', 'tests/test_markup.py::test_escape_backslash_end', 'tests/test_markup.py::test_render_escape', 'tests/test_text.py::test_markup_property']}]
+PASS  after two verification attempts (the flaky retry): 2
+PASS  it was fixed in the session and landed, with no resume: 0
+PASS  every landing has its queue-wait and verify times: [{'job': 'J1', 'task': 'tty-interactive', 'agent': 'agent-1', 'state': 'landed', 'reason': None, 'queue_wait_s': 0.21, 'verify_s': 22.98, 'total_s': 23.24, 'verify_attempts': 1, 'flaky': []}]
+PASS  the shared phases carry them too
+PASS  lease compliance from the landed diff is 100%, as it must be: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+PASS  digest and board calls and bytes are per agent: {'agent-1': {'board_intents': {'calls': 3, 'bytes': 1034}, 'trunk_digest': {'calls': 3, 'bytes': 2384}}, 'agent-2': {'board_intents': {'calls': 1, 'bytes': 114}, 'trunk_digest': {'calls': 1, 'bytes': 59}}, 'agent-3': {'board_intents': {'calls': 2, 'bytes': 691}, 'trunk_digest': {'calls': 2, 'bytes': 1176}}, 'agent-4': {'board_intents': {'calls': 2, 'bytes': 440}, 'trunk_digest': {'calls': 2, 'bytes': 902}}}
+PASS  task order is on record
+      landings: [('tty-interactive', 0.21, 22.98), ('live-empty', 0.18, 22.81), ('print-empty-end', 0.24, 13.04), ('progress-disabled', 0.2, 12.69), ('proxy-isatty', 7.0, 12.77), ('softwrap-style', 4.09, 12.8), ('prompt-case', 8.24, 12.42), ('panel-title-bg', 0.22, 12.65)]
+PASS  two verifications held test slots at once (from fleetd's slots.jsonl alone): 2
+PASS  the run's metrics agree on the verifier's peak: 2
+PASS  at least one landing was verified behind the head: (['J2', 'J4', 'J5', 'J6', 'J7'], 5)
+PASS  landings are in queue order: [1, 2, 3, 4, 5, 6, 7, 9]
+PASS  each landing is on the one before it, the first on the base: [('J1', '8d35a7c2', '6c183853'), ('J2', '6c183853', '77835411'), ('J3', '77835411', 'b67e59e5'), ('J4', 'b67e59e5', '77df67cf'), ('J5', '77df67cf', '6dc42e77'), ('J6', '6dc42e77', 'c574f2d2'), ('J7', 'c574f2d2', '2d9960af'), ('J9', '2d9960af', 'cd2ce003')]
+PASS  trunk's history is exactly the landed chain: 8
+PASS  full suites per verification are in the metrics, from the gate's own count: (1.1, 1.1)
+PASS  the 0.1.0 gate reads this run's full suites per verification and passes it (not UNKNOWN): [('PASS', 'full-suite runs per verification attempt <= 1.1', '1.1 (limit 1.200 with the one first baseline; 11 runs over 10 attempts; 1 baselines; 8 landings, 1.25 attempts per landing)')]
+      batched: {'landings_behind_head': 5, 'invalidations': {'count': 0, 'seconds': 0, 'by_reason': {}, 'jobs': []}, 'baselines': {'handed_off': 6, 'cached': 3, 'computed': 1, 'by_source': {'computed': 1, 'handoff': 6, 'cached': 3}}, 'full_suites_per_verification': 1.1, 'peak_verifications': 2}
+## S3-w2: ok
+
+== S2, two test slots
+   run.py --setup S2 --test-slots 2 --out /home/dev/fleet/.work/hs/s2s2
+   exit 0 after 231 s; load 1.20 1.47 1.61; 5605 MB available
+   - Wall-clock: 117.5 s until every agent stopped; 117.5 s to the last landing (protocol §3); reported throttle waits 3.5 s; load 1.28 at start, 1.2 at end
+   - Test slot: 20 full-suite runs on 2 slots, at most 2 at once; seconds at each level {'0': 30.084, '1': 175.242, '2': 12.016}; files seen by more than one task: 2 via Read, about 2 via Bash
+## assertions: S2-slots2 on s2s2
+PASS  the run had two test slots: 2
+PASS  run completed with no harness errors: []
+PASS  8 tasks recorded
+PASS  no secret in any output: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+PASS  test slots held: never more than 2 full-suite runs at once, and some ran: {'full_suite_runs': 20, 'peak': 2, 'time_at_concurrency_s': {'0': 30.084, '1': 175.242, '2': 12.016}}
+PASS  per-invocation tokens add up to the CLI's session totals: []
+PASS  CPU-seconds recorded for agents and scoring
+PASS  no egress blocked: []
+PASS  fake tokens equal 26 invocations of the known usage: {'input': 2600, 'cache_write': 5200, 'cache_read': 26000, 'output': 1300}
+PASS  cost equals invocations x $0.01: 0.26
+PASS  model string comes from the result: ['claude-fake']
+PASS  tokens per landed = all tokens / hidden-passing tasks
+PASS  four agents
+PASS  all 8 tasks landed and pass their hidden tests: []
+PASS  trunk has one commit per task
+PASS  no broken-trunk events, no regressions on the final trunk: []
+PASS  the broken first attempt conflicted at rebase before the suite, and was redone cleanly: [{'reason': 'conflict', 'attempt': 0, 'files': ['CHANGELOG.md']}, {'reason': 'conflict', 'attempt': 1, 'files': ['CHANGELOG.md']}]
+PASS  rebase conflicts happened and were resolved: 18
+PASS  the two console.py conflict tasks did conflict in rich/console.py: ['CHANGELOG.md', 'rich/console.py']
+PASS  two full-suite runs did overlap at least once (the second slot was used): {'0': 30.084, '1': 175.242, '2': 12.016}
+PASS  what overlapped was a landing suite with an agent's own full suite: [('land-tty-interactive', 'agent-4:pytest'), ('agent-4:pytest', 'land-tty-interactive'), ('land-softwrap-style', 'agent-1:pytest'), ('agent-1:pytest', 'land-softwrap-style')]
+PASS  the landing lane stayed serial: no two landing suites overlapped: 8
+## S2-slots2: ok
+
+== a session the active-time budget kills mid-turn: tokens from the transcript in the container (protocol A7 item 8)
+   run.py --setup S0 --tasks live-empty --task-timeout 15 --fake-plan {"live-empty": "killed"} --fake-own-suite  --out /home/dev/fleet/.work/hs/killed
+   exit 0 after 45 s; load 1.16 1.44 1.59; 5593 MB available
+   - Wall-clock: 15.7 s until every agent stopped; None s to the last landing (protocol §3); reported throttle waits 0.0 s; load 1.2 at start, 1.16 at end
+   - Test slot: 4 full-suite runs, 0 overlaps; files seen by more than one task: 0 via Read, about 0 via Bash
+## assertions: killed on killed
+PASS  run completed with no harness errors: []
+PASS  the active-time budget killed it, with timeout's exit code: ('active_budget', 124)
+PASS  its stream alone says 3 + 5 + 4 = 12 output tokens: {'input': 6, 'cache_write': 300, 'cache_read': 3000, 'output': 12}
+PASS  its tokens were taken from the transcript in the container: transcript_last_usage
+PASS  output counted 400 + 250 from the transcript + 4 from the cut-off message = 654: {'input': 6, 'cache_write': 300, 'cache_read': 3000, 'output': 654}
+PASS  input classes are the messages' own: 3 x 2 input, 3 x 1000 cache read, 3 x 100 cache write: {'input': 6, 'cache_write': 300, 'cache_read': 3000, 'output': 654}
+PASS  killed mid-turn, so marked truncated, and the run says so: ['live-empty']
+PASS  the task's and the run's totals carry it: {'input': 6, 'cache_write': 300, 'cache_read': 3000, 'output': 654}
+## killed: ok
+
+== done: s3w1 s2s1 s3w2 s2s2 killed
+HARNESS-SLOTS PROOF (all): ALL ASSERTIONS PASSED

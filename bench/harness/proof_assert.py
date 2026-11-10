@@ -28,11 +28,39 @@ def invocations(run: dict) -> int:
     return sum(len(t["invocations"]) for t in run["tasks"])
 
 
+def slots(run: dict) -> int:
+    return run["config"].get("test_slots", 1)  # runs from before --test-slots had one
+
+
+def peak_held(run: dict) -> tuple[bool, int]:
+    """Never more full-suite runs at once than the run's test slots, recomputed here from the recorded intervals rather than
+    read from the audit's own verdict; the audit's stored peak must agree with the recomputation."""
+    import report
+    slot = run["slot"]
+    if "intervals" not in slot:
+        return slot["overlaps"] == 0, 1 if slot["overlaps"] == 0 else 2
+    again = report.audit_intervals([tuple(i) for i in slot["intervals"]], slots(run))
+    return again["peak"] <= slots(run) and again["peak"] == slot["peak"] and again["full_suite_runs"] == slot["full_suite_runs"], again["peak"]
+
+
+def slot_held(run: dict, one_slot_text: str, many_slots_text: str, detail_one: object = None, need_runs: bool = False) -> None:
+    """One slot: today's check and words, unchanged. N slots: the peak, never more than N at once."""
+    s = run["slot"]
+    if slots(run) == 1:
+        ok = s["overlaps"] == 0 and (s["full_suite_runs"] > 0 if need_runs else True)
+        check(one_slot_text, ok, s["full_suite_runs"] if detail_one is None else detail_one)
+        return
+    held, peak = peak_held(run)
+    check(many_slots_text.format(n=slots(run)), held and (s["full_suite_runs"] > 0 if need_runs else True),
+          {"full_suite_runs": s["full_suite_runs"], "peak": peak, "time_at_concurrency_s": s.get("time_at_concurrency_s")})
+
+
 def common(run: dict, n: int, may_block: set[str] = frozenset()) -> None:
     check("run completed with no harness errors", run["complete"] and not run["errors"], run["errors"])
     check(f"{n} tasks recorded", run["tasks_total"] == n)
     check("no secret in any output", run["secret_scan"]["hits"] == 0 and run["secret_scan"].get("docker_inspect_hits") == 0, run["secret_scan"])
-    check("test slot held: no two full-suite runs overlapped", run["slot"]["overlaps"] == 0 and run["slot"]["full_suite_runs"] > 0, run["slot"]["full_suite_runs"])
+    slot_held(run, "test slot held: no two full-suite runs overlapped", "test slots held: never more than {n} full-suite runs at once, and some ran",
+              need_runs=True)
     check("per-invocation tokens add up to the CLI's session totals", run["accounting_mismatches"] == [], run["accounting_mismatches"])
     check("CPU-seconds recorded for agents and scoring", run["cpu"]["agent_containers_s"] > 0 and run["cpu"]["scoring_suites_s"] > 0)
     check("no egress blocked", not [e for e in run["egress"]["blocked"] if e["host"] not in may_block], run["egress"]["blocked"][:5])
@@ -118,6 +146,21 @@ def expect_hang(run: dict) -> None:
     check("the run carried on", good["landed"] and good["hidden_pass"])
 
 
+def expect_killed(run: dict) -> None:
+    """A session the active-time budget killed mid-turn (fake kind `killed`): its tokens come from the transcript's final usage
+    where the transcript has the message, and from the stream's snapshot only for the message cut off (protocol A7 item 8)."""
+    check("run completed with no harness errors", run["complete"] and not run["errors"], run["errors"])
+    inv = run["tasks"][0]["invocations"][0]
+    check("the active-time budget killed it, with timeout's exit code", inv["killed_by"] == "active_budget" and inv["exit"] == 124, (inv["killed_by"], inv["exit"]))
+    check("its stream alone says 3 + 5 + 4 = 12 output tokens", inv["message_tokens"]["output"] == 12, inv["message_tokens"])
+    check("its tokens were taken from the transcript in the container", inv["usage_source"] == "transcript_last_usage", inv["usage_source"])
+    check("output counted 400 + 250 from the transcript + 4 from the cut-off message = 654", inv["tokens"]["output"] == 654, inv["tokens"])
+    check("input classes are the messages' own: 3 x 2 input, 3 x 1000 cache read, 3 x 100 cache write",
+          (inv["tokens"]["input"], inv["tokens"]["cache_read"], inv["tokens"]["cache_write"]) == (6, 3000, 300), inv["tokens"])
+    check("killed mid-turn, so marked truncated, and the run says so", inv["tokens_truncated"] and run["tokens_truncated_tasks"] == [run["tasks"][0]["id"]], run["tokens_truncated_tasks"])
+    check("the task's and the run's totals carry it", run["tasks"][0]["tokens"]["output"] == 654 and run["tokens"]["output"] == 654, run["tokens"])
+
+
 def expect_union(run: dict) -> None:
     common(run, 4)
     fake_tokens(run)
@@ -143,7 +186,7 @@ def real_common(run: dict, n: int) -> None:
     check("no secret in any output or in docker inspect", run["secret_scan"]["hits"] == 0 and run["secret_scan"]["docker_inspect_hits"] == 0, run["secret_scan"])
     check("no shut-out tools were offered", not set(run["tools_offered"]) & {"WebFetch", "WebSearch", "RemoteTrigger", "Workflow", "Agent"}, run["tools_offered"])
     check("usage snapshots were taken", "five_hour_pct" in run["account"]["before"] and "five_hour_pct" in run["account"]["after"], run["account"]["five_hour_delta_pct"])
-    check("test slot held", run["slot"]["overlaps"] == 0)
+    slot_held(run, "test slot held", "test slots held: never more than {n} full-suite runs at once", detail_one="")
 
 
 def expect_real_smoke(run: dict) -> None:
@@ -216,8 +259,18 @@ def s3_common(run: dict, n: int, agents: int) -> None:
     check("every lease is released at the end", f["leases_live_at_end"] == [], f["leases_live_at_end"])
     check(f"workspace events are in the log: {agents} created and destroyed", f["workspace_events"] == {"created": agents, "destroyed": agents}, f["workspace_events"])
     check("fleetd logged no error", f["daemon_errors"] == 0, f["daemon_errors"])
-    check("verifier runs are in the slot audit and in the CPU books", run["cpu"]["landing_suite_runs"] == f["verification_attempts"] and run["cpu"]["landing_suites_s"] > 0, (run["cpu"]["landing_suite_runs"], run["cpu"]["landing_suites_s"]))
-    check("no test-run overlap, across the verifier, the agents' pytest and the scorer", run["slot"]["overlaps"] == 0, run["slot"])
+    if slots(run) == 1:
+        check("verifier runs are in the slot audit and in the CPU books", run["cpu"]["landing_suite_runs"] == f["verification_attempts"] and run["cpu"]["landing_suites_s"] > 0, (run["cpu"]["landing_suite_runs"], run["cpu"]["landing_suites_s"]))
+    else:
+        # Behind the head a verification can be invalidated while it waits for a slot: it started (job_verify_started) and
+        # never held one, so it ran no suite. Every verification that held a slot is in the books.
+        held = len(verifier_slots())
+        check("verifier runs are in the slot audit and in the CPU books: every verification that held a slot",
+              run["cpu"]["landing_suite_runs"] == held and held <= f["verification_attempts"] and run["cpu"]["landing_suites_s"] > 0,
+              (run["cpu"]["landing_suite_runs"], held, f["verification_attempts"], run["cpu"]["landing_suites_s"]))
+    slot_held(run, "no test-run overlap, across the verifier, the agents' pytest and the scorer",
+              "never more than {n} test runs at once, across the verifier, the agents' pytest and the scorer",
+              detail_one={k: run["slot"][k] for k in ("full_suite_runs", "overlaps", "overlap_pairs")})  # the dict this line printed before the audit grew
     check("the tools went through the real MCP server and hook", f["hook_calls"] > 0 and all(u["tools"].get("lease_acquire") for u in f["tool_usage"].values()), {a: u["hook_calls"] for a, u in f["tool_usage"].items()})
     # A rejection hands the lease back in the same batch, under the same actor. Anything else would be an agent
     # that dropped its token, or an approval, a pause or an accepted trunk that nobody counted.
@@ -259,6 +312,100 @@ def expect_S3(run: dict) -> None:
     check("digest and board calls and bytes are per agent", all(d["board_intents"]["calls"] > 0 and d["board_intents"]["bytes"] > 0 and d["trunk_digest"]["calls"] > 0 for d in f["digest_and_board"].values()), f["digest_and_board"])
     check("task order is on record", run["config"]["order"] == "fixed" and len(run["config"]["order_resolved"]) == 8)
     print("      landings:", [(l["task"], l["queue_wait_s"], l["verify_s"]) for l in landed])
+
+
+def verifier_slots() -> list[dict]:
+    path = RUN_DIR / "fleet-repo" / ".fleet" / "verify" / "slots.jsonl"
+    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
+
+
+def landed_chain(run: dict) -> None:
+    """The landing chain, from fleet's own log and trunk: landings in queue order, each on the one before, trunk's history that chain."""
+    by_id = {j["id"]: j for j in jobs()}
+    landed = [by_id[e["payload"]["job"]] for e in events() if e["type"] == "job_landed"]
+    ids = [int(j["id"].lstrip("J")) for j in landed]
+    check("landings are in queue order", ids == sorted(ids), ids)
+    base = run["scoring"]["base_sha"]
+    check("each landing is on the one before it, the first on the base", [j["old"] for j in landed] == [base] + [j["new"] for j in landed[:-1]],
+          [(j["id"], j["old"][:8], j["new"][:8]) for j in landed])
+    hist = subprocess.run(["git", "--git-dir", str(RUN_DIR / "fleet-repo" / ".fleet" / "trunk.git"), "rev-list", "--first-parent", "--reverse",
+                           f"{base}..{run['scoring']['final_sha']}"], capture_output=True, text=True, check=True).stdout.split()
+    check("trunk's history is exactly the landed chain", hist == [j["new"] for j in landed], len(hist))
+
+
+def expect_S3_w2(run: dict) -> None:
+    """S3 with two test slots and verify_width 2: everything expect_S3 checks, the lane actually batched, the chain intact."""
+    check("the run had two test slots and verify_width 2", slots(run) == 2 and run["config"]["verify_width"] == 2, (slots(run), run["config"].get("verify_width")))
+    cfg = json.loads((RUN_DIR / "fleet-repo" / ".fleet" / "config.json").read_text())
+    check("fleetd ran with verify_width 2 on the harness's slot files", cfg.get("verify_width") == 2 and cfg["test_slot_lock"].endswith("/slot/lock"), (cfg.get("verify_width"), cfg["test_slot_lock"]))
+    expect_S3(run)
+    import report
+    vs = verifier_slots()
+    peak, _ = report.concurrency([(s["started_at"], s["ended_at"]) for s in vs])
+    check("two verifications held test slots at once (from fleetd's slots.jsonl alone)", peak == 2, peak)
+    b = fleet(run)["batched"]
+    check("the run's metrics agree on the verifier's peak", b["peak_verifications"] == peak, b["peak_verifications"])
+    behind = [j["id"] for j in jobs() if j["state"] == "landed" and j.get("speculative_on")]
+    check("at least one landing was verified behind the head", len(behind) >= 1 and b["landings_behind_head"] == len(behind), (behind, b["landings_behind_head"]))
+    landed_chain(run)
+    check("full suites per verification are in the metrics, from the gate's own count", b["full_suites_per_verification"] == run["agent_friendliness"]["verifications"]["full_suite_runs_per_attempt"],
+          (b["full_suites_per_verification"], run["agent_friendliness"]["verifications"]["full_suite_runs_per_attempt"]))
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "analysis"))
+    import pilot_rules
+    gate = [g for g in pilot_rules.gate_lines(run["agent_friendliness"]) if g[1].startswith("full-suite runs per verification attempt")]
+    check("the 0.1.0 gate reads this run's full suites per verification and passes it (not UNKNOWN)", len(gate) == 1 and gate[0][0] == "PASS", gate)
+    print("      batched:", {k: b[k] for k in ("landings_behind_head", "invalidations", "baselines", "full_suites_per_verification", "peak_verifications")})
+
+
+def expect_S3_w1(run: dict) -> None:
+    """S3 at one slot and width 1: today's S3 expectation, plus the serial lane really was serial."""
+    check("one test slot, verify_width 1", slots(run) == 1 and run["config"].get("verify_width") in (None, 1), (slots(run), run["config"].get("verify_width")))
+    cfg = json.loads((RUN_DIR / "fleet-repo" / ".fleet" / "config.json").read_text())
+    check("fleetd's config has no verify_width: fleetd's default, one", "verify_width" not in cfg, cfg.get("verify_width"))
+    expect_S3(run)
+    b = fleet(run)["batched"]
+    check("nothing was verified behind the head, and at most one verification at once", b["landings_behind_head"] == 0 and b["peak_verifications"] == 1, b)
+    landed_chain(run)
+
+
+def expect_S2_slots2(run: dict) -> None:
+    """S2 with two test slots. Its landing lane is serial by design (rebase, full suite, fast-forward, one at a time), so two
+    landing suites never overlap; what the second slot buys is a landing suite beside an agent's own full suite."""
+    check("the run had two test slots", slots(run) == 2, slots(run))
+    # expect_parallel without the one timing-bound step of gate_catches_everything: whether the broken task's first attempt
+    # reaches the suite, or meets a CHANGELOG conflict at rebase first and is redone cleanly, depends on how fast the landings
+    # ahead of it went, which is what a second slot changes. Either way the gate must have kept trunk green.
+    common(run, 8)
+    fake_tokens(run)
+    check("four agents", run["config"]["agents"] == 4)
+    check("all 8 tasks landed and pass their hidden tests", run["tasks_landed"] == 8 and run["tasks_hidden_pass"] == 8, [t["id"] for t in run["tasks"] if not t["hidden_pass"]])
+    check("trunk has one commit per task", len(run["scoring"]["trunk_commits"]) == 8)
+    check("no broken-trunk events, no regressions on the final trunk", run["broken_trunk_events"] == 0 and run["regressions_count"] == 0, run["scoring"]["regressions"][:5])
+    panel = task(run, "panel-title-bg")
+    first = panel["rejections"][0] if panel["rejections"] else {}
+    if first.get("reason") == "red_suite":
+        check("the broken first attempt reached the suite and was sent back, naming the broken test", any("test_markup" in n for n in first["failed"]), first["failed"][:3])
+    else:
+        check("the broken first attempt conflicted at rebase before the suite, and was redone cleanly", first.get("reason") == "conflict" and panel["landed"] and panel["hidden_pass"], panel["rejections"][:2])
+    check("rebase conflicts happened and were resolved", run["merge_conflicts"] >= 1, run["merge_conflicts"])
+    files = {f for t in run["tasks"] for r in t["rejections"] if r["reason"] == "conflict" for f in r["files"]}
+    check("the two console.py conflict tasks did conflict in rich/console.py", "rich/console.py" in files, sorted(files))
+    s = run["slot"]
+    check("two full-suite runs did overlap at least once (the second slot was used)", s["peak"] == 2 and float(s["time_at_concurrency_s"].get("2", 0)) > 0, s["time_at_concurrency_s"])
+    land = [i for i in s["intervals"] if i[2].startswith("land-")]
+    pairs = [(a[2], b[2]) for a in s["intervals"] for b in s["intervals"] if a is not b and a[0] < b[1] and b[0] < a[1]]
+    check("what overlapped was a landing suite with an agent's own full suite", any(x.startswith("land-") and y.endswith(":pytest") for x, y in pairs), pairs[:6])
+    check("the landing lane stayed serial: no two landing suites overlapped", not any(a[0] < b[1] and b[0] < a[1] for a, b in zip(land, land[1:])), len(land))
+
+
+def expect_slot_books(_run: dict) -> None:
+    """A synthetic books file {"slots": N, "intervals": [[start, end, label], ...]} audited as a run's would be."""
+    import report
+    books = json.loads(RUN_DIR.read_text())
+    audit = report.audit_intervals([tuple(i) for i in books["intervals"]], books["slots"])
+    print(f"      audit: peak {audit['peak']} on {books['slots']} slots, seconds at each level {audit['time_at_concurrency_s']}")
+    slot_held({"config": {"test_slots": books["slots"]}, "slot": audit}, "test slot held: no two full-suite runs overlapped",
+              "test slots held: never more than {n} full-suite runs at once, and some ran", need_runs=True)
 
 
 def expect_S3_outlease(run: dict) -> None:
@@ -482,7 +629,8 @@ def main() -> int:
     RUN_DIR = run_dir
     print(f"## assertions: {name} on {run_dir.name}")
     EXPECT.update({"heavy": expect_heavy, "fastmcp": expect_fastmcp, "repo-one": expect_repo_one, "flaky-path": expect_flaky_path, "landing-flaky": expect_landing_flaky, "S3-repo": expect_S3_repo})
-    EXPECT[name](json.loads((run_dir / "run.json").read_text()))
+    EXPECT.update({"killed": expect_killed, "S3-w1": expect_S3_w1, "S3-w2": expect_S3_w2, "S2-slots2": expect_S2_slots2, "slot-books": expect_slot_books})
+    EXPECT[name](None if name == "slot-books" else json.loads((run_dir / "run.json").read_text()))
     print(f"## {name}: {'ok' if not fails else f'{fails} FAILED'}")
     return 1 if fails else 0
 

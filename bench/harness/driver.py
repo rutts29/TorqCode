@@ -261,7 +261,7 @@ class Runner:
             usage_before = usage_snapshot()
             log(f"usage before: {usage_before}")
 
-        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload)
+        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload, test_slots=cfg.test_slots)
         setup = SETUPS[cfg.setup](cfg, sandbox, self.run_dir)
         n_agents = 1 if setup.single_agent else cfg.agents
         if not cfg.fake:

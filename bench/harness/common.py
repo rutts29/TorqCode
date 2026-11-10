@@ -55,6 +55,8 @@ class Config:
     order_seed: str | None = None  # the seed behind a random:SEED order, recorded in run.json
     allow_dirty: bool = False      # a measured run from a tree with uncommitted changes (recorded)
     label: str | None = None       # e.g. development-rerun (A7): stamped in run.json and the summary header
+    test_slots: int = 1            # full-suite runs that may execute at once, in every setup (run.py --test-slots)
+    verify_width: int | None = None  # S3: fleetd's verify_width; None means test_slots (run.py --verify-width)
     order_resolved: list[str] = dataclasses.field(default_factory=list)
     setup_position: str = ""
     workload: object = None  # a workload.Workload; common.py stays below it in the import order
@@ -104,6 +106,20 @@ def order_tasks(tasks: list[dict], order: str) -> list[dict]:
         raise SystemExit(f"--order {order!r} must list exactly the selected tasks: {[t['id'] for t in tasks]}")
     by_id = {t["id"]: t for t in tasks}
     return [by_id[i] for i in ids]
+
+
+def concurrency(intervals) -> tuple[int, dict[str, float]]:
+    """Peak number of (start, end, ...) intervals open at once, and the seconds spent at each level from the first start to
+    the last end (level "0" is the gaps). Half-open [start, end): one that starts as another ends does not overlap it, so
+    ends sort before starts at the same instant."""
+    edges = sorted([(e, -1) for _, e, *_ in intervals] + [(s, 1) for s, _, *_ in intervals])
+    level, peak, at, spent = 0, 0, None, {}
+    for t, step in edges:
+        if at is not None and t > at:
+            spent[str(level)] = spent.get(str(level), 0.0) + (t - at)
+        level, at = level + step, t
+        peak = max(peak, level)
+    return peak, {k: round(v, 3) for k, v in sorted(spent.items(), key=lambda kv: int(kv[0]))}
 
 
 def hidden_nodes(task: dict) -> list[str]:
