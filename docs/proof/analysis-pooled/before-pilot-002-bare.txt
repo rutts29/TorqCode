@@ -1,0 +1,88 @@
+*** POST-PILOT S3 RERUN AGAINST PILOT S0/S2/S4 (AMENDMENT) ***
+S3 replaced for ['dspy']: dspy=docs/proof/pilot-002/dspy/S3
+S0, S2 and S4 are the pilot's, measured earlier on the same tasks; this is not a pre-registered comparison.
+
+pooled tasks: 8 over ['dspy']; 10,000 paired bootstrap resamples (tasks as the unit), 95% percentile interval
+
+R1 primary (A7: the §3 measure): cost per landed passing change, pooled, S3 - S2 (supports if < 0; falsified if the interval is entirely above 0)
+  S3: $0.3035 per landed passing change (8 passes); S2: $0.2939 (7 passes)
+  pooled difference +0.0095 (+3% of S2); 95% interval [-0.0670, +0.0453]: straddles 0
+  verdict: not shown (interval straddles 0)
+
+R2 guard: hidden pass, S3 against S0, exact paired test (McNemar) on the discordant tasks; this test decides (A7)
+  S0 passed 8, S3 passed 8 of 8; S0-only passes 0, S3-only passes 0
+  exact p, S0 better than S3, one-sided: 1.0000; two-sided: 1.0000
+  verdict (falsified if S3 passes 2 or more fewer and the two-sided exact p < 0.05; the one-sided p is shown, not used): NOT FALSIFIED: S3 passes 0 fewer than S0 and the two-sided exact p 1.0000 >= 0.05
+
+R4 secondary: cost per landed passing change, pooled, S3 - S4 (reported either way)
+  S3: $0.3035 per landed passing change (8 passes); S4: $0.3107 (7 passes)
+  pooled difference -0.0073 (-2% of S4); 95% interval [-0.1323, +0.0371]: straddles 0
+  verdict: not shown (interval straddles 0)
+
+R1 descriptive: list-price cost per task, S3 - S2 (not the decision measure; see the ratio above)
+  dspy          evaluate-latency         S3=   0.213 S2=   0.172 diff=  +0.041
+  dspy          evaluate-partial         S3=   0.318 S2=   0.414 diff=  -0.096
+  dspy          parallel-rate-limit      S3=   0.175 S2=   0.223 diff=  -0.047
+  dspy          stream-adapter-protocol  S3=   0.243 S2=   0.271 diff=  -0.028
+  dspy          stream-cancel            S3=   0.812 S2=   0.438 diff=  +0.375
+  dspy          tool-approval            S3=   0.182 S2=   0.169 diff=  +0.013
+  dspy          fs-tools                 S3=   0.255 S2=   0.227 diff=  +0.029
+  dspy          settings-json            S3=   0.229 S2=   0.145 diff=  +0.084
+  mean paired difference +0.0463; 95% interval [-0.0301, +0.1526]: straddles 0
+
+R2 bootstrap: hidden pass, S3 - S0 (the exact test above decides)
+  dspy          evaluate-latency         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          evaluate-partial         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          parallel-rate-limit      S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-adapter-protocol  S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-cancel            S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          tool-approval            S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          fs-tools                 S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          settings-json            S3=   1.000 S0=   1.000 diff=  +0.000
+  mean paired difference +0.0000; 95% interval [+0.0000, +0.0000]: straddles 0
+
+R4 descriptive: list-price cost per task, S3 - S4
+  dspy          evaluate-latency         S3=   0.213 S4=   0.181 diff=  +0.032
+  dspy          evaluate-partial         S3=   0.318 S4=   0.420 diff=  -0.102
+  dspy          parallel-rate-limit      S3=   0.175 S4=   0.145 diff=  +0.030
+  dspy          stream-adapter-protocol  S3=   0.243 S4=   0.327 diff=  -0.084
+  dspy          stream-cancel            S3=   0.812 S4=   0.542 diff=  +0.271
+  dspy          tool-approval            S3=   0.182 S4=   0.210 diff=  -0.028
+  dspy          fs-tools                 S3=   0.255 S4=   0.198 diff=  +0.058
+  dspy          settings-json            S3=   0.229 S4=   0.154 diff=  +0.075
+  mean paired difference +0.0316; 95% interval [-0.0362, +0.1136]: straddles 0
+
+R1 descriptive: tokens per task, S3 - S2
+  dspy          evaluate-latency         S3=320464.000 S2=133038.000 diff=+187426.000
+  dspy          evaluate-partial         S3=604425.000 S2=763800.000 diff=-159375.000
+  dspy          parallel-rate-limit      S3=119887.000 S2=275653.000 diff=-155766.000
+  dspy          stream-adapter-protocol  S3=341811.000 S2=367523.000 diff=-25712.000
+  dspy          stream-cancel            S3=1888528.000 S2=882942.000 diff=+1005586.000
+  dspy          tool-approval            S3=225887.000 S2=148525.000 diff=+77362.000
+  dspy          fs-tools                 S3=222898.000 S2=224741.000 diff=-1843.000
+  dspy          settings-json            S3=301532.000 S2=105984.000 diff=+195548.000
+  mean paired difference +140403.2500; 95% interval [-53439.6250, +414935.6250]: straddles 0
+
+R3 (A7): wall-clock to the last settled task (landed, rejected for good, or abandoned) beside the time to the last landing, per workload (run-level, no interval at one run per setup)
+  dspy          last settled  S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3=  23.9 min   S3-S0=-15.8 min
+  dspy          last landing  S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3=  23.9 min   S3-S0=-15.8 min
+
+cost per landed, hidden-passing change (run-level, the protocol's primary measure as a ratio)
+  dspy          S0=$0.228  S2=$0.294  S4=$0.311  S3=$0.303
+
+=== 0.1.0 gate (post-pilot S3 rerun against pilot S0/S2/S4 (amendment)) ===
+
+dspy: S3 run docs/proof/pilot-002/dspy/S3
+  PASS    no blocked lease call longer than the configured wait: longest 60.19 s against 60.0 s (+5 s clock tolerance); 633.6 s blocked in all, 12 calls
+  PASS    zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS    zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+  PASS    full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS    protocol turns per task <= 4: mean 3.62 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_wait': 10, 'workspace_sync': 3}
+  PASS    zero conflicts: 0
+  PASS    zero broken-trunk events: 0
+  PASS    zero regressions on final trunk (the guarantees hold): 0
+  PASS    S3 run is complete (no instrument abort): complete=True aborted=None
+  FAIL    S3 no worse than S2 on cost per landed passing change: S3 $0.303 against S2 $0.294 (+3%; hidden-passing 8 against 7)
+  FAIL    S3 no worse than S2 on wall-clock to the last landing: S3 23.9 min against S2 20.7 min (+3.2 min)
+
+0.1.0 gate over 1 workload(s): FAIL (9 lines pass, 2 fail, 0 not recorded)

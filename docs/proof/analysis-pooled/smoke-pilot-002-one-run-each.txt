@@ -1,0 +1,93 @@
+=== POOLED ANALYSIS (protocol A8 as changed by A9): S3 against S2, the task as the paired unit ===
+*** DEVELOPMENT RERUN (A7 item 7): in-sample; not the pre-registered measured run, never pooled with measured runs ***
+workloads ['langchain_v1', 'dspy']; 16 tasks; runs per arm: S2 [1], S3 [1]; test_slots [1], S3 verify_width [1]
+
+-- Cost per landed passing change (§3): the cost of every task of a run, including tasks that never landed, over the run's hidden passes
+   Each run's own figure (cost / max(1, passes)); a task that did not land a passing change keeps its cost and adds no pass.
+  langchain_v1  S2 run 1 docs/proof/pilot-002/langchain_v1/S2                         $ 2.0582 for 7 hidden passes (8 landed) of 8 tasks = $0.2940 per passing change
+  langchain_v1  S3 run 1 docs/proof/pilot-002/langchain_v1/S3                         $ 2.3396 for 7 hidden passes (8 landed) of 8 tasks = $0.3342 per passing change
+  dspy          S2 run 1 docs/proof/pilot-002/dspy/S2                                 $ 2.1237 for 6 hidden passes (8 landed) of 8 tasks = $0.3539 per passing change
+  dspy          S3 run 1 docs/proof/pilot-002/dspy/S3                                 $ 2.4279 for 8 hidden passes (8 landed) of 8 tasks = $0.3035 per passing change
+
+   Pooled (a task's value in an arm is its mean over the arm's runs; the ratio of the means is the pooled ratio): the gate reads this one.
+   Descriptive, not read by the gate: mean of the per-run figures above: S2 $0.3240, S3 $0.3189. A mean of ratios is not a ratio of sums: it weights a run with fewer passes more, so it differs from the pooled ratio even when the arms are balanced.
+
+-- Cost bound (A10): S3/S2 at most +5%, read on the interval; paired bootstrap, 10,000 resamples of tasks, 95% percentile interval
+  pooled (16 tasks): S3 $0.3178 (cost 4.7675, 15.00 passes, as means over 1 run(s))
+                       S2 $0.3217 (cost 4.1819, 13.00 passes, as means over 1 run(s))
+  S3/S2 = 0.9880 (-1.2%); 95% interval [0.7089, 1.2825]; the bound is 1.05
+  verdict: cost bound NOT SHOWN AT THIS SIZE (the interval reaches above the bound)
+  langchain_v1  (8 tasks, too few to decide alone): S3/S2 = 1.1367 (+13.7%) [0.6953, 1.7955] -> not shown at this size (the interval reaches above the bound)
+  dspy          (8 tasks, too few to decide alone): S3/S2 = 0.8574 (-14.3%) [0.4653, 1.1146] -> not shown at this size (the interval reaches above the bound)
+  per task (mean over runs; passes = runs with a hidden pass / runs):
+    langchain_v1  hitl-decision-ids          S3 $0.242 1/1   S2 $0.218 1/1   cost S3-S2 +0.024
+    langchain_v1  fork-agent                 S3 $0.223 1/1   S2 $0.228 1/1   cost S3-S2 -0.005
+    langchain_v1  middleware-errors          S3 $0.257 1/1   S2 $0.293 1/1   cost S3-S2 -0.037
+    langchain_v1  pii-pseudonymize           S3 $0.347 1/1   S2 $0.339 0/1   cost S3-S2 +0.008
+    langchain_v1  early-return               S3 $0.205 0/1   S2 $0.203 1/1   cost S3-S2 +0.002
+    langchain_v1  limit-exit-marker          S3 $0.163 1/1   S2 $0.165 1/1   cost S3-S2 -0.002
+    langchain_v1  hitl-decision-record       S3 $0.375 1/1   S2 $0.274 1/1   cost S3-S2 +0.101
+    langchain_v1  final-response-stream      S3 $0.528 1/1   S2 $0.337 1/1   cost S3-S2 +0.191
+    dspy          parallel-rate-limit        S3 $0.175 1/1   S2 $0.178 1/1   cost S3-S2 -0.003
+    dspy          evaluate-partial           S3 $0.318 1/1   S2 $0.257 1/1   cost S3-S2 +0.060
+    dspy          fs-tools                   S3 $0.255 1/1   S2 $0.240 1/1   cost S3-S2 +0.015
+    dspy          settings-json              S3 $0.229 1/1   S2 $0.187 0/1   cost S3-S2 +0.042
+    dspy          stream-adapter-protocol    S3 $0.243 1/1   S2 $0.259 1/1   cost S3-S2 -0.016
+    dspy          stream-cancel              S3 $0.812 1/1   S2 $0.649 0/1   cost S3-S2 +0.163
+    dspy          evaluate-latency           S3 $0.213 1/1   S2 $0.146 1/1   cost S3-S2 +0.067
+    dspy          tool-approval              S3 $0.182 1/1   S2 $0.207 1/1   cost S3-S2 -0.025
+
+-- Wall-clock: time to the last settled task (landed, rejected for good, or abandoned), recorded, not judged (A9)
+  langchain_v1  S2 run 1:   10.1 min   mean   10.1 min
+  langchain_v1  S3 run 1:   14.9 min   mean   14.9 min
+  dspy          S2 run 1:   19.5 min   mean   19.5 min
+  dspy          S3 run 1:   23.9 min   mean   23.9 min
+  pooled (sum over workloads of the mean over runs): S3 38.8 min, S2 29.6 min; S3/S2 = 1.310; 95% interval [1.052, 1.552]
+  langchain_v1  S3/S2 = 1.473; 95% interval [1.023, 1.898]
+  dspy          S3/S2 = 1.225; 95% interval [1.068, 1.394]
+  The interval resamples tasks (10,000, the cost bound's seed) and recomputes each arm's latest end over the resampled tasks;
+  it shows how much the latest finish depends on which tasks are in the set. No verdict: recorded, not judged (A9).
+
+-- Hidden passes: a task passes in an arm when it passes in a majority of that arm's runs; exact paired test (McNemar), S2 against S3
+  langchain_v1  S2 hidden passes per run: 7/8
+  langchain_v1  S3 hidden passes per run: 7/8
+  dspy          S2 hidden passes per run: 6/8
+  dspy          S3 hidden passes per run: 8/8
+  by majority: S2 passed 13, S3 passed 15 of 16 tasks; S2-only passes 1, S3-only passes 3
+  exact p, S2 better than S3, one-sided: 0.9375; two-sided: 0.6250
+  A7(2)'s reading, for reference (S3 passes two or more fewer and the two-sided p < 0.05): does not fire; hidden passes are printed beside the cost bound and are not a line of the gate
+
+=== 0.1.0 gate (DEVELOPMENT RERUN, in-sample) ===
+
+langchain_v1 S3 run 1: docs/proof/pilot-002/langchain_v1/S3
+  PASS      no blocked lease call longer than the configured wait: longest 62.44 s against 60.0 s (+5 s clock tolerance); 486.41 s blocked in all, 9 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+  UNKNOWN   full-suite runs per verification attempt <= 1.1: not recorded (limit 1.225 with the one first baseline; - runs over 8 attempts; - baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.25 MCP calls over 8 tasks (max 9); by tool {'land_submit': 8, 'lease_acquire': 9, 'lease_wait': 7, 'workspace_sync': 2}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 23 of 23 changed files inside a lease; 0 out-of-lease attempts refused at the fence
+
+dspy S3 run 1: docs/proof/pilot-002/dspy/S3
+  PASS      no blocked lease call longer than the configured wait: longest 60.19 s against 60.0 s (+5 s clock tolerance); 633.6 s blocked in all, 12 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.62 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_wait': 10, 'workspace_sync': 3}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 31 of 31 changed files inside a lease; 0 out-of-lease attempts refused at the fence
+
+the comparison
+  PASS      gate arms: one test slot, S3 at verify_width 1 (A9): S2 test_slots [1]; S3 test_slots [1], verify_width [1]
+  NOT SHOWN cost bound S3/S2 at most +5% on cost per landed passing change (pooled, whole interval): 0.9880, interval [0.7089, 1.2825]: not shown at this size
+  INFO      S3 against S2 on time to the last settled task (recorded, not judged: A9): S3/S2 = 1.310, interval [1.052, 1.552]
+
+lines not passing:
+  langchain_v1 S3 run 1: UNKNOWN full-suite runs per verification attempt <= 1.1
+  comparison: NOT SHOWN cost bound S3/S2 at most +5% on cost per landed passing change (pooled, whole interval)
+
+0.1.0 gate over 2 workload(s), 2 S3 run(s): NOT PROVEN (counts not recorded); cost bound not shown at this size (18 lines pass, 0 fail, 1 not recorded, 1 not shown at this size)

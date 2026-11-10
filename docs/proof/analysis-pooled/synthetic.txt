@@ -1,0 +1,135 @@
+=== POOLED ANALYSIS (protocol A8 as changed by A9): S3 against S2, the task as the paired unit ===
+workloads ['wa', 'wb']; 8 tasks; runs per arm: S2 [3], S3 [3]; test_slots [1], S3 verify_width [1]
+
+-- Cost per landed passing change (§3): the cost of every task of a run, including tasks that never landed, over the run's hidden passes
+   Each run's own figure (cost / max(1, passes)); a task that did not land a passing change keeps its cost and adds no pass.
+  wa            S2 run 1 wa/S2-1                                                      $ 1.4063 for 4 hidden passes (4 landed) of 4 tasks = $0.3516 per passing change
+  wa            S2 run 2 wa/S2-2                                                      $ 1.4168 for 4 hidden passes (4 landed) of 4 tasks = $0.3542 per passing change
+  wa            S2 run 3 wa/S2-3                                                      $ 1.4289 for 4 hidden passes (4 landed) of 4 tasks = $0.3572 per passing change
+  wa            S3 run 1 wa/S3-1                                                      $ 1.4212 for 4 hidden passes (4 landed) of 4 tasks = $0.3553 per passing change
+  wa            S3 run 2 wa/S3-2                                                      $ 1.4035 for 3 hidden passes (3 landed) of 4 tasks = $0.4678 per passing change
+  wa            S3 run 3 wa/S3-3                                                      $ 1.4488 for 4 hidden passes (4 landed) of 4 tasks = $0.3622 per passing change
+  wb            S2 run 1 wb/S2-1                                                      $ 1.4436 for 4 hidden passes (4 landed) of 4 tasks = $0.3609 per passing change
+  wb            S2 run 2 wb/S2-2                                                      $ 1.4241 for 4 hidden passes (4 landed) of 4 tasks = $0.3560 per passing change
+  wb            S2 run 3 wb/S2-3                                                      $ 1.4456 for 3 hidden passes (4 landed) of 4 tasks = $0.4819 per passing change
+  wb            S3 run 1 wb/S3-1                                                      $ 1.4895 for 4 hidden passes (4 landed) of 4 tasks = $0.3724 per passing change
+  wb            S3 run 2 wb/S3-2                                                      $ 1.4865 for 4 hidden passes (4 landed) of 4 tasks = $0.3716 per passing change
+  wb            S3 run 3 wb/S3-3                                                      $ 1.5106 for 4 hidden passes (4 landed) of 4 tasks = $0.3777 per passing change
+
+   Pooled (a task's value in an arm is its mean over the arm's runs; the ratio of the means is the pooled ratio): the gate reads this one.
+   Descriptive, not read by the gate: mean of the per-run figures above: S2 $0.3770, S3 $0.3845. A mean of ratios is not a ratio of sums: it weights a run with fewer passes more, so it differs from the pooled ratio even when the arms are balanced.
+
+-- Cost bound (A10): S3/S2 at most +5%, read on the interval; paired bootstrap, 10,000 resamples of tasks, 95% percentile interval
+  pooled (8 tasks): S3 $0.3809 (cost 2.9200, 7.67 passes, as means over 3 run(s))
+                       S2 $0.3724 (cost 2.8551, 7.67 passes, as means over 3 run(s))
+  S3/S2 = 1.0227 (+2.3%); 95% interval [0.9055, 1.1641]; the bound is 1.05
+  verdict: cost bound NOT SHOWN AT THIS SIZE (the interval reaches above the bound)
+  wa            (4 tasks, too few to decide alone): S3/S2 = 1.0964 (+9.6%) [0.9778, 1.3469] -> not shown at this size (the interval reaches above the bound)
+  wb            (4 tasks, too few to decide alone): S3/S2 = 0.9535 (-4.7%) [0.7853, 1.0457] -> holds (the whole interval is at or below the bound)
+  per task (mean over runs; passes = runs with a hidden pass / runs):
+    wa            alpha                      S3 $0.304 3/3   S2 $0.305 3/3   cost S3-S2 -0.001
+    wa            bravo                      S3 $0.443 3/3   S2 $0.460 3/3   cost S3-S2 -0.016
+    wa            charlie                    S3 $0.255 2/3   S2 $0.252 3/3   cost S3-S2 +0.004
+    wa            delta                      S3 $0.421 3/3   S2 $0.401 3/3   cost S3-S2 +0.020
+    wb            echo                       S3 $0.355 3/3   S2 $0.338 3/3   cost S3-S2 +0.017
+    wb            foxtrot                    S3 $0.518 3/3   S2 $0.497 3/3   cost S3-S2 +0.021
+    wb            golf                       S3 $0.289 3/3   S2 $0.275 2/3   cost S3-S2 +0.014
+    wb            hotel                      S3 $0.333 3/3   S2 $0.327 3/3   cost S3-S2 +0.006
+
+-- Wall-clock: time to the last settled task (landed, rejected for good, or abandoned), recorded, not judged (A9)
+  wa            S2 run 1:   10.0 min  run 2:    9.6 min  run 3:   10.2 min   mean    9.9 min
+  wa            S3 run 1:    9.5 min  run 2:   10.1 min  run 3:    9.9 min   mean    9.9 min
+  wb            S2 run 1:   10.3 min  run 2:    9.5 min  run 3:   10.3 min   mean   10.0 min
+  wb            S3 run 1:   10.4 min  run 2:    9.9 min  run 3:   10.5 min   mean   10.3 min
+  pooled (sum over workloads of the mean over runs): S3 20.1 min, S2 20.0 min; S3/S2 = 1.007; 95% interval [0.999, 1.021]
+  wa            S3/S2 = 0.993; 95% interval [0.975, 1.018]
+  wb            S3/S2 = 1.022; 95% interval [1.012, 1.024]
+  The interval resamples tasks (10,000, the cost bound's seed) and recomputes each arm's latest end over the resampled tasks;
+  it shows how much the latest finish depends on which tasks are in the set. No verdict: recorded, not judged (A9).
+
+-- Hidden passes: a task passes in an arm when it passes in a majority of that arm's runs; exact paired test (McNemar), S2 against S3
+  wa            S2 hidden passes per run: 4/4, 4/4, 4/4
+  wa            S3 hidden passes per run: 4/4, 3/4, 4/4
+  wb            S2 hidden passes per run: 4/4, 4/4, 3/4
+  wb            S3 hidden passes per run: 4/4, 4/4, 4/4
+  by majority: S2 passed 8, S3 passed 8 of 8 tasks; S2-only passes 0, S3-only passes 0
+  exact p, S2 better than S3, one-sided: 1.0000; two-sided: 1.0000
+  A7(2)'s reading, for reference (S3 passes two or more fewer and the two-sided p < 0.05): does not fire; hidden passes are printed beside the cost bound and are not a line of the gate
+
+=== 0.1.0 gate ===
+
+wa S3 run 1: wa/S3-1
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 12 of 12 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+wa S3 run 2: wa/S3-2
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 9 of 9 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+wa S3 run 3: wa/S3-3
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 12 of 12 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+wb S3 run 1: wb/S3-1
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 12 of 12 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+wb S3 run 2: wb/S3-2
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 12 of 12 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+wb S3 run 3: wb/S3-3
+  PASS      no blocked lease call longer than the configured wait: longest 12.0 s against 60.0 s (+5 s clock tolerance); 40.0 s blocked in all, 4 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  PASS      protocol turns per task <= 4: mean 3.5 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8}
+  PASS      zero conflicts: 0
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 12 of 12 changed files inside a lease; 1 out-of-lease attempts refused at the fence
+
+the comparison
+  PASS      gate arms: one test slot, S3 at verify_width 1 (A9): S2 test_slots [1]; S3 test_slots [1], verify_width [1]
+  NOT SHOWN cost bound S3/S2 at most +5% on cost per landed passing change (pooled, whole interval): 1.0227, interval [0.9055, 1.1641]: not shown at this size
+  INFO      S3 against S2 on time to the last settled task (recorded, not judged: A9): S3/S2 = 1.007, interval [0.999, 1.021]
+
+lines not passing:
+  comparison: NOT SHOWN cost bound S3/S2 at most +5% on cost per landed passing change (pooled, whole interval)
+
+0.1.0 gate over 2 workload(s), 6 S3 run(s): guarantees hold; cost bound not shown at this size (55 lines pass, 0 fail, 0 not recorded, 1 not shown at this size)

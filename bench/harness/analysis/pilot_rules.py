@@ -8,6 +8,16 @@
                                   (dspy/stream-cancel: the verifier hung on a candidate that passes all 16 hidden tests)
   ... --wait-s=N                  the configured lease wait the 0.1.0 gate checks calls against, when the run's own config is not on disk
 
+Pooled mode (protocol A8 as changed by A9: S2 and S3, three runs each, one test slot, the task as the paired unit):
+  uv run bench/harness/analysis/pilot_rules.py <workload>=<base>:S2=<dir>+<dir>+<dir>,S3=<dir>+<dir>+<dir> [<workload>=...] [--allow-unbalanced]
+  A run directory entry may be several runs joined by "+", labelled by setup ("S2=a+b+c"), or positional as above (S0,S2,S4,S3 order;
+  "-" for a setup not run, so a positional spec can also be "<base>:-,a+b+c,-,d+e+f"). Pooled mode starts when any entry has a "+", a
+  label or a "-", or with --pooled (which also accepts one run per arm). It prints the cost bound (S3/S2, A8 item 4 with A9), the
+  wall-clock (recorded, not judged), the hidden-pass test and the 0.1.0 gate. It refuses (non-zero exit) arms with different run
+  counts (unless --allow-unbalanced), runs of different workloads or task sets in one spec, different test_slots/verify_width inside an arm
+  or test_slots between the arms, aborted or incomplete runs, and development reruns mixed with measured runs. --s3, --drop and
+  --score-as-pass belong to the single-run analysis and are refused in pooled mode. Specs with one run per setup are unchanged.
+
 Unit: the task, paired across setups. Interval: paired bootstrap, 10,000 resamples of the pooled tasks with
 replacement, percentile 95% interval. Per-task differences are printed beside every aggregate. A task that never
 landed in a setup keeps its tokens (they were spent) and counts as hidden FAIL.
@@ -215,7 +225,8 @@ def gate_lines(b: dict, wait_s: float | None = None) -> list[tuple[str, str, str
 
 def gate_section(works: list[tuple[str, dict]], wait_s: float | None, rerun: bool) -> None:
     """The 0.1.0 gate: S3's agent-friendliness counts against the thresholds, and S3 against S2 on cost per landed passing
-    change and wall-clock to the last landing. With --s3 the S3 is the rerun, and everything above and below says so."""
+    change; wall-clock to the last landing is a reported INFO line, not a verdict (A9). With --s3 the S3 is the rerun, and
+    everything above and below says so. One run per setup: the pooled analysis (three runs per arm) is pooled_main."""
     print(f"\n=== 0.1.0 gate{' (' + RERUN_LABEL + ')' if rerun else ' (S3 as measured in the pilot)'} ===")
     tally = {"PASS": 0, "FAIL": 0, "UNKNOWN": 0}
     for w, S in works:
@@ -226,13 +237,377 @@ def gate_section(works: list[tuple[str, dict]], wait_s: float | None, rerun: boo
         lines.append(("PASS" if run.get("complete", True) else "FAIL", "S3 run is complete (no instrument abort)", f"complete={run.get('complete')} aborted={run.get('aborted')}"))
         lines.append(("PASS" if c3 <= c2 else "FAIL", "S3 no worse than S2 on cost per landed passing change",
                       f"S3 ${c3:.3f} against S2 ${c2:.3f} ({100 * (c3 - c2) / c2:+.0f}%; hidden-passing {S['S3']['run']['tasks_hidden_pass']} against {S['S2']['run']['tasks_hidden_pass']})"))
-        lines.append(("PASS" if w3 <= w2 else "FAIL", "S3 no worse than S2 on wall-clock to the last landing",
+        lines.append(("INFO", "S3 against S2 on wall-clock to the last landing (recorded, not judged: A9)",
                       f"S3 {w3 / 60:.1f} min against S2 {w2 / 60:.1f} min ({(w3 - w2) / 60:+.1f} min)"))
         for status, what, detail in lines:
-            tally[status] += 1
+            if status != "INFO":
+                tally[status] += 1
             print(f"  {status:7s} {what}: {detail}")
     verdict = "FAIL" if tally["FAIL"] else "NOT PROVEN (counts not recorded)" if tally["UNKNOWN"] else "PASS"
     print(f"\n0.1.0 gate over {len(works)} workload(s): {verdict} ({tally['PASS']} lines pass, {tally['FAIL']} fail, {tally['UNKNOWN']} not recorded)")
+
+
+# ------------------------------------------------------------------------------------------------------------------------
+# Pooled mode: protocol A8 as changed by A9. S2 and S3, several runs per arm, one test slot, the task as the paired unit.
+# Everything above is the single-run analysis and is unchanged; main() sends a spec here only when it names several runs.
+# ------------------------------------------------------------------------------------------------------------------------
+
+COST_BOUND = 0.05          # A10: cost per landed passing change at most 5% above S2's, read on the 95% interval
+DEV_LABEL = "development-rerun"
+POOLED_ARMS = ("S2", "S3")
+
+
+def is_pooled_spec(spec: str) -> bool:
+    """A spec is pooled when an entry joins runs with '+', carries a setup label ('S2=...') or is '-' (a setup not run)."""
+    rest = spec.split("=", 1)[1] if "=" in spec else ""
+    if ":" not in rest:
+        return False
+    return any("+" in e or e == "-" or (e[:2] in SETUPS and e[2:3] == "=") for e in rest.split(":", 1)[1].split(","))
+
+
+def parse_pooled_spec(spec: str) -> tuple[str, dict[str, list[Path]]]:
+    """name=base:entries -> (name, {setup: [run dirs]}). Entries are positional in SETUPS order ("-" skips one) or all labelled."""
+    name, rest = spec.split("=", 1)
+    if ":" not in rest:
+        raise SystemExit(f"{spec}: want <workload>=<base>:<entries>")
+    base, dirs = rest.split(":", 1)
+    entries = dirs.split(",")
+    labelled = [e[:2] in SETUPS and e[2:3] == "=" for e in entries]
+    if any(labelled) and not all(labelled):
+        raise SystemExit(f"{name}: entries are either all labelled (S2=a+b,S3=c+d) or all positional ({','.join(SETUPS)} order), not both")
+    groups: dict[str, list[Path]] = {}
+    for i, e in enumerate(entries):
+        if all(labelled):
+            setup, e = e[:2], e[3:]
+        elif i < len(SETUPS):
+            setup = SETUPS[i]
+        else:
+            raise SystemExit(f"{name}: more than {len(SETUPS)} positional entries")
+        if e == "-":
+            continue
+        if setup in groups:
+            raise SystemExit(f"{name}: {setup} is given twice")
+        parts = e.split("+")
+        if not all(parts):
+            raise SystemExit(f"{name}: {setup}: an empty run directory in '{e}'")
+        groups[setup] = [Path(base) / d for d in parts]
+    return name, groups
+
+
+def load_pooled(spec: str) -> tuple[str, dict[str, list[dict]], list[str]]:
+    name, groups = parse_pooled_spec(spec)
+    for setup in POOLED_ARMS:
+        if setup not in groups:
+            raise SystemExit(f"{name}: pooled mode needs {setup} runs (S2 and S3 are the arms; S0 and S4 are not analysed here)")
+    arms: dict[str, list[dict]] = {}
+    for setup in POOLED_ARMS:
+        arms[setup] = []
+        for d in groups[setup]:
+            f = d / "run.json"
+            if not f.is_file():
+                raise SystemExit(f"{name}: {setup}: no run.json in {d}")
+            r = json.loads(f.read_text())
+            ts = r["tasks"]
+            ts = list(ts.values()) if isinstance(ts, dict) else ts
+            arms[setup].append({"run": r, "tasks": {t["id"]: t for t in ts}, "dir": d})
+    return name, arms, sorted(set(groups) - set(POOLED_ARMS))
+
+
+def effective_config(setup: str, run: dict) -> tuple[int, int | None]:
+    """(test_slots, verify_width). Runs from before --test-slots have neither: one slot. S3's verify_width defaults to the slots."""
+    cfg = run.get("config") or {}
+    slots = cfg.get("test_slots") or 1
+    return slots, ((cfg.get("verify_width") or slots) if setup == "S3" else None)
+
+
+def validate_pooled(works: list[tuple[str, dict[str, list[dict]]]], allow_unbalanced: bool) -> list[str]:
+    """Refuse (SystemExit) what cannot be pooled; return the notes for what was left out (instrument failures)."""
+    bad: list[str] = []
+    names = [w for w, _ in works]
+    if len(set(names)) != len(names):
+        bad.append(f"workload names given twice: {sorted({n for n in names if names.count(n) > 1})}; their tasks would be merged")
+    seen_dirs: dict[Path, str] = {}
+    labels: dict[str | None, list[str]] = {}
+    counts: dict[int, list[str]] = {}
+    for w, arms in works:
+        for setup, runs in arms.items():
+            counts.setdefault(len(runs), []).append(f"{w} {setup}")
+            for x in runs:
+                r, d = x["run"], x["dir"]
+                if r.get("setup") not in (None, setup):
+                    bad.append(f"{w}: {d} is a {r.get('setup')} run given as {setup}")
+                if not r.get("complete", True) or r.get("aborted"):
+                    bad.append(f"{w}: {d} is not a complete run (complete={r.get('complete')} aborted={r.get('aborted')}); an aborted run is not used (protocol §3)")
+                key = d.resolve()
+                if key in seen_dirs:
+                    bad.append(f"{w}: {d} is given twice ({seen_dirs[key]} and {w} {setup})")
+                seen_dirs[key] = f"{w} {setup}"
+                labels.setdefault(r.get("label"), []).append(f"{w} {setup} {d}")
+        everyone = [x for runs in arms.values() for x in runs]
+        wl_names = {(x["run"].get("workload") or {}).get("name") for x in everyone}
+        if len(wl_names) > 1:
+            bad.append(f"{w}: runs of different workloads in one spec: {sorted(map(str, wl_names))}")
+        ids = {frozenset(x["tasks"]) for x in everyone}
+        if len(ids) > 1:
+            union, common = set().union(*ids), set.intersection(*map(set, ids))
+            bad.append(f"{w}: the runs do not all have the same tasks (differ on {sorted(union - common)})")
+        for setup, runs in arms.items():
+            cfgs = {effective_config(setup, x["run"]) for x in runs}
+            if len(cfgs) > 1:
+                bad.append(f"{w} {setup}: runs with different (test_slots, verify_width) in one arm: {sorted(map(str, cfgs))}")
+        slots = {effective_config(s, x["run"])[0] for s, runs in arms.items() for x in runs}
+        if len(slots) > 1:
+            bad.append(f"{w}: S2 and S3 ran with different test_slots {sorted(slots)}; the comparison needs equal test resources (A9)")
+    if len(labels) > 1:
+        bad.append("development reruns mixed with measured runs (run.json label): " + "; ".join(f"label={k!r}: {len(v)} run(s), e.g. {v[0]}" for k, v in labels.items()))
+    if len(counts) > 1 and not allow_unbalanced:
+        bad.append("arms with different numbers of runs (" + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(counts.items())) + "); give --allow-unbalanced to pool them anyway")
+    if bad:
+        raise SystemExit("pooled analysis refused:\n  " + "\n  ".join(bad))
+    notes = []
+    for w, arms in works:  # instrument failures are not the agent's result (protocol §3): the task leaves the denominator in every run
+        out = sorted({tid for runs in arms.values() for x in runs for tid, t in x["tasks"].items() if t.get("status") in INSTRUMENT})
+        if out:
+            for runs in arms.values():
+                for x in runs:
+                    for tid in out:
+                        x["tasks"].pop(tid, None)
+            notes.append(f"{w}: left out for an instrument failure in at least one run (protocol §3): {out}")
+        if not next(iter(arms.values()))[0]["tasks"]:
+            raise SystemExit(f"{w}: every task is an instrument failure; nothing to analyse")
+    return notes
+
+
+def run_cost_passes(x: dict) -> tuple[float, int, int, int]:
+    """(cost, hidden passes, landed, tasks) of one run, from its task records: the same basis as the pooled figure."""
+    ts = list(x["tasks"].values())
+    return (sum(t["cost_computed_usd"] for t in ts), sum(bool(t.get("hidden_pass")) for t in ts),
+            sum(bool(t.get("landed")) for t in ts), len(ts))
+
+
+def task_pair(runs: list[dict], tid: str) -> tuple[float, float]:
+    """A task's value in an arm: (mean cost, mean hidden-pass indicator) over the arm's runs. A run in which the task did not land a
+    passing change contributes its cost (spent) and a 0, exactly as the single-run analysis does."""
+    return (st.fmean(x["tasks"][tid]["cost_computed_usd"] for x in runs),
+            st.fmean(1.0 if x["tasks"][tid].get("hidden_pass") else 0.0 for x in runs))
+
+
+def _interval(values: list[float], n: int) -> tuple[float, float]:
+    v = sorted(values)
+    return v[int(0.025 * n)], v[int(0.975 * n) - 1]
+
+
+def ratio_quotient(pairs: list[tuple[tuple[float, float], tuple[float, float]]], n: int = 10_000, seed: int = 20261108) -> tuple[float, float, float]:
+    """(point, lo, hi) of pooled_ratio(a) / pooled_ratio(b) over tasks, each pair (a's (cost, pass), b's (cost, pass)). The same
+    resampling as ratio_difference (tasks are the unit, the same seed and indexing); the statistic is the quotient the bound is on."""
+    def quot(idx: list[int]) -> float:
+        ra, rb = pooled_ratio([pairs[i][0] for i in idx]), pooled_ratio([pairs[i][1] for i in idx])
+        return ra / rb if rb else (math.inf if ra else 1.0)
+    rng = random.Random(seed)
+    k = len(pairs)
+    point = quot(list(range(k)))
+    lo, hi = _interval([quot([rng.randrange(k) for _ in range(k)]) for _ in range(n)], n)
+    return point, lo, hi
+
+
+def bound_verdict(point: float, lo: float, hi: float, bound: float = COST_BOUND) -> tuple[str, str]:
+    """A10. (word, note). The bound is one-sided and read on the interval, not on the point estimate: fleet may cost at most
+    `bound` more than S2 per landed passing change. It holds only when the whole 95% interval is at or below 1+bound, fails
+    only when the whole interval is above it, and otherwise the run is too small to say. Cheaper is never a failure."""
+    if lo > 1 + bound:
+        return "fails", "S3 dearer than S2 by more than the bound: the whole interval is above it"
+    if hi <= 1 + bound:
+        return "holds", "the whole interval is at or below the bound" + ("; S3 is cheaper than S2, interval entirely below 1" if hi < 1 else "")
+    return "not shown at this size", "the interval reaches above the bound"
+
+
+def makespan(units: list[dict], idx: list[int], arm: str, fallback: dict) -> float:
+    """Time to the last settled task of an arm over the tasks `idx`: per run the latest end among them, the mean over the arm's runs,
+    summed over the workloads present (a workload is one machine's run; the pooled figure is their total)."""
+    by_w: dict[str, list[int]] = {}
+    for i in idx:
+        by_w.setdefault(units[i]["w"], []).append(i)
+    total = 0.0
+    for w, ids in by_w.items():
+        runs = []
+        for j in range(len(units[ids[0]]["ends"][arm])):
+            ends = [e for i in ids if (e := units[i]["ends"][arm][j]) is not None]
+            runs.append(max(ends) if ends else fallback[(w, arm)][j])
+        total += st.fmean(runs)
+    return total
+
+
+def makespan_ratio(units: list[dict], fallback: dict, n: int = 10_000, seed: int = 20261108) -> tuple[float, float, float]:
+    """(point, lo, hi) of S3's over S2's time to the last settled task. The interval resamples tasks (the seed and indexing of the cost
+    bound) and recomputes each arm's latest end over the resampled tasks, so it describes the sensitivity of the latest finish to which
+    tasks are in the set. Descriptive: A9 gives it no verdict."""
+    def quot(idx: list[int]) -> float:
+        a, b = makespan(units, idx, "S3", fallback), makespan(units, idx, "S2", fallback)
+        return a / b if b else 1.0
+    rng = random.Random(seed)
+    k = len(units)
+    point = quot(list(range(k)))
+    lo, hi = _interval([quot([rng.randrange(k) for _ in range(k)]) for _ in range(n)], n)
+    return point, lo, hi
+
+
+def majority(passes: list[bool]) -> bool:
+    """A task passes in an arm when it passes in a strict majority of that arm's runs (a tie, possible only with an even number of
+    runs under --allow-unbalanced, is not a pass)."""
+    return 2 * sum(passes) > len(passes)
+
+
+def lease_line(run: dict) -> tuple[str, str, str]:
+    """Nothing landed outside a lease, read from run.json's lease_compliance (S3 runs): every changed file of a landed change was
+    inside the lease its agent held. Out-of-lease attempts the fence refused are the guarantee working and are shown, not failed.
+    The counts are fleet_metrics._lease_compliance's (fleet_metrics.py:93-113): landed jobs only, hot union-merged paths excluded."""
+    lc = run.get("lease_compliance")
+    what = "nothing landed outside a lease"
+    if not lc or lc.get("changed_files") is None or lc.get("inside_lease") is None:
+        return "UNKNOWN", what, "lease_compliance not recorded in run.json"
+    ok = lc["inside_lease"] == lc["changed_files"]
+    return ("PASS" if ok else "FAIL"), what, (f"{lc['inside_lease']} of {lc['changed_files']} changed files inside a lease; "
+                                                f"{lc.get('out_of_lease_rejections', '-')} out-of-lease attempts refused at the fence")
+
+
+def pooled_main(specs: list[str], wait_s: float | None, allow_unbalanced: bool) -> int:
+    loaded = [load_pooled(s) for s in specs]
+    works = [(w, arms) for w, arms, _ in loaded]
+    ignored = sorted({f"{w}: {s}" for w, _, ig in loaded for s in ig})
+    notes = validate_pooled(works, allow_unbalanced)
+    labels = {x["run"].get("label") for _, arms in works for runs in arms.values() for x in runs}
+    dev = DEV_LABEL in labels
+    ks = {s: sorted({len(arms[s]) for _, arms in works}) for s in POOLED_ARMS}
+    cfgs = {s: sorted({effective_config(s, x["run"]) for _, arms in works for x in arms[s]}) for s in POOLED_ARMS}
+    tasks = [(w, tid) for w, arms in works for tid in arms["S3"][0]["tasks"]]
+    print("=== POOLED ANALYSIS (protocol A8 as changed by A9): S3 against S2, the task as the paired unit ===")
+    if dev:
+        print("*** DEVELOPMENT RERUN (A7 item 7): in-sample; not the pre-registered measured run, never pooled with measured runs ***")
+    print(f"workloads {[w for w, _ in works]}; {len(tasks)} tasks; runs per arm: S2 {ks['S2']}, S3 {ks['S3']}"
+          + ("  [UNBALANCED, --allow-unbalanced]" if allow_unbalanced and (len(ks['S2']) > 1 or len(ks['S3']) > 1 or ks['S2'] != ks['S3']) else "")
+          + f"; test_slots {sorted({c[0] for v in cfgs.values() for c in v})}, S3 verify_width {sorted({c[1] for c in cfgs['S3']})}")
+    for line in notes + [f"{i} is given but not analysed in pooled mode (S0 and S4 are not part of the 0.1.0 comparison)" for i in ignored]:
+        print(f"NOTE {line}")
+
+    # ---- cost per landed passing change
+    print("\n-- Cost per landed passing change (§3): the cost of every task of a run, including tasks that never landed, over the run's hidden passes")
+    print("   Each run's own figure (cost / max(1, passes)); a task that did not land a passing change keeps its cost and adds no pass.")
+    for w, arms in works:
+        for setup in POOLED_ARMS:
+            for i, x in enumerate(arms[setup], 1):
+                c, p, lnd, n = run_cost_passes(x)
+                print(f"  {w:13s} {setup} run {i} {str(x['dir']):60s} ${c:7.4f} for {p} hidden passes ({lnd} landed) of {n} tasks = ${c / max(1, p):.4f} per passing change")
+    units3 = {}
+    for w, arms in works:
+        for tid in arms["S3"][0]["tasks"]:
+            units3[(w, tid)] = (task_pair(arms["S3"], tid), task_pair(arms["S2"], tid))
+    pairs_all = list(units3.values())
+
+    def arm_line(pairs: list, which: int, runs: int) -> str:
+        ps = [p[which] for p in pairs]
+        return f"${pooled_ratio(ps):.4f} (cost {sum(c for c, _ in ps):.4f}, {sum(p for _, p in ps):.2f} passes, as means over {runs} run(s))"
+
+    print("\n   Pooled (a task's value in an arm is its mean over the arm's runs; the ratio of the means is the pooled ratio): the gate reads this one.")
+    per_run_means = {s: st.fmean(run_cost_passes(x)[0] / max(1, run_cost_passes(x)[1]) for _, arms in works for x in arms[s]) for s in POOLED_ARMS}
+    print(f"   Descriptive, not read by the gate: mean of the per-run figures above: S2 ${per_run_means['S2']:.4f}, S3 ${per_run_means['S3']:.4f}. "
+          "A mean of ratios is not a ratio of sums: it weights a run with fewer passes more, so it differs from the pooled ratio even when the arms are balanced.")
+    print(f"\n-- Cost bound (A10): S3/S2 at most +{COST_BOUND:.0%}, read on the interval; paired bootstrap, 10,000 resamples of tasks, 95% percentile interval")
+    point, lo, hi = ratio_quotient(pairs_all)
+    word, side = bound_verdict(point, lo, hi)
+    print(f"  pooled ({len(pairs_all)} tasks): S3 {arm_line(pairs_all, 0, max(ks['S3']))}")
+    print(f"                       S2 {arm_line(pairs_all, 1, max(ks['S2']))}")
+    print(f"  S3/S2 = {point:.4f} ({point - 1:+.1%}); 95% interval [{lo:.4f}, {hi:.4f}]; the bound is {1 + COST_BOUND:.2f}")
+    print(f"  verdict: cost bound {word.upper()}" + (f" ({side})" if side else ""))
+    for w, arms in works:
+        wp = [v for (ww, _), v in units3.items() if ww == w]
+        p1, l1, h1 = ratio_quotient(wp)
+        wword, wside = bound_verdict(p1, l1, h1)
+        print(f"  {w:13s} ({len(wp)} tasks, too few to decide alone): S3/S2 = {p1:.4f} ({p1 - 1:+.1%}) [{l1:.4f}, {h1:.4f}] -> {wword}" + (f" ({wside.split(':')[0]})" if wside else ""))
+    print("  per task (mean over runs; passes = runs with a hidden pass / runs):")
+    for (w, tid), (a3, a2) in units3.items():
+        k3, k2 = len(dict(works)[w]["S3"]), len(dict(works)[w]["S2"])
+        n3 = sum(bool(x["tasks"][tid].get("hidden_pass")) for x in dict(works)[w]["S3"])
+        n2 = sum(bool(x["tasks"][tid].get("hidden_pass")) for x in dict(works)[w]["S2"])
+        print(f"    {w:13s} {tid:26s} S3 ${a3[0]:.3f} {n3}/{k3}   S2 ${a2[0]:.3f} {n2}/{k2}   cost S3-S2 {a3[0] - a2[0]:+.3f}")
+
+    # ---- wall-clock: recorded, not judged
+    print("\n-- Wall-clock: time to the last settled task (landed, rejected for good, or abandoned), recorded, not judged (A9)")
+    units, fallback = [], {}
+    for w, arms in works:
+        for setup in POOLED_ARMS:
+            fallback[(w, setup)] = [x["run"]["wall"]["run_s"] for x in arms[setup]]
+        for tid in arms["S3"][0]["tasks"]:
+            units.append({"w": w, "ends": {s: [x["tasks"][tid].get("ended_s") for x in arms[s]] for s in POOLED_ARMS}})
+    for w, arms in works:
+        for setup in POOLED_ARMS:
+            print(f"  {w:13s} {setup} " + "  ".join(f"run {i}: {settled_s({'r': x}, 'r') / 60:6.1f} min" for i, x in enumerate(arms[setup], 1))
+                  + f"   mean {st.fmean(settled_s({'r': x}, 'r') for x in arms[setup]) / 60:6.1f} min")
+    wp, wl, wh = makespan_ratio(units, fallback)
+    t3, t2 = makespan(units, list(range(len(units))), "S3", fallback), makespan(units, list(range(len(units))), "S2", fallback)
+    print(f"  pooled (sum over workloads of the mean over runs): S3 {t3 / 60:.1f} min, S2 {t2 / 60:.1f} min; S3/S2 = {wp:.3f}; 95% interval [{wl:.3f}, {wh:.3f}]")
+    for w, _ in works:
+        u = [x for x in units if x["w"] == w]
+        fb = {k: v for k, v in fallback.items() if k[0] == w}
+        p1, l1, h1 = makespan_ratio(u, fb)
+        print(f"  {w:13s} S3/S2 = {p1:.3f}; 95% interval [{l1:.3f}, {h1:.3f}]")
+    print("  The interval resamples tasks (10,000, the cost bound's seed) and recomputes each arm's latest end over the resampled tasks;")
+    print("  it shows how much the latest finish depends on which tasks are in the set. No verdict: recorded, not judged (A9).")
+
+    # ---- hidden passes
+    print("\n-- Hidden passes: a task passes in an arm when it passes in a majority of that arm's runs; exact paired test (McNemar), S2 against S3")
+    for w, arms in works:
+        for setup in POOLED_ARMS:
+            print(f"  {w:13s} {setup} hidden passes per run: " + ", ".join(f"{run_cost_passes(x)[1]}/{run_cost_passes(x)[3]}" for x in arms[setup]))
+    maj = {s: {(w, tid): majority([bool(x["tasks"][tid].get("hidden_pass")) for x in arms[s]]) for w, arms in works for tid in arms["S3"][0]["tasks"]} for s in POOLED_ARMS}
+    s2_only = sum(maj["S2"][k] and not maj["S3"][k] for k in maj["S2"])
+    s3_only = sum(maj["S3"][k] and not maj["S2"][k] for k in maj["S2"])
+    one, two = mcnemar_exact(s2_only, s3_only)
+    n2, n3 = sum(maj["S2"].values()), sum(maj["S3"].values())
+    print(f"  by majority: S2 passed {n2}, S3 passed {n3} of {len(tasks)} tasks; S2-only passes {s2_only}, S3-only passes {s3_only}")
+    print(f"  exact p, S2 better than S3, one-sided: {one:.4f}; two-sided: {two:.4f}")
+    fewer = n2 - n3
+    print(f"  A7(2)'s reading, for reference (S3 passes two or more fewer and the two-sided p < {ALPHA}): "
+          f"{'FIRES' if fewer >= 2 and two < ALPHA else 'does not fire'}; hidden passes are printed beside the cost bound and are not a line of the gate")
+
+    # ---- the gate
+    print(f"\n=== 0.1.0 gate{' (DEVELOPMENT RERUN, in-sample)' if dev else ''} ===")
+    tally = {"PASS": 0, "FAIL": 0, "UNKNOWN": 0, "NOT SHOWN": 0}
+    failing: list[str] = []
+
+    def emit(who: str, status: str, what: str, detail: str) -> None:
+        tally[status] += 1
+        print(f"  {status:9s} {what}: {detail}")
+        if status != "PASS":
+            failing.append(f"{who}: {status} {what}")
+
+    for w, arms in works:
+        for i, x in enumerate(arms["S3"], 1):
+            who = f"{w} S3 run {i}"
+            print(f"\n{who}: {x['dir']}")
+            for status, what, detail in gate_lines(friendliness.of(x["run"], x["dir"]), wait_s) + [lease_line(x["run"])]:
+                emit(who, status, what, detail)
+    cfg_ok = cfgs["S2"] == [(1, None)] and cfgs["S3"] == [(1, 1)]
+    print("\nthe comparison")
+    emit("comparison", "PASS" if cfg_ok else "FAIL", "gate arms: one test slot, S3 at verify_width 1 (A9)", f"S2 test_slots {sorted({c[0] for c in cfgs['S2']})}; S3 test_slots {sorted({c[0] for c in cfgs['S3']})}, verify_width {sorted({c[1] for c in cfgs['S3']})}")
+    status = {"holds": "PASS", "fails": "FAIL"}.get(word, "NOT SHOWN")
+    emit("comparison", status, f"cost bound S3/S2 at most +{COST_BOUND:.0%} on cost per landed passing change (pooled, whole interval)",
+         f"{point:.4f}, interval [{lo:.4f}, {hi:.4f}]: {word}")
+    print(f"  {'INFO':9s} S3 against S2 on time to the last settled task (recorded, not judged: A9): S3/S2 = {wp:.3f}, interval [{wl:.3f}, {wh:.3f}]")
+    if failing:
+        print("\nlines not passing:")
+        for f in failing:
+            print(f"  {f}")
+    if tally["FAIL"]:
+        verdict = "FAIL"
+    elif tally["UNKNOWN"]:
+        verdict = "NOT PROVEN (counts not recorded)" + ("; cost bound not shown at this size" if tally["NOT SHOWN"] else "")
+    elif tally["NOT SHOWN"]:
+        verdict = "guarantees hold; cost bound not shown at this size"
+    else:
+        verdict = "PASS"
+    print(f"\n0.1.0 gate over {len(works)} workload(s), {sum(len(a['S3']) for _, a in works)} S3 run(s): {verdict} "
+          f"({tally['PASS']} lines pass, {tally['FAIL']} fail, {tally['UNKNOWN']} not recorded, {tally['NOT SHOWN']} not shown at this size)")
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -253,6 +628,14 @@ def main(argv: list[str]) -> int:
             argv.remove(a)
         elif a.startswith("--wait-s="):
             wait_s = float(a.removeprefix("--wait-s=")); argv.remove(a)
+    allow_unbalanced, force_pooled = "--allow-unbalanced" in argv, "--pooled" in argv
+    argv[:] = [a for a in argv if a not in ("--allow-unbalanced", "--pooled")]
+    if force_pooled or any(is_pooled_spec(s) for s in argv):
+        if drop or score_as_pass or overrides:
+            raise SystemExit("pooled mode: --drop, --score-as-pass and --s3 belong to the single-run analysis; give every S3 run in the spec")
+        return pooled_main(argv, wait_s, allow_unbalanced)
+    if allow_unbalanced:
+        raise SystemExit("--allow-unbalanced applies to pooled specs (several runs per setup, joined with '+')")
     names = [s.split("=", 1)[0] for s in argv]
     if None in overrides:
         if len(names) != 1:

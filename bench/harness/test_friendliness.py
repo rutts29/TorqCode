@@ -314,7 +314,7 @@ class Rerun(unittest.TestCase):
         self.assertIn("0.1.0 gate (post-pilot S3 rerun against pilot S0/S2/S4 (amendment))", out)
         self.assertIn(f"S3 run {self.root / 'S3-rerun'}", out)
         self.assertIn("PASS    S3 no worse than S2 on cost per landed passing change: S3 $0.400 against S2 $0.500", out)
-        self.assertIn("PASS    S3 no worse than S2 on wall-clock to the last landing: S3 11.7 min against S2 15.0 min", out)
+        self.assertIn("INFO    S3 against S2 on wall-clock to the last landing (recorded, not judged: A9): S3 11.7 min against S2 15.0 min", out)
 
     def test_the_override_may_replace_the_fourth_dir_and_a_bare_dir_means_the_one_workload(self):
         out = self.run_rules(f"w={self.root}:S0,S2,S4", f"--s3={self.root / 'S3-rerun'}")

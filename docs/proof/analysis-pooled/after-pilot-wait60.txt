@@ -1,0 +1,180 @@
+pooled tasks: 24 over ['langchain_v1', 'dspy', 'fastmcp-v2']; 10,000 paired bootstrap resamples (tasks as the unit), 95% percentile interval
+
+R1 primary (A7: the §3 measure): cost per landed passing change, pooled, S3 - S2 (supports if < 0; falsified if the interval is entirely above 0)
+  S3: $0.3914 per landed passing change (19 passes); S2: $0.3161 (22 passes)
+  pooled difference +0.0753 (+24% of S2); 95% interval [+0.0178, +0.1932]: entirely above 0
+  verdict: S3 is dearer than S2: FALSIFIED (interval entirely above 0)
+
+R2 guard: hidden pass, S3 against S0, exact paired test (McNemar) on the discordant tasks; this test decides (A7)
+  S0 passed 24, S3 passed 19 of 24; S0-only passes 5, S3-only passes 0
+  exact p, S0 better than S3, one-sided: 0.0312; two-sided: 0.0625
+  verdict (falsified if S3 passes 2 or more fewer and the two-sided exact p < 0.05; the one-sided p is shown, not used): NOT FALSIFIED: S3 passes 5 fewer than S0 and the two-sided exact p 0.0625 >= 0.05 (the one-sided p 0.0312 would have said falsified)
+
+R4 secondary: cost per landed passing change, pooled, S3 - S4 (reported either way)
+  S3: $0.3914 per landed passing change (19 passes); S4: $0.3124 (23 passes)
+  pooled difference +0.0790 (+25% of S4); 95% interval [+0.0233, +0.1924]: entirely above 0
+  verdict: S3 is dearer than S4 (interval entirely above 0); reported either way
+
+R1 descriptive: list-price cost per task, S3 - S2 (not the decision measure; see the ratio above)
+  langchain_v1  fork-agent               S3=   0.254 S2=   0.219 diff=  +0.035
+  langchain_v1  final-response-stream    S3=   0.458 S2=   0.408 diff=  +0.050
+  langchain_v1  middleware-errors        S3=   0.340 S2=   0.255 diff=  +0.086
+  langchain_v1  early-return             S3=   0.235 S2=   0.229 diff=  +0.006
+  langchain_v1  hitl-decision-ids        S3=   0.241 S2=   0.216 diff=  +0.025
+  langchain_v1  hitl-decision-record     S3=   0.256 S2=   0.268 diff=  -0.012
+  langchain_v1  limit-exit-marker        S3=   0.173 S2=   0.151 diff=  +0.022
+  langchain_v1  pii-pseudonymize         S3=   0.329 S2=   0.336 diff=  -0.007
+  dspy          evaluate-latency         S3=   0.195 S2=   0.172 diff=  +0.023
+  dspy          evaluate-partial         S3=   0.367 S2=   0.414 diff=  -0.048
+  dspy          parallel-rate-limit      S3=   0.187 S2=   0.223 diff=  -0.036
+  dspy          stream-adapter-protocol  S3=   0.287 S2=   0.271 diff=  +0.016
+  dspy          stream-cancel            S3=   0.856 S2=   0.438 diff=  +0.418
+  dspy          tool-approval            S3=   0.184 S2=   0.169 diff=  +0.016
+  dspy          fs-tools                 S3=   0.180 S2=   0.227 diff=  -0.047
+  dspy          settings-json            S3=   0.209 S2=   0.145 diff=  +0.065
+  fastmcp-v2    provider-cache           S3=   0.437 S2=   0.564 diff=  -0.127
+  fastmcp-v2    mount-no-middleware      S3=   0.249 S2=   0.414 diff=  -0.165
+  fastmcp-v2    openapi-client-factory   S3=   0.311 S2=   0.239 diff=  +0.072
+  fastmcp-v2    sync-tool-cancel         S3=   0.458 S2=   0.362 diff=  +0.096
+  fastmcp-v2    template-transform       S3=   0.458 S2=   0.479 diff=  -0.021
+  fastmcp-v2    tool-tree                S3=   0.237 S2=   0.219 diff=  +0.018
+  fastmcp-v2    openapi-refresh          S3=   0.279 S2=   0.280 diff=  -0.000
+  fastmcp-v2    task-by-id               S3=   0.256 S2=   0.259 diff=  -0.003
+  mean paired difference +0.0201; 95% interval [-0.0170, +0.0648]: straddles 0
+
+R2 bootstrap: hidden pass, S3 - S0 (the exact test above decides)
+  langchain_v1  fork-agent               S3=   0.000 S0=   1.000 diff=  -1.000
+  langchain_v1  final-response-stream    S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  middleware-errors        S3=   0.000 S0=   1.000 diff=  -1.000
+  langchain_v1  early-return             S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  hitl-decision-ids        S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  hitl-decision-record     S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  limit-exit-marker        S3=   1.000 S0=   1.000 diff=  +0.000
+  langchain_v1  pii-pseudonymize         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          evaluate-latency         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          evaluate-partial         S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          parallel-rate-limit      S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-adapter-protocol  S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          stream-cancel            S3=   0.000 S0=   1.000 diff=  -1.000
+  dspy          tool-approval            S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          fs-tools                 S3=   1.000 S0=   1.000 diff=  +0.000
+  dspy          settings-json            S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    provider-cache           S3=   0.000 S0=   1.000 diff=  -1.000
+  fastmcp-v2    mount-no-middleware      S3=   0.000 S0=   1.000 diff=  -1.000
+  fastmcp-v2    openapi-client-factory   S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    sync-tool-cancel         S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    template-transform       S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    tool-tree                S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    openapi-refresh          S3=   1.000 S0=   1.000 diff=  +0.000
+  fastmcp-v2    task-by-id               S3=   1.000 S0=   1.000 diff=  +0.000
+  mean paired difference -0.2083; 95% interval [-0.3750, -0.0417]: entirely below 0
+
+R4 descriptive: list-price cost per task, S3 - S4
+  langchain_v1  fork-agent               S3=   0.254 S4=   0.204 diff=  +0.050
+  langchain_v1  final-response-stream    S3=   0.458 S4=   0.379 diff=  +0.079
+  langchain_v1  middleware-errors        S3=   0.340 S4=   0.396 diff=  -0.055
+  langchain_v1  early-return             S3=   0.235 S4=   0.225 diff=  +0.010
+  langchain_v1  hitl-decision-ids        S3=   0.241 S4=   0.211 diff=  +0.030
+  langchain_v1  hitl-decision-record     S3=   0.256 S4=   0.266 diff=  -0.010
+  langchain_v1  limit-exit-marker        S3=   0.173 S4=   0.156 diff=  +0.018
+  langchain_v1  pii-pseudonymize         S3=   0.329 S4=   0.291 diff=  +0.038
+  dspy          evaluate-latency         S3=   0.195 S4=   0.181 diff=  +0.014
+  dspy          evaluate-partial         S3=   0.367 S4=   0.420 diff=  -0.053
+  dspy          parallel-rate-limit      S3=   0.187 S4=   0.145 diff=  +0.042
+  dspy          stream-adapter-protocol  S3=   0.287 S4=   0.327 diff=  -0.040
+  dspy          stream-cancel            S3=   0.856 S4=   0.542 diff=  +0.314
+  dspy          tool-approval            S3=   0.184 S4=   0.210 diff=  -0.025
+  dspy          fs-tools                 S3=   0.180 S4=   0.198 diff=  -0.018
+  dspy          settings-json            S3=   0.209 S4=   0.154 diff=  +0.055
+  fastmcp-v2    provider-cache           S3=   0.437 S4=   0.567 diff=  -0.130
+  fastmcp-v2    mount-no-middleware      S3=   0.249 S4=   0.529 diff=  -0.280
+  fastmcp-v2    openapi-client-factory   S3=   0.311 S4=   0.228 diff=  +0.083
+  fastmcp-v2    sync-tool-cancel         S3=   0.458 S4=   0.399 diff=  +0.058
+  fastmcp-v2    template-transform       S3=   0.458 S4=   0.530 diff=  -0.071
+  fastmcp-v2    tool-tree                S3=   0.237 S4=   0.199 diff=  +0.038
+  fastmcp-v2    openapi-refresh          S3=   0.279 S4=   0.254 diff=  +0.026
+  fastmcp-v2    task-by-id               S3=   0.256 S4=   0.177 diff=  +0.079
+  mean paired difference +0.0105; 95% interval [-0.0304, +0.0503]: straddles 0
+
+R1 descriptive: tokens per task, S3 - S2
+  langchain_v1  fork-agent               S3=410865.000 S2=275336.000 diff=+135529.000
+  langchain_v1  final-response-stream    S3=827401.000 S2=745379.000 diff=+82022.000
+  langchain_v1  middleware-errors        S3=603385.000 S2=264278.000 diff=+339107.000
+  langchain_v1  early-return             S3=329085.000 S2=275175.000 diff=+53910.000
+  langchain_v1  hitl-decision-ids        S3=409187.000 S2=297980.000 diff=+111207.000
+  langchain_v1  hitl-decision-record     S3=468917.000 S2=491745.000 diff=-22828.000
+  langchain_v1  limit-exit-marker        S3=259156.000 S2=151951.000 diff=+107205.000
+  langchain_v1  pii-pseudonymize         S3=469228.000 S2=363628.000 diff=+105600.000
+  dspy          evaluate-latency         S3=287269.000 S2=133038.000 diff=+154231.000
+  dspy          evaluate-partial         S3=529150.000 S2=763800.000 diff=-234650.000
+  dspy          parallel-rate-limit      S3=188428.000 S2=275653.000 diff=-87225.000
+  dspy          stream-adapter-protocol  S3=351493.000 S2=367523.000 diff=-16030.000
+  dspy          stream-cancel            S3=3652843.000 S2=882942.000 diff=+2769901.000
+  dspy          tool-approval            S3=238270.000 S2=148525.000 diff=+89745.000
+  dspy          fs-tools                 S3=160163.000 S2=224741.000 diff=-64578.000
+  dspy          settings-json            S3=295929.000 S2=105984.000 diff=+189945.000
+  fastmcp-v2    provider-cache           S3=1202394.000 S2=1332492.000 diff=-130098.000
+  fastmcp-v2    mount-no-middleware      S3=559755.000 S2=989054.000 diff=-429299.000
+  fastmcp-v2    openapi-client-factory   S3=583994.000 S2=314451.000 diff=+269543.000
+  fastmcp-v2    sync-tool-cancel         S3=1044061.000 S2=650733.000 diff=+393328.000
+  fastmcp-v2    template-transform       S3=937248.000 S2=818733.000 diff=+118515.000
+  fastmcp-v2    tool-tree                S3=325874.000 S2=249965.000 diff=+75909.000
+  fastmcp-v2    openapi-refresh          S3=482361.000 S2=450623.000 diff=+31738.000
+  fastmcp-v2    task-by-id               S3=524681.000 S2=490841.000 diff=+33840.000
+  mean paired difference +169856.9583; 95% interval [+1908.5000, +430510.2500]: entirely above 0
+
+R3 (A7): wall-clock to the last settled task (landed, rejected for good, or abandoned) beside the time to the last landing, per workload (run-level, no interval at one run per setup)
+  langchain_v1  last settled  S0=  26.7 min  S2=  12.4 min  S4=  12.9 min  S3=  25.2 min   S3-S0=-1.5 min
+  langchain_v1  last landing  S0=  26.7 min  S2=  12.4 min  S4=  12.9 min  S3=  25.2 min   S3-S0=-1.5 min
+  dspy          last settled  S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3= 158.9 min   S3-S0=+119.2 min
+  dspy          last landing  S0=  39.6 min  S2=  20.7 min  S4=  23.8 min  S3=  33.7 min   S3-S0=-5.9 min
+  fastmcp-v2    last settled  S0=  56.1 min  S2=  37.8 min  S4=  40.5 min  S3=  80.9 min   S3-S0=+24.8 min
+  fastmcp-v2    last landing  S0=  56.1 min  S2=  37.8 min  S4=  40.5 min  S3=  80.9 min   S3-S0=+24.8 min
+
+cost per landed, hidden-passing change (run-level, the protocol's primary measure as a ratio)
+  langchain_v1  S0=$0.259  S2=$0.297  S4=$0.266  S3=$0.381
+  dspy          S0=$0.228  S2=$0.294  S4=$0.311  S3=$0.352
+  fastmcp-v2    S0=$0.329  S2=$0.352  S4=$0.360  S3=$0.447
+
+=== 0.1.0 gate (S3 as measured in the pilot) ===
+
+langchain_v1: S3 run docs/proof/pilot/langchain_v1/S3
+  FAIL    no blocked lease call longer than the configured wait: longest 602.02 s against 60.0 s (+5 s clock tolerance); 1382.06 s blocked in all, 4 calls
+  PASS    zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS    zero rejections naming nothing: 0 of 1 (a test named 1, files only 0)
+  UNKNOWN full-suite runs per verification attempt <= 1.1: not recorded (limit 1.211 with the one first baseline; - runs over 9 attempts; - baselines; 8 landings, 1.125 attempts per landing)
+  FAIL    protocol turns per task <= 4: mean 5.75 MCP calls over 8 tasks (max 7); by tool {'board_intents': 8, 'land_submit': 9, 'land_wait': 9, 'lease_acquire': 9, 'trunk_digest': 8, 'workspace_sync': 3}
+  PASS    zero conflicts: 0
+  PASS    zero broken-trunk events: 0
+  PASS    zero regressions on final trunk (the guarantees hold): 0
+  PASS    S3 run is complete (no instrument abort): complete=True aborted=None
+  FAIL    S3 no worse than S2 on cost per landed passing change: S3 $0.381 against S2 $0.297 (+28%; hidden-passing 6 against 7)
+  INFO    S3 against S2 on wall-clock to the last landing (recorded, not judged: A9): S3 25.2 min against S2 12.4 min (+12.8 min)
+
+dspy: S3 run docs/proof/pilot/dspy/S3-rerun
+  FAIL    no blocked lease call longer than the configured wait: longest 600.13 s against 60.0 s (+5 s clock tolerance); 1139.82 s blocked in all, 3 calls
+  PASS    zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  FAIL    zero rejections naming nothing: 8 of 8 (a test named 0, files only 0)
+  UNKNOWN full-suite runs per verification attempt <= 1.1: not recorded (limit 1.167 with the one first baseline; - runs over 15 attempts; - baselines; 7 landings, 2.143 attempts per landing)
+  FAIL    protocol turns per task <= 4: mean 8.25 MCP calls over 8 tasks (max 26); by tool {'board_intents': 8, 'land_submit': 15, 'land_wait': 21, 'lease_acquire': 9, 'lease_extend': 1, 'trunk_digest': 8, 'workspace_sync': 4}
+  PASS    zero conflicts: 0
+  PASS    zero broken-trunk events: 0
+  PASS    zero regressions on final trunk (the guarantees hold): 0
+  PASS    S3 run is complete (no instrument abort): complete=True aborted=None
+  FAIL    S3 no worse than S2 on cost per landed passing change: S3 $0.352 against S2 $0.294 (+20%; hidden-passing 7 against 7)
+  INFO    S3 against S2 on wall-clock to the last landing (recorded, not judged: A9): S3 33.7 min against S2 20.7 min (+13.0 min)
+
+fastmcp-v2: S3 run docs/proof/pilot/fastmcp-v2/S3
+  FAIL    no blocked lease call longer than the configured wait: longest 900.13 s against 60.0 s (+5 s clock tolerance); 5156.58 s blocked in all, 8 calls
+  FAIL    zero sessions timed out after a lease wait: 2 (1 of them blocked on a lease call at the kill; 2 sessions timed out in all; tasks ['provider-cache', 'mount-no-middleware'])
+  PASS    zero rejections naming nothing: 0 of 2 (a test named 2, files only 0)
+  UNKNOWN full-suite runs per verification attempt <= 1.1: not recorded (limit 1.225 with the one first baseline; - runs over 8 attempts; - baselines; 6 landings, 1.333 attempts per landing)
+  FAIL    protocol turns per task <= 4: mean 6.62 MCP calls over 8 tasks (max 10); by tool {'board_intents': 8, 'land_submit': 8, 'land_wait': 14, 'lease_acquire': 14, 'lease_extend': 1, 'trunk_digest': 7, 'workspace_sync': 1}
+  PASS    zero conflicts: 0
+  PASS    zero broken-trunk events: 0
+  PASS    zero regressions on final trunk (the guarantees hold): 0
+  PASS    S3 run is complete (no instrument abort): complete=True aborted=None
+  FAIL    S3 no worse than S2 on cost per landed passing change: S3 $0.447 against S2 $0.352 (+27%; hidden-passing 6 against 8)
+  INFO    S3 against S2 on wall-clock to the last landing (recorded, not judged: A9): S3 80.9 min against S2 37.8 min (+43.1 min)
+
+0.1.0 gate over 3 workload(s): FAIL (16 lines pass, 11 fail, 3 not recorded)
