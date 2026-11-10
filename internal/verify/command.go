@@ -58,4 +58,4 @@ func (c Command) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 func (Command) KillOrphans(context.Context) error { return nil }
 
 // PromoteBaseline has nothing to do: the stub suite keeps no baseline.
-func (Command) PromoteBaseline(string) error { return nil }
+func (Command) PromoteBaseline(context.Context, string) error { return nil }

@@ -169,3 +169,42 @@ func TestMergeTreeReportsConflicts(t *testing.T) {
 		t.Fatalf("got %v", conflicts)
 	}
 }
+
+// Review A, F7: a gitlink added, a pointer moved under a .gitmodules that says
+// ignore = all, and a gitlink removed are all seen; an ordinary change is not.
+func TestSubmodulesSeesGitlinksAndGitmodules(t *testing.T) {
+	r := repo(t)
+	ctx := context.Background()
+	write(t, r, "a.py", "x = 1\n")
+	c0 := commitAll(t, r, "seed")
+	write(t, r, ".gitmodules", "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = https://example.invalid/never-verified.git\n\tignore = all\n")
+	commit := func(msg string) string { // not commitAll: add -A drops a gitlink that has no directory
+		must(t, r, "commit", "--quiet", "-m", msg)
+		return must(t, r, "rev-parse", "HEAD")
+	}
+	must(t, r, "add", ".gitmodules")
+	must(t, r, "update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,vendor/lib")
+	c1 := commit("add a submodule")
+	must(t, r, "update-index", "--cacheinfo", "160000,2222222222222222222222222222222222222222,vendor/lib")
+	c2 := commit("move the pointer")
+	must(t, r, "update-index", "--force-remove", "vendor/lib")
+	c3 := commit("drop it")
+	for _, tc := range []struct {
+		from, to string
+		want     []string
+	}{
+		{c0, c1, []string{".gitmodules", "vendor/lib"}},
+		{c1, c2, []string{"vendor/lib"}},
+		{c2, c3, []string{"vendor/lib"}},
+	} {
+		got, err := r.Submodules(ctx, tc.from, tc.to)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("Submodules(%s..%s) = %v, %v; want %v", tc.from[:7], tc.to[:7], got, err, tc.want)
+		}
+	}
+	write(t, r, "a.py", "x = 3\n")
+	c4 := commitAll(t, r, "ordinary")
+	if got, err := r.Submodules(ctx, c3, c4); err != nil || got != nil {
+		t.Fatalf("an ordinary change: %v, %v", got, err)
+	}
+}

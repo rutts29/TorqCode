@@ -118,6 +118,30 @@ func (r Repo) Changes(ctx context.Context, from, to string) ([]Change, error) {
 	return cs, nil
 }
 
+// Submodules lists the paths a diff changes that are submodule pointers (a gitlink,
+// mode 160000, on either side) or the root .gitmodules. The verifier exports trees
+// with git archive, which leaves a gitlink as an empty directory: no gate ever sees
+// what such a change brings in (review A, F7). --ignore-submodules=none, so a
+// .gitmodules that says ignore = all cannot hide a pointer change.
+func (r Repo) Submodules(ctx context.Context, from, to string) ([]string, error) {
+	out, err := r.exec(ctx, nil, "diff", "--no-ext-diff", "--raw", "--no-renames", "--ignore-submodules=none", "-z", from, to)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	f := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	for i := 0; i+1 < len(f); i += 2 { // ":oldmode newmode oldsha newsha status", then the path
+		modes := strings.Fields(strings.TrimPrefix(f[i], ":"))
+		if len(modes) < 2 {
+			return nil, fmt.Errorf("short raw diff record: %q", f[i])
+		}
+		if modes[0] == "160000" || modes[1] == "160000" || f[i+1] == ".gitmodules" {
+			paths = append(paths, f[i+1])
+		}
+	}
+	return paths, nil
+}
+
 var topLevelSymbol = regexp.MustCompile(`^(?:async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 
 // PythonSymbols maps each changed .py file to the top-level def and class

@@ -573,7 +573,9 @@ func staticCode(code string) bool {
 	case "new_test_passes_on_trunk", "vacuous_test", "declared_check_unsatisfied",
 		"harness_modified", "existing_test_modified", "assertion_removed", "test_removed",
 		"test_file_removed", "skip_added", "test_support_modified", "test_data_modified",
-		"verifier_tamper": // the candidate edits what the verifier runs on: a rerun reads the same diff
+		"verifier_tamper",   // the candidate edits what the verifier runs on: a rerun reads the same diff
+		"submodule_changed", // the lander reads it from the diff before any verifier runs (review A, F7)
+		"trunk_regression":  // a test trunk itself fails, kept required by fleetd (review A, F6): a rerun cannot fix trunk
 		return true
 	}
 	return false

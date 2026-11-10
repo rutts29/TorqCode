@@ -136,3 +136,34 @@ func TestReviewHotFileRuleIsAnchoredAtTheRoot(t *testing.T) {
 		t.Fatalf("check-attr:\n%s\nwant\n%s", out, want)
 	}
 }
+
+// Review A, F7: a submodule pointer or .gitmodules never reaches the verifier. The
+// job is rejected before any verification runs, with the static code that names
+// the paths (no flaky rerun), and trunk does not move. An ordinary change in the
+// same lease still lands.
+func TestSubmoduleChangeIsRejectedBeforeVerification(t *testing.T) {
+	e := newEnv(t)
+	e.startDaemon()
+	id := e.acquire("a1", "rich", ".gitmodules", "vendor")
+	ws := e.workspace("ws")
+	before := e.tip()
+	writeFile(t, ws, ".gitmodules", "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = https://example.invalid/never-verified.git\n")
+	git(t, ws, "add", ".gitmodules")
+	git(t, ws, "update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,vendor/lib")
+	git(t, ws, "commit", "--quiet", "-m", "vendor a library")
+	job := e.settled(e.submit("a1", id, ws, git(t, ws, "rev-parse", "HEAD")))
+	if job.State != queue.Rejected || job.Rejection.Reason != queue.VerificationFailed || job.Rejection.Retry != queue.NoRetryStatic ||
+		!slices.Equal(job.Verdict.Codes, []string{"submodule_changed"}) || !strings.Contains(job.Rejection.Message, ".gitmodules, vendor/lib") ||
+		!strings.Contains(job.Rejection.Message, "human step by design") || len(job.Rejection.Tests) != 2 ||
+		job.Rejection.Tests[0].ID != ".gitmodules" || job.Rejection.Tests[1].ID != "vendor/lib" {
+		t.Fatalf("got %+v %+v", job, job.Rejection)
+	}
+	if e.tip() != before || len(e.fake.requests()) != 0 {
+		t.Fatalf("trunk moved or a verifier ran: %s, %+v", e.tip(), e.fake.requests())
+	}
+	git(t, ws, "reset", "--quiet", "--hard", before)
+	writeFile(t, ws, "rich/a.py", "class A:\n    def f(self):\n        return 2\n")
+	if job := e.settled(e.submit("a1", id, ws, commitAll(t, ws, "ordinary"))); job.State != queue.Landed {
+		t.Fatalf("the control did not land: %+v", job)
+	}
+}

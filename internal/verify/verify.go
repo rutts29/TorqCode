@@ -271,18 +271,174 @@ func (r *Runner) offerNext(q Request, raw []byte, trunkTree, candTree string) st
 // same a baseline container on sha would run. A result from a candidate that does
 // not land is never cached (see ensureBaseline). With nothing pending it does
 // nothing, so a recovered landing can call it again.
-func (r *Runner) PromoteBaseline(sha string) error {
+func (r *Runner) PromoteBaseline(ctx context.Context, sha string) error {
 	src := filepath.Join(r.pendingDir(), sha+".json")
-	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+	doc, err := os.ReadFile(src)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := os.MkdirAll(r.baselineDir(), 0o755); err != nil {
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(src, filepath.Join(r.baselineDir(), sha+".json")); err != nil {
+	if _, err := r.storeBaseline(ctx, sha, doc); err != nil {
+		return err
+	}
+	if err := os.Remove(src); err != nil {
 		return err
 	}
 	return r.pruneBaselines()
+}
+
+// baselineDoc is the part of a stored baseline the store guard reads.
+type baselineDoc struct {
+	Outcomes      map[string]string     `json:"outcomes"`
+	CollectErrors map[string]string     `json:"collect_errors"`
+	Carried       map[string]carriedRun `json:"carried,omitempty"`
+}
+
+// carriedRun is what really happened to a test a baseline keeps as required.
+type carriedRun struct {
+	Outcome string `json:"outcome"` // failed, skipped, error, missing, ...
+	Since   string `json:"since"`   // the first trunk commit whose baseline it did not pass in
+}
+
+// storeBaseline writes doc as the baseline of sha and returns what it wrote. A
+// baseline is the list of tests every later candidate must pass, so it never loses a
+// passing test silently (review A, F6). It is compared with the newest baseline of a
+// first-parent ancestor of sha; a test that passed there and does not pass in doc is
+//   - removed when sha's tree no longer has it (pytest collected its file without an
+//     error and did not find it there, or the file is gone, or has no `def` of that
+//     name): logged by name and dropped;
+//   - otherwise kept as required: written back with the outcome it had, what really
+//     happened under "carried" (since the first commit it failed on), and logged.
+//     Every candidate then fails it as trunk_regression, by name, until a change
+//     makes it pass again or a person removes the test from trunk.
+//
+// With nothing lost, doc is written byte for byte as it came.
+func (r *Runner) storeBaseline(ctx context.Context, sha string, doc []byte) ([]byte, error) {
+	if prevSHA, prev := r.previousBaseline(ctx, sha); prev != nil {
+		var p, cur baselineDoc
+		if err := errors.Join(json.Unmarshal(prev, &p), json.Unmarshal(doc, &cur)); err != nil {
+			return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
+		}
+		removed, lost, err := r.losses(ctx, sha, p, cur)
+		if err != nil {
+			return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
+		}
+		if len(removed) > 0 {
+			r.log.Warn("baseline drops tests that trunk no longer has", "sha", sha, "previous", prevSHA, "tests", removed)
+		}
+		if len(lost) > 0 {
+			if doc, err = carry(doc, sha, p, cur, lost); err != nil {
+				return nil, err
+			}
+			r.log.Warn("baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass",
+				"sha", sha, "previous", prevSHA, "tests", lost)
+		}
+	}
+	return doc, writeAtomic(filepath.Join(r.baselineDir(), sha+".json"), doc)
+}
+
+// previousBaseline is the newest stored baseline of a first-parent ancestor of sha,
+// or nil when there is none (the first baseline after init) or git cannot say.
+func (r *Runner) previousBaseline(ctx context.Context, sha string) (string, []byte) {
+	out, err := r.trunk.Run(ctx, "rev-list", "--first-parent", fmt.Sprintf("--max-count=%d", maxBaselines+1), sha)
+	if err != nil {
+		r.log.Warn("baseline stored without comparing it to an earlier one", "sha", sha, "err", err)
+		return "", nil
+	}
+	for _, c := range strings.Fields(out)[1:] {
+		if b, err := os.ReadFile(filepath.Join(r.baselineDir(), c+".json")); err == nil {
+			return c, b
+		}
+	}
+	return "", nil
+}
+
+func passed(o string) bool { return o == "passed" || o == "xpassed" }
+
+// losses splits the tests that passed in prev and do not pass in cur into removed
+// (gone from sha's tree) and lost (everything else), each sorted.
+func (r *Runner) losses(ctx context.Context, sha string, prev, cur baselineDoc) (removed, lost []string, err error) {
+	for id, o := range prev.Outcomes {
+		if !passed(o) || passed(cur.Outcomes[id]) {
+			continue
+		}
+		gone, err := r.goneFromTree(ctx, sha, id, cur)
+		if err != nil {
+			return nil, nil, err
+		}
+		if gone {
+			removed = append(removed, id)
+		} else {
+			lost = append(lost, id)
+		}
+	}
+	slices.Sort(removed)
+	slices.Sort(lost)
+	return removed, lost, nil
+}
+
+// goneFromTree: the test did not report, nothing about its file failed to collect,
+// and the tree no longer has it. The evidence is pytest's own collection: when other
+// tests of the same file reported, the file was collected and this id is not in it
+// (deleted, renamed, moved to another class, a parametrised case dropped). When the
+// file reported nothing, it is gone if sha has no such file or no `def` of that name;
+// a def that is still there (a module-level skip, a deselection) is not gone.
+func (r *Runner) goneFromTree(ctx context.Context, sha, id string, cur baselineDoc) (bool, error) {
+	if _, ran := cur.Outcomes[id]; ran {
+		return false, nil
+	}
+	file, rest, _ := strings.Cut(id, "::")
+	for k := range cur.CollectErrors {
+		if k == "" || k == file || strings.HasPrefix(id, k+"::") || strings.HasPrefix(file, strings.TrimSuffix(k, "/")+"/") {
+			return false, nil
+		}
+	}
+	for other := range cur.Outcomes {
+		if strings.HasPrefix(other, file+"::") {
+			return true, nil
+		}
+	}
+	if ls, err := r.trunk.Run(ctx, "ls-tree", sha, "--", file); err != nil || ls == "" {
+		return ls == "" && err == nil, err
+	}
+	src, err := r.trunk.Run(ctx, "cat-file", "blob", sha+":"+file)
+	if err != nil {
+		return false, err
+	}
+	fn, _, _ := strings.Cut(rest, "[")
+	name := fn
+	if i := strings.LastIndex(fn, "::"); i >= 0 { // a method: Class::name
+		name = fn[i+2:]
+	}
+	return !regexp.MustCompile(`(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+` + regexp.QuoteMeta(name) + `[ \t]*\(`).MatchString(src), nil
+}
+
+// carry writes the lost tests back into doc with the outcome they had in prev and
+// records what really happened under "carried". Other fields stay as they are.
+func carry(doc []byte, sha string, prev, cur baselineDoc, lost []string) ([]byte, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(doc, &m); err != nil {
+		return nil, err
+	}
+	carried := map[string]carriedRun{}
+	for _, id := range lost {
+		run := carriedRun{Outcome: cmp.Or(cur.Outcomes[id], "missing"), Since: sha}
+		if was, ok := prev.Carried[id]; ok {
+			run.Since = was.Since
+		}
+		carried[id] = run
+		cur.Outcomes[id] = prev.Outcomes[id]
+	}
+	var err error
+	if m["outcomes"], err = json.Marshal(cur.Outcomes); err != nil {
+		return nil, err
+	}
+	if m["carried"], err = json.Marshal(carried); err != nil {
+		return nil, err
+	}
+	return json.Marshal(m)
 }
 
 // pruneBaselines keeps the newest maxBaselines entries. Only trunk's tip is ever
@@ -519,8 +675,7 @@ func depsKey(tree string) (string, error) {
 // candidate is trunk: before that it would let one candidate decide what later
 // candidates must pass.
 func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps, work string, run *slotRun) (json.RawMessage, error) {
-	path := filepath.Join(r.baselineDir(), q.Trunk+".json")
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := os.ReadFile(filepath.Join(r.baselineDir(), q.Trunk+".json")); err == nil {
 		run.Baseline = "cached"
 		return b, nil
 	}
@@ -547,10 +702,14 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	if err := json.Unmarshal(res.Baseline, &done); err != nil || res.Verdict != queue.VerdictPass || !done.Finished {
 		return nil, fmt.Errorf("baseline of %s did not finish: %s", q.Trunk, tail(raw))
 	}
-	if err := writeAtomic(path, res.Baseline); err != nil {
+	stored, err := r.storeBaseline(ctx, q.Trunk, res.Baseline)
+	if err != nil {
 		return nil, err
 	}
-	return res.Baseline, r.pruneBaselines()
+	if !bytes.Equal(stored, res.Baseline) {
+		run.Baseline = "computed: kept tests trunk fails as required (carried)"
+	}
+	return stored, r.pruneBaselines()
 }
 
 func (r *Runner) writeSpec(path string, checks []lease.Check, baseline json.RawMessage, handoff bool) error {

@@ -71,3 +71,18 @@ def test_guard_that_passes_on_trunk_rejects_only_when_nothing_new_fails_on_trunk
     assert verdict.decide([], [], p2p, [changed_passes, guard], [], True)[0] == "fail"
     broken = {**fix, "passes_on_candidate": False}
     assert [r["code"] for r in verdict.decide([], [], p2p, [broken, guard], [], True)[1]] == ["new_test_fails_on_candidate"]
+
+
+def test_carried_test_failing_is_a_trunk_regression_not_the_candidates_p2p():
+    p2p = {"failed_total": 2, "failed": [{"id": "t.py::test_reg"}, {"id": "t.py::test_mine"}]}
+    v, reasons = verdict.decide([], [], p2p, [], [], True, carried={"t.py::test_reg": {"outcome": "failed", "since": "abc123"}})
+    assert v == "fail"
+    assert [(r["code"], r["tests"]) for r in reasons] == [("pass_to_pass_failed", ["t.py::test_mine"]), ("trunk_regression", ["t.py::test_reg"])]
+    assert "abc123" in reasons[1]["message"] and reasons[0]["message"].startswith("1 test(s)")
+
+
+def test_baseline_losses_split_removed_from_lost():
+    base = {"a::t1": "passed", "a::t2": "passed", "a::t3[x]": "passed", "a::t4": "failed", "a::t5": "passed"}
+    nxt = {"a::t1": "failed", "a::t3[y]": "passed", "a::t5": "skipped"}
+    removed, lost = verdict.baseline_losses(base, nxt, lambda k: k == "a::t2", {"a::t3"})
+    assert removed == ["a::t2", "a::t3[x]"] and lost == ["a::t1", "a::t5"]

@@ -44,7 +44,7 @@ func TestHandOffIsWhatTheLandingPromotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.PromoteBaseline("r1"); err != nil {
+	if err := r.PromoteBaseline(context.Background(), "r1"); err != nil {
 		t.Fatal(err)
 	}
 	promoted, err := os.ReadFile(filepath.Join(r.baselineDir(), "r1.json"))

@@ -34,6 +34,10 @@ type result struct {
 		FailToPass []struct {
 			Messages map[string]string `json:"messages"`
 		} `json:"fail_to_pass"`
+		BaselineLost []struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		} `json:"baseline_lost"`
 	} `json:"evidence"`
 }
 
@@ -42,6 +46,9 @@ type result struct {
 func (r result) summary() queue.Verdict {
 	msgs := map[string]string{}
 	for _, f := range r.Evidence.PassToPass.Failed {
+		msgs[f.ID] = f.Message
+	}
+	for _, f := range r.Evidence.BaselineLost {
 		msgs[f.ID] = f.Message
 	}
 	for _, f := range r.Evidence.FailToPass {
@@ -77,6 +84,7 @@ func failLevel(code string) bool {
 	switch code {
 	case "pass_to_pass_failed", "new_test_passes_on_trunk", "new_test_fails_on_candidate", "vacuous_test",
 		"declared_check_unsatisfied", "candidate_run_crashed",
+		"passing_test_lost", "trunk_regression", // review A, F6: a test leaving the baseline, a test trunk itself fails
 		"runner_died", // an error too (the runner died, or wrote what the plugin never writes): it names the test it was in
 		"timeout":     // an error, not a failure, but its tests are the ones that were running: what the agent must look at
 		return true

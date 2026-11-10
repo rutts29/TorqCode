@@ -51,7 +51,7 @@ func (f *fakeVerifier) KillOrphans(context.Context) error {
 	return nil
 }
 
-func (f *fakeVerifier) PromoteBaseline(sha string) error {
+func (f *fakeVerifier) PromoteBaseline(_ context.Context, sha string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.landed = append(f.landed, sha)

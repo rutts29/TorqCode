@@ -45,10 +45,30 @@ def fail_to_pass(keys, status, on_trunk, on_cand):
     for key in keys:
         t, c = ids_for(key, on_trunk.outcomes), ids_for(key, on_cand.outcomes)
         fails_before = not t or any(o not in PASS and o != "skipped" for o in t.values())
-        rows.append({"test": key, "status": status[key], "trunk": t, "candidate": c, "fails_on_trunk": fails_before,
+        # trunk_collected false: the test never ran on trunk (it imports a name only the candidate has), so its failing
+        # there proves nothing about behaviour; the static vacuity rules are then all that stands behind it (review A, F5)
+        rows.append({"test": key, "status": status[key], "trunk": t, "candidate": c, "fails_on_trunk": fails_before, "trunk_collected": bool(t),
                      "passes_on_candidate": bool(c) and all(o in PASS for o in c.values()),
                      "messages": {i: on_cand.messages[i][:MSG] for i in c if i in on_cand.messages}})
     return rows
+
+
+def baseline_losses(base, nxt, gone, changed):
+    """(removed, lost): the tests that passed in trunk's baseline and do not pass in the candidate's own full result,
+    the one that becomes trunk's baseline if it lands (review A, F6). A test the candidate's diff deleted or renamed
+    (gone(key)), or a parametrised case that no longer exists because the candidate changed that test, is removed: the
+    diff is the recorded reason, and those edits already need a person (test_removed, existing_test_modified). Every
+    other one is lost, which the verdict rejects: a passing test never leaves the baseline silently."""
+    removed, lost = [], []
+    for nid, was in base.items():
+        if was not in PASS or nxt.get(nid) in PASS:
+            continue
+        key = nid.split("[")[0]
+        if gone(key) or (nid not in nxt and "[" in nid and key in changed):
+            removed.append(nid)
+        else:
+            lost.append(nid)
+    return removed, lost
 
 
 def passes_on_trunk(f2p):
@@ -75,12 +95,25 @@ def declared(checks, baseline, a_run, f2p):
     return out
 
 
-def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished):
-    """Return (verdict, reasons)."""
-    fail, human = [], []
-    if p2p["failed_total"]:
-        fail.append({"code": "pass_to_pass_failed", "message": f"{p2p['failed_total']} test(s) that passed on trunk do not pass on the candidate",
-                     "tests": [f["id"] for f in p2p["failed"]]})
+def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried=None):
+    """Return (verdict, reasons). carried: tests trunk's baseline keeps as required although they fail on trunk itself
+    (fleetd would not store a baseline without them, review A, F6); failing one of those is trunk_regression, not the
+    candidate's pass_to_pass_failed."""
+    fail, human, carried = [], [], carried or {}
+    mine = [f["id"] for f in p2p["failed"] if f["id"] not in carried]
+    regressed = [f["id"] for f in p2p["failed"] if f["id"] in carried]
+    if mine:
+        fail.append({"code": "pass_to_pass_failed", "message": f"{p2p['failed_total'] - len(regressed)} test(s) that passed on trunk "
+                     "do not pass on the candidate", "tests": mine})
+    if regressed:
+        since = sorted({str(carried[t].get("since", "?"))[:12] for t in regressed})
+        fail.append({"code": "trunk_regression", "tests": regressed,
+                     "message": f"{len(regressed)} test(s) stopped passing on trunk itself (since {', '.join(since)}) and stay required: "
+                                "nothing lands until a change makes them pass again, or a person removes them from trunk"})
+    if lost:
+        fail.append({"code": "passing_test_lost", "tests": [t["id"] for t in lost][:CAP],
+                     "message": f"{len(lost)} test(s) that passed on trunk do not pass with the candidate's own test files: a passing "
+                                "test leaves the baseline only by being deleted or renamed"})
     if not a_finished:
         fail.append({"code": "candidate_run_crashed", "message": "pytest did not finish on the candidate (killed or interpreter exit)"})
     guards = passes_on_trunk(f2p)

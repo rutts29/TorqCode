@@ -32,7 +32,7 @@ type Verifier interface {
 	KillOrphans(ctx context.Context) error
 	// PromoteBaseline tells the verifier sha is trunk now, so the full-suite
 	// result of the verification that passed it can serve as trunk's baseline.
-	PromoteBaseline(sha string) error
+	PromoteBaseline(ctx context.Context, sha string) error
 }
 
 // HotFile is a file merged by rule instead of leased. Rule is "union" in v0.
@@ -579,7 +579,10 @@ func (l *Lander) attempt(ctx context.Context, j queue.Job, speculative bool) err
 			})
 		}
 	}
-	v, err := l.verifier.Verify(ctx, q)
+	v, err := l.submodules(ctx, j)
+	if err == nil && v.Verdict == "" {
+		v, err = l.verifier.Verify(ctx, q)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err() // stopping, or invalidated: this attempt is void and a later one replaces it
 	}
@@ -587,6 +590,26 @@ func (l *Lander) attempt(ctx context.Context, j queue.Job, speculative bool) err
 		v = queue.Verdict{Verdict: queue.VerdictError, Summary: err.Error()}
 	}
 	return l.do(ctx, queue.VerifyDone{Job: j.ID, Attempt: j.Attempt, Verdict: v})
+}
+
+// submodules fails a job whose commit changes a submodule pointer or .gitmodules,
+// before any verifier runs. The verifier exports trees with git archive, which
+// leaves a gitlink as an empty directory, so whatever the pointer brings in would
+// land with no gate having seen it (review A, F7). Submodule changes stay a human
+// step by design. The code is static: a rerun reads the same diff. An empty
+// verdict means there is nothing of the kind.
+func (l *Lander) submodules(ctx context.Context, j queue.Job) (queue.Verdict, error) {
+	paths, err := l.trunk.Submodules(ctx, j.Base, j.Rebased)
+	if err != nil || len(paths) == 0 {
+		return queue.Verdict{}, err
+	}
+	v := queue.Verdict{Verdict: queue.VerdictFail, Codes: []string{"submodule_changed"},
+		Summary: "submodule_changed: " + strings.Join(paths, ", ") + ": submodule changes stay a human step by design, " +
+			"since no gate sees a submodule's content; land the rest without them"}
+	for _, p := range paths { // what the rejection names: the agent acts on these paths
+		v.Failing = append(v.Failing, queue.FailingTest{ID: p, Message: "submodule change: a human step by design"})
+	}
+	return v, nil
 }
 
 // land moves trunk with a compare-and-swap. The landing event is already in
@@ -633,7 +656,7 @@ func (l *Lander) movedUnder(ctx context.Context, j queue.Job) error {
 func (l *Lander) finish(ctx context.Context, j queue.Job) error {
 	// Before landed: the next job starts verifying once landed is in the log, and
 	// should find its baseline. A failure costs that job one extra suite run, no more.
-	if err := l.verifier.PromoteBaseline(j.New); err != nil {
+	if err := l.verifier.PromoteBaseline(ctx, j.New); err != nil {
 		l.log.Warn("could not keep the landed commit's results as trunk's baseline", "job", j.ID, "err", err)
 	}
 	changes, err := l.trunk.Changes(ctx, j.Old, j.New)

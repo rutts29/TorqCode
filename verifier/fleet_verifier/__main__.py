@@ -175,13 +175,20 @@ def check(a, spec, deadline, work, out):
     guards = verdict.passes_on_trunk(f2p)  # regression guards: information, they reject only when nothing else fails on trunk
     flags += [{"rule": "regression_guard", "level": "info", "file": t.split("::")[0], "line": None,
                "detail": f"{t} passes on trunk: kept as a regression guard"} for t in guards]
-    out["verdict"], out["reasons"] = verdict.decide(flags, analysis["vacuous"], p2p, f2p, declared, a_run.finished)
+    nxt, why = next_baseline(a.trunk, a.cand, spec["test_paths"], a_run, on_cand, files)
+    removed, lost = verdict.baseline_losses(base["outcomes"], nxt["outcomes"], lambda k: testdiff.gone(a.trunk, a.cand, k),
+                                            set(analysis["changed"])) if nxt else ([], [])
+    failed_p2p = {f["id"] for f in p2p["failed"]}
+    lost = [{"id": t, "candidate": nxt["outcomes"].get(t, "missing"), "message": on_cand.messages.get(t, "")[:verdict.MSG]}
+            for t in lost if t not in failed_p2p]  # a p2p failure is already named as one
+    out["verdict"], out["reasons"] = verdict.decide(flags, analysis["vacuous"], p2p, f2p, declared, a_run.finished, lost,
+                                                    base.get("carried"))
     out["flags"] = flags
     out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": analysis["vacuous"], "declared_checks": declared,
-                      "passes_on_trunk": guards}
+                      "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost}
     out["timings"] = timings
     out["versions"] = versions
-    out["next_baseline"], why = next_baseline(a.trunk, a.cand, spec["test_paths"], a_run, on_cand, files)
+    out["next_baseline"] = nxt
     if why:
         out["next_baseline_skipped"] = why
 

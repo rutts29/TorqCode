@@ -57,6 +57,44 @@ def test_vacuous_new_tests_are_rejected(tmp_path, body, rule):
     assert res["vacuous"][0]["line"] >= 4
 
 
+# Review A, F5 (reviews/adversarial-v0.0.1/A-threat-model.md): the seven tests its run of the analyser let through or
+# only flagged, each a test of a new name that never calls it. All are vacuous now, each with a rule that names why.
+@pytest.mark.parametrize("body,rule", [
+    ("def test_new_thing_exists():\n    assert add == add", "self_comparison"),
+    ("def test_new_thing_named():\n    assert add.__name__ == 'add'", "name_check"),
+    ("def test_new_thing_module():\n    assert pkg.add.__module__ == 'pkg'", "name_check"),
+    ("def test_new_thing_listed():\n    assert [add]", "assert_constant"),
+    ("def test_new_thing_counted():\n    assert len([add]) == 1", "constant_comparison"),
+    ("def test_new_thing_not_not():\n    assert not not add", "bare_name"),
+    ("def test_new_thing_checked():\n    check_new_thing()\n\ndef check_new_thing():\n    pass", "no_assertion"),
+    ("def test_new_thing_checked():\n    check_new_thing()\n\ndef check_new_thing():\n    assert True", "no_assertion"),
+    ("def test_x():\n    assert 1 == 1", "self_comparison"),
+    ("def test_x():\n    assert len((add, pkg)) == 2", "constant_comparison"),
+    ("def test_x():\n    assert (add, pkg)", "assert_constant"),
+])
+def test_review_a_f5_import_only_tests_are_rejected(tmp_path, body, rule):
+    res = analyse(tmp_path, {"tests/test_pkg.py": BASE}, new_test(body))
+    assert [(v["rule"], v["test"].split("::")[1]) for v in res["vacuous"]] == [(rule, body.split("(")[0][4:])]
+
+
+@pytest.mark.parametrize("body", [
+    "def test_x():\n    assert Style() == Style()",  # equality of two built values runs the code
+    "def test_x():\n    assert add(1, 2) == add(2, 1)",
+    "def test_x():\n    assert type(add(1, 2)).__name__ == 'int'",  # __name__ of a computed value
+    "def test_x():\n    assert MAX == 3",  # a new constant's value is a value
+    "def test_x():\n    assert len(add(1, 2)) == 1",
+    "def test_x():\n    assert []  == add(0, 0)",
+    "def test_x():\n    check_sum(add(1, 2))\n\ndef check_sum(v):\n    if v != 3:\n        raise AssertionError(v)",  # raises
+    "def test_x():\n    check_twice(add(1, 2))\n\ndef check_twice(v):\n    check_sum(v)\n\ndef check_sum(v):\n    assert v == 3",
+    "def test_x():\n    assert_ok(add(1, 2))\n\ndef assert_ok(r):\n    assert r",  # a helper's checks are on its arguments
+    "def test_x():\n    check_output(['true'])",  # an imported check_* keeps counting by name
+])
+def test_review_a_f5_rule_keeps_ordinary_tests(tmp_path, body):
+    imports = "import pytest\nfrom pkg import add, MAX, Style\nimport pkg\nfrom subprocess import check_output"
+    res = analyse(tmp_path, {"tests/test_pkg.py": BASE}, new_test(body, imports=imports))
+    assert res["vacuous"] == []
+
+
 @pytest.mark.parametrize("body", [
     "def test_x():\n    assert add(1, 2) == 3",
     "def test_x():\n    assert add(1, 2) == 3 and hasattr(pkg, 'add')",

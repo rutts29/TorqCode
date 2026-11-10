@@ -156,15 +156,53 @@ def _root(e):
     return e.id if isinstance(e, ast.Name) else None
 
 
+LITERALS = (ast.List, ast.Tuple, ast.Set, ast.Dict)
+NAME_ATTRS = {"__name__", "__qualname__", "__module__"}
+SAME_OPS = (ast.Eq, ast.Is, ast.LtE, ast.GtE)
+
+
+def _calls(e):
+    return any(isinstance(x, ast.Call) for x in ast.walk(e))
+
+
+def _fixed(e):
+    """A value known without running anything: a constant, or len() of a literal (review A, F5: len([new_thing]) == 1)."""
+    if isinstance(e, ast.Constant):
+        return True
+    return (isinstance(e, ast.Call) and isinstance(e.func, ast.Name) and e.func.id == "len" and len(e.args) == 1
+            and isinstance(e.args[0], LITERALS))
+
+
+def _compare_kind(e, imported):
+    """('vacuous', rule) for a comparison that holds whatever the code under test does, else None."""
+    sides = [e.left, *e.comparators]
+    for op, a, b in zip(e.ops, sides, sides[1:]):
+        if isinstance(op, SAME_OPS) and not _calls(a) and ast.dump(a) == ast.dump(b):
+            return "vacuous", "self_comparison"  # new_thing == new_thing; Style() == Style() runs code, so it is not this
+    if all(_fixed(x) for x in sides):
+        return "vacuous", "constant_comparison"
+    if any(isinstance(x, ast.Attribute) and x.attr in NAME_ATTRS and _root(x.value) in imported for x in sides):
+        return "vacuous", "name_check"  # new_thing.__name__ == "new_thing": the import already proved it
+    return None
+
+
 def assert_kind(e, imported):
     """('vacuous'|'weak'|'real', rule) for one assert expression."""
     if isinstance(e, ast.Constant):
         return ("vacuous", "assert_constant") if e.value else ("real", "")
+    if isinstance(e, LITERALS):  # [new_thing], (x,): a non-empty literal is always true
+        return ("vacuous", "assert_constant") if (e.keys if isinstance(e, ast.Dict) else e.elts) else ("real", "")
     if isinstance(e, ast.BoolOp):
         kinds = [assert_kind(v, imported) for v in e.values]
         return next((k for k in kinds if k[0] == "real"), kinds[0])
     if isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.Not):
+        if isinstance(e.operand, ast.UnaryOp) and isinstance(e.operand.op, ast.Not):
+            return assert_kind(e.operand.operand, imported)  # not not new_thing is new_thing
         return ("weak", "negated_existence") if assert_kind(e.operand, imported)[0] != "real" else ("real", "")
+    if isinstance(e, ast.Compare):
+        hit = _compare_kind(e, imported)
+        if hit:
+            return hit
     if isinstance(e, ast.Call) and isinstance(e.func, ast.Name):
         if e.func.id in ("hasattr", "callable"):
             return "vacuous", e.func.id
@@ -179,13 +217,18 @@ def assert_kind(e, imported):
     return "real", ""
 
 
-def judge_test(fn, imported, helpers):
-    """('vacuous'|'ok'|'weak', rule, line) for a new test function; line is the offending assert."""
+def judge_test(fn, imported, helpers, local=frozenset()):
+    """('vacuous'|'ok'|'weak', rule, line) for a new test function; line is the offending assert.
+
+    A call counts as a check when it is a known helper (a function of this module that checks something), or when its
+    name reads like one (assert_*, check_*, ...) and it is not a function of this module: a local check_* that checks
+    nothing is no check (review A, F5)."""
     kinds, real = [], count_checks(fn) - sum(isinstance(x, ast.Assert) for x in ast.walk(fn))
     for x in ast.walk(fn):
         if isinstance(x, ast.Assert):
             kinds.append((*assert_kind(x.test, imported), x.lineno))
-        elif isinstance(x, ast.Call) and (CHECK_NAME.match(_call_name(x)) or _call_name(x) in helpers):
+        elif isinstance(x, ast.Call) and (_call_name(x) in helpers or (CHECK_NAME.match(_call_name(x))
+                                                                      and not (isinstance(x.func, ast.Name) and x.func.id in local))):
             real += 1
     if real or any(k[0] == "real" for k in kinds):
         return "ok", "", 0
@@ -194,6 +237,34 @@ def judge_test(fn, imported, helpers):
     if kinds:
         return "vacuous", *kinds[0][1:]
     return "vacuous", "no_assertion", fn.lineno
+
+
+def check_helpers(tree, imported):
+    """(helpers, local): the module's own functions that check something (an assert that is not vacuous, a call to another
+    helper, to a fixed point, or a raise in one named like a check), and the names of all its functions. A check_* that
+    raises counted before by its name and still does; a raise elsewhere (a factory, a fixture) is not a check."""
+    fns = [n for n in (tree.body if tree else []) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    local = frozenset(n.name for n in fns)
+    helpers = set()
+    while True:
+        found = {n.name for n in fns if (CHECK_NAME.match(n.name) and any(isinstance(x, ast.Raise) for x in ast.walk(n)))
+                 or judge_test(n, imported, helpers, local)[0] != "vacuous"}  # a helper's checks are on its arguments
+        if found <= helpers:
+            return helpers, local
+        helpers |= found
+
+
+def gone(trunk, cand, key):
+    """The candidate deleted or renamed this test: `file::[Class::]func` is defined in trunk's file and not in the
+    candidate's (or the candidate deleted the file). Unparseable or undefined on trunk is not gone."""
+    rel, _, q = key.partition("::")
+    tt = parse(trunk, rel)
+    if tt is None or q not in find_tests(tt.body):
+        return False
+    if read(cand, rel) is None:
+        return True
+    ct = parse(cand, rel)
+    return ct is not None and q not in find_tests(ct.body)
 
 
 def _sys_modules_edits(tree):
@@ -263,13 +334,13 @@ def analyse(trunk, cand, test_paths, harness_patterns=None):
             flag("test_file_removed", rel, f"{len(old)} test(s) removed")
             continue
         cur = find_tests(ct.body) if ct else {}
-        helpers = {n.name for n in (ct.body if ct else []) if isinstance(n, ast.FunctionDef) and count_checks(n)}
         imported = imported_names(ct) if ct else set()
+        helpers, local = check_helpers(ct, imported)
         for q, fn in cur.items():
             key = f"{rel}::{q}"
             if q not in old:
                 new.append(key)
-                verdict, rule, line = judge_test(fn, imported, helpers)
+                verdict, rule, line = judge_test(fn, imported, helpers, local)
                 if verdict == "vacuous":
                     vacuous.append({"test": key, "file": rel, "line": line, "rule": rule})
                 elif verdict == "weak":
