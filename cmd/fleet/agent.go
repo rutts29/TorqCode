@@ -37,15 +37,21 @@ func (c *cli) mcpServe(args []string) error {
 	if c.dir == "" {
 		return errors.New("FLEET_DIR is not set")
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("find the workspace: %w", err)
+	// The workspace is FLEET_WORKSPACE_DIR when the session says so, not wherever the
+	// client happened to start the server: an IDE starts MCP servers from the project
+	// it has open (surface review N2).
+	cwd := os.Getenv("FLEET_WORKSPACE_DIR")
+	if cwd == "" {
+		var err error
+		if cwd, err = os.Getwd(); err != nil {
+			return fmt.Errorf("find the workspace: %w", err)
+		}
 	}
-	client := api.NewClient(api.SocketPath(c.dir), agentToken())
+	client := api.NewDirClient(c.dir, agentToken())
 	client = client.RetryDown(mcpRetry(c.ctx, client, c.dir), waitingNote(os.Stderr))
 	sync := func(ctx context.Context) (workspace.SyncResult, error) { return syncHere(ctx, c.dir, cwd) }
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	err = mcp.NewServer(client, cwd, os.Getenv("FLEET_WORKSPACE"), sync, log).Serve(c.ctx, os.Stdin, c.out)
+	err := mcp.NewServer(client, cwd, os.Getenv("FLEET_WORKSPACE"), sync, log).Serve(c.ctx, os.Stdin, c.out)
 	if errors.Is(err, context.Canceled) {
 		return nil // told to stop: the normal end of a session
 	}
@@ -59,17 +65,32 @@ func (c *cli) hookCmd(args []string) error {
 		return &hookBlocked{errors.New("usage: fleet hook pre-tool-use")}
 	}
 	retry := c.fs.Duration("retry", 0, "how long to keep trying a fleetd that is down (default FLEET_DAEMON_RETRY, config daemon_retry, 30s)")
+	// The generated hook entry carries these, so it needs nothing from the session's environment.
+	wsDir := c.fs.String("workspace-dir", os.Getenv("FLEET_WORKSPACE_DIR"), "the agent's workspace (default $FLEET_WORKSPACE_DIR)")
+	tokenFile := c.fs.String("token-file", os.Getenv("FLEET_TOKEN_FILE"), "the file holding the agent's token, when $FLEET_TOKEN is not set (default $FLEET_TOKEN_FILE)")
 	if _, err := c.parse(args[1:], ""); err != nil {
 		return &hookBlocked{err}
 	}
+	const fix = "so this call could not be checked and is blocked. This is the session's setup, not fleetd: use the hook entry `fleet agent setup` wrote (it names everything it needs), or start the session with the environment `fleet agent command NAME` prints"
 	if c.dir == "" {
-		return &hookBlocked{errors.New("FLEET_DIR is not set, so this call could not be checked and is blocked")}
+		return &hookBlocked{errors.New("FLEET_DIR is not set and the hook entry has no --dir, " + fix)}
+	}
+	if *wsDir == "" {
+		return &hookBlocked{errors.New("FLEET_WORKSPACE_DIR is not set and the hook entry has no --workspace-dir, " + fix)}
+	}
+	token := os.Getenv("FLEET_TOKEN")
+	if token == "" && *tokenFile != "" {
+		b, err := os.ReadFile(*tokenFile)
+		if err != nil {
+			return &hookBlocked{fmt.Errorf("read the agent's token: %w, %s", err, fix)}
+		}
+		token = strings.TrimSpace(string(b))
 	}
 	// A fleetd restart must not stop every agent at once (review E1): wait for it, within
 	// the handler timeout Claude Code gives the hook, then fail closed saying so.
 	bound := min(daemonRetry(c.dir, *retry), mcp.HookRetryMax)
-	client := api.NewClient(api.SocketPath(c.dir), agentToken()).RetryDown(bound, waitingNote(os.Stderr))
-	if err := mcp.RunHook(c.ctx, os.Stdin, c.out, client, os.Getenv("FLEET_WORKSPACE_DIR")); err != nil {
+	client := api.NewDirClient(c.dir, token).RetryDown(bound, waitingNote(os.Stderr))
+	if err := mcp.RunHook(c.ctx, os.Stdin, c.out, client, *wsDir); err != nil {
 		var refused *api.Error
 		if errors.As(err, &refused) && refused.Status == 401 { // revoked or expired: the daemon is fine, the token is not
 			return &hookBlocked{fmt.Errorf("fleetd refused this agent, so the call is blocked: %w. Retrying will not help: end your turn and report this", err)}
@@ -91,11 +112,19 @@ type agentResult struct {
 	Headless  []string          `json:"headless_flags"`     // what fleet's unattended proofs add; fleet does not need them
 	VenvBin   string            `json:"venv_bin,omitempty"` // put first on the session's PATH
 	Command   string            `json:"command,omitempty"`  // --headless-example only
+	// EarlyWarning says when fleetd's look at uncommitted edits is off for this
+	// workspace, and why (surface review F3c); empty when it is on.
+	EarlyWarning string `json:"early_warning,omitempty"`
 }
 
 // agentSetup registers an agent and writes what a session needs into its
 // workspace. The token goes to a mode-600 file in the config directory and its
 // path is printed; --print-token prints the token once and writes it nowhere.
+//
+// Everything that can fail is written before the agent is registered, and the
+// registration comes last (surface review F6): a failed write leaves the name free for
+// a rerun. A workspace whose agent was revoked gets a new agent with --take-over, which
+// moves the workspace's record to the new name and puts that in the log.
 func (c *cli) agentSetup(args []string) error {
 	wsName := c.fs.String("workspace", "", "the workspace to configure (default: NAME)")
 	bin := c.fs.String("bin", "", "the fleet binary as the agent will see it (default: this one)")
@@ -107,6 +136,7 @@ func (c *cli) agentSetup(args []string) error {
 	noInstructions := c.fs.Bool("no-instructions", false, "do not write CLAUDE.local.md: the caller gives the agent the protocol itself")
 	ttl := c.fs.Duration("ttl", 0, "the token expires this long after setup (default: never)")
 	printToken := c.fs.Bool("print-token", false, "print the token once and keep it nowhere, instead of writing it to a mode-600 file")
+	takeOver := c.fs.Bool("take-over", false, "give the workspace to NAME although it was made for another agent (after `fleet agent revoke` of that one); recorded in the log")
 	name, err := c.parse(args, "NAME")
 	if err != nil {
 		return err
@@ -125,10 +155,6 @@ func (c *cli) agentSetup(args []string) error {
 	}
 	cfg, err := api.LoadConfig(dir)
 	if err != nil {
-		return err
-	}
-	var reg api.RegisterResponse
-	if _, err := api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name, TTL: ttlString(*ttl)}, &reg); err != nil {
 		return err
 	}
 	// Where the token goes. A caller that names the file (--token-file-path) writes it
@@ -150,10 +176,14 @@ func (c *cli) agentSetup(args []string) error {
 			seen.tokenFile = filepath.Join(*configSeen, "token")
 		}
 	}
-	r := agentCommand(name, info, seen, dir, reg.Token, false)
-	opts := mcp.AgentOptions{Bin: *bin, HotFiles: cfg.HotFiles, ConfigDir: *configDir, NoInstructions: *noInstructions}
+	r := agentCommand(name, info, seen, dir, "", false)
+	opts := mcp.AgentOptions{Bin: *bin, HotFiles: cfg.HotFiles, ConfigDir: *configDir, NoInstructions: *noInstructions, HookEnv: map[string]string{}}
+	// Nothing in these is secret, so they can be literal: the hook entry then needs
+	// nothing from the session's environment but, with --print-token, the token.
+	for _, k := range []string{"FLEET_DIR", "FLEET_WORKSPACE_DIR", "FLEET_TOKEN_FILE"} {
+		opts.HookEnv[k] = r.Env[k]
+	}
 	if seen.tokenFile != "" {
-		// Nothing in this environment is secret, so it can be literal.
 		opts.MCPEnv = map[string]string{}
 		for _, k := range []string{"FLEET_DIR", "FLEET_WORKSPACE", "FLEET_WORKSPACE_DIR", "FLEET_TOKEN_FILE"} {
 			opts.MCPEnv[k] = r.Env[k]
@@ -162,11 +192,53 @@ func (c *cli) agentSetup(args []string) error {
 	if _, err := mcp.WriteAgentFiles(info.Path, opts); err != nil {
 		return err
 	}
+	newTokenFile := false
+	if hostTokenFile != "" { // made (or found) writable now; an existing token stays until the new one replaces it
+		newTokenFile = !fileExists(hostTokenFile)
+		f, err := os.OpenFile(hostTokenFile, os.O_WRONLY|os.O_CREATE, 0o600)
+		if err != nil {
+			return fmt.Errorf("the token file: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	owner := info.Agent
+	if owner != name && *takeOver {
+		if err := c.assignWorkspace(dir, info, name); err != nil {
+			return err
+		}
+	}
+	var reg api.RegisterResponse
+	if _, err := api.NewDirClient(dir, humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/agents", engine.NewKey(), api.RegisterRequest{Name: name, TTL: ttlString(*ttl)}, &reg); err != nil {
+		if owner != name && *takeOver { // put the record back: nothing was given to anyone
+			_ = c.assignWorkspace(dir, info, owner)
+		}
+		if newTokenFile {
+			_ = os.Remove(hostTokenFile)
+		}
+		return err
+	}
+	r.Token = reg.Token
+	if _, ok := r.Env["FLEET_TOKEN"]; ok {
+		r.Env["FLEET_TOKEN"] = reg.Token
+	}
 	if hostTokenFile != "" {
 		if err := writeTokenFile(hostTokenFile, reg.Token); err != nil {
 			return err
 		}
 		r.Token, r.TokenFile = "", hostTokenFile
+	}
+	switch {
+	case owner != name && *takeOver:
+		fmt.Fprintf(os.Stderr, "fleet: workspace %s now belongs to %s (it was %s's); the log records it\n", info.Name, name, safeText(owner))
+	case owner != name:
+		fmt.Fprintf(os.Stderr, "fleet: note: workspace %s belongs to agent %s, so %s cannot land from it; to give it to %s, revoke %s and run this again with --take-over\n",
+			info.Name, safeText(owner), name, name, safeText(owner))
+	}
+	if st, err := os.Lstat(filepath.Join(info.Path, ".git")); err == nil && !st.IsDir() {
+		r.EarlyWarning = "off: this workspace's .git is a file, which fleetd does not follow (the agent can point it anywhere), so fleetd does not look at its uncommitted edits and land_submit does not pre-check a commit against the lease; landing enforces the lease here as everywhere"
+		fmt.Fprintf(os.Stderr, "fleet: note: early warning %s\n", r.EarlyWarning)
 	}
 	return c.print(r, func(p *printer) {
 		p.printf("agent %s set up in workspace %s\n  config %s\n", name, info.Name, r.Files.Dir)
@@ -178,6 +250,24 @@ func (c *cli) agentSetup(args []string) error {
 		p.printf("\n")
 		renderSession(p, r, info.Path)
 	})
+}
+
+// assignWorkspace moves a workspace's record to agent and records that in the log, as
+// fleet workspace create records a new one. It needs fleetd: the record and the log
+// must agree on who may land from the workspace.
+func (c *cli) assignWorkspace(dir string, info workspace.Info, agent string) error {
+	l, err := workspace.Open(dir, "")
+	if err != nil {
+		return err
+	}
+	if err := l.Assign(info.Name, agent); err != nil {
+		return err
+	}
+	ev := api.WorkspaceEvent{Name: info.Name, Agent: agent, Path: info.Path}
+	if _, err := api.NewDirClient(dir, humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/workspaces", engine.NewKey(), ev, nil); err != nil {
+		return errors.Join(fmt.Errorf("record the workspace's new agent: %w", err), l.Assign(info.Name, info.Agent))
+	}
+	return nil
 }
 
 // writeTokenFile writes the token for FLEET_TOKEN_FILE, readable by its owner only.
@@ -324,11 +414,11 @@ func renderSession(p *printer, r agentResult, hostWorkspace string) {
 	}
 	p.printf("\nMCP server entry, the fleet tools (merge it into your client's MCP config, or: claude --mcp-config %s):\n  %s\n", r.Files.MCP, r.Files.MCP)
 	if b, err := os.ReadFile(host.MCP); err == nil {
-		p.printf("%s\n", indent(string(b)))
+		p.printf("%s\n", trusted(indent(string(b))))
 	}
 	p.printf("\nHook entry, optional: a PreToolUse hook that denies an edit outside your lease and says why (merge it into your settings, or: claude --settings %s). Landing enforces the same lease without it:\n  %s\n", r.Files.Settings, r.Files.Settings)
 	if b, err := os.ReadFile(host.Settings); err == nil {
-		p.printf("%s\n", indent(string(b)))
+		p.printf("%s\n", trusted(indent(string(b))))
 	}
 }
 

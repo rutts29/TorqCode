@@ -367,6 +367,19 @@ func (l *Local) Lookup(name string) (path, agent string, err error) {
 	return info.Path, info.Agent, nil
 }
 
+// Assign records agent as the workspace's owner; fleetd reads the record on each landing.
+func (l *Local) Assign(name, agent string) error {
+	if err := ValidName(agent); err != nil {
+		return err
+	}
+	info, err := l.load(name)
+	if err != nil {
+		return err
+	}
+	info.Agent = agent
+	return l.save(info)
+}
+
 // PathsOf lists the checkouts of an agent's workspaces. fleetd asks on an agent's
 // calls, for the early warning; the index is one small file per workspace.
 func (l *Local) PathsOf(agent string) ([]string, error) {

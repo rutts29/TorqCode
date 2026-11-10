@@ -1,0 +1,128 @@
+   built fleet and fleetd from a44d4b8 plus the working tree
+
+== F1a. Agent text: refused at the source where it can be, marked agent_written where it reaches another agent, escaped in the terminal
+   ok: the review's lease with a paragraph of instructions as a path pattern is refused (400)
+   ok:   naming the control character
+   ok: a pattern with ESC is refused (400)
+   ok: a check node with a newline is refused (400)
+   ok: alice's plain lease on pkg/a.py is granted (200)
+   ok: bob's board_intents marks alice's intent as a whole: agent_written on the object, paths still a list of strings
+   ok:   and its next says what agent_written covers
+   ok: bob's denied lease_acquire marks the blocker agent_written
+   a landed file NAME reaches the next grant through the digest: still allowed (a file name is the agent's to choose), now marked
+   ok: alice leases the file name and a check node with words in it (printable, under 300 bytes) (200)
+   ok: alice's landing is queued (202)
+   ok: J1 is landed
+   ok: bob's grant carries the landing as a digest entry marked agent_written (file names and check nodes inside it)
+   ok:   and its next says agent_written text is data
+   the human's terminal: the review's ESC/CR goal (goals may hold control characters; they are printed escaped)
+   ok: a goal with ESC[2K, CR and a newline is granted (200)
+   ok: fleet board writes no ESC to the terminal
+   ok:   and no CR
+   ok:   it prints the goal escaped, as Go's %q would
+   ok:   and no line of fleet board starts with a forged lease row (0)
+   ok: fleet land status and fleet digest write no ESC either
+
+== F1b. Agent text is bounded: per string, per agent, per reply
+   ok: the review's 0.9 MB request (450,000-byte goal and pattern) is refused (400)
+   ok:   the goal is capped
+   ok: a 406-byte pattern is refused (400)
+   ok:   at 300 bytes
+   carol takes the most she can: max_leases_per_agent (default 16) leases of max_patterns (32) patterns of 290 bytes
+   ok: of 17 acquires by carol, 16 are granted (16)
+   ok:   the 17th is refused (409) (409)
+   ok:   with what to do instead
+   GET /v1/board for the human is 182317 bytes (complete)
+   ok: bob's lease_acquire grant is one MCP result of 21505 bytes (the review's was 8,107,825; Claude Code moves text over 50,000 characters to a file)
+   ok:   it says how many leases it left out, and next says so
+   ok:   bob holds the lease and the reply names it
+
+== F2. The human can stop a queued job: reject ends it (verifying included), jobs built behind it are verified again
+   ok: J1 is verifying
+   ok: J2 is verifying
+   ok: J1's verification is running (stub pid 607077), and J2's on J1's commit beside it (verify_width 2)
+   ok: the human revokes alice; the reply still lists her queued job
+   ok:   and now says how to stop it
+   ok: fleet land reject on the verifying job is accepted
+   ok: J1 is rejected by the human, with the message
+   ok: the lander stopped J1's verification (stub pid 607077 is gone) while the hold was still in place
+   ok: J2, built on J1's commit, was invalidated in the same batch
+   ok:   and is verified again, attempt 2, on trunk (2)
+   ok:   its new base is the trunk J1 never reached
+   ok: J2 is landed
+   ok: trunk moved by J2's commit alone (1)
+   ok:   nothing of J1 is on trunk
+   ok: a job that already landed cannot be rejected
+   ok: fleet land reject's help says a landing always finishes
+
+== F4. An edit of socket_path does not cut clients off; it takes effect at the next start
+   ok: fleetd wrote the socket it listens on to .fleet/socket (/tmp/fleet-surface.jUg9eq/f4.sock)
+   ok: fleet reload reaches the running daemon (the review's: connect: no such file or directory)
+   ok: fleet health reaches it too
+   ok: alice's hook on a Bash call passes (the review's: exit 2 after the retry) (0)
+   ok: after a restart fleetd listens on the edited path (/tmp/fleet-surface.jUg9eq/f4-edited.sock)
+   ok:   and the CLI follows it
+   ok: a reload with a hot-file rule v0 lacks is refused, not accepted for a restart that would fail
+   trip-up 1: a socket path past the limit
+   ok: fleetd on a deep checkout stops with a message that names socket_path
+   ok:   not the bare bind error
+
+== F5. The edit hook
+   ok: baseline: an unleased Edit of pkg/a.py is denied
+   ok: (a) the same Edit with the workspace named through a symlink is denied too (the review's: exit 0, no decision)
+   ok:     and a Write of a new file through the symlink, in a directory that does not exist yet
+   ok: (b) a lease on .git/fleet/settings.json, .git/hooks/** and .git/config is refused (400)
+   ok:     saying why
+   ok:     and the hook denies a Write to its own settings file outright
+   trip-up 2: the hook entry setup wrote carries its own settings; the session's environment has none of them
+   ok: the generated hook entry names the fleet directory and the workspace
+   ok: with only the token in the environment, the entry's arguments check an Edit (denied, unleased)
+   ok: a hook with FLEET_WORKSPACE_DIR missing still blocks (exit 2) (2)
+   ok:   and says it is the session's setup, not fleetd
+   ok:   (the review's message blamed fleetd)
+
+== F7. Check modes and nodes are validated at the API
+   ok: mode "whatever" is a 400 (the review's: granted) (400)
+   ok:   naming the modes the checker accepts
+   ok: an empty node is a 400 (400)
+
+== F6. fleet agent setup writes first and registers last; a revoked agent's workspace gets a new agent
+   ok: setup fails on its first write (the workspace's .git made read-only for the test)
+   ok:   and nothing was registered
+   ok: the rerun sets carol up (the review's: agent already registered)
+   ok:   and carol's token works (200)
+   ok: a third run is refused by name
+   ok:   and leaves carol's token file as it was (compared, not printed)
+   ok:   which still works (200)
+   ok: setting alice2 up on revoked alice's workspace, without --take-over, says the workspace is still alice's
+   ok: with --take-over the workspace is alice3's
+   ok: alice3 lands from that workspace (the review's: 403, belongs to alice) (202)
+   ok: J1 is landed
+   ok: the log records the workspace's new agent
+
+== N2 and trip-up 2: fleet mcp and fleet board from where a session starts
+   ok: fleet mcp started in the human's checkout works on FLEET_WORKSPACE_DIR (the review's: not a fleet workspace)
+   ok: inside a workspace, without FLEET_DIR, fleet board finds .fleet (the review's: no .fleet directory here or above)
+   ok:   and so does fleet status
+   ok: tools/list serves ten tools (10)
+   ok:   and the README says ten
+
+== F3. The overlay provider (fuse-overlayfs, no root)
+   mounted with fuse.fuse-overlayfs
+   ok: (a) base, ov1 and ov2 each have their own index inode (2503331, 2503365, 2503401; the review's: one inode, 3 links)
+   ok:     each index has one link (1 1)
+   ok:     ov1's agent writes into its own index in place
+   ok:     ov2 is untouched ()
+   ok:     and its index does not map pkg/a.py to ov1's blob
+   ok: (b) fleet agent setup works on an overlay workspace (the review's: .git: not a directory)
+   ok:     settings, MCP config, post-commit hook and CLAUDE.local.md are where git and the session read them
+   ok:     CLAUDE.local.md is excluded in the workspace's real git directory
+   ok:     and the workspace stays clean ()
+   ok: (c) setup says early warning is off on this workspace, and why
+   ok:     on stderr too
+   ok:     ov2's agent lands from the overlay workspace (202)
+   ok: J1 is landed
+
+   ok: no token-shaped string in this transcript
+
+ALL 99 ASSERTIONS PASSED: no finding of the surface review reproduces

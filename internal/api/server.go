@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rutts29/fleet/internal/engine"
@@ -102,6 +103,9 @@ type Options struct {
 	DaemonRetry func() time.Duration
 	// Baselines is the verifier's baseline store (`fleet baseline`); nil: none to accept in.
 	Baselines Baselines
+	// MaxLeasesPerAgent is config max_leases_per_agent as it stands now; nil or 0 means
+	// DefaultMaxLeasesPerAgent.
+	MaxLeasesPerAgent func() int
 }
 
 // HumanHeader carries the human's token on an agent's call that a human approved
@@ -114,11 +118,14 @@ type server struct {
 	opts  Options
 	check *wsChecker // nil: no early warning
 	human string     // hex SHA-256 of the human's token; "" if none
+
+	capMu    sync.Mutex
+	inflight map[string]int // agent -> its acquires between admitAcquire and their reply
 }
 
 // Handler routes the v1 API to the engine.
 func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
-	s := &server{e: e, log: log, opts: opts}
+	s := &server{e: e, log: log, opts: opts, inflight: map[string]int{}}
 	if opts.HumanToken != "" {
 		s.human = hashToken(opts.HumanToken)
 	}
@@ -227,9 +234,23 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 	// is the longest any lease call blocks.
 	s.e.View(func(st *engine.State, _ time.Time, _ int64) { wait = min(wait, st.Lease.Policy.DefaultWait) })
 	id := r.PathValue("id")
+	if action := r.PathValue("action"); action == "" || action == "extend" {
+		var maxPatterns int
+		s.e.View(func(st *engine.State, _ time.Time, _ int64) { maxPatterns = st.Lease.Policy.MaxPatterns })
+		if err := checkLease(req, maxPatterns); err != nil {
+			s.fail(w, r, http.StatusBadRequest, err)
+			return
+		}
+	}
 	var cmd lease.Command
 	switch r.PathValue("action") {
 	case "":
+		done, err := s.admitAcquire(r.Context(), r, agent)
+		if err != nil {
+			s.fail(w, r, http.StatusConflict, err)
+			return
+		}
+		defer done()
 		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: s.approved(r)}
 	case "extend":
 		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r)}

@@ -17,6 +17,9 @@ type Backend interface {
 	Lookup(name string) (path, agent string, err error)
 	PathsOf(agent string) ([]string, error)
 	Sync(ctx context.Context, name string) (SyncResult, error)
+	// Assign gives the workspace to another agent: the human's step after revoking the
+	// agent it was made for (`fleet agent setup NEW --workspace W --take-over`).
+	Assign(name, agent string) error
 }
 
 var (

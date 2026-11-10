@@ -1,7 +1,7 @@
 
 == 0. build both binaries from this tree; copy the real Rich checkout; fleet init with a stub verifier
    ok: Rich at 9d8f9a372cc5, binaries in /home/dev/fleet/.work/proof-small/run/bin
-   ok: fleetd up (pid 165256)
+   ok: fleetd up (pid 619577)
 
 == 5b. fleet land status on a lane that never had a job
    before: only a header (nothing for an empty lane)
@@ -52,7 +52,13 @@
    |             {
    |               "args": [
    |                 "hook",
-   |                 "pre-tool-use"
+   |                 "pre-tool-use",
+   |                 "--dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/rich/.fleet",
+   |                 "--workspace-dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/state/fleet/workspaces/rich-4b477021/alice",
+   |                 "--token-file",
+   |                 "/home/dev/fleet/.work/proof-small/run/state/fleet/workspaces/rich-4b477021/alice/.git/fleet/token"
    |               ],
    |               "command": "/home/dev/fleet/.work/proof-small/run/bin/fleet",
    |               "onFailure": "block",
@@ -115,7 +121,11 @@
    |             {
    |               "args": [
    |                 "hook",
-   |                 "pre-tool-use"
+   |                 "pre-tool-use",
+   |                 "--dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/rich/.fleet",
+   |                 "--workspace-dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/state/fleet/workspaces/rich-4b477021/bob"
    |               ],
    |               "command": "/home/dev/fleet/.work/proof-small/run/bin/fleet",
    |               "onFailure": "block",
@@ -131,7 +141,9 @@
    ok: --print-token prints the export line
    ok: --print-token writes no token file (none)
    ok: bob's printed token is accepted (200)
+fleet: note: workspace bob belongs to agent bob, so carol cannot land from it; to give it to carol, revoke bob and run this again with --take-over
    ok: --print-token --json keeps .token and .env.FLEET_TOKEN (what the proof scripts parse)
+fleet: note: workspace bob belongs to agent bob, so dave cannot land from it; to give it to dave, revoke bob and run this again with --take-over
    ok: default --json has .token_file and no .token
 
 == 4. fleet agent command: environment, MCP server entry, optional hook entry; no mode, no tool list
@@ -174,7 +186,13 @@
    |             {
    |               "args": [
    |                 "hook",
-   |                 "pre-tool-use"
+   |                 "pre-tool-use",
+   |                 "--dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/rich/.fleet",
+   |                 "--workspace-dir",
+   |                 "/home/dev/fleet/.work/proof-small/run/state/fleet/workspaces/rich-4b477021/alice",
+   |                 "--token-file",
+   |                 "/home/dev/fleet/.work/proof-small/run/state/fleet/workspaces/rich-4b477021/alice/.git/fleet/token"
    |               ],
    |               "command": "/home/dev/fleet/.work/proof-small/run/bin/fleet",
    |               "onFailure": "block",
@@ -222,7 +240,7 @@
    ok: first request under key body-bound (200)
    ok: the same body (spaced and reordered) replays the same lease
    ok: a different wait is still the same request (a retried cut wait)
-   another body, same key: 409 {"error":"Idempotency-Key \"body-bound\" was already used with a different request body; a retry resends the same body, a different request needs a new key"}
+   another body, same key: 409 {"error":"Idempotency-Key \"body-bound\" was already used with a different request body or route; a retry resends the same body, a different request needs a new key"}
    ok: another body under the same key is a 409 (409)
    ok: and the error says why
    ok: and nothing ran: no new grant (1)
@@ -236,7 +254,7 @@
    ok: trunk's main is locked (/home/dev/fleet/.work/proof-small/run/rich/.fleet/trunk.git/refs/heads/main.lock)
    ok: submitted J1
    ok: the first failure is one event (1)
-   | {"at":"2026-11-10T02:08:58.976Z","job":"J1","agent":"alice","lease_id":"L3","epoch":3,"workspace":"/home/dev/fleet/.work/proof-small/run/ws-land","candidate":"dd3558ebd1e73a52b92f8220604f8f6a4adae075","step":"landing","error":"git update-ref refs/heads/main a8360cc542c81fb777e5904e
+   | {"at":"2026-11-10T08:57:21.384Z","job":"J1","agent":"alice","lease_id":"L3","epoch":3,"workspace":"/home/dev/fleet/.work/proof-small/run/ws-land","candidate":"8e71158551da95c07eb8f493b7262a5bc005cab7","step":"landing","error":"git update-ref refs/heads/main 1619f1b652121dfb116489a7
    ok: carrying the job, the step and the error text
    ok: the job in the board shows the failing step
    ok: fleet land status shows it to a person
@@ -249,7 +267,7 @@
    ok: still ONE job_step_failing (1)
    ok: order: failing, landing (already logged), landed, then recovered (job_landing job_step_failing job_landed job_step_recovered)
    ok: the recovery names the job and the step
-   ok: trunk main is the landed commit (a8360cc542c81fb777e5904eb5a25a1e34759003)
+   ok: trunk main is the landed commit (1619f1b652121dfb116489a7c8cc9e5affd4e8f4)
    ok: after a restart the replay agrees: job landed, no failing step (["landed",null])
    ok: schema version of the new events is 2 (not bumped) (2)
 

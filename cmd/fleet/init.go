@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/rutts29/fleet/internal/api"
 	"github.com/rutts29/fleet/internal/engine"
@@ -148,7 +150,11 @@ func (c *cli) print(v any, human func(*printer)) error {
 	return errors.Join(p.err, tw.Flush())
 }
 
-// printer keeps the first write error so human output stays readable.
+// printer keeps the first write error so human output stays readable. Every string it
+// prints is escaped when it holds a control or invisible format character (shown), so a
+// goal, a path pattern, a file name or a test id that an agent wrote cannot move the
+// cursor, erase a line or draw a fake row in a person's terminal (surface review F1a).
+// fleet's own multi-line text says so by being a trusted value.
 type printer struct {
 	w   io.Writer
 	err error
@@ -156,6 +162,53 @@ type printer struct {
 
 func (p *printer) printf(format string, a ...any) {
 	if p.err == nil {
-		_, p.err = fmt.Fprintf(p.w, format, a...)
+		_, p.err = fmt.Fprintf(p.w, format, shownArgs(a)...)
 	}
+}
+
+// trusted is text fleet wrote itself (a generated config file), printed as it is.
+type trusted string
+
+// shown is a string printed safely: as it is when every rune is printable, else quoted
+// with Go escapes, as %q would. %q itself still quotes it once.
+type shown string
+
+func (s shown) Format(f fmt.State, verb rune) {
+	t := string(s)
+	if verb != 'q' {
+		t = safeText(t)
+	}
+	_, _ = fmt.Fprintf(f, fmt.FormatString(f, verb), t)
+}
+
+// safeText is s, or s quoted when it holds a character a terminal acts on (C0 and C1
+// controls, DEL, tab and newline included) or one that reorders or hides text.
+func safeText(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
+func shownArgs(a []any) []any {
+	out := make([]any, len(a))
+	for i, v := range a {
+		switch x := v.(type) {
+		case trusted:
+			out[i] = string(x)
+		case string:
+			out[i] = shown(x)
+		case []string:
+			ss := make([]string, len(x))
+			for j, e := range x {
+				ss[j] = safeText(e)
+			}
+			out[i] = ss
+		case error:
+			out[i] = shown(x.Error())
+		default:
+			out[i] = v
+		}
+	}
+	return out
 }

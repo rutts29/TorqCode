@@ -45,9 +45,38 @@ type AgentFiles struct {
 	Settings string `json:"settings"`
 }
 
-// FilesFor returns where a workspace's generated config lives.
+// FilesFor returns where a workspace's generated config lives: fleet/ in its git
+// directory.
 func FilesFor(workspace string) AgentFiles {
-	return FilesIn(filepath.Join(workspace, ".git", "fleet"))
+	git, _ := GitDirs(workspace)
+	return FilesIn(filepath.Join(git, "fleet"))
+}
+
+// GitDirs finds a checkout's git directory, and the common directory that holds its
+// info/ and hooks/, as git does: .git itself, or where a .git file points (the overlay
+// provider keeps each workspace's git directory outside its mount; a linked worktree's
+// points into the main repository's). A path this host cannot read (an agent's path
+// inside a container) is taken as written: <workspace>/.git for both.
+func GitDirs(workspace string) (gitDir, commonDir string) {
+	gitDir = filepath.Join(workspace, ".git")
+	b, err := os.ReadFile(gitDir)
+	if err != nil { // a directory, or nothing here
+		return gitDir, gitDir
+	}
+	p, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok {
+		return gitDir, gitDir
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(workspace, p)
+	}
+	gitDir, commonDir = p, p
+	if c, err := os.ReadFile(filepath.Join(p, "commondir")); err == nil {
+		if commonDir = strings.TrimSpace(string(c)); !filepath.IsAbs(commonDir) {
+			commonDir = filepath.Join(p, commonDir)
+		}
+	}
+	return gitDir, commonDir
 }
 
 // FilesIn returns the generated paths inside the directory d.
@@ -73,12 +102,24 @@ func MCPConfig(bin string, env map[string]string) ([]byte, error) {
 
 // Settings renders the --settings file. onFailure "block" makes a crashed or
 // timed-out hook fail closed; left alone, PreToolUse hooks fail open.
-func Settings(bin string) ([]byte, error) {
+//
+// env is what the hook needs to know, as the MCP entry's env: FLEET_DIR,
+// FLEET_WORKSPACE_DIR and FLEET_TOKEN_FILE become the hook's flags, so the entry works
+// merged into any settings file and run from a session started any way, with nothing
+// in the session's own environment (the first-time user's trip-up 2 in the surface
+// review). nil leaves them to the environment, as before.
+func Settings(bin string, env map[string]string) ([]byte, error) {
+	args := []string{"hook", "pre-tool-use"}
+	for _, f := range []struct{ env, flag string }{{"FLEET_DIR", "--dir"}, {"FLEET_WORKSPACE_DIR", "--workspace-dir"}, {"FLEET_TOKEN_FILE", "--token-file"}} {
+		if v := env[f.env]; v != "" {
+			args = append(args, f.flag, v)
+		}
+	}
 	return json.MarshalIndent(map[string]any{
 		"hooks": map[string]any{"PreToolUse": []any{map[string]any{
 			"matcher": hookMatcher,
 			"hooks": []any{map[string]any{
-				"type": "command", "command": bin, "args": []string{"hook", "pre-tool-use"},
+				"type": "command", "command": bin, "args": args,
 				"timeout": hookSettingsTimeout, "onFailure": "block",
 			}},
 		}}},
@@ -161,6 +202,8 @@ type AgentOptions struct {
 	// MCPEnv is the MCP server's environment, literally; nil means the references
 	// MCPConfig uses by default.
 	MCPEnv map[string]string
+	// HookEnv is what the hook entry carries as flags (Settings); nil: the environment.
+	HookEnv map[string]string
 	// NoInstructions leaves CLAUDE.local.md out, for a harness that hands the agent
 	// the protocol in its own instructions file. Both would be two sets of
 	// instructions.
@@ -180,9 +223,12 @@ func postCommitHook(bin string) string {
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // WriteAgentFiles writes the generated config and instructions for a workspace
-// and hides what sits in the tree from git, so none of it can be committed.
+// and hides what sits in the tree from git, so none of it can be committed. The git
+// files go where git reads them (GitDirs), so an overlay workspace, whose .git is a
+// file, is set up like any other (surface review F3b).
 func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
 	f := FilesFor(workspace)
+	_, common := GitDirs(workspace)
 	if o.ConfigDir != "" {
 		f = FilesIn(o.ConfigDir)
 	}
@@ -193,7 +239,7 @@ func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
 	if err != nil {
 		return f, err
 	}
-	settings, err := Settings(o.Bin)
+	settings, err := Settings(o.Bin, o.HookEnv)
 	if err != nil {
 		return f, err
 	}
@@ -218,11 +264,14 @@ func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
 		}
 	}
 	if !o.NoInstructions {
-		if err := addLine(filepath.Join(workspace, ".git", "info", "exclude"), "/"+ProtocolFile); err != nil {
+		if err := os.MkdirAll(filepath.Join(common, "info"), 0o755); err != nil {
+			return f, err
+		}
+		if err := addLine(filepath.Join(common, "info", "exclude"), "/"+ProtocolFile); err != nil {
 			return f, err
 		}
 	}
-	hook := filepath.Join(workspace, ".git", "hooks", "post-commit")
+	hook := filepath.Join(common, "hooks", "post-commit")
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		return f, fmt.Errorf("make %s: %w", filepath.Dir(hook), err)
 	}
@@ -231,7 +280,7 @@ func WriteAgentFiles(workspace string, o AgentOptions) (AgentFiles, error) {
 	}
 	// The same rule the lander applies, so workspace_sync does not stop on a
 	// CHANGELOG conflict that landing would have merged without asking.
-	attrs := filepath.Join(workspace, ".git", "info", "attributes")
+	attrs := filepath.Join(common, "info", "attributes")
 	for _, h := range o.HotFiles {
 		if err := addLine(attrs, "/"+h+" merge=union"); err != nil {
 			return f, err

@@ -142,8 +142,26 @@ func TestOverlayFreshWorkspaceIsCleanWithNoStatDirtyEntries(t *testing.T) {
 	if got, err := os.Readlink(filepath.Join(info.Path, "link")); err != nil || got != "a.txt" {
 		t.Fatalf("symlink: %q %v", got, err)
 	}
-	if info.SharedBytes == 0 {
-		t.Fatalf("index not hard-linked: %+v", info)
+	// Surface review F3a: the index is the workspace's own file, not the base's inode,
+	// so an agent writing its index in place changes no other workspace.
+	w2 := mustCreate(t, o, "w2")
+	var inodes []uint64
+	for _, p := range []string{o.baseIndex(tip), filepath.Join(o.layerDir("w1"), "git", "index"), filepath.Join(o.layerDir("w2"), "git", "index")} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inodes = append(inodes, fi.Sys().(*syscall.Stat_t).Ino)
+	}
+	if inodes[0] == inodes[1] || inodes[0] == inodes[2] || inodes[1] == inodes[2] {
+		t.Fatalf("an index shares an inode: base, w1, w2 = %v", inodes)
+	}
+	idx := filepath.Join(o.layerDir("w1"), "git", "index")
+	if err := os.WriteFile(idx, []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOK(t, w2.Path, "status", "--porcelain"); got != "" {
+		t.Fatalf("w1 overwrote its index in place and w2 changed: %q", got)
 	}
 }
 

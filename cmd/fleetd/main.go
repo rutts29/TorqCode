@@ -100,7 +100,11 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	}
 	live.land, live.runner = land, runner
 
-	sock := api.SocketPath(*dir)
+	sock := api.ListenPath(*dir) // the config, never the socket file: that names the last run's socket
+	if len(sock) > api.MaxSocketPath {
+		return fmt.Errorf("socket %s is %d bytes, past the %d a unix socket path can have: set socket_path in %s to a shorter path (for example /tmp/fleet-%d.sock) and start fleetd again",
+			sock, len(sock), api.MaxSocketPath, filepath.Join(*dir, "config.json"), os.Getuid())
+	}
 	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
 		return fmt.Errorf("make socket directory: %w", err)
 	}
@@ -120,6 +124,11 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	if err := os.Chmod(sock, 0o600); err != nil {
 		return errors.Join(fmt.Errorf("chmod socket: %w", err), ln.Close())
 	}
+	// Clients dial what this file says, not config.json: an edit of socket_path while
+	// fleetd runs then waits for the restart instead of cutting every client off.
+	if err := api.WriteSocketFile(*dir, sock); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", api.SocketFile, err), ln.Close())
+	}
 
 	// Handlers inherit ctx, so a blocked --wait request ends (and records
 	// its wait as cancelled) when we are told to stop.
@@ -130,7 +139,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	}
 	live.eng = eng
 	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human,
-		Reload: live.reload, DaemonRetry: live.daemonRetry}
+		Reload: live.reload, DaemonRetry: live.daemonRetry, MaxLeasesPerAgent: live.maxLeases}
 	if runner != nil {
 		opts.Baselines = runner
 	}
@@ -238,6 +247,12 @@ type liveConfig struct {
 	retry time.Duration
 }
 
+func (l *liveConfig) maxLeases() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cfg.MaxLeasesPerAgent
+}
+
 func (l *liveConfig) daemonRetry() time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -274,6 +289,9 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	if _, err := next.Hot(); err != nil { // the restart a reload asks for must not then fail on it
+		return rep, err
+	}
 	old := l.cfg
 	note := func(list *[]string, name string, from, to any) {
 		if fmt.Sprint(from) != fmt.Sprint(to) {
@@ -287,6 +305,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	}
 	note(&rep.Changed, "lease_wait", old.LeaseWait, next.LeaseWait)
 	note(&rep.Changed, "max_patterns", old.MaxPatterns, next.MaxPatterns)
+	note(&rep.Changed, "max_leases_per_agent", old.MaxLeasesPerAgent, next.MaxLeasesPerAgent)
 	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
 	note(&rep.Changed, "log_level", old.LogLevel, next.LogLevel)
 	note(&rep.Changed, "verify_width", old.VerifyWidth, next.VerifyWidth)
@@ -312,6 +331,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	// What needs a restart keeps its started value, also in the policy: the hot files.
 	cur := l.cfg
 	cur.LeaseTTL, cur.LeaseWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
+	cur.MaxLeasesPerAgent = next.MaxLeasesPerAgent
 	cur.VerifyWidth = next.VerifyWidth
 	if l.land != nil {
 		l.land.SetWidth(next.Width())

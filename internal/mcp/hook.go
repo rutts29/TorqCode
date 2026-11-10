@@ -58,11 +58,40 @@ func EditTarget(in HookInput, workspace string) (rel string, isEdit bool) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(in.Cwd, p)
 	}
-	rel, err := filepath.Rel(workspace, p)
+	// Both sides as the filesystem places them (surface review F5a): a workspace named
+	// through a symlink, in either path, is still the workspace.
+	rel, err := filepath.Rel(realPath(workspace), realPath(p))
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
+}
+
+// realPath resolves the symlinks in the longest existing prefix of the absolute path p,
+// so a file that does not exist yet (a Write) is placed by where its directory really is.
+func realPath(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for d := p; ; d = filepath.Dir(d) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(d) == d {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+	}
+}
+
+// inGitDir says whether a repo-relative path is under a .git directory: never an
+// agent's edit to make with a file tool, and never leasable (surface review F5b).
+func inGitDir(rel string) bool {
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return true
+		}
+	}
+	return false
 }
 
 // HookOutput is what the model sees when an edit is denied.
@@ -129,14 +158,16 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	if workspace == "" {
 		return errors.New("FLEET_WORKSPACE_DIR is not set")
 	}
-	if real, err := filepath.EvalSymlinks(workspace); err == nil {
-		workspace = real // Claude Code hands us resolved paths
-	}
 	ctx, cancel := context.WithTimeout(ctx, hookTimeout+c.Retry())
 	defer cancel()
 	var sink api.WarningSink // an eviction notice, if the human took a lease back
 	ctx = api.WithWarningSink(ctx, &sink)
 	rel, isEdit := EditTarget(in, workspace)
+	if isEdit && inGitDir(rel) {
+		// fleetd would deny it too, as no lease covers .git; said here, where it is
+		// certain, so a lease a human approved over the whole tree does not reach it.
+		return deny(out, fmt.Sprintf("fleet: %s is inside the repository's .git directory, which holds this session's own settings and hooks. Files there are not edited with %s; git changes them.", rel, in.ToolName))
+	}
 	if !isEdit {
 		_, err := c.Call(ctx, "POST", "/v1/activity?hook=1", "", nil, nil) // hook=1: no look at the workspace on every tool call
 		return err
@@ -151,12 +182,18 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	if res.Edit.Allowed {
 		return nil
 	}
+	reason := DenyReason(*res.Edit)
+	if w := sink.Warning(); w != nil && len(w.Evicted) > 0 {
+		reason = EvictedLine(w.Evicted) + " " + reason
+	}
+	return deny(out, reason)
+}
+
+// deny writes the decision that stops the call, with the sentence the model reads.
+func deny(out io.Writer, reason string) error {
 	var o hookOutput
 	o.HookSpecificOutput.HookEventName = "PreToolUse"
 	o.HookSpecificOutput.PermissionDecision = "deny"
-	o.HookSpecificOutput.PermissionDecisionReason = DenyReason(*res.Edit)
-	if w := sink.Warning(); w != nil && len(w.Evicted) > 0 {
-		o.HookSpecificOutput.PermissionDecisionReason = EvictedLine(w.Evicted) + " " + o.HookSpecificOutput.PermissionDecisionReason
-	}
+	o.HookSpecificOutput.PermissionDecisionReason = reason
 	return json.NewEncoder(out).Encode(o)
 }

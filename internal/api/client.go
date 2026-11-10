@@ -16,7 +16,7 @@ import (
 // Client calls fleetd over its unix socket.
 type Client struct {
 	hc     *http.Client
-	socket string
+	socket func() string // where to dial, found on each connection
 	token  string
 	human  string // the human's token, sent in HumanHeader: a human approved this call
 	retry  time.Duration
@@ -65,9 +65,20 @@ func (c *Client) ApprovedBy(humanToken string) *Client {
 
 // NewClient returns a client for the socket; token may be empty (human view).
 func NewClient(socket, token string) *Client {
+	return newClient(func() string { return socket }, token)
+}
+
+// NewDirClient returns a client for the fleetd of the .fleet directory dir. It finds the
+// socket (SocketPath) on every connection, not once: a session that outlives a fleetd
+// restart on another socket_path reaches the new daemon (surface review F4).
+func NewDirClient(dir, token string) *Client {
+	return newClient(func() string { return SocketPath(dir) }, token)
+}
+
+func newClient(socket func() string, token string) *Client {
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", socket)
+		return d.DialContext(ctx, "unix", socket())
 	}}
 	return &Client{hc: &http.Client{Transport: tr}, socket: socket, token: token}
 }
@@ -121,7 +132,7 @@ func (c *Client) Call(ctx context.Context, method, path, key string, in, out any
 			return 0, fmt.Errorf("call fleetd (is it running?): %w", err)
 		}
 		if waited >= c.retry || ctx.Err() != nil {
-			return 0, &DownError{Socket: c.socket, Waited: waited, Err: err}
+			return 0, &DownError{Socket: c.socket(), Waited: waited, Err: err}
 		}
 		if c.onDown != nil && waited-told >= 5*time.Second {
 			c.onDown(err, waited, c.retry)
@@ -130,7 +141,7 @@ func (c *Client) Call(ctx context.Context, method, path, key string, in, out any
 		select { // backoff: 0.1 s doubling to 2 s, never past the bound
 		case <-time.After(min(pause, c.retry-waited)):
 		case <-ctx.Done():
-			return 0, &DownError{Socket: c.socket, Waited: time.Since(start), Err: err}
+			return 0, &DownError{Socket: c.socket(), Waited: time.Since(start), Err: err}
 		}
 		pause = min(2*pause, 2*time.Second)
 	}

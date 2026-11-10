@@ -24,9 +24,13 @@ type Config struct {
 	// wait_seconds: "1m" by default. A denial after it names the blockers, their goals and
 	// when each frees, so the agent works on another file or task instead of waiting.
 	// A config written before 0.0.2 says "10m0s" and keeps it until edited.
-	LeaseWait   string   `json:"lease_wait"`
-	MaxPatterns int      `json:"max_patterns"`
-	HotFiles    []string `json:"hot_files"`
+	LeaseWait   string `json:"lease_wait"`
+	MaxPatterns int    `json:"max_patterns"`
+	// MaxLeasesPerAgent bounds one agent's live leases plus its ticket in the queue
+	// (DefaultMaxLeasesPerAgent when unset), so no agent can fill every other agent's
+	// board and grants. Changed live by a reload.
+	MaxLeasesPerAgent int      `json:"max_leases_per_agent,omitempty"`
+	HotFiles          []string `json:"hot_files"`
 	// HotFileRules says how a hot file merges at landing; a hot file not
 	// listed gets ruleUnion, the only rule in v0.
 	HotFileRules map[string]string `json:"hot_file_rules,omitempty"`
@@ -92,7 +96,7 @@ const ruleUnion = "union"
 // DefaultConfig mirrors lease.DefaultPolicy.
 func DefaultConfig() Config {
 	p := lease.DefaultPolicy()
-	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
+	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), MaxPatterns: p.MaxPatterns, MaxLeasesPerAgent: DefaultMaxLeasesPerAgent, HotFiles: p.HotFiles,
 		VerifierTag: "dev", VerifyCPUs: "2", VerifyMemory: "2g", VerifyPids: 1024, VerifyWorkTmpfs: "1g",
 		VerifyTimeout: "15m", TestPaths: []string{"tests"}}
 }
@@ -174,15 +178,50 @@ func (c Config) Hot() ([]lander.HotFile, error) {
 	return out, nil
 }
 
-// SocketPath is where fleetd listens: socket_path from dir's config, else inside
-// the directory. A container sees only the socket's directory, so there the
-// directory it is told about has no config and the default is right.
-func SocketPath(dir string) string {
+// ListenPath is where fleetd is to listen: socket_path from dir's config, else inside
+// the directory. Only fleetd reads it, at start; clients read SocketPath.
+func ListenPath(dir string) string {
 	if c, err := LoadConfig(dir); err == nil && c.Socket != "" {
 		return c.Socket
 	}
 	return filepath.Join(dir, "fleetd.sock")
 }
+
+// SocketFile is .fleet/socket: the path the running (or last) fleetd listens on, written
+// by fleetd once it listens. Clients dial what it says, so an edit of socket_path in
+// config.json takes effect at fleetd's next start and never cuts clients off from the
+// daemon that is running (surface review F4).
+const SocketFile = "socket"
+
+// SocketPath is where a client dials fleetd: what the running fleetd wrote to
+// dir/socket, else ListenPath. A container sees only the socket's directory, so there
+// the directory it is told about has neither file and the default is right.
+func SocketPath(dir string) string {
+	if b, err := os.ReadFile(filepath.Join(dir, SocketFile)); err == nil {
+		if p := strings.TrimSpace(string(b)); filepath.IsAbs(p) {
+			return p
+		}
+	}
+	return ListenPath(dir)
+}
+
+// WriteSocketFile records where fleetd listens, atomically, mode 0600.
+func WriteSocketFile(dir, sock string) error {
+	tmp, err := os.CreateTemp(dir, ".socket-*")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.WriteString(sock + "\n")
+	if err := errors.Join(werr, tmp.Chmod(0o600), tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, SocketFile))
+}
+
+// MaxSocketPath is the longest unix socket path Linux binds (sun_path is 108 bytes,
+// one of them the terminating NUL).
+const MaxSocketPath = 107
 
 // HumanTokenFile holds the human's token, in .fleet with mode 0600. It is never in
 // the socket's own directory, which agent containers are given.

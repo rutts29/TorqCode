@@ -248,7 +248,7 @@ func (s *server) landWait(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// landDecide is a human settling a parked job.
+// landDecide is a human approving a parked job, or rejecting any job not yet landing (surface review F2).
 func (s *server) landDecide(w http.ResponseWriter, r *http.Request) {
 	if !s.humanOnly(w, r) {
 		return

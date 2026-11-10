@@ -216,7 +216,8 @@ type (
 		byLander
 		Job, Step string // only the step that failed recovers it: another step's success says nothing
 	}
-	// Approve and HumanReject settle a parked job.
+	// Approve settles a parked job. HumanReject ends any job in the lane that is not yet
+	// landing, parked or not; a job in landing always finishes (its ref update may have run).
 	Approve struct {
 		byHuman
 		Job string
@@ -291,8 +292,8 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 		j, err = s.head(c.Job, Checked, Rebased)
 	case Approve:
 		j, err = s.head(c.Job, NeedsHuman)
-	case HumanReject:
-		j, err = s.head(c.Job, NeedsHuman)
+	case HumanReject: // anywhere in the lane until it lands: the human can stop any job a landing has not started (surface review F2)
+		j, err = s.window(c.Job, len(s.Lane), Submitted, Checked, Rebased, Verifying, NeedsHuman)
 	}
 	if err != nil {
 		return nil, err

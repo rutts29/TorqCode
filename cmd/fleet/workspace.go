@@ -125,10 +125,10 @@ func (c *cli) noteWorkspace(ev api.WorkspaceEvent) {
 	if err != nil {
 		return
 	}
-	_, err = api.NewClient(api.SocketPath(dir), humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/workspaces", engine.NewKey(), ev, nil)
+	_, err = api.NewDirClient(dir, humanTokenOrEmpty(dir)).Call(c.ctx, "POST", "/v1/workspaces", engine.NewKey(), ev, nil)
 	var refused *api.Error
 	if errors.As(err, &refused) {
-		fmt.Fprintln(os.Stderr, "fleet: warning: could not record the workspace event:", refused)
+		fmt.Fprintln(os.Stderr, "fleet: warning: could not record the workspace event:", safeText(refused.Error()))
 	}
 }
 

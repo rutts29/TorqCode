@@ -158,6 +158,10 @@ func (c *cli) agentRevoke(args []string) error {
 		}
 		p.printf("revoked %s: its calls get 401 from now on\n  its live leases run out by TTL (evict one to free it now): %s\n  its queued jobs stay in the lane: %s\n",
 			res.Agent, listOr(ids), listOr(res.QueuedJobs))
+		if len(res.QueuedJobs) > 0 {
+			p.printf("  to stop them: fleet land reject JOB --message WHY, for each (any job not yet landing; one already landing finishes)\n")
+		}
+		p.printf("  its workspace: fleet agent setup NEW --workspace W --take-over gives it to a new agent\n")
 	})
 }
 
@@ -215,7 +219,7 @@ func evictedLine(ls []lease.Lease) string {
 	var b strings.Builder
 	for _, l := range ls {
 		if l.Evicted != nil {
-			fmt.Fprintf(&b, "fleet: warning: your lease %s on %s was evicted by the %s at %s: %q\n", l.ID, strings.Join(l.Patterns(), " "),
+			fmt.Fprintf(&b, "fleet: warning: your lease %s on %s was evicted by the %s at %s: %q\n", l.ID, strings.Join(safeList(l.Patterns()), " "),
 				l.Evicted.By, l.Evicted.At.Local().Format(time.TimeOnly), l.Evicted.Reason)
 		}
 	}

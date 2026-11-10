@@ -107,9 +107,7 @@ func (o *Overlay) trunkTip(ctx context.Context) (string, error) {
 
 // Create reserves the name, pins the newest base under the base lock (so the
 // garbage collector cannot delete it first), then builds the git directory and
-// mounts. No checkout happens: the index is the base's, hard-linked. git replaces
-// an index by writing a new file and renaming it, so a workspace's first index
-// write gives it its own copy and the shared inode is never modified.
+// mounts. No checkout happens: the index is a copy of the base's, one small file.
 func (o *Overlay) Create(ctx context.Context, s Spec) (info Info, err error) {
 	if s.Agent == "" {
 		s.Agent = s.Name
@@ -343,7 +341,32 @@ func (o *Overlay) makeGitDir(ctx context.Context, info Info, tip, trunkURL strin
 			return err
 		}
 	}
-	return os.Link(o.baseIndex(tip), filepath.Join(gitDir, "index"))
+	// A copy, not a hard link (surface review F3a): the git directory is the agent's to
+	// write, so a shared inode would let one agent rewrite every workspace's index, and
+	// every later workspace's too. The copy keeps the base index's mtime, so git still
+	// trusts the stat data it holds for the sealed files.
+	return copyIndex(o.baseIndex(tip), filepath.Join(gitDir, "index"))
+}
+
+func copyIndex(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	st, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, cerr := io.Copy(dst, src)
+	if err := errors.Join(cerr, dst.Close()); err != nil {
+		return err
+	}
+	return os.Chtimes(to, st.ModTime(), st.ModTime())
 }
 
 func (o *Overlay) mount(ctx context.Context, rec overlayRecord) error {
@@ -616,6 +639,19 @@ func (o *Overlay) loadRecord(name string) (overlayRecord, error) {
 	return rec, nil
 }
 
+// Assign records agent as the workspace's owner, as Local.Assign does.
+func (o *Overlay) Assign(name, agent string) error {
+	if err := ValidName(agent); err != nil {
+		return err
+	}
+	rec, err := o.loadRecord(name)
+	if err != nil {
+		return err
+	}
+	rec.Agent = agent
+	return o.saveRecord(rec)
+}
+
 func (o *Overlay) saveRecord(rec overlayRecord) error {
 	rec.DiskBytes, rec.SharedBytes = 0, 0
 	b, err := json.MarshalIndent(rec, "", "  ")
@@ -667,7 +703,7 @@ func (o *Overlay) records() ([]overlayRecord, error) {
 }
 
 // measured fills in disk use from the layers: walking the merged view would
-// stat every base file through the mount. The hard-linked index counts as shared.
+// stat every base file through the mount.
 func (o *Overlay) measured(rec overlayRecord) Info {
 	m := o.measure(Info{Path: o.layerDir(rec.Name)})
 	info := rec.Info

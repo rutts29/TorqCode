@@ -113,7 +113,9 @@ func (c *cli) landStatus(args []string) error {
 	return c.call("GET", "/v1/land/"+url.PathEscape(id), nil, &res, func(p *printer) { p.job(res.Job) })
 }
 
-// landDecide is a human settling a parked job; humans have no token.
+// landDecide is a human approving a parked job, or rejecting any job that is not yet
+// landing (surface review F2: queued, verifying or parked; a landing always finishes,
+// since its ref update may already have run). Humans have no token.
 func (c *cli) landDecide(action string, args []string) error {
 	var req api.DecideRequest
 	c.fs.StringVar(&req.Message, "message", "", "why (recorded in the log)")

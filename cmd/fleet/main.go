@@ -37,7 +37,8 @@ const usage = `usage: fleet <command> [flags]
   init [--repo DIR]                       set up .fleet/ and the trunk remote
   uninstall [--repo DIR] [--force]        remove .fleet/, the remote and the exclude line
   agent register NAME                     mint an agent token (shown once)
-  agent setup NAME [--workspace W]        register an agent and write its Claude Code config into workspace W
+  agent setup NAME [--workspace W] [--take-over]   write a session's config into workspace W, then register the agent;
+                                          --take-over gives W (made for a revoked agent) to NAME, recorded in the log
   agent command NAME [--workspace W]      print the claude -p command line for that agent
   mcp                                     the MCP server for one agent session (Claude Code starts it)
   hook pre-tool-use                       the edit hook (Claude Code runs it)
@@ -52,13 +53,16 @@ const usage = `usage: fleet <command> [flags]
   land submit --lease ID [--workspace-name W | --workspace DIR] [--commit SHA]   queue a commit for landing; prints a job at once
   land wait JOB [--timeout 15m]           block until landed, rejected or parked (exit 0, 2, 3; 4 on timeout)
   land status [JOB]                       one job, or all of them
-  land approve|reject JOB [--message M]   settle a parked job (a human: no FLEET_TOKEN)
+  land approve JOB [--message M]          land a job parked for a human (a human: no FLEET_TOKEN)
+  land reject JOB [--message M]           end any job not yet landing, parked or queued or verifying; jobs built behind it are
+                                          verified again. A job already landing always finishes (its ref update may have run) (a human)
   queue pause|resume [--accept-trunk]|status   hold or release the lane (a human); accept a trunk that moved outside fleetd
   digest [--since N]                      what landed after event N, built from the diffs
   drain [--wait [--timeout 30m]] [--off]  finish the lane, refuse new landings until fleetd restarts (a human)
   reload                                  re-read config.json and apply what is safe live (a human; also SIGHUP to fleetd)
   lease evict ID --reason R               take an active lease back; its holder is told on its next call (a human)
-  agent revoke NAME                       end an agent's token now; its leases run out by TTL, its queued jobs stay (a human)
+  agent revoke NAME                       end an agent's token now; its leases run out by TTL, its queued jobs stay until
+                                          you reject them (a human)
   gc [--apply] [--keep N] [--deps-age D]  landing refs, baselines and dependency caches nothing in the lane uses (a human; dry run by default)
   baseline status                         tests trunk's baseline keeps as required although trunk fails them (a human)
   baseline accept TEST... | --all --reason R   stop requiring them: trunk changed on purpose (a human; recorded in the log)
@@ -90,10 +94,10 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	ctx = api.WithWarningSink(ctx, &warned)
 	defer func() {
 		if w := warned.Warning(); w != nil && len(w.OutOfLease) > 0 {
-			fmt.Fprintln(os.Stderr, warningLine(w))
+			fmt.Fprintln(os.Stderr, warningLine(w)) // its paths are escaped there
 		}
 		if w := warned.Warning(); w != nil && len(w.Evicted) > 0 {
-			fmt.Fprintln(os.Stderr, evictedLine(w.Evicted))
+			fmt.Fprintln(os.Stderr, evictedLine(w.Evicted)) // its patterns are escaped there
 		}
 	}()
 	c := &cli{ctx: ctx, out: out, fs: flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)}
@@ -177,17 +181,17 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 	case err == nil:
 		return exitOK
 	case errors.As(err, &hook):
-		fmt.Fprintln(os.Stderr, "fleet:", hook)
+		fmt.Fprintln(os.Stderr, "fleet:", safeText(hook.Error()))
 		return exitHookBlock
 	case errors.As(err, &denied):
 		return exitDenied
 	case errors.As(err, &outcome):
-		fmt.Fprintln(os.Stderr, "fleet:", outcome.what)
+		fmt.Fprintln(os.Stderr, "fleet:", safeText(outcome.what))
 		return outcome.code
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
 	}
-	fmt.Fprintln(os.Stderr, "fleet:", err)
+	fmt.Fprintln(os.Stderr, "fleet:", safeText(err.Error())) // a refusal can quote what an agent wrote
 	return exitError
 }
 
@@ -228,23 +232,16 @@ func (c *cli) parse(args []string, positional string) (string, error) {
 	return val, nil
 }
 
-// client finds the .fleet directory: --dir, $FLEET_DIR, or the nearest
-// .fleet above the working directory.
+// client finds the .fleet directory: --dir, $FLEET_DIR, the nearest .fleet above the
+// working directory, or, inside a workspace, the one its git config names (fleet.dir),
+// as `fleet sync` does: a workspace is not under the repository it came from.
 func (c *cli) client() (*api.Client, error) {
 	if c.dir == "" {
-		wd, err := os.Getwd()
+		dir, err := c.wsFleetDir()
 		if err != nil {
-			return nil, fmt.Errorf("find .fleet: %w", err)
+			return nil, err
 		}
-		for d := wd; ; d = filepath.Dir(d) {
-			if st, err := os.Stat(filepath.Join(d, ".fleet")); err == nil && st.IsDir() {
-				c.dir = filepath.Join(d, ".fleet")
-				break
-			}
-			if filepath.Dir(d) == d {
-				return nil, errors.New("no .fleet directory here or above; run `fleet init` or pass --dir")
-			}
-		}
+		c.dir = dir
 	}
 	// Without an agent token, the caller is the human on this host: the human's token
 	// is in .fleet, which only the host can read (review A, F2).
@@ -253,7 +250,7 @@ func (c *cli) client() (*api.Client, error) {
 	if token == "" {
 		token = human
 	}
-	cl := api.NewClient(api.SocketPath(c.dir), token)
+	cl := api.NewDirClient(c.dir, token)
 	if c.approved {
 		if herr != nil || human == "" {
 			return nil, fmt.Errorf("--human-approved needs the human's token in %s: %w", filepath.Join(c.dir, api.HumanTokenFile), herr)
@@ -461,13 +458,22 @@ func (c *cli) board(mine bool, args []string) error {
 	})
 }
 
+// safeList escapes each string as the printer does (safeText).
+func safeList(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, v := range ss {
+		out[i] = safeText(v)
+	}
+	return out
+}
+
 // warningLine is the early warning as a person or an agent's shell reads it.
 func warningLine(w *api.Warning) string {
 	more := ""
 	if w.More > 0 {
 		more = fmt.Sprintf(" and %d more", w.More)
 	}
-	return fmt.Sprintf("fleet: warning: outside your lease: %s%s. %s", strings.Join(w.OutOfLease, " "), more, w.Next)
+	return fmt.Sprintf("fleet: warning: outside your lease: %s%s. %s", strings.Join(safeList(w.OutOfLease), " "), more, w.Next)
 }
 
 // leaseCheck asks fleetd to look at this agent's workspace now. Clean means silent:

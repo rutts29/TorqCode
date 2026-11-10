@@ -300,6 +300,9 @@ func (m *lane) drive(steps int) {
 			j := rapid.SampledFrom(ready).Draw(m.rt, "wrongBase")
 			base := rapid.SampledFrom([]string{m.s.Queue.Trunk, "t0", m.fresh("r")}).Draw(m.rt, "base")
 			cmd = queue.RebaseDone{Job: j.ID, Base: base, Rebased: m.fresh("r"), Width: m.w}
+		case k == 7 && len(m.s.Queue.Lane) > 0: // a human stops a job anywhere in the lane (surface review F2)
+			id := rapid.SampledFrom(m.s.Queue.Lane).Draw(m.rt, "humanStops")
+			cmd = queue.HumanReject{Job: id}
 		case k == 5 && m.s.Queue.TrunkMoved != nil:
 			cmd = queue.Resume{Accept: true, Tip: m.s.Queue.TrunkMoved.Observed}
 		default:
@@ -454,6 +457,37 @@ func TestInvalidation(t *testing.T) {
 			}
 		})
 	}
+	// Surface review F2: the human stops a job that is not parked, anywhere in the lane, and what is built behind it is invalidated.
+	t.Run("human rejects a verifying head: what is built behind it goes back to check", func(t *testing.T) {
+		m := chainOf(t, 4, 3)
+		evs := eventsOf(t, m, queue.HumanReject{Job: "J1", Message: "stop"})
+		if j := m.s.Queue.Jobs["J1"]; j.State != queue.Rejected || j.Rejection.Reason != queue.HumanRejected || slices.Contains(m.s.Queue.Lane, "J1") {
+			t.Fatalf("J1 after the human's reject: %+v", j)
+		}
+		if inv := invalidated(evs); len(inv) != 2 || inv["J2"].BuiltOn != "J1" || inv["J3"].BuiltOn != "J1" {
+			t.Fatalf("invalidated %v", evs)
+		}
+	})
+	t.Run("human rejects a verifying job behind the head: only what is behind it", func(t *testing.T) {
+		m := chainOf(t, 4, 3)
+		evs := eventsOf(t, m, queue.HumanReject{Job: "J2"})
+		if inv := invalidated(evs); len(inv) != 1 || inv["J3"].BuiltOn != "J2" || m.s.Queue.Jobs["J1"].State != queue.Verifying {
+			t.Fatalf("invalidated %v; J1 %s", evs, m.s.Queue.Jobs["J1"].State)
+		}
+	})
+	t.Run("human rejects a submitted job at the back of the lane", func(t *testing.T) {
+		m := chainOf(t, 4, 3)
+		if evs := eventsOf(t, m, queue.HumanReject{Job: "J4"}); len(invalidated(evs)) != 0 || m.s.Queue.Jobs["J4"].State != queue.Rejected {
+			t.Fatalf("%v", evs)
+		}
+	})
+	t.Run("a job in landing always finishes: the human cannot reject it", func(t *testing.T) {
+		m := chainOf(t, 2, 1)
+		eventsOf(t, m, queue.VerifyDone{Job: "J1", Attempt: 1, Verdict: queue.Verdict{Verdict: queue.VerdictPass}})
+		if _, err := m.s.Decide(queue.HumanReject{Job: "J1"}, time.Now()); !errors.Is(err, queue.ErrWrongState) {
+			t.Fatalf("a landing job: %v", err)
+		}
+	})
 	t.Run("head rebased under a trunk move", func(t *testing.T) {
 		m := chainOf(t, 3, 2)
 		eventsOf(t, m, queue.VerifyDone{Job: "J1", Attempt: 1, Verdict: queue.Verdict{Verdict: queue.VerdictPass}}) // landing
