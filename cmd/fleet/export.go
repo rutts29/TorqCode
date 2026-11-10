@@ -126,10 +126,18 @@ func (c *cli) resolveRemote(top, flagVal string) (string, error) {
 	if name == "" {
 		name = "origin"
 	}
+	if err := gitx.CheckRemote(name); err != nil {
+		return "", err
+	}
 	if flagVal != "" && (strings.Contains(flagVal, "://") || strings.ContainsAny(flagVal, ":/") || strings.HasPrefix(flagVal, ".")) {
 		return flagVal, nil // a URL or a path
 	}
-	u, err := gitx.Run(c.ctx, top, "remote", "get-url", name)
+	u, err := gitx.Run(c.ctx, top, "remote", "get-url", "--", name)
+	if err == nil && u != "" {
+		if err := gitx.CheckRemote(u); err != nil { // a repo's config can hold one too
+			return "", fmt.Errorf("remote %q: %w", name, err)
+		}
+	}
 	if err != nil || u == "" {
 		if flagVal == "" {
 			return "", fmt.Errorf("the repository %s has no origin remote: pass --remote <name|url>", top)
@@ -152,6 +160,11 @@ func (c *cli) export(args []string) error {
 	}
 	if err := gitx.CheckBranchName(c.ctx, branch); err != nil {
 		return err
+	}
+	if *remoteFlag != "" { // refused before any git runs (decisions row 25)
+		if err := gitx.CheckRemote(*remoteFlag); err != nil {
+			return err
+		}
 	}
 	cl, err := c.client() // finds .fleet; nothing is sent until the push is done
 	if err != nil {

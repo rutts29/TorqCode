@@ -1,0 +1,22 @@
+test -z "$(gofmt -l cmd internal)"
+go vet ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go run github.com/kisielk/errcheck@v1.30.0 ./...
+go run github.com/nishanths/exhaustive/cmd/exhaustive@v0.17.1 ./...
+go test -race -count=1 ./...
+ok  	github.com/rutts29/fleet/cmd/fleet	3.943s
+?   	github.com/rutts29/fleet/cmd/fleetd	[no test files]
+ok  	github.com/rutts29/fleet/internal/api	24.947s
+ok  	github.com/rutts29/fleet/internal/engine	113.406s
+ok  	github.com/rutts29/fleet/internal/eventlog	11.815s
+ok  	github.com/rutts29/fleet/internal/gitx	2.430s
+ok  	github.com/rutts29/fleet/internal/lander	69.732s
+ok  	github.com/rutts29/fleet/internal/lease	10.868s
+ok  	github.com/rutts29/fleet/internal/mcp	40.849s
+ok  	github.com/rutts29/fleet/internal/queue	51.102s
+ok  	github.com/rutts29/fleet/internal/verify	12.862s
+ok  	github.com/rutts29/fleet/internal/workspace	30.724s
+?   	github.com/rutts29/fleet/scripts/bench/lookupcost	[no test files]
+?   	github.com/rutts29/fleet/scripts/bench/overlayctl	[no test files]
+go build -o bin/ ./cmd/...
+27

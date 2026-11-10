@@ -211,7 +211,9 @@ func TestReviewReplayAnswersFromNowNotThenBug(t *testing.T) {
 //   - Replay(log) is deeply equal to the live state;
 //   - no concrete path is covered by live leases of two agents;
 //   - the global epoch never goes back and no lease ID is reused with a different agent;
-//   - a key replayed for the same lease command returns the same lease/denial.
+//   - a key replayed for the same lease command returns the same lease/denial, except
+//     that a grant whose lease is no longer live at now replays as a not_active denial
+//     naming it: a replay never claims a dead lease is held (decisions row 25).
 func TestReviewEngineReplayEqualsLive(t *testing.T) {
 	pats := []string{"rich/table.py", "rich", "rich/", "rich/*.py", "rich/**", "rich/t*", "tests/test_*.py", "tests", "Rich/table.py",
 		"CHANGELOG.md", "docs/CHANGELOG.md", "rich/{table,box}.py", "./rich/box.py", "rich//box.py", "rich/sub/../box.py"}
@@ -287,7 +289,16 @@ func TestReviewEngineReplayEqualsLive(t *testing.T) {
 				if a, ok := answers[key]; ok {
 					switch cmd.(type) {
 					case lease.Acquire, lease.Extend:
-						if !reflect.DeepEqual(a.l, res.Lease) || !reflect.DeepEqual(a.d, res.Denial) {
+						// "Do I hold this?" is a function of now: a grant whose lease has died since
+						// replays as a not_active denial naming it (decisions row 25), and only then.
+						var dead bool
+						if a.l != nil {
+							e.View(func(s *State, now time.Time, _ int64) { dead = !s.Lease.Leases[a.l.ID].Live(now) })
+						}
+						switch {
+						case dead && (res.Lease != nil || res.Denial == nil || res.Denial.Reason != lease.NotActive || res.Denial.LeaseID != a.l.ID):
+							rt.Fatalf("step %d: replay of %#v claims a dead lease or names another: %+v %+v", i, cmd, res.Lease, res.Denial)
+						case !dead && (!reflect.DeepEqual(a.l, res.Lease) || !reflect.DeepEqual(a.d, res.Denial)):
 							rt.Fatalf("step %d: replay of %#v differs:\nfirst  %+v %+v\nreplay %+v %+v", i, cmd, a.l, a.d, res.Lease, res.Denial)
 						}
 					}

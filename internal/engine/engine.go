@@ -220,7 +220,7 @@ func (e *Engine) exec(ctx context.Context, key string, cmd lease.Command) (Resul
 		if err != nil {
 			return Result{}, err
 		}
-		res = e.outcome(evs, stored)
+		res = e.outcome(evs, stored, false)
 	}
 	_, reap := cmd.(lease.Reap)
 	if reap || slices.ContainsFunc(evs, func(ev Event) bool { return ev.Lease != nil && lease.Frees(*ev.Lease) }) {
@@ -308,12 +308,12 @@ func (e *Engine) replayed(rows []eventlog.Event) (Result, error) {
 		}
 		evs[i] = ev
 	}
-	res := e.outcome(evs, rows)
+	res := e.outcome(evs, rows, true)
 	res.Replayed = true
 	return res, nil
 }
 
-func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
+func (e *Engine) outcome(evs []Event, rows []eventlog.Event, replay bool) Result {
 	var res Result
 	for _, row := range rows {
 		res.EventIDs = append(res.EventIDs, row.ID)
@@ -330,6 +330,10 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
 			res.Agent = ev.Lease.Agent
 		case lease.LeaseGranted, lease.LeaseExtended:
 			res.Lease, res.Dropped = ev.Lease.Lease, ev.Lease.Dropped
+			// A retry after the grant died: say so, never "held" (decisions row 25, as TicketStatus does for F5).
+			if l := ev.Lease.Lease; replay && l != nil && !e.state.Lease.Leases[l.ID].Live(e.now()) {
+				res.Lease, res.Denial = nil, &lease.Denial{Reason: lease.NotActive, Agent: l.Agent, LeaseID: l.ID, Paths: l.Patterns()}
+			}
 		case lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen, lease.LeaseEvicted:
 			l := e.state.Lease.Leases[ev.Lease.LeaseID]
 			res.Lease = &l

@@ -46,10 +46,30 @@ func CheckBranchName(ctx context.Context, name string) error {
 	return nil
 }
 
+// CheckRemote refuses a remote that git would read as an option (--upload-pack=...,
+// -oProxyCommand=...) or whose transport runs a command (ext::, fd::), whether a human typed
+// it or a repo's config holds it. Every gitx call that takes a remote checks it again and
+// puts "--" before it.
+func CheckRemote(remote string) error {
+	low := strings.ToLower(remote)
+	switch {
+	case remote == "":
+		return errors.New("the remote is empty: pass --remote <name|url>")
+	case strings.HasPrefix(remote, "-"):
+		return fmt.Errorf("%q is not a remote: it starts with '-', which git would read as an option", remote)
+	case strings.HasPrefix(low, "ext::"), strings.HasPrefix(low, "fd::"):
+		return fmt.Errorf("%q is not a remote fleet export pushes to: the %s transport runs a command or uses a file descriptor", remote, low[:strings.Index(low, "::")+2])
+	}
+	return nil
+}
+
 // RemoteDefaultBranch is the branch a remote's HEAD names ("" when the remote
 // does not say, as an empty repository may not).
 func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, error) {
-	out, err := r.Run(ctx, "ls-remote", "--symref", remote, "HEAD")
+	if err := CheckRemote(remote); err != nil {
+		return "", err
+	}
+	out, err := r.Run(ctx, "ls-remote", "--symref", "--", remote, "HEAD")
 	if err != nil {
 		return "", err
 	}
@@ -64,7 +84,10 @@ func (r Repo) RemoteDefaultBranch(ctx context.Context, remote string) (string, e
 
 // RemoteBranch is the commit a branch has on the remote, or "" if it has none.
 func (r Repo) RemoteBranch(ctx context.Context, remote, branch string) (string, error) {
-	out, err := r.Run(ctx, "ls-remote", remote, "refs/heads/"+branch)
+	if err := CheckRemote(remote); err != nil {
+		return "", err
+	}
+	out, err := r.Run(ctx, "ls-remote", "--", remote, "refs/heads/"+branch)
 	if err != nil {
 		return "", err
 	}
@@ -77,10 +100,13 @@ func (r Repo) RemoteBranch(ctx context.Context, remote, branch string) (string, 
 // fast-forward. With force it moves the branch only from the commit the caller
 // saw (force-with-lease), so a push that raced with someone else's fails.
 func (r Repo) PushCommit(ctx context.Context, remote, commit, branch string, force bool, saw string) error {
+	if err := CheckRemote(remote); err != nil {
+		return err
+	}
 	args := []string{"push", "--quiet"}
 	if force {
 		args = append(args, "--force-with-lease=refs/heads/"+branch+":"+saw)
 	}
-	_, err := r.Run(ctx, append(args, remote, commit+":refs/heads/"+branch)...)
+	_, err := r.Run(ctx, append(args, "--", remote, commit+":refs/heads/"+branch)...)
 	return err
 }

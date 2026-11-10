@@ -1,0 +1,40 @@
+
+== 0. build this tree; a one-file repo; fleetd up with lease_ttl 2s
+   ok: built .work/pff/bin from d75ad9f plus the working tree
+   ok: fleetd up, agent a1 registered
+
+== 1. a retried acquire after its lease died answers not_active (decisions row 25)
+   ok: acquire a.py under K1 (200)
+   ok: control: the retry while L1 lives replays the grant (200 true L1 active)
+   the retry after the TTL: {"denial":{"reason":"not_active","agent":"a1","lease_id":"L1","paths":["a.py"]},"event_ids":[4],"replayed":true}
+   ok: the retry after the 2s TTL is a 409 (409)
+   ok: its denial says not_active and names L1, replayed, no lease in the body (not_active L1 true true)
+   ok: the board agrees: L1 is not live (0)
+   ok: acquire b.py under K2 (200)
+   ok: release L2 (200)
+   ok: the retry under K2 after the release: 409 not_active naming L2 (409 not_active L2 true)
+   ok: the retry appended nothing (last event id) (7)
+
+== 2. fleet export refuses option-shaped values before git runs them (decisions row 25)
+   ok: --remote=--upload-pack=...: refused, exit 1: fleet: "--upload-pack=touch /home/dev/fleet/.work/pff/canary" is not a remote: it starts with '-', which git would read as an option
+   ok: --remote=--upload-pack=...: no git process ran with it (1 git call(s), none carrying it)
+   ok: --remote=-oProxyCommand=...: refused, exit 1: fleet: "-oProxyCommand=touch /home/dev/fleet/.work/pff/canary" is not a remote: it starts with '-', which git would read as an option
+   ok: --remote=-oProxyCommand=...: no git process ran with it (1 git call(s), none carrying it)
+   ok: --remote=ext::sh -c ...: refused, exit 1: fleet: "ext::sh -c touch% /home/dev/fleet/.work/pff/canary" is not a remote fleet export pushes to: the ext:: transport runs a command or uses a file descriptor
+   ok: --remote=ext::sh -c ...: no git process ran with it (1 git call(s), none carrying it)
+   ok: --remote=fd::3: refused, exit 1: fleet: "fd::3" is not a remote fleet export pushes to: the fd:: transport runs a command or uses a file descriptor
+   ok: --remote=fd::3: no git process ran with it (1 git call(s), none carrying it)
+   ok: branch -oProxyCommand=...: refused, exit 1: fleet: "-oProxyCommand=touch /home/dev/fleet/.work/pff/canary" is not a branch name: give the short name, for example review/fleet-1
+   ok: branch -oProxyCommand=...: no git process ran with it (0 git call(s), none carrying it)
+   ok: origin URL --upload-pack=... in the repo's config: refused, exit 1: fleet: remote "origin": "--upload-pack=touch /home/dev/fleet/.work/pff/canary" is not a remote: it starts with '-', which git would read as an option
+   ok: only 'git remote get-url -- origin' ran; no git call carried the URL as an option
+   ok: no payload ran: /home/dev/fleet/.work/pff/canary does not exist
+   ok: control: an ordinary export pushes review/ok (c1e4bcbf8c5432db8254a2ce0686d4f01f2817ca)
+   ok: control: git ls-remote and push ran with -- before the remote
+
+== 3. uv.lock and dependency_build_changed: the Go test is the evidence (no container in this proof)
+   ok: TestUVLockChangeNeedsAHuman passes
+   ok: TestDepsKeyRefusesWhatIsNotAFileAndKeepsOldKeys passes
+   ok: TestDependencyChangeNeedsAHuman passes
+
+ALL 29 ASSERTIONS PASSED

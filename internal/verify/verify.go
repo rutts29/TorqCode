@@ -705,8 +705,12 @@ func readable(root string) error {
 // trunk. Nothing in it is the candidate's: the lander does not reject a job for it.
 var ErrDepsBuild = errors.New("the dependency build failed")
 
-// depsInputs are the files /deps is built from, as the dependency build reads them.
-var depsInputs = []string{"poetry.lock", "pyproject.toml"}
+// depsInputs are the files /deps is built from, as the dependency build reads them:
+// a poetry-locked repo's two, and uv.lock for a uv-locked one (decisions row 25). uv.lock
+// goes last, and a missing file hashes as nothing, so a tree without one keeps its key.
+// A pyproject.toml in a working directory below the root is not read here: fleetd's
+// config does not know the working directory (only the benchmark's overlay does).
+var depsInputs = []string{"poetry.lock", "pyproject.toml", "uv.lock"}
 
 // ensureDeps builds /deps once per set of dependency inputs (depsKey). Only this
 // step has network, and candidate code never runs here. The tree is the one the
