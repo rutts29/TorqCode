@@ -60,9 +60,10 @@ type Lander struct {
 
 func (l *Lander) width() int { return max(int(l.verifyWidth.Load()), 1) }
 
-// SetWidth changes the width live (config reload). Narrower cancels nothing: running
-// verifications finish, and no new one starts until fewer than n run. Wider lets the
-// next job in the window start now.
+// SetWidth changes the width live (config reload). Narrower cancels the verifications
+// of jobs now outside the window, so their slots free and the head never waits for a
+// job behind it (review adversarial-0.1.0 L4); each runs again as a new attempt once it is
+// inside the window. Wider lets the next job in the window start now.
 func (l *Lander) SetWidth(n int) {
 	l.verifyWidth.Store(int64(n))
 	select {
@@ -101,10 +102,21 @@ func (l *Lander) Run(ctx context.Context) error {
 	}
 	type ended struct {
 		job string
+		n   int
 		err error
+	}
+	// voided: an attempt given up with no verdict, which never gets one. The job runs
+	// again as a new attempt once it may: a speculative attempt that ended in an
+	// error, only as the head (the error may be the commit ahead's, review adversarial-0.1.0
+	// L3); one cut by a narrower width, once inside the window again (L4). Keyed by the
+	// attempt, so an invalidation or any new attempt voids the note.
+	type voided struct {
+		n         int
+		untilHead bool
 	}
 	running := map[string]attempt{} // job -> its verification in flight
 	deferred := map[string]string{} // job -> the commit ahead its speculative rebase could not use
+	void := map[string]voided{}
 	finished := make(chan ended, l.width())
 	kick := l.kick
 	var wg sync.WaitGroup
@@ -119,7 +131,10 @@ func (l *Lander) Run(ctx context.Context) error {
 				if errors.Is(e.err, engine.ErrBroken) {
 					return e.err
 				}
-				if e.err != nil && ctx.Err() == nil && !errors.Is(e.err, context.Canceled) { // canceled: invalidated
+				if errors.Is(e.err, errHeld) {
+					void[e.job] = voided{e.n, true}
+				}
+				if e.err != nil && ctx.Err() == nil && !errors.Is(e.err, context.Canceled) { // canceled: invalidated, or narrowed
 					l.log.Error("verification step failed; will retry", "job", e.job, "err", e.err)
 					l.noteFailing(ctx, e.job, queue.Verifying, e.err)
 				} else if e.err == nil {
@@ -131,6 +146,7 @@ func (l *Lander) Run(ctx context.Context) error {
 		}
 		var work []queue.Job
 		var heads map[string]string // job -> the commit it builds on: the job ahead's, or "" at the head
+		var unheld []string         // held jobs whose hold ended without a new attempt from Run (invalidated)
 		waitCtx, stop := context.WithCancel(ctx)
 		go func() {
 			select {
@@ -141,9 +157,26 @@ func (l *Lander) Run(ctx context.Context) error {
 		}()
 		err := l.eng.Await(waitCtx, "queue", func(s *engine.State, _ time.Time) bool {
 			work, heads = nil, map[string]string{}
-			for id, a := range running { // invalidated, rebased or ended under it: stop the container
-				if j := s.Queue.Jobs[id]; j.State != queue.Verifying || j.Attempt != a.n {
+			for id, a := range running {
+				switch j := s.Queue.Jobs[id]; {
+				case j.State != queue.Verifying || j.Attempt != a.n: // invalidated, rebased or ended under it: stop the container
 					a.cancel()
+				case slices.Index(s.Queue.Lane, id) >= l.width(): // narrowed: outside the window now (L4)
+					a.cancel()
+					void[id] = voided{a.n, false}
+				}
+			}
+			for id, v := range void { // notes on attempts that are over, and on jobs that left the lane
+				if j := s.Queue.Jobs[id]; j.State != queue.Verifying || j.Attempt != v.n {
+					delete(void, id)
+					if v.untilHead && !j.State.Terminal() { // invalidated while held: the hold is over
+						unheld = append(unheld, id)
+					}
+				}
+			}
+			for id := range deferred {
+				if s.Queue.Jobs[id].State.Terminal() {
+					delete(deferred, id)
 				}
 			}
 			for _, j := range s.Queue.Ready(l.width()) {
@@ -151,9 +184,12 @@ func (l *Lander) Run(ctx context.Context) error {
 					heads[j.ID] = s.Queue.Jobs[s.Queue.Lane[pos-1]].Rebased
 				}
 				_, busy := running[j.ID]
+				behind := heads[j.ID] != ""
 				switch {
-				case j.State == queue.Verifying && (busy || len(running) >= l.width()): // a slot frees with a kick
-				case j.State == queue.Checked && heads[j.ID] != "" && deferred[j.ID] == heads[j.ID]:
+				case j.State == queue.Verifying && busy:
+				case j.State == queue.Verifying && behind && void[j.ID].untilHead: // held until it is the head (L3)
+				case j.State == queue.Verifying && behind && len(running) >= l.width(): // a slot frees with a kick; the head never waits (L4)
+				case j.State == queue.Checked && behind && deferred[j.ID] == heads[j.ID]:
 				default:
 					work = append(work, j)
 				}
@@ -161,6 +197,9 @@ func (l *Lander) Run(ctx context.Context) error {
 			return len(work) > 0
 		})
 		stop()
+		for _, id := range unheld { // its failing-step record goes; a failure from here on is a new one
+			l.noteRecovered(ctx, id, queue.Verifying)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil // ctx ended: every job is exactly where the log says, for recover to pick up
@@ -170,14 +209,21 @@ func (l *Lander) Run(ctx context.Context) error {
 		for _, j := range work {
 			var err error
 			if j.State == queue.Verifying {
-				if len(running) >= l.width() {
+				if heads[j.ID] != "" && len(running) >= l.width() {
 					continue
 				}
-				moved := false
-				if heads[j.ID] == "" { // the head: trunk may have moved under it
+				moved, renewed := false, false
+				if v, ok := void[j.ID]; ok && v.n == j.Attempt { // a new attempt replaces the one given up
+					if v.untilHead { // the hold is over: closing its record lets a failure at the head go on record
+						l.noteRecovered(ctx, j.ID, queue.Verifying)
+					}
+					if renewed, err = true, l.do(ctx, queue.StartVerify{Job: j.ID, Width: l.width()}); err == nil {
+						delete(void, j.ID)
+					}
+				} else if heads[j.ID] == "" { // the head: trunk may have moved under it
 					moved, err = l.headMoved(ctx, j)
 				}
-				if err == nil && !moved {
+				if err == nil && !moved && !renewed {
 					actx, cancel := context.WithCancel(ctx)
 					running[j.ID] = attempt{j.Attempt, cancel}
 					wg.Add(1)
@@ -185,7 +231,7 @@ func (l *Lander) Run(ctx context.Context) error {
 						defer wg.Done()
 						defer cancel()
 						select {
-						case finished <- ended{j.ID, l.attempt(actx, j, heads[j.ID] != "")}:
+						case finished <- ended{j.ID, j.Attempt, l.attempt(actx, j, heads[j.ID] != "")}:
 						case <-done:
 						}
 						select {
@@ -240,8 +286,9 @@ func (l *Lander) Recover(ctx context.Context) error {
 		return err
 	}
 	if err := l.verifier.KillOrphans(ctx); err != nil {
-		// No Docker at all is not fatal until a job needs it, and then the
-		// job says so as verifier_error.
+		// No Docker at all is not fatal until a job needs it. Then the dependency
+		// build fails at the head, which the lane retries with the failure on record
+		// (attempt), or the container does, which rejects the job as verifier_error.
 		l.log.Warn("could not check for orphan verifier containers", "err", err)
 	}
 	var j queue.Job
@@ -577,9 +624,22 @@ func (l *Lander) headMoved(ctx context.Context, j queue.Job) (bool, error) {
 	return true, l.movedUnder(ctx, j)
 }
 
+// errHeld ends a speculative attempt that gave no verdict: Run starts a new attempt
+// once the job is the head.
+var errHeld = errors.New("held until it is the head of the lane, then verified again")
+
 // attempt runs one verification and reports it. It touches no git state, so the lane
 // runs several at once. A speculative one (behind the head) has the job ahead's
 // commit as its trunk, and that job's own full-suite result as its baseline.
+//
+// Two outcomes are not the candidate's to answer for, and are not reported as a
+// verdict. Behind the head, a Go error or a verdict of error may be about the
+// commit ahead, which no gate has passed (review adversarial-0.1.0 L3): the attempt
+// returns errHeld, which the log records as a failing step, and the job is verified
+// again as the head (or invalidated, if the job ahead does not land). At the head, a
+// failed dependency build is trunk's: the attempt waits the retry interval and
+// returns the error, so the lane retries with the failure on record instead of
+// rejecting every job in turn (L6, after a human approved a dependency change).
 func (l *Lander) attempt(ctx context.Context, j queue.Job, speculative bool) error {
 	q := verify.Request{Job: j.ID, Attempt: j.Attempt, Trunk: j.Base, Candidate: j.Rebased, Speculative: speculative}
 	var ahead string
@@ -602,9 +662,24 @@ func (l *Lander) attempt(ctx context.Context, j queue.Job, speculative bool) err
 		v, err = l.verifier.Verify(ctx, q)
 	}
 	if ctx.Err() != nil {
-		return ctx.Err() // stopping, or invalidated: this attempt is void and a later one replaces it
+		return ctx.Err() // stopping, invalidated or narrowed: this attempt is void and a later one replaces it
 	}
-	if err != nil {
+	switch {
+	case speculative && (err != nil || v.Verdict == queue.VerdictError):
+		if err == nil {
+			err = errors.New(v.Summary)
+		}
+		return fmt.Errorf("%w: the verification on %s, the job ahead's commit that no gate has passed yet, gave no verdict: %w", errHeld, j.Base, err)
+	case errors.Is(err, verify.ErrDepsBuild):
+		select {
+		case <-time.After(l.retry):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return fmt.Errorf("trunk %s: no job can be verified until its dependency build works; the lane retries every %s. "+
+			"If trunk's dependency files are at fault, a human pushes the repair to trunk.git and runs `fleet queue resume --accept-trunk`; "+
+			"otherwise the build's own needs (Docker, network, disk) are: %w", j.Base, l.retry, err)
+	case err != nil:
 		v = queue.Verdict{Verdict: queue.VerdictError, Summary: err.Error()}
 	}
 	return l.do(ctx, queue.VerifyDone{Job: j.ID, Attempt: j.Attempt, Verdict: v})

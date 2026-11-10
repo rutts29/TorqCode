@@ -791,7 +791,7 @@ func (s *Server) digest(ctx context.Context, since *int64) (map[string]any, int,
 	entries := make([]digestEntry, 0, len(d.Entries))
 	for _, e := range d.Entries {
 		files, leftOut := clipFiles(e.Files)
-		entries = append(entries, digestEntry{AgentWritten: true, SHA: e.SHA, Agent: e.Agent, Goal: quote(e.Goal.Text), Files: files, FilesLeftOut: leftOut, Checks: clipChecks(e.Checks)})
+		entries = append(entries, digestEntry{AgentWritten: true, SHA: e.SHA, Agent: e.Agent, Goal: quote(e.Goal.Text), Files: files, FilesLeftOut: leftOut + e.FilesOmitted, Checks: clipChecks(e.Checks)})
 	}
 	// A reply holds what fits; the cursor then stops at the last entry sent, so the
 	// next call starts with the first one left out and nothing is skipped.

@@ -217,12 +217,41 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 		return queue.Verdict{}, fmt.Errorf("verifier output is not a result: %w", jerr)
 	}
 	r.keep(q, raw)
-	run.Verdict = res.Verdict
+	v := res.summary()
+	if files := depsChange(trunkTree, candTree); len(files) > 0 {
+		v = dependencyBuildChanged(v, files, q.Trunk)
+	}
+	run.Verdict = v.Verdict
 	if handoff != "" && res.Baseline != nil {
 		run.Baseline = "handoff unavailable: computed" // the job ahead left no result: the suite ran twice
 	}
 	run.NextBaseline = r.offerNext(q, raw, trunkTree, candTree)
-	return res.summary(), nil
+	return v, nil
+}
+
+// DependencyBuildChanged is fleetd's reason code for a candidate that changes what
+// the dependency build reads (verifier/README.md).
+const DependencyBuildChanged = "dependency_build_changed"
+
+// dependencyBuildChanged makes a verdict that would land into a human step, as
+// submodule changes are: the suite ran on the dependencies of trunk (the tree it
+// was verified on), so nothing tested the ones the candidate asks for, and a
+// change that breaks their build would land and then stop every later
+// verification (review adversarial-0.1.0 L6). A fail or an error stays as it is: it
+// does not land anyway, and a flaky fail keeps its retry.
+func dependencyBuildChanged(v queue.Verdict, files []string, trunk string) queue.Verdict {
+	if v.Verdict != queue.VerdictPass && v.Verdict != queue.VerdictNeedsHuman {
+		return v
+	}
+	note := DependencyBuildChanged + ": " + strings.Join(files, ", ") + ": the candidate changes what the dependency build reads; " +
+		"this verification ran on the dependencies of " + trunk + ", and the ones the candidate asks for were not built or tested. " +
+		"A human decides: approving lands it, and the next verification builds /deps from the new files"
+	v.Verdict, v.Codes = queue.VerdictNeedsHuman, append(v.Codes, DependencyBuildChanged)
+	v.Summary = strings.TrimPrefix(v.Summary+"; "+note, "; ")
+	for _, f := range files {
+		v.Failing = append(v.Failing, queue.FailingTest{ID: f, Message: "dependency input changed: built and tested only after a human approves"})
+	}
+	return v
 }
 
 // handOff writes the baseline of q.Trunk, a commit verifying ahead of q, into dest
@@ -234,16 +263,28 @@ func (r *Runner) handOff(ctx context.Context, q Request, dest string) {
 	if q.HandOff == nil || q.HandOff(ctx) != nil {
 		return // invalidated or stopping: the container is being removed
 	}
-	doc := []byte(`{"unavailable": "the verification of ` + q.Trunk + ` left no full-suite result"}`)
-	for _, src := range []string{filepath.Join(r.pendingDir(), q.Trunk+".json"), filepath.Join(r.baselineDir(), q.Trunk+".json")} {
-		if b, err := os.ReadFile(src); err == nil {
-			doc = b
-			break
-		}
-	}
-	if err := writeAtomic(dest, doc); err != nil {
+	if err := writeAtomic(dest, r.handedOff(ctx, q.Trunk)); err != nil {
 		r.log.Warn("hand off baseline", "job", q.Job, "err", err)
 	}
+}
+
+// handedOff is the baseline sha gets if it lands: its pending result through the
+// store's guard, or its stored baseline if a landing promoted it in the meantime.
+// Under r.store, pending first: PromoteBaseline writes the stored file before it
+// removes the pending one, so one of the two is always there to read.
+func (r *Runner) handedOff(ctx context.Context, sha string) []byte {
+	r.store.Lock()
+	defer r.store.Unlock()
+	if b, err := os.ReadFile(filepath.Join(r.pendingDir(), sha+".json")); err == nil {
+		g, err := r.guarded(ctx, sha, b, false)
+		if err == nil {
+			return g
+		}
+		r.log.Warn("hand off baseline: the store's guard failed; the checker computes the baseline itself", "sha", sha, "err", err)
+	} else if b, err := os.ReadFile(filepath.Join(r.baselineDir(), sha+".json")); err == nil {
+		return b
+	}
+	return []byte(`{"unavailable": "the verification of ` + sha + ` left no full-suite result"}`)
 }
 
 // The baseline cache holds one full-suite result per trunk SHA, as the checker's
@@ -279,12 +320,7 @@ func (r *Runner) offerNext(q Request, raw []byte, trunkTree, candTree string) st
 	if res.Skipped != "" || json.Unmarshal(res.Next, &doc) != nil || len(doc.Outcomes) == 0 || !doc.Finished {
 		return "skipped: " + cmp.Or(res.Skipped, "no complete result")
 	}
-	tk, err := depsKey(trunkTree)
-	ck, cerr := depsKey(candTree)
-	if err = errors.Join(err, cerr); err != nil {
-		return "skipped: " + err.Error()
-	}
-	if tk != ck {
+	if len(depsChange(trunkTree, candTree)) > 0 {
 		return "skipped: the candidate changes the dependency build"
 	}
 	if err := writeAtomic(filepath.Join(r.pendingDir(), q.Candidate+".json"), res.Next); err != nil {
@@ -348,27 +384,44 @@ type carriedRun struct {
 func (r *Runner) storeBaseline(ctx context.Context, sha string, doc []byte) ([]byte, error) {
 	r.store.Lock()
 	defer r.store.Unlock()
-	if prevSHA, prev := r.previousBaseline(ctx, sha); prev != nil {
-		var p, cur baselineDoc
-		if err := errors.Join(json.Unmarshal(prev, &p), json.Unmarshal(doc, &cur)); err != nil {
-			return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
+	doc, err := r.guarded(ctx, sha, doc, true)
+	if err != nil {
+		return nil, err
+	}
+	return doc, writeAtomic(filepath.Join(r.baselineDir(), sha+".json"), doc)
+}
+
+// guarded is the document storeBaseline would write as sha's baseline: doc after the
+// never-shrink comparison above. The hand-off passes a pending result through it,
+// so a job verifying behind sha is held to the very baseline sha gets if it lands
+// (review adversarial-0.1.0 L5). logged: say what it drops and carries (the store does;
+// a hand-off would say it twice). The caller holds r.store.
+func (r *Runner) guarded(ctx context.Context, sha string, doc []byte, logged bool) ([]byte, error) {
+	prevSHA, prev := r.previousBaseline(ctx, sha)
+	if prev == nil {
+		return doc, nil
+	}
+	var p, cur baselineDoc
+	if err := errors.Join(json.Unmarshal(prev, &p), json.Unmarshal(doc, &cur)); err != nil {
+		return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
+	}
+	removed, lost, err := r.losses(ctx, sha, p, cur)
+	if err != nil {
+		return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
+	}
+	if len(removed) > 0 && logged {
+		r.log.Warn("baseline drops tests that trunk no longer has", "sha", sha, "previous", prevSHA, "tests", removed)
+	}
+	if len(lost) > 0 {
+		if doc, err = carry(doc, sha, p, cur, lost); err != nil {
+			return nil, err
 		}
-		removed, lost, err := r.losses(ctx, sha, p, cur)
-		if err != nil {
-			return nil, fmt.Errorf("compare baseline of %s with %s: %w", sha, prevSHA, err)
-		}
-		if len(removed) > 0 {
-			r.log.Warn("baseline drops tests that trunk no longer has", "sha", sha, "previous", prevSHA, "tests", removed)
-		}
-		if len(lost) > 0 {
-			if doc, err = carry(doc, sha, p, cur, lost); err != nil {
-				return nil, err
-			}
+		if logged {
 			r.log.Warn("baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass",
 				"sha", sha, "previous", prevSHA, "tests", lost)
 		}
 	}
-	return doc, writeAtomic(filepath.Join(r.baselineDir(), sha+".json"), doc)
+	return doc, nil
 }
 
 // previousBaseline is the newest stored baseline of a first-parent ancestor of sha,
@@ -648,14 +701,31 @@ func readable(root string) error {
 	})
 }
 
-// ensureDeps builds /deps once per trunk lockfile. Only this step has network;
-// candidate code never runs here and only trunk's files are read.
+// ErrDepsBuild marks a failure to build /deps from the tree a verification calls
+// trunk. Nothing in it is the candidate's: the lander does not reject a job for it.
+var ErrDepsBuild = errors.New("the dependency build failed")
+
+// depsInputs are the files /deps is built from, as the dependency build reads them.
+var depsInputs = []string{"poetry.lock", "pyproject.toml"}
+
+// ensureDeps builds /deps once per set of dependency inputs (depsKey). Only this
+// step has network, and candidate code never runs here. The tree is the one the
+// verification calls trunk: trunk itself at the head, and behind the head (width
+// above 1) the commit of the job ahead, which no gate has passed yet. So its files
+// are read as an agent wrote them: a symlinked input is refused here, since the
+// build would follow it (on the host, or inside the build's container, where a
+// link to /dev/zero is read without end).
 func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, error) {
 	r.deps.Lock() // two verifications on a cold cache build it once
 	defer r.deps.Unlock()
 	key, err := depsKey(trunkTree)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrDepsBuild, err)
+	}
+	for _, f := range depsInputs {
+		if info, err := os.Lstat(filepath.Join(trunkTree, f)); err == nil && !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%w: %s is not a regular file (%s)", ErrDepsBuild, f, info.Mode().Type())
+		}
 	}
 	cache := filepath.Join(r.dir, "cache", "deps")
 	dest := filepath.Join(cache, key)
@@ -674,7 +744,13 @@ func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, erro
 	cmd := exec.CommandContext(ctx, filepath.Join(r.cfg.VerifierDir, "build-deps.sh"), trunkTree, tmp)
 	cmd.Env = append(os.Environ(), "FLEET_VERIFIER_TAG="+r.cfg.Tag)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build-deps: %w: %s", err, tail(out))
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		// The error goes into a failing step's record, which keeps 500 runes: the last
+		// lines (a traceback ends with the exception); the log keeps the tail.
+		r.log.Warn("dependency build failed", "tree", trunkTree, "output", tail(out))
+		return "", fmt.Errorf("%w: build-deps: %w: %s", ErrDepsBuild, err, lastLines(out, 2))
 	}
 	if err := readable(tmp); err != nil {
 		return "", err
@@ -685,17 +761,70 @@ func (r *Runner) ensureDeps(ctx context.Context, trunkTree string) (string, erro
 	return dest, nil
 }
 
-// depsKey names the dependency build a tree needs: the files it is built from.
+// maxDepsInput bounds one dependency input read on the host. Real lockfiles are
+// well under it (Rich's poetry.lock is about 150 KB); a larger file is refused.
+const maxDepsInput = 16 << 20
+
+// depsKey names the dependency build a tree needs: the files it is built from. A
+// regular file counts as its bytes, exactly as before, so keys already in
+// cache/deps stay valid.
 func depsKey(tree string) (string, error) {
 	h := sha256.New()
-	for _, f := range []string{"poetry.lock", "pyproject.toml"} {
-		b, err := os.ReadFile(filepath.Join(tree, f))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, f := range depsInputs {
+		if err := hashInput(h, tree, f); err != nil {
 			return "", err
 		}
-		h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// hashInput writes one dependency input of tree to h. It runs on the host, on trees
+// an agent wrote (review adversarial-0.1.0 L1), so it follows no link: a symlink counts
+// as its target's text, anything else that is not a regular file (a directory, a
+// gitlink) is refused, a read stops at maxDepsInput, and a missing file writes nothing.
+func hashInput(h io.Writer, tree, f string) error {
+	p := filepath.Join(tree, f)
+	info, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, err := os.Readlink(p)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(h, "\x00symlink %s -> %s\x00", f, target)
+		return err
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file (%s)", f, info.Mode().Type())
+	}
+	file, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(h, io.LimitReader(file, maxDepsInput+1))
+	if err = errors.Join(err, file.Close()); err == nil && n > maxDepsInput {
+		err = fmt.Errorf("%s is larger than %d bytes", f, maxDepsInput)
+	}
+	return err
+}
+
+// depsChange lists the dependency inputs the candidate changes (or makes
+// unreadable): its suite ran on the dependencies of the tree it was verified on,
+// and the ones it asks for were never built or tested (review adversarial-0.1.0 L6).
+// File by file, so it never misses a change two concatenated inputs would hide.
+func depsChange(trunkTree, candTree string) []string {
+	var files []string
+	for _, f := range depsInputs {
+		a, b := sha256.New(), sha256.New()
+		aerr, berr := hashInput(a, trunkTree, f), hashInput(b, candTree, f)
+		if aerr != nil || berr != nil || !bytes.Equal(a.Sum(nil), b.Sum(nil)) {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 // ensureBaseline returns trunk's baseline. Usually the landing that made this
@@ -937,6 +1066,17 @@ func (r *Runner) keep(q Request, raw []byte) {
 	if err != nil {
 		r.log.Warn("keep verifier result", "err", err)
 	}
+}
+
+// lastLines is the last n non-empty lines of b, joined with " | ", at most 300 bytes.
+func lastLines(b []byte, n int) string {
+	lines := strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' })
+	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "" })
+	out := strings.Join(lines[max(len(lines)-n, 0):], " | ")
+	if len(out) > 300 {
+		out = strings.ToValidUTF8(out[len(out)-300:], "")
+	}
+	return out
 }
 
 func tail(b []byte) string {

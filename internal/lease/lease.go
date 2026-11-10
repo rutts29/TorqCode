@@ -548,10 +548,13 @@ func normalize(p string) (string, error) {
 	return c, nil
 }
 
-// IsHot reports whether a requested pattern or changed path names a hot file.
+// IsHot reports whether a requested pattern or changed path names a hot file. A
+// plain entry is one file and names only itself: Covers would also take it as a
+// directory, and then a directory named like a hot file would carry any files past
+// the fence (review adversarial-0.1.0 L7). A glob entry matches by pattern.
 func (p Policy) IsHot(pat string) bool {
 	for _, h := range p.HotFiles {
-		if pat == h || (!isGlob(pat) && Covers(h, pat)) {
+		if pat == h || (isGlob(h) && !isGlob(pat) && Covers(h, pat)) {
 			return true
 		}
 	}

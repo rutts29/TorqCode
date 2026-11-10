@@ -1,0 +1,76 @@
+
+== 0. machine, build
+2026-11-10T09:08:54Z
+commit 7971a63 + the lane-review fixes (uncommitted); 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2976        1868          22        3234        4769
+3.96 12.20 29.57 2/461 699705
+   ok: built fleet 66be207ef07a  fleetd 8d536aa4c0e3  
+
+== fleet A: stub verifier (verifier_command), verify_width 2, daemon_retry 2s
+   ok: fleetd up (pid 699901); agents a1, a2
+
+== L7. A directory named like the hot file CHANGELOG.md: out of lease. A real CHANGELOG.md edit still lands
+   land submit (exit 2): {  "denial": {    "reason": "out_of_lease",    "agent": "a1",    "lease_id": "L1",    "paths": [      "CHANGELOG.md/deep/conftest.py",      "CHANGELOG.md/payload.py"    ]  }}
+   ok: land_submit refuses it out_of_lease, naming CHANGELOG.md/payload.py and CHANGELOG.md/deep/conftest.py (the same Policy.Outside as both fences)
+   ok: trunk has no CHANGELOG.md/ directory (blob)
+   ok: a real CHANGELOG.md edit under a lease on rich/_ratio.py lands (J1)
+   ok: trunk's CHANGELOG.md holds the entry
+
+== L8. One landing of 1,500 generated files of 40 functions each: the digest entry is capped
+   ok: J2 landed
+   digest entry: {"files":50,"files_omitted":1450,"first":{"path":"gen/module_0000.py","symbols":25,"symbols_omitted":15},"bytes":34087}
+   ok: 50 files listed, 1,450 counted as left out
+   ok: each file lists 25 symbols and counts 15 left out
+   ok: the entry is under 64 KB of JSON (3.1 MB in the review)
+
+== L3. An error behind the head does not reject the job: it is held, and verified again
+   J4: {"state":"verifying","attempt":1,"failing":"held until it is the head of the lane, then verified again: the verification on 1feb59e051def7622c65204ee50b70a681d53435, the job ahead's commit that no gate has passed yet, gave no verdict: verifier command output is no","rejection":null}
+   ok: J4 is verifying, not rejected; the failing step says it is held
+   ok: J3 (ahead) is still verifying with no verdict
+   ok: no rerun of J4 while it is behind (no hot loop) (1)
+   ok: J3 is rejected (vacuous_test)
+   ok: J4 is verified again on trunk and lands; its failing-step record is closed
+   J4 events: ["job_submitted","job_checked","job_rebased","job_verify_started","job_step_failing","job_verify_invalidated","job_step_recovered","job_rebased","job_verify_started","job_verify_result","job_landing","job_landed"]
+   ok: the log holds job_step_failing for the hold and job_verify_invalidated when J3 was rejected
+
+== L4. verify_width 2 -> 1 while the head needs its retry: the retry starts at once
+   ok: J5 (head) and J6 (behind, waiting) are both verifying at width 2
+   ok: fleet reload applies verify_width 2 -> 1
+   J5 attempt 2 started .120062200 s after its first attempt was told to fail (the review: never, until the job behind gave up after verify_timeout)
+   ok: the head's retry started within seconds (.120062200 s)
+   ok: J6 landed as a new attempt after J5, on its commit
+   ok: fleet A stopped
+
+== fleet B: the real verify.Runner; a fake docker on fleetd's PATH (prints a pass); build-deps.sh runs reqs._roots
+   ok: fleetd up (pid 701069), PATH starts with the fake docker; agents b1, b2
+   fleetd's memory at start: VmRSS:	 15104 kB
+
+== L1. A poetry.lock committed as a symlink to /dev/zero: fleetd reads no host file and its memory stays flat
+   ok: the candidate's poetry.lock is a symlink in git (mode 120000) (120000)
+   J1: {"state":"needs_human","verdict":{"verdict":"needs_human","codes":["dependency_build_changed"],"failing":["poetry.lock"]}}
+   ok: J1 gets a verdict: needs_human, dependency_build_changed, naming poetry.lock
+   fleetd's peak RSS (VmHWM) after the verification: 18136 kB
+   ok: fleetd's peak RSS stayed under 200 MB (18136 kB); the review's depsKey passed 200 MB of heap in 0.5 s
+   ok: a human rejects J1
+
+== L6. A pyproject.toml that breaks the dependency build: parked for a human, nothing lands without one
+   the candidate's pyproject.toml: valid TOML; reqs._roots raises AttributeError: 'str' object has no attribute 'items'
+   J2: {"state":"needs_human","codes":["dependency_build_changed"],"summary":"dependency_build_changed: pyproject.toml: the candidate changes what the dependency build reads; this verification ran on the dependencies of 9d8f9a372cc5916fd4781fec207ced7ddac2f08f, and the ones the candidate asks for were not built or tested. A human decide"}
+   ok: J2 is needs_human with dependency_build_changed, naming pyproject.toml
+   ok: nothing landed: trunk is where it was (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+   ok: trunk still has not moved while J2 waits for a human (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
+
+== L6 after approval: trunk's dependency build fails; the lane rejects nothing and says why
+   ok: a human approves J2; it lands (trunk's dependencies are now the ones the build cannot use)
+   J3: {"state":"verifying","attempt":1,"failing":"trunk f5cc10b25a63d419af1dbd3777b26b76a62484f4: no job can be verified until its dependency build works; the lane retries every 5s. If trunk's dependency files are at fault, a human pushes the repair to trunk.git and runs `fleet queue resume --accept-trunk`; otherwise the build's own needs (Docker, "}
+   ok: J3 (the head) is verifying, not rejected; the failing step names trunk's dependency build
+   dependency builds in 6 s (the lander retries a failed step every 5 s): 2
+   ok: the lane retries the build every 5 s, no hot loop, and rejects nothing
+   ok: one job_step_failing on record for J3's head failure, not one per retry (1)
+   ok: fleetd puts the push on record and pauses the lane (health: trunk_moved)
+   ok: a human pushes the repair to trunk.git and runs fleet queue resume --accept-trunk
+   ok: J3 lands on the repaired trunk
+   ok: fleet B stopped
+
+== ALL ASSERTIONS PASSED (37 checks)

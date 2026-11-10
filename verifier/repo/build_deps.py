@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -64,6 +65,23 @@ def venv_shell(out):
         f.write(f"home = /usr/local/bin\ninclude-system-site-packages = false\nversion = {IMAGE_PYTHON}\n")
 
 
+def tree_file(tree, rel):
+    """The path of a regular file of TREE, refusing anything a link could point elsewhere. TREE is an export of a
+    commit an agent wrote (behind the head, one no gate has passed yet), and this runs on the host: a symlink as the
+    file or as any directory on its way would copy a host file into /deps (review adversarial-0.1.0 L2)."""
+    path = os.path.join(tree, rel)
+    parts = os.path.normpath(rel).split(os.sep)
+    if os.path.isabs(rel) or ".." in parts:
+        sys.exit(f"build_deps: {rel} is not a path inside the tree")
+    for i in range(1, len(parts) + 1):
+        st = os.lstat(os.path.join(tree, *parts[:i]))
+        if stat.S_ISLNK(st.st_mode):
+            sys.exit(f"build_deps: {os.path.join(*parts[:i])} is a symbolic link; refusing to read it from the tree")
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        sys.exit(f"build_deps: {rel} is not a regular file")
+    return path
+
+
 def main(tree, out, overlay_path):
     with open(overlay_path) as f:
         overlay = json.load(f)
@@ -75,7 +93,7 @@ def main(tree, out, overlay_path):
     subprocess.run(["cp", "-a", f"{site}/.", out], check=True)
     venv_shell(out)
     workdir = overlay.get("workdir", ".")
-    shutil.copyfile(os.path.join(tree, workdir, "pyproject.toml"), os.path.join(out, CONFIG_NAME))
+    shutil.copyfile(tree_file(tree, os.path.join(workdir, "pyproject.toml")), os.path.join(out, CONFIG_NAME))
     spec = {
         "workdir": workdir, "git_trees": True,
         "env": {**overlay["env"], "FLEET_CHILD_PYTHON": f"/deps/{VENV}/bin/python", "PATH": f"/deps/{VENV}/bin:/usr/local/bin:/usr/bin:/bin"},

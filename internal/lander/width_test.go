@@ -12,7 +12,9 @@ import (
 )
 
 // A lane started at width 1 lets the job behind the head verify once the width is
-// raised, and lowering it again cancels neither running verification.
+// raised. Lowering it again cancels the verification now outside the window, so the
+// head never waits behind it (review adversarial-0.1.0 L4); that job runs again as a new
+// attempt once it is the head.
 func TestWidthChangesLive(t *testing.T) {
 	e := newEnv(t)
 	e.width = 1
@@ -24,9 +26,11 @@ func TestWidthChangesLive(t *testing.T) {
 		started <- q.Job
 		if q.Job == j1 {
 			<-release
-		} else if err := q.HandOff(ctx); err != nil { // J2 waits for J1's pass, as the real verifier does
-			cancelled <- q.Job
-			return queue.Verdict{}, err
+		} else if q.Speculative { // J2 behind J1 waits for J1's pass, as the real verifier does
+			if err := q.HandOff(ctx); err != nil {
+				cancelled <- q.Job
+				return queue.Verdict{}, err
+			}
 		}
 		if ctx.Err() != nil {
 			cancelled <- q.Job
@@ -60,14 +64,22 @@ func TestWidthChangesLive(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("widened to 2: the job behind the head did not start")
 	}
-	l.SetWidth(1) // both are running: neither is cancelled
+	l.SetWidth(1) // J2 is outside the window now: its verification is cancelled, the head's runs on
+	select {
+	case got := <-cancelled:
+		if got != j2 {
+			t.Fatalf("narrowing cancelled %s", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("narrowing did not cancel the verification outside the window")
+	}
 	close(release)
-	if a, b := e.settled(j1), e.settled(j2); a.State != queue.Landed || b.State != queue.Landed {
-		t.Fatalf("%s %s, %s %s", j1, a.State, j2, b.State)
+	if a, b := e.settled(j1), e.settled(j2); a.State != queue.Landed || b.State != queue.Landed || b.Attempt != 2 {
+		t.Fatalf("%s %s, %s %s at attempt %d", j1, a.State, j2, b.State, b.Attempt)
 	}
 	select {
 	case got := <-cancelled:
-		t.Fatalf("narrowing cancelled %s", got)
+		t.Fatalf("%s was cancelled again", got)
 	default:
 	}
 }

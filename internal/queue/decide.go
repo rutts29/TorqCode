@@ -95,6 +95,33 @@ type FileChange struct {
 	OldPath string   `json:"old_path,omitempty"` // rename only
 	Status  string   `json:"status"`             // add, modify, delete, rename
 	Symbols []string `json:"symbols,omitempty"`  // top-level Python def/class touched
+	// SymbolsOmitted counts the symbols past MaxDigestSymbols that the entry leaves out.
+	SymbolsOmitted int `json:"symbols_omitted,omitempty"`
+}
+
+// One landing's digest entry goes whole into every other agent's next trunk_digest
+// and lease grant, so it is bounded where it is built (review adversarial-0.1.0 L8). The
+// 146 landings of the pilot logs changed at most 6 files and touched at most 20
+// symbols in one file (p99 14): these bounds leave every real landing whole and cut a
+// generated one to about 50 paths and 1,250 names.
+const (
+	MaxDigestFiles   = 50
+	MaxDigestSymbols = 25
+)
+
+// capFiles is files within the bounds above, and how many files it leaves out. A
+// list within them is returned as it came.
+func capFiles(files []FileChange) ([]FileChange, int) {
+	if len(files) <= MaxDigestFiles && !slices.ContainsFunc(files, func(f FileChange) bool { return len(f.Symbols) > MaxDigestSymbols }) {
+		return files, 0
+	}
+	out := slices.Clone(files[:min(len(files), MaxDigestFiles)])
+	for i, f := range out {
+		if len(f.Symbols) > MaxDigestSymbols {
+			out[i].Symbols, out[i].SymbolsOmitted = slices.Clone(f.Symbols[:MaxDigestSymbols]), len(f.Symbols)-MaxDigestSymbols
+		}
+	}
+	return out, len(files) - len(out)
 }
 
 // AgentText marks a string as written by an agent, so a reader treats it as
@@ -112,9 +139,10 @@ type Digest struct {
 	Agent   string `json:"agent"`
 	Commits int    `json:"commits,omitempty"` // candidate commits squashed into SHA, the one commit that landed
 
-	Files  []FileChange  `json:"files"`
-	Goal   AgentText     `json:"goal"`
-	Checks []lease.Check `json:"checks,omitempty"`
+	Files        []FileChange  `json:"files"`
+	FilesOmitted int           `json:"files_omitted,omitempty"` // changed files past MaxDigestFiles, not listed
+	Goal         AgentText     `json:"goal"`
+	Checks       []lease.Check `json:"checks,omitempty"`
 }
 
 // CandidateTrailer, in a landing commit's message, names the commit it was squashed
@@ -338,8 +366,9 @@ func (s *State) decide(cmd Command, leases *lease.State, at time.Time) ([]Event,
 			return nil, fmt.Errorf("%w: job %s moved trunk from %s, the log's trunk is %s", ErrTrunkMoved, j.ID, j.Old, s.Trunk)
 		}
 		l := leases.Leases[j.LeaseID]
-		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Commits: j.Commits, Files: c.Files, Checks: l.Checks,
-			Goal: AgentText{AgentWritten: true, Text: truncate(l.Goal, MaxGoalRunes)}}
+		files, omitted := capFiles(c.Files)
+		e.Type, e.Digest = JobLanded, &Digest{Job: j.ID, SHA: j.New, Agent: j.Agent, Commits: j.Commits, Files: files, FilesOmitted: omitted,
+			Checks: l.Checks, Goal: AgentText{AgentWritten: true, Text: truncate(l.Goal, MaxGoalRunes)}}
 	case Reject:
 		return []Event{rejected(j, c.Rejection, at)}, nil
 	case Restart:
@@ -576,7 +605,10 @@ func staticCode(code string) bool {
 		"test_file_removed", "skip_added", "test_support_modified", "test_data_modified",
 		"verifier_tamper",   // the candidate edits what the verifier runs on: a rerun reads the same diff
 		"submodule_changed", // the lander reads it from the diff before any verifier runs (review A, F7)
-		"trunk_regression":  // a test trunk itself fails, kept required by fleetd (review A, F6): a rerun cannot fix trunk
+		// fleetd's, on a needs_human verdict (verifier/README.md): a rerun reads the same two trees. Listed so a
+		// fail that ever carries it is not retried; needs_human never reaches this rule.
+		"dependency_build_changed",
+		"trunk_regression": // a test trunk itself fails, kept required by fleetd (review A, F6): a rerun cannot fix trunk
 		return true
 	}
 	return false

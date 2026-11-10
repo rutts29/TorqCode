@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 var t0 = time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
@@ -332,6 +334,10 @@ func TestOutside(t *testing.T) {
 		{"a new file by glob", []string{"rich/new_x.py"}, []Lease{l1}, nil},
 		{"under a leased directory", []string{"docs/a/b.md"}, []Lease{l2}, nil},
 		{"a hot file needs no lease", []string{"CHANGELOG.md"}, nil, nil},
+		// review adversarial-0.1.0 L7: the file replaced by a directory of that name; the delete is hot, what is under it is not
+		{"a directory named like a hot file is not hot", []string{"CHANGELOG.md", "CHANGELOG.md/payload.py", "CHANGELOG.md/deep/conftest.py"},
+			[]Lease{l1}, []string{"CHANGELOG.md/payload.py", "CHANGELOG.md/deep/conftest.py"}},
+		{"a directory replaced by a hot file: its files still need a lease", []string{"CHANGELOG.md/old.md", "CHANGELOG.md"}, nil, []string{"CHANGELOG.md/old.md"}},
 		{"outside, in order", []string{"z.py", "rich/console.py", "a.py"}, []Lease{l1}, []string{"z.py", "a.py"}},
 		{"a sibling with a shared prefix is not covered", []string{"docs2/a.md"}, []Lease{l2}, []string{"docs2/a.md"}},
 		{"covered by the second lease", []string{"rich/console.py", "docs/x"}, []Lease{l1, l2}, nil},
@@ -349,6 +355,43 @@ func TestOutside(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestIsHotPlainEntryIsOneFile: a plain hot entry names only itself, as a path or as a
+// requested pattern; a glob entry matches by pattern (review adversarial-0.1.0 L7).
+func TestIsHotPlainEntryIsOneFile(t *testing.T) {
+	p := Policy{HotFiles: []string{"CHANGELOG.md", "docs/hot/**", "*.lock"}}
+	for path, want := range map[string]bool{
+		"CHANGELOG.md": true, "CHANGELOG.md/payload.py": false, "CHANGELOG.md/deep/conftest.py": false, "CHANGELOG.mdx": false,
+		"docs/CHANGELOG.md": false, "docs/hot/a.md": true, "docs/hot/x/y.md": true, "docs/hot": true /* doublestar: ** matches nothing too */, "uv.lock": true,
+		"docs/hot/**": true, "CHANGELOG.md/**": false,
+	} {
+		if got := p.IsHot(path); got != want {
+			t.Errorf("IsHot(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// TestIsHotProperty: for any plain entry, IsHot of a concrete path is equality; for a
+// glob entry it is the glob's match.
+func TestIsHotProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		h, err := normalize(genPattern(t, "h"))
+		if err != nil {
+			t.Skip()
+		}
+		p := genPath(t, "p")
+		if rapid.Bool().Draw(t, "under") && !isGlob(h) {
+			p = h + "/" + p // the shape of L7: a path under the hot entry's name
+		}
+		want := p == h
+		if isGlob(h) {
+			want = Covers(h, p)
+		}
+		if got := (Policy{HotFiles: []string{h}}).IsHot(p); got != want {
+			t.Fatalf("IsHot(%q) with hot entry %q = %v, want %v", p, h, got, want)
+		}
+	})
 }
 
 func TestOutOfLeaseReadsOnlyThisAgentsLiveLeases(t *testing.T) {
