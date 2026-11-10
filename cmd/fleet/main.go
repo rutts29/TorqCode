@@ -60,6 +60,8 @@ const usage = `usage: fleet <command> [flags]
   lease evict ID --reason R               take an active lease back; its holder is told on its next call (a human)
   agent revoke NAME                       end an agent's token now; its leases run out by TTL, its queued jobs stay (a human)
   gc [--apply] [--keep N] [--deps-age D]  landing refs, baselines and dependency caches nothing in the lane uses (a human; dry run by default)
+  baseline status                         tests trunk's baseline keeps as required although trunk fails them (a human)
+  baseline accept TEST... | --all --reason R   stop requiring them: trunk changed on purpose (a human; recorded in the log)
   health                                  liveness, last event id, lane and drain state (no token needed)
   export BRANCH [--remote R] [--force]    push trunk's main to refs/heads/BRANCH on your remote for a pull request (a human, on the host;
                                           never the remote's default branch: pushing to GitHub's main stays your decision, --force-default)
@@ -80,7 +82,7 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		return exitError
 	}
 	cmd, rest := args[0], args[1:]
-	if (cmd == "agent" || cmd == "lease" || cmd == "land" || cmd == "queue") && len(rest) > 0 {
+	if (cmd == "agent" || cmd == "lease" || cmd == "land" || cmd == "queue" || cmd == "baseline") && len(rest) > 0 {
 		cmd, rest = cmd+" "+rest[0], rest[1:]
 	}
 	// A warning on any reply reaches the agent's terminal, on stderr so --json output stays parseable.
@@ -151,6 +153,10 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.agentRevoke(rest)
 	case "gc":
 		err = c.gc(rest)
+	case "baseline status":
+		err = c.baselineStatus(rest)
+	case "baseline accept":
+		err = c.baselineAccept(rest)
 	case "health":
 		err = c.health(rest)
 	case "workspace", "sync":

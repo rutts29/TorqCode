@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rutts29/fleet/internal/engine"
@@ -50,17 +51,29 @@ type Lander struct {
 	// PauseBeforeCAS, when set, runs after the landing event is in the log and
 	// before the ref moves. It exists so a proof can kill -9 exactly there.
 	PauseBeforeCAS func(ctx context.Context)
-	// Width is how many verifications run at once (config verify_width): the head's,
-	// and up to Width-1 jobs behind it, each verified on the commit of the job ahead
-	// (docs/design/0.1.0-batched-verification.md). 0 or 1 is the serial lane.
-	Width int
+	// verifyWidth is how many verifications run at once (config verify_width, SetWidth): the
+	// head's, and up to width-1 jobs behind it, each verified on the commit of the job
+	// ahead (docs/design/0.1.0-batched-verification.md). 0 or 1 is the serial lane.
+	verifyWidth atomic.Int64
+	kick        chan struct{} // wakes Run to look at the lane again
 }
 
-func (l *Lander) width() int { return max(l.Width, 1) }
+func (l *Lander) width() int { return max(int(l.verifyWidth.Load()), 1) }
+
+// SetWidth changes the width live (config reload). Narrower cancels nothing: running
+// verifications finish, and no new one starts until fewer than n run. Wider lets the
+// next job in the window start now.
+func (l *Lander) SetWidth(n int) {
+	l.verifyWidth.Store(int64(n))
+	select {
+	case l.kick <- struct{}{}:
+	default:
+	}
+}
 
 // New returns a lander for the .fleet directory dir.
 func New(eng *engine.Engine, v Verifier, dir string, hot []HotFile, log *slog.Logger) *Lander {
-	return &Lander{eng: eng, verifier: v, dir: dir, trunk: TrunkRepo(dir), hot: hot, log: log, retry: 5 * time.Second}
+	return &Lander{eng: eng, verifier: v, dir: dir, trunk: TrunkRepo(dir), hot: hot, log: log, retry: 5 * time.Second, kick: make(chan struct{}, 1)}
 }
 
 // TrunkRepo is the handle for .fleet/trunk.git.
@@ -93,9 +106,11 @@ func (l *Lander) Run(ctx context.Context) error {
 	running := map[string]attempt{} // job -> its verification in flight
 	deferred := map[string]string{} // job -> the commit ahead its speculative rebase could not use
 	finished := make(chan ended, l.width())
-	kick := make(chan struct{}, 1)
+	kick := l.kick
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	done := make(chan struct{}) // closed before the Wait: a widened lane can outgrow finished
+	defer close(done)
 	for {
 		for drained := false; !drained; {
 			select {
@@ -169,7 +184,10 @@ func (l *Lander) Run(ctx context.Context) error {
 					go func() {
 						defer wg.Done()
 						defer cancel()
-						finished <- ended{j.ID, l.attempt(actx, j, heads[j.ID] != "")}
+						select {
+						case finished <- ended{j.ID, l.attempt(actx, j, heads[j.ID] != "")}:
+						case <-done:
+						}
 						select {
 						case kick <- struct{}{}:
 						default:

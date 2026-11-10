@@ -294,7 +294,7 @@ func (s *State) Apply(ev Event) error {
 		return s.move(ev.LeaseID, Active, ev.ExpiresAt)
 	case LeaseExpired:
 		return s.move(ev.LeaseID, Expired, time.Time{})
-	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed, Exported:
+	case LeaseDenied, EditChecked, WorkspaceCreated, WorkspaceDestroyed, Exported, BaselineAccepted:
 		// Nothing changes; the record is the point (the benchmark counts denials and edits).
 	case EditWarned, EditWarnCleared:
 		if ev.Warned == nil {

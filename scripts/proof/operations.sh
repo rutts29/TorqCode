@@ -280,7 +280,7 @@ step "3. E1: config reload. SIGHUP changes the lease wait cap, visible in the ne
 eq "lease_wait before" "$(body "$(api GET /v1/status -t "$(H)")" | jq -r .lease_wait)" "5m0s"
 python3 - "$D/config.json" <<'PY'
 import json, sys
-c = json.load(open(sys.argv[1])); c.update({"lease_wait": "3s", "verify_width": 2, "log_level": "debug"}); json.dump(c, open(sys.argv[1], "w"), indent=1)
+c = json.load(open(sys.argv[1])); c.update({"lease_wait": "3s", "verify_cpus": "3", "log_level": "debug"}); json.dump(c, open(sys.argv[1], "w"), indent=1)
 PY
 PID_BEFORE=$DPID
 kill -HUP "$DPID"
@@ -289,7 +289,7 @@ line=$(grep 'msg="config reloaded"' "$S/fleetd.log" | tail -1)
 note "fleetd.log: $line"
 has "the reload is logged with what changed" "$line" "lease_wait: 5m -> 3s"
 has "the log level changed live" "$line" "log_level:  -> debug"
-has "verify_width is reported as needing a restart, and left alone" "$line" "needs_restart=\"[verify_width: 0 -> 2]\""
+has "verify_cpus is reported as needing a restart, and left alone" "$line" "needs_restart=\"[verify_cpus: 2 -> 3]\""
 kill -0 "$PID_BEFORE" || fail "SIGHUP stopped fleetd"
 eq "SIGHUP did not stop fleetd (same pid, answering)" "$(health | jq -r .ok)" true
 eq "status serves the new cap" "$(body "$(api GET /v1/status -t "$(H)")" | jq -r .lease_wait)" "3s"

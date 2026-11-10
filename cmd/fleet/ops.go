@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -240,4 +241,49 @@ func ttlString(d time.Duration) string {
 		return ""
 	}
 	return d.String()
+}
+
+func (c *cli) baselineStatus(args []string) error {
+	if _, err := c.parse(args, ""); err != nil {
+		return err
+	}
+	if err := c.human("baseline status"); err != nil {
+		return err
+	}
+	var st api.BaselineStatus
+	return c.call("GET", "/v1/baseline", nil, &st, func(p *printer) {
+		p.printf("trunk %s: %d test(s) carried as required although trunk does not pass them\n", st.Trunk, len(st.Carried))
+		for _, t := range st.Carried {
+			p.printf("  %s  outcome %s  since %s\n", t.Test, t.Outcome, t.Since)
+		}
+	})
+}
+
+// baselineAccept takes test ids and flags in any order (flag stops at the first id).
+func (c *cli) baselineAccept(args []string) error {
+	var req api.BaselineAcceptRequest
+	c.fs.StringVar(&req.Reason, "reason", "", "why trunk no longer passes them (required; kept in the log)")
+	c.fs.BoolVar(&req.All, "all", false, "every carried test")
+	for {
+		if err := c.fs.Parse(args); err != nil {
+			return err
+		}
+		if c.fs.NArg() == 0 {
+			break
+		}
+		req.Tests, args = append(req.Tests, c.fs.Arg(0)), c.fs.Args()[1:]
+	}
+	if req.Reason == "" || req.All == (len(req.Tests) > 0) {
+		return errors.New("baseline accept: give test ids or --all, and --reason")
+	}
+	if err := c.human("baseline accept"); err != nil {
+		return err
+	}
+	var res api.BaselineAccepted
+	return c.call("POST", "/v1/baseline/accept", req, &res, func(p *printer) {
+		p.printf("trunk %s: no longer required (event %v):\n", res.Trunk, res.EventIDs)
+		for _, t := range res.Accepted {
+			p.printf("  %s  (%s since %s)\n", t.Test, t.Outcome, t.Since)
+		}
+	})
 }

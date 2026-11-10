@@ -71,12 +71,41 @@ type Runner struct {
 	log   *slog.Logger
 	label string // scopes containers to this .fleet, so two fleets never kill each other's
 	deps  *sync.Mutex
+	store *sync.Mutex // one baseline read-compare-write at a time: storeBaseline and Accept
+	live  *liveCfg    // what a reload changes: each verification copies it once, at its start
+}
+
+// liveCfg is the part of Config a running fleetd changes (SetLive).
+type liveCfg struct {
+	mu      sync.Mutex
+	width   int
+	timeout time.Duration
 }
 
 // New returns a runner for the fleet in dir.
 func New(cfg Config, dir string, trunk gitx.Repo, log *slog.Logger) *Runner {
 	sum := sha256.Sum256([]byte(dir))
-	return &Runner{cfg: cfg, dir: dir, trunk: trunk, log: log, label: hex.EncodeToString(sum[:])[:12], deps: &sync.Mutex{}}
+	return &Runner{cfg: cfg, dir: dir, trunk: trunk, log: log, label: hex.EncodeToString(sum[:])[:12], deps: &sync.Mutex{},
+		store: &sync.Mutex{}, live: &liveCfg{width: cfg.Width, timeout: cfg.Timeout}}
+}
+
+// SetLive changes the test-slot width and the verification timeout (config reload).
+// A verification takes both once, as it starts, so one already running keeps its
+// timeout; a narrower width stops new ones from taking the slots beyond it, and a
+// wider one opens (creates) the slot files it adds as the next verification starts.
+func (r *Runner) SetLive(width int, timeout time.Duration) {
+	r.live.mu.Lock()
+	defer r.live.mu.Unlock()
+	r.live.width, r.live.timeout = width, timeout
+}
+
+// started is r with the settings in force now, for one verification to use throughout.
+func (r *Runner) started() *Runner {
+	r.live.mu.Lock()
+	defer r.live.mu.Unlock()
+	c := *r
+	c.cfg.Width, c.cfg.Timeout = r.live.width, r.live.timeout
+	return &c
 }
 
 // Label is the value of the fleet.dir container label and part of container names.
@@ -111,6 +140,7 @@ func (r *Runner) KillOrphans(ctx context.Context) error {
 // Verify runs the gate. A verdict of `error` is a verdict the checker gave; a
 // Go error means the run could not happen. Cancelling ctx kills the container.
 func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
+	r = r.started()
 	work := filepath.Join(r.dir, "tmp", fmt.Sprintf("%s-%d", q.Job, q.Attempt))
 	if err := os.RemoveAll(work); err != nil {
 		return queue.Verdict{}, err
@@ -316,6 +346,8 @@ type carriedRun struct {
 //
 // With nothing lost, doc is written byte for byte as it came.
 func (r *Runner) storeBaseline(ctx context.Context, sha string, doc []byte) ([]byte, error) {
+	r.store.Lock()
+	defer r.store.Unlock()
 	if prevSHA, prev := r.previousBaseline(ctx, sha); prev != nil {
 		var p, cur baselineDoc
 		if err := errors.Join(json.Unmarshal(prev, &p), json.Unmarshal(doc, &cur)); err != nil {

@@ -17,13 +17,19 @@ func TestOperatorRoutesAndWhatAgentsAreTold(t *testing.T) {
 	bob := reg["token"].(string)
 	_, reg = call(t, h, "POST", "/v1/agents", testHuman, map[string]any{"Name": "eve", "ttl": "1ns"})
 	eve := reg["token"].(string)
-	for _, p := range []string{"/v1/drain", "/v1/reload", "/v1/leases/L1/evict", "/v1/agents/bob/revoke", "/v1/gc"} {
+	for _, p := range []string{"/v1/drain", "/v1/reload", "/v1/leases/L1/evict", "/v1/agents/bob/revoke", "/v1/gc", "/v1/baseline/accept"} {
 		if code, _ := call(t, h, "POST", p, bob, map[string]any{"reason": "x"}); code != http.StatusForbidden {
 			t.Errorf("an agent calling %s: %d, want 403", p, code)
 		}
 		if code, _ := call(t, h, "POST", p, "", map[string]any{"reason": "x"}); code != http.StatusUnauthorized {
 			t.Errorf("no token on %s: %d, want 401", p, code)
 		}
+	}
+	if code, _ := call(t, h, "GET", "/v1/baseline", bob, nil); code != http.StatusForbidden {
+		t.Errorf("an agent reading the baseline: %d, want 403", code)
+	}
+	if code, _ := call(t, h, "POST", "/v1/baseline/accept", testHuman, map[string]any{"all": true, "reason": "x"}); code != http.StatusNotImplemented {
+		t.Errorf("accept with no baseline store: %d, want 501", code)
 	}
 	code, health := call(t, h, "GET", "/v1/health", "", nil)
 	if b, _ := json.Marshal(health); code != http.StatusOK || health["ok"] != true || strings.Contains(string(b), "bob") {

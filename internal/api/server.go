@@ -20,6 +20,7 @@ import (
 	"github.com/rutts29/fleet/internal/engine"
 	"github.com/rutts29/fleet/internal/lease"
 	"github.com/rutts29/fleet/internal/queue"
+	"github.com/rutts29/fleet/internal/verify"
 )
 
 // WaitDefault as a LeaseRequest.Wait means the daemon's configured wait.
@@ -99,6 +100,8 @@ type Options struct {
 	Reload func() (ReloadReport, error)
 	// DaemonRetry is config daemon_retry as it stands now; nil means DefaultDaemonRetry.
 	DaemonRetry func() time.Duration
+	// Baselines is the verifier's baseline store (`fleet baseline`); nil: none to accept in.
+	Baselines Baselines
 }
 
 // HumanHeader carries the human's token on an agent's call that a human approved
@@ -155,6 +158,8 @@ func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("POST /v1/leases/{id}/evict", s.evict)
 	mux.HandleFunc("POST /v1/agents/{name}/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/gc", s.gc)
+	mux.HandleFunc("GET /v1/baseline", s.baselineStatus)
+	mux.HandleFunc("POST /v1/baseline/accept", s.baselineAccept)
 	return withCaller(mux)
 }
 
@@ -558,14 +563,14 @@ func errStatus(err error) int {
 		return http.StatusServiceUnavailable
 	case errors.Is(err, lease.ErrNotEvictable):
 		return http.StatusConflict
-	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths):
+	case errors.Is(err, lease.ErrBadPattern), errors.Is(err, lease.ErrNoPaths), errors.Is(err, verify.ErrNotCarried):
 		return http.StatusBadRequest
 	case errors.Is(err, engine.ErrKeyReused):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, engine.ErrUnknownTicket):
 		return http.StatusNotFound
 	case errors.Is(err, lease.ErrAgentExists), errors.Is(err, lease.ErrAlreadyWaiting),
-		errors.Is(err, queue.ErrWrongState), errors.Is(err, queue.ErrNotHead), errors.Is(err, queue.ErrTrunkMoved):
+		errors.Is(err, queue.ErrWrongState), errors.Is(err, queue.ErrNotHead), errors.Is(err, queue.ErrTrunkMoved), errors.Is(err, verify.ErrNoBaseline):
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError

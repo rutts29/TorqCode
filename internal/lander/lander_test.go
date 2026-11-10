@@ -194,7 +194,8 @@ func (e *env) openEngine() {
 
 func (e *env) lander() *Lander {
 	l := New(e.eng, e.fake, e.dir, []HotFile{{Path: "CHANGELOG.md", Rule: "union"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	l.PauseBeforeCAS, l.Width = e.pause, e.width
+	l.PauseBeforeCAS = e.pause
+	l.SetWidth(e.width)
 	if e.retry > 0 {
 		l.retry = e.retry
 	}

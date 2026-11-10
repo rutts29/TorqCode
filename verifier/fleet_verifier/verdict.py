@@ -109,7 +109,8 @@ def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried
         since = sorted({str(carried[t].get("since", "?"))[:12] for t in regressed})
         fail.append({"code": "trunk_regression", "tests": regressed,
                      "message": f"{len(regressed)} test(s) stopped passing on trunk itself (since {', '.join(since)}) and stay required: "
-                                "nothing lands until a change makes them pass again, or a person removes them from trunk"})
+                                "nothing lands until a change makes them pass again, a person removes them from trunk, or the human "
+                                "accepts them (`fleet baseline accept`)"})
     if lost:
         fail.append({"code": "passing_test_lost", "tests": [t["id"] for t in lost][:CAP],
                      "message": f"{len(lost)} test(s) that passed on trunk do not pass with the candidate's own test files: a passing "

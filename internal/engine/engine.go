@@ -28,7 +28,8 @@ import (
 //	2  0.1.0: job_verify_invalidated and speculative_on (batched verification); job_step_failing and
 //	   job_step_recovered (a retried landing step, once per run of failures); agent_revoked, lease_evicted,
 //	   queue_drain_started, queue_drain_ended, and the optional fields agent_registered.expires_at,
-//	   wait_started.at, lease.evicted (operations, review E1/E4); version 1 payloads are unchanged
+//	   wait_started.at, lease.evicted (operations, review E1/E4); baseline_accepted (fleet baseline accept);
+//	   version 1 payloads are unchanged
 //
 // A version that changes the meaning of an old payload adds its upgrade step in decode.
 const (
@@ -280,7 +281,8 @@ func (e *Engine) touches(ev Event) []string {
 		}
 	case lease.AgentRegistered, lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen,
 		lease.LeaseExpired, lease.LeaseDenied, lease.WaitStarted, lease.DeadlockVictim, lease.EditChecked, lease.EditWarned,
-		lease.EditWarnCleared, lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.Exported, lease.AgentRevoked, lease.LeaseEvicted:
+		lease.EditWarnCleared, lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.Exported, lease.AgentRevoked, lease.LeaseEvicted,
+		lease.BaselineAccepted:
 	}
 	return nil
 }
@@ -330,7 +332,7 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event) Result {
 		case lease.EditChecked:
 			res.Edit = ev.Lease.Edit
 		case lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseExpired, lease.WaitEnded, lease.DeadlockVictim,
-			lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.EditWarned, lease.EditWarnCleared, lease.Exported:
+			lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.EditWarned, lease.EditWarnCleared, lease.Exported, lease.BaselineAccepted:
 		}
 	}
 	return res

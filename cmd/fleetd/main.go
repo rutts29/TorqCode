@@ -94,10 +94,11 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 		return err
 	}
 
-	land, err := newLander(eng, cfg, *dir, log)
+	land, runner, err := newLander(eng, cfg, *dir, log)
 	if err != nil {
 		return err
 	}
+	live.land, live.runner = land, runner
 
 	sock := api.SocketPath(*dir)
 	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
@@ -130,6 +131,9 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	live.eng = eng
 	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human,
 		Reload: live.reload, DaemonRetry: live.daemonRetry}
+	if runner != nil {
+		opts.Baselines = runner
+	}
 	srv := &http.Server{Handler: api.Handler(eng, log, opts), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)
 	landed := make(chan error, 1)
@@ -176,31 +180,29 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	return err
 }
 
-// newLander wires the lane to the real verifier.
-func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger) (*lander.Lander, error) {
-	exe, err := os.Executable()
+// newLander wires the lane to the real verifier, which it also returns (nil with the
+// scale run's stub).
+func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger) (*lander.Lander, *verify.Runner, error) {
+	vc, err := cfg.Verifier(binDir())
 	if err != nil {
-		return nil, fmt.Errorf("find fleetd binary: %w", err)
-	}
-	vc, err := cfg.Verifier(filepath.Dir(exe))
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hot, err := cfg.Hot()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	trunk := lander.TrunkRepo(dir)
 	if _, err := lander.TrunkTip(context.Background(), trunk); err != nil {
-		return nil, fmt.Errorf("no trunk in %s (run `fleet init`): %w", dir, err)
+		return nil, nil, fmt.Errorf("no trunk in %s (run `fleet init`): %w", dir, err)
 	}
-	var v lander.Verifier = verify.New(vc, dir, trunk, log)
+	runner := verify.New(vc, dir, trunk, log)
+	var v lander.Verifier = runner
 	if len(cfg.VerifierCommand) > 0 { // the scale run's stub: no containers
 		log.Warn("verifier_command set: verifying with a local command, not the container", "argv", cfg.VerifierCommand)
-		v = verify.Command{Argv: cfg.VerifierCommand, Timeout: vc.Timeout}
+		v, runner = verify.Command{Argv: cfg.VerifierCommand, Timeout: vc.Timeout}, nil
 	}
 	l := lander.New(eng, v, dir, hot, log)
-	l.Width = cfg.Width()
+	l.SetWidth(cfg.Width())
 	if os.Getenv("FLEETD_DEBUG_PAUSE_BEFORE_CAS") != "" {
 		// Debug only: proofs use this to kill -9 between the landing event and the ref update.
 		l.PauseBeforeCAS = func(ctx context.Context) {
@@ -208,17 +210,28 @@ func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger)
 			<-ctx.Done()
 		}
 	}
-	return l, nil
+	return l, runner, nil
+}
+
+// binDir is where fleetd's binary is: the default verifier_dir is beside it.
+func binDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "" // Verifier then needs verifier_dir set
+	}
+	return filepath.Dir(exe)
 }
 
 // liveConfig is the config a running fleetd can change: a reload (SIGHUP, `fleet reload`)
 // re-reads config.json and applies the settings that are safe live; the rest wait for a restart.
 type liveConfig struct {
-	dir   string
-	ttl   time.Duration // --lease-ttl, which outranks the file
-	eng   *engine.Engine
-	level *slog.LevelVar
-	log   *slog.Logger
+	dir    string
+	ttl    time.Duration // --lease-ttl, which outranks the file
+	eng    *engine.Engine
+	level  *slog.LevelVar
+	log    *slog.Logger
+	land   *lander.Lander
+	runner *verify.Runner // nil with verifier_command: the stub keeps its started timeout
 
 	mu    sync.Mutex
 	cfg   api.Config
@@ -232,10 +245,11 @@ func (l *liveConfig) daemonRetry() time.Duration {
 }
 
 // reload applies lease_ttl, lease_wait, max_patterns (the lease policy: Apply never reads
-// it, so the log replays the same whatever was in force), daemon_retry and log_level.
-// Everything else is reported as needing a restart and left as it was started: paths
-// fleetd has open, the hot files (the lander holds its own copy of their rules), and
-// the verifier's settings, which the lander and the verifier read without a lock.
+// it, so the log replays the same whatever was in force), daemon_retry, log_level,
+// verify_width and verify_timeout (taken by each verification as it starts: one running
+// keeps what it started with). Everything else is reported as needing a restart and left
+// as it was started: paths fleetd has open, the hot files (the lander holds its own copy
+// of their rules), and the container's other settings.
 func (l *liveConfig) reload() (api.ReloadReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -256,6 +270,10 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	vc, err := next.Verifier(binDir())
+	if err != nil {
+		return rep, err
+	}
 	old := l.cfg
 	note := func(list *[]string, name string, from, to any) {
 		if fmt.Sprint(from) != fmt.Sprint(to) {
@@ -271,12 +289,18 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	note(&rep.Changed, "max_patterns", old.MaxPatterns, next.MaxPatterns)
 	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
 	note(&rep.Changed, "log_level", old.LogLevel, next.LogLevel)
+	note(&rep.Changed, "verify_width", old.VerifyWidth, next.VerifyWidth)
+	timeoutLive := l.runner != nil
+	if timeoutLive {
+		note(&rep.Changed, "verify_timeout", old.VerifyTimeout, next.VerifyTimeout)
+	} else {
+		note(&rep.NeedsRestart, "verify_timeout (verifier_command keeps its started timeout)", old.VerifyTimeout, next.VerifyTimeout)
+	}
 	for _, f := range []struct {
 		name     string
 		from, to any
 	}{
 		{"socket_path", old.Socket, next.Socket}, {"hot_files", old.HotFiles, next.HotFiles}, {"hot_file_rules", old.HotFileRules, next.HotFileRules},
-		{"verify_width", old.VerifyWidth, next.VerifyWidth}, {"verify_timeout", old.VerifyTimeout, next.VerifyTimeout},
 		{"verify_cpus", old.VerifyCPUs, next.VerifyCPUs}, {"verify_memory", old.VerifyMemory, next.VerifyMemory}, {"verify_pids", old.VerifyPids, next.VerifyPids},
 		{"verify_work_tmpfs", old.VerifyWorkTmpfs, next.VerifyWorkTmpfs}, {"verifier_tag", old.VerifierTag, next.VerifierTag},
 		{"verifier_dir", old.VerifierDir, next.VerifierDir}, {"verifier_command", old.VerifierCommand, next.VerifierCommand},
@@ -288,6 +312,14 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	// What needs a restart keeps its started value, also in the policy: the hot files.
 	cur := l.cfg
 	cur.LeaseTTL, cur.LeaseWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
+	cur.VerifyWidth = next.VerifyWidth
+	if l.land != nil {
+		l.land.SetWidth(next.Width())
+	}
+	if timeoutLive {
+		cur.VerifyTimeout = next.VerifyTimeout
+		l.runner.SetLive(next.Width(), vc.Timeout)
+	}
 	policy.HotFiles = old.HotFiles
 	l.eng.SetPolicy(policy)
 	l.level.Set(lv)

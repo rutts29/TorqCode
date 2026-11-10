@@ -37,6 +37,9 @@ const (
 	WorkspaceDestroyed EventType = "workspace_destroyed"
 	// A human pushed trunk to a branch of their remote (`fleet export`). The record is the point.
 	Exported EventType = "exported"
+	// A human accepted tests trunk's baseline carried as required (`fleet baseline accept`):
+	// the baseline file is the state, this is the record.
+	BaselineAccepted EventType = "baseline_accepted"
 	// The human's controls (review E4): a token revoked, a lease taken back.
 	AgentRevoked EventType = "agent_revoked"
 	LeaseEvicted EventType = "lease_evicted"
@@ -66,6 +69,8 @@ type Event struct {
 	SHA    string `json:"sha,omitempty"`    // exported: the trunk commit pushed
 	Branch string `json:"branch,omitempty"` // exported: the remote branch it went to
 	Remote string `json:"remote,omitempty"` // exported: the remote
+
+	Tests []string `json:"tests,omitempty"` // baseline_accepted: the tests no longer required (SHA: the trunk, Reason: why)
 }
 
 // WorkspaceNote names a workspace in the log.
@@ -213,6 +218,12 @@ type (
 	Evict        struct{ LeaseID, Reason string }     // the human: take back an active lease
 )
 
+// RecordBaselineAccept: the human accepts that Tests no longer pass on trunk SHA.
+type RecordBaselineAccept struct {
+	SHA, Reason string
+	Tests       []string
+}
+
 func (c Register) Actor() string  { return c.Agent }
 func (c Acquire) Actor() string   { return c.Agent }
 func (c Extend) Actor() string    { return c.Agent }
@@ -231,6 +242,8 @@ func (RecordWorkspace) Actor() string { return "fleetd" }
 func (RecordExport) Actor() string    { return "human" }
 func (Revoke) Actor() string          { return "human" }
 func (Evict) Actor() string           { return "human" }
+
+func (RecordBaselineAccept) Actor() string { return "human" }
 
 var (
 	ErrUnknownAgent   = errors.New("unknown agent")
@@ -297,6 +310,8 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return []Event{{Type: typ, Workspace: &c.Note}}, nil
 	case RecordExport:
 		return []Event{{Type: Exported, SHA: c.SHA, Branch: c.Branch, Remote: c.Remote}}, nil
+	case RecordBaselineAccept:
+		return []Event{{Type: BaselineAccepted, SHA: c.SHA, Reason: c.Reason, Tests: c.Tests}}, nil
 	case Touch:
 		return s.renewals(c.Agent, now), nil
 	case Reap:
