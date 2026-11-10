@@ -155,9 +155,11 @@ def main() -> int:
         a1.sh("git status --porcelain | grep -q file_proxy")
         committed = exec_in(a1, identity, "git", "commit", "-m", "file proxy isatty")
         check("a commit inside the lease prints nothing", committed.returncode == 0 and "warning" not in committed.stdout + committed.stderr, (committed.stdout + committed.stderr)[-160:])
-        replies = mcp_script(env1, a1, ("land_submit", {"lease_id": lease_id}))
+        # wait: false, because land_submit blocks through verification by default (0.0.2) and mcp_script holds
+        # stdin open for 3 s only; the landing is then waited for below, as before.
+        replies = mcp_script(env1, a1, ("land_submit", {"lease_id": lease_id, "wait": False}))
         submitted = tool(next(r for r in replies if r.get("id") == 2))
-        check("land_submit from inside queues a job", not submitted["is_error"] and submitted.get("job"), submitted)
+        check("land_submit from inside queues a job", not submitted["is_error"] and str(submitted.get("job", "")).startswith("J") and submitted.get("state") == "submitted", submitted)
         waited = exec_in(a1, env1, "fleet", "land", "wait", submitted["job"], "--timeout", "10m", "--json", timeout=660)
         job = json.loads(waited.stdout)["job"]
         check("the real verifier lands it", job["state"] == "landed", {k: job.get(k) for k in ("state", "attempt", "rejection")})

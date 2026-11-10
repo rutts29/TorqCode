@@ -117,7 +117,7 @@ in_agent() {
 # rpc NAME FILE TOOL ARGS_JSON...: one MCP session over a pipe with the real server, one tool per
 # pair; FILE gets the JSON each tool returned, one per line, with "is_error" beside it.
 rpc() {
-	local name=$1 file=$2 i=1
+	local name=$1 file=$2 i=1 t
 	shift 2
 	local lines='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"proof","version":"0"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}'
@@ -126,8 +126,17 @@ rpc() {
 		i=$((i + 1))
 		shift 2
 	done
-	# stdin closing ends the session and cancels what is running, so hold it open for the replies.
-	{ printf '%s\n' "$lines"; sleep 2; } | in_agent "$name" "$FLEET" mcp >"$file.raw"
+	# stdin closing ends the session and cancels what is running, so hold it open until every
+	# request has its reply: land_submit blocks through verification (0.0.2), which takes minutes.
+	: >"$file.raw"
+	{
+		printf '%s\n' "$lines"
+		for ((t = 0; t < 900 * 5; t++)); do
+			[ "$(wc -l <"$file.raw")" -ge "$i" ] && break
+			sleep 0.2
+		done
+	} | in_agent "$name" "$FLEET" mcp >>"$file.raw"
+	[ "$(wc -l <"$file.raw")" -eq "$i" ] || { cat "$file.raw"; fail "rpc: want $i replies, got $(wc -l <"$file.raw")"; }
 	jq -c 'select(.id != 0) | (.result.content[0].text | (fromjson? // {text: .})) + {is_error: (.result.isError // false)}' "$file.raw" >"$file"
 }
 changelog_line() { # changelog_line WS LINE: a new line at the top of the first "### Fixed"
@@ -407,10 +416,13 @@ rpc w1 "$OUT/m3.json" lease_extend "{\"lease_id\":\"$LW\",\"paths\":[\"rich/emoj
 check "lease_extend's own reply already counts what it just covered: no warning" '(.is_error|not) and (has("warning")|not)' "$OUT/m3.json"
 rpc w1 "$OUT/m4.json" land_submit "{\"lease_id\":\"$LW\"}"
 JW=$(jq -r .job "$OUT/m4.json")
-[ "$JW" != null ] || { cat "$OUT/m4.json"; fail "no job after the extend"; }
+[[ "$JW" =~ ^J[0-9]+$ ]] || { cat "$OUT/m4.json"; fail "no job after the extend"; }
 ok "the same commit is accepted after the extend: $JW"
+check "land_submit blocked through verification and its own reply says landed, on that candidate" ".job==\"$JW\" and .state==\"landed\" and (.is_error|not) and .candidate==\"$CW\" and (.sha|length==40)" "$OUT/m4.json"
 expect 0 "$OUT/ww.json" as w1 land wait "$JW" --timeout 10m --json
 check "and it lands as one commit" '.job.state=="landed" and .job.commits==1' "$OUT/ww.json"
+eq "the SHA land_submit gave the model is the job's landed commit, and trunk's tip" "$(jq -r .sha "$OUT/m4.json")" "$(jq -r .job.new "$OUT/ww.json")"
+eq "trunk is at it" "$(tip)" "$(jq -r .job.new "$OUT/ww.json")"
 events
 python3 - "$OUT/ev.json" w1 <<'PY'
 import datetime as dt, json, sys
@@ -545,9 +557,10 @@ print(f"   ok: call {ext}: the agent extended its lease over rich/emoji.py")
 sub = next((i for i, c in enumerate(calls) if i > ext and c["name"] == "mcp__fleet__land_submit" and not c["text"].startswith('{"denied"') and '"denied"' not in c["text"]), None)
 assert sub is not None, "no accepted land_submit after the extend"
 print(f"   ok: call {sub}: land_submit accepted")
-waits = [c for c in calls if c["name"] == "mcp__fleet__land_wait"]
-assert waits and '"state":"landed"' in waits[-1]["text"], "land_wait did not report a landing"
-print("   ok: land_wait returned the landing to the model")
+# Since 0.0.2 land_submit blocks through verification and answers as land_wait does.
+ends = [c for c in calls[sub:] if c["name"] in ("mcp__fleet__land_submit", "mcp__fleet__land_wait")]
+assert ends[-1]["ok"] and '"state":"landed"' in ends[-1]["text"], f"no land_submit or land_wait reported a landing: {ends[-1]['name']}: {ends[-1]['text'][:300]}"
+print(f"   ok: {ends[-1]['name']} returned the landing to the model")
 PY
 JR=$("$FLEET" land status --json | jq -r '[.jobs[] | select(.agent=="real1" and .state=="landed")] | last | .id')
 [ "$JR" != null ] || fail "real1 has no landed job"

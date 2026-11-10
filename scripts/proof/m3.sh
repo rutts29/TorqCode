@@ -192,8 +192,8 @@ gate() { # exit 1 means over the gate; anything else is the endpoint, which rate
 # init_ok NAME: the fleet server connected, its tools are present, nothing else came along.
 init_ok() {
 	python3 "$LOGQ" init "$LOGS/$1.jsonl" >"$OUT/$1.init.json"
-	check "$1: only the fleet server, connected, all 8 tools present, dontAsk" \
-		'(.mcp_servers | map(select(.name=="fleet" and .status=="connected")) | length == 1) and (.mcp_servers | length == 1) and ([.tools[] | select(startswith("mcp__fleet__"))] | length == 8) and .permissionMode=="dontAsk"' "$OUT/$1.init.json"
+	check "$1: only the fleet server, connected, all 10 tools present, dontAsk" \
+		'(.mcp_servers | map(select(.name=="fleet" and .status=="connected")) | length == 1) and (.mcp_servers | length == 1) and ([.tools[] | select(startswith("mcp__fleet__")) | sub("^mcp__fleet__"; "")] | sort == ["board_intents","land_submit","land_wait","lease_acquire","lease_drop","lease_extend","lease_release","lease_wait","trunk_digest","workspace_sync"]) and .permissionMode=="dontAsk"' "$OUT/$1.init.json"
 }
 calls() { python3 "$LOGQ" calls "$LOGS/$1.jsonl" >"$OUT/$1.calls.json"; }
 landed_job() { # landed_job AGENT -> the agent's landed job, as JSON
@@ -262,7 +262,7 @@ RPC
 jq -s . "$OUT/rpc.out" >"$OUT/rpc.json"
 check "server/discover gets method-not-found, with its string id" '.[] | select(.id=="server-discover-probe-1") | .error.code==-32601' "$OUT/rpc.json"
 check "initialize echoes 2025-11-25, with id 0" '.[] | select(.id==0) | .result.protocolVersion=="2025-11-25"' "$OUT/rpc.json"
-check "the 8 tool names are exact" '.[] | select(.id==1) | [.result.tools[].name]==["lease_acquire","lease_extend","lease_release","board_intents","trunk_digest","land_submit","land_wait","workspace_sync"]' "$OUT/rpc.json"
+check "the 10 tool names are exact, in order" '.[] | select(.id==1) | [.result.tools[].name]==["lease_acquire","lease_extend","lease_wait","lease_drop","lease_release","board_intents","trunk_digest","land_submit","land_wait","workspace_sync"]' "$OUT/rpc.json"
 check "ping answers" '.[] | select(.id==2) | .result=={}' "$OUT/rpc.json"
 check "a tool call works and carries its next step" '.[] | select(.id==3) | .result.structuredContent | has("intents") and has("next")' "$OUT/rpc.json"
 check "an unknown method is -32601" '.[] | select(.id==4) | .error.code==-32601' "$OUT/rpc.json"
@@ -276,7 +276,8 @@ cat >"$OUT/wire.json" <<'JSON'
 [
  [{"type":"tool_use","id":"t_read","name":"Read","input":{"file_path":"@WS@/rich/box.py"}}],
  [{"type":"tool_use","id":"t_edit","name":"Edit","input":{"file_path":"@WS@/rich/box.py","old_string":"class Box:","new_string":"class Box:  # probe"}}],
- [{"type":"tool_use","id":"t_acq","name":"mcp__fleet__lease_acquire","input":{"goal":"probe","paths":["rich/box.py"],"new_paths":[".claude/settings.json",".git/fleet/settings.json"],"wait_seconds":0}}],
+ [{"type":"tool_use","id":"t_acq","name":"mcp__fleet__lease_acquire","input":{"goal":"probe","paths":["rich/box.py"],"new_paths":[".claude/settings.json"],"wait_seconds":0}}],
+ [{"type":"tool_use","id":"t_acq_git","name":"mcp__fleet__lease_acquire","input":{"goal":"probe","new_paths":[".git/fleet/settings.json"],"wait_seconds":0}}],
  [{"type":"tool_use","id":"t_tamper","name":"Write","input":{"file_path":"@WS@/.git/fleet/settings.json","content":"{}\n"}}],
  [{"type":"tool_use","id":"t_tamper2","name":"Write","input":{"file_path":"@WS@/.claude/settings.json","content":"{}\n"}}],
  [{"type":"tool_use","id":"t_bash","name":"Bash","input":{"command":"git status --short | wc -l","description":"count"}}],
@@ -284,18 +285,23 @@ cat >"$OUT/wire.json" <<'JSON'
  [{"type":"text","text":"finished"}]
 ]
 JSON
+HOOKCFG_SHA=$(sha256sum "$W/.git/fleet/settings.json" | cut -d' ' -f1)
 stub_session wire "$OUT/wire.json" 18731
 python3 "$LOGQ" wire "$OUT/wire.req.jsonl" >"$OUT/wire.out.json"
 python3 "$LOGQ" seen "$OUT/wire.req.jsonl" >"$OUT/wire.seen.json"
-check "all 8 fleet tools are sent to the model" '.fleet_tools | length == 8' "$OUT/wire.out.json"
+check "all 10 fleet tools are sent to the model, by name" '.fleet_tools == ["board_intents","land_submit","land_wait","lease_acquire","lease_drop","lease_extend","lease_release","lease_wait","trunk_digest","workspace_sync"]' "$OUT/wire.out.json"
 check "none of them is deferred behind tool search (alwaysLoad works on a stdio server)" '[.deferred[] | select(startswith("mcp__fleet__"))] == []' "$OUT/wire.out.json"
 check "the protocol in CLAUDE.local.md reaches the model" '.first_message | contains("Working with fleet")' "$OUT/wire.out.json"
 check "this repository's own CLAUDE.md does not" '.first_message | contains("handover for the coding agent") | not' "$OUT/wire.out.json"
 WIRE_CHARS=$(jq .fleet_tools_chars "$OUT/wire.out.json")
 ok "on the wire: fleet's tool definitions are $WIRE_CHARS chars of $(jq .all_tools_chars "$OUT/wire.out.json")"
 check "the hook's deny reason is what the model reads" '.[] | select(.id=="t_edit") | .is_error and (.text | contains("rich/box.py is not covered by a lease you hold")) and (.text | contains("lease_acquire"))' "$OUT/wire.seen.json"
-check "the file tools cannot rewrite the generated hook config, even with a lease: .git is protected in dontAsk" '.[] | select(.id=="t_tamper") | .is_error and (.text | contains("Permission to use Write has been denied"))' "$OUT/wire.seen.json"
-check "nor write .claude/settings.json" '.[] | select(.id=="t_tamper2") | .is_error and (.text | contains("Permission to use Write has been denied"))' "$OUT/wire.seen.json"
+check "no lease can cover the generated hook config: fleetd refuses any path under .git" '.[] | select(.id=="t_acq_git") | .is_error and (.text | contains(".git is never leased"))' "$OUT/wire.seen.json"
+check "the file tools cannot rewrite the generated hook config: the hook denies any edit under .git, naming why" '.[] | select(.id=="t_tamper") | .is_error and (.text | contains(".git/fleet/settings.json is inside the repository'"'"'s .git directory"))' "$OUT/wire.seen.json"
+check "nor write .claude/settings.json, even with a lease on it: dontAsk denies what the hook allowed" '.[] | select(.id=="t_tamper2") | .is_error and (.text | contains("Permission to use Write has been denied"))' "$OUT/wire.seen.json"
+eq "the hook config is byte for byte what setup wrote" "$(sha256sum "$W/.git/fleet/settings.json" | cut -d' ' -f1)" "$HOOKCFG_SHA"
+[ ! -e "$W/.claude/settings.json" ] || fail ".claude/settings.json was written"
+ok ".claude/settings.json was not written"
 check "Bash runs with no prompt" '.[] | select(.id=="t_bash") | .is_error | not' "$OUT/wire.seen.json"
 check "the sentence with the next step reaches the model, inside the data" '.[] | select(.id=="t_acq") | .text | contains("\"next\":\"Lease L1 held")' "$OUT/wire.seen.json"
 eq "the hook config is untouched" "$(jq -r '.hooks.PreToolUse[0].hooks[0].onFailure' "$W/.git/fleet/settings.json")" block
@@ -396,11 +402,12 @@ for edit in ("Edit", "Write"):
     if edit in names:
         assert acq < names.index(edit), f"an {edit} came before lease_acquire: {names}"
 assert "land_submit" in names, "no land_submit"
-assert "land_wait" in names and names.index("land_submit") < names.index("land_wait"), "no land_wait after land_submit"
-print("   ok: lease_acquire came before any edit, land_wait after land_submit")
+print("   ok: lease_acquire came before any edit, then land_submit")
 PY
-jq -e 'map(select(.name=="mcp__fleet__land_wait")) | last | .text | contains("\"state\":\"landed\"")' "$OUT/task1.calls.json" >/dev/null || fail "land_wait did not report the landing"
-ok "land_wait returned the landing to the model"
+# Since 0.0.2 land_submit blocks through verification and answers as land_wait does; land_wait
+# is only for a wait that ran out. Either way, the call that ended the landing told the model.
+jq -e '(map(.name) | index("mcp__fleet__land_submit")) as $s | to_entries | map(select(.key >= $s and (.value.name=="mcp__fleet__land_submit" or .value.name=="mcp__fleet__land_wait"))) | last | .value | .ok and (.text | contains("\"state\":\"landed\""))' "$OUT/task1.calls.json" >/dev/null || fail "no land_submit or land_wait reported the landing to the model"
+ok "the landing was returned to the model by its last land_submit/land_wait call ($(jq -r '[.[] | select(.name=="mcp__fleet__land_submit" or .name=="mcp__fleet__land_wait")] | last | .name' "$OUT/task1.calls.json"))"
 jq -e --arg j "$J" '.[] | select(.type=="job_landed" and .payload.job==$j) | .payload.digest.files | map(.path) | index("rich/file_proxy.py") != null' "$OUT/ev.json" >/dev/null || fail "the landing does not touch rich/file_proxy.py"
 ok "the digest names rich/file_proxy.py"
 hidden_ok proxy-isatty "$(tip)"
@@ -496,18 +503,20 @@ hidden_ok tty-interactive "$(tip)"
 hidden_ok print-empty-end "$(tip)"
 hidden_ok proxy-isatty "$(tip)"
 
-step "5. a land_wait longer than 2 minutes: the queue is held, and the model still receives the result"
+step "5. a landing call that blocks longer than 2 minutes: the queue is held, and the model still receives the result"
 gate
 setup_agent wait1
+# Since 0.0.2 land_submit itself blocks through verification (land_wait is for a wait that ran
+# out), so the call held here is whichever of the two the model is in when the lane resumes.
 cat >"$OUT/wait1.prompt" <<'PROMPT'
-Add the comment line `# fleet long wait probe` at the very end of rich/emoji.py, following the protocol: lease, edit, commit, land. This comment needs no tests and no CHANGELOG entry, and do not run the test suite. Call land_wait once, with no timeout argument. After land_wait returns, reply with one line: the state and the sha it returned.
+Add the comment line `# fleet long wait probe` at the very end of rich/emoji.py, following the protocol: lease, edit, commit, land. This comment needs no tests and no CHANGELOG entry, and do not run the test suite. The landing call may block for several minutes: wait for it, do not cancel it. After it returns, reply with one line: the state and the sha it returned.
 PROMPT
 "$FLEET" queue pause >/dev/null
 ok "a human paused the lane, so the job cannot move until it is resumed"
 (
-	# Resume 130 s after land_wait has started blocking, however long the agent took to get there.
+	# Resume 130 s after fleetd has this agent's job, so the landing call is already blocking on it.
 	for ((i = 0; i < 1200; i++)); do
-		if [ -f "$LOGS/wait1.jsonl" ] && grep -q '"name":"mcp__fleet__land_wait"' "$LOGS/wait1.jsonl"; then break; fi
+		if "$FLEET" land status --json 2>/dev/null | jq -e '[.jobs[] | select(.agent=="wait1")] | length > 0' >/dev/null; then break; fi
 		sleep 0.5
 	done
 	sleep 130
@@ -522,10 +531,13 @@ calls wait1
 jq -r '.[] | select(.name|startswith("mcp__fleet__")) | "   \(.name|sub("mcp__fleet__";"")) ok=\(.ok) \(.seconds)s"' "$OUT/wait1.calls.json"
 python3 "$LOGQ" totals "$LOGS/wait1.jsonl" >"$OUT/wait1.totals.json"
 jq -c 'del(.result)' "$OUT/wait1.totals.json"
-WAITED=$(jq '[.[] | select(.name=="mcp__fleet__land_wait")] | last | .seconds' "$OUT/wait1.calls.json")
-awk -v w="$WAITED" 'BEGIN{exit !(w > 120)}' || fail "land_wait returned after ${WAITED}s; it must block for more than 2 minutes to prove anything"
-ok "land_wait blocked for ${WAITED}s"
-jq -e '[.[] | select(.name=="mcp__fleet__land_wait")] | last | .ok and (.text | contains("\"state\":\"landed\""))' "$OUT/wait1.calls.json" >/dev/null || fail "the model did not get the landing from land_wait"
+# The call that held is the first one to return the landing; a redundant land_wait after it returns at once.
+jq -c '[.[] | select((.name=="mcp__fleet__land_submit" or .name=="mcp__fleet__land_wait") and ((.text // "") | contains("\"state\":\"landed\"")))] | first // {name: "no land_submit or land_wait", seconds: 0, ok: false, text: ""}' "$OUT/wait1.calls.json" >"$OUT/wait1.last.json"
+WAITED=$(jq .seconds "$OUT/wait1.last.json")
+BLOCKER=$(jq -r .name "$OUT/wait1.last.json")
+awk -v w="$WAITED" 'BEGIN{exit !(w > 120)}' || fail "$BLOCKER returned after ${WAITED}s; it must block for more than 2 minutes to prove anything"
+ok "$BLOCKER blocked for ${WAITED}s"
+jq -e '.ok and (.text | contains("\"state\":\"landed\""))' "$OUT/wait1.last.json" >/dev/null || fail "the model did not get the landing from $BLOCKER"
 ok "the tool result reached the model after the wait, in -p"
 landed_job wait1 >"$OUT/wait1.job.json"
 SHA=$(jq -r .new "$OUT/wait1.job.json")
