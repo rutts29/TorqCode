@@ -1,0 +1,118 @@
+{
+  "title": "ModelSettings['request_timeout']: one framework-enforced deadline over all attempts and the whole stream of one model request, ModelRequestTimeout(ModelAPIError), a fresh deadline per FallbackModel candidate carried across continuations, and the direct API",
+  "issue": {
+    "number": 9333,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/9333",
+    "labels": [],
+    "opened": "2026-09-29",
+    "author": "DouweM",
+    "decision": "The issue carries a 'Decided design' section (framework-enforced request_timeout, one anyio cancel scope, FallbackModel gives each candidate a fresh deadline, ModelRequestTimeout(ModelAPIError)); its two open questions were answered in the thread (slow consumers count; the direct API applies it) and the PR followed those answers."
+  },
+  "upstream_pr": {
+    "number": 10072,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/10072",
+    "author": "DouweM",
+    "opened": "2026-10-09",
+    "merged": "2026-10-16",
+    "merge_commit": "58c2588b",
+    "size": "+1166/-25 in all; 345 changed package source lines (durable_exec excluded)"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "request_timeout",
+      "ModelRequestTimeout",
+      "RequestDeadline",
+      "_request_timeout.py"
+    ],
+    "pr_searches": [
+      "request_timeout",
+      "ModelRequestTimeout",
+      "request deadline",
+      "9333"
+    ],
+    "findings": "At the pin only the provider-forwarded per-attempt `timeout` setting exists. The merged implementation was written on top of #8745 (fallback attempt records) and of a later first-event peek in FallbackModel's streaming path, and was designed to clip to #10070's run deadline; the reference is ported to stand alone.",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 10072,
+        "state": "merged",
+        "opened": "2026-10-09",
+        "note": "the maintainers' implementation; reverted by accident in #10457 and restored in #10483 the same day (2026-10-16); the reference is ported from 10072's own diff"
+      },
+      {
+        "kind": "pr",
+        "number": 11932,
+        "state": "open",
+        "opened": "2026-10-30",
+        "note": "cross-referenced later work (RetryOnModelErrors), not an implementation of this request"
+      },
+      {
+        "kind": "comment",
+        "number": 9333,
+        "state": "n/a",
+        "opened": "2026-09-30",
+        "note": "a contributor (Yoel-qin) offered to take it; no PR from them is cross-referenced"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9333/timeline: #10070, #10072, #11932"
+  },
+  "port": "Conflicts resolved by hand in four files. models/fallback.py: the merged code wraps `_request_stream_until_first_event` (a later peek-the-first-event helper) and records attempts with #8745's AttemptStart/_record_failed_attempt; at the pin the streams are opened with `stream_under_deadline(deadline, model.request_stream(...))` directly and no attempt is recorded; `_pinned_request_deadline` and the FallbackModel `_start_request_deadline` override are upstream's. _agent_graph.py: the import line and the resume-seed hunk re-applied to the pin's older `_split_resume_seed`. models/_continuation.py: the deadline wraps the pin's `_segment_iterator` (upstream had moved to a PeekableAsyncStream). settings.py: `request_timeout` inserted after `timeout` (the pin has no `max_retries` setting). Left out: durable_exec (Temporal schedule_to_close mapping), clipping to the run deadline (#10070, not at the pin), docs.",
+  "existing_tests_changed_by_design": "tests/test_capability_spec.py::test_model_json_schema_with_capabilities (JSON-schema snapshot of all ModelSettings keys) and tests/models/test_model_settings_support.py::test_hand_maintained_fields_are_the_only_unprobed_ones (list of settings without a provider probe); both deselected in selection.py, and the prompt says to leave existing test files unchanged.",
+  "cut_from_spec": "Durable execution, clipping to a run deadline (absent at the pin), an idle timeout between events (a later request, #11582). The upstream test of SDK retries against a mocked OpenAI transport is not in the hidden tests (it needs the OpenAI SDK's retry timing); the behaviour is stated in the prompt.",
+  "source_files_expected": [
+    "pydantic_ai_slim/pydantic_ai/models/_request_timeout.py",
+    "pydantic_ai_slim/pydantic_ai/models/fallback.py",
+    "pydantic_ai_slim/pydantic_ai/models/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/models/_continuation.py",
+    "pydantic_ai_slim/pydantic_ai/models/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+    "pydantic_ai_slim/pydantic_ai/direct.py",
+    "pydantic_ai_slim/pydantic_ai/exceptions.py",
+    "pydantic_ai_slim/pydantic_ai/settings.py",
+    "pydantic_ai_slim/pydantic_ai/_utils.py",
+    "pydantic_ai_slim/pydantic_ai/__init__.py"
+  ],
+  "interface": [
+    "request_timeout",
+    "ModelRequestTimeout",
+    "ModelAPIError",
+    "model_name",
+    "timeout",
+    "timed out after",
+    "request_deadline",
+    "fallback_model_id",
+    "__pydantic_ai__",
+    "FallbackExceptionGroup",
+    "WrapperModel",
+    "model_request",
+    "model_request_stream",
+    "on_model_request_error",
+    "capture_run_messages",
+    "interrupted"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "ModelRequestTimeout",
+      "pydantic_ai_slim"
+    ],
+    [
+      "request_timeout",
+      "pydantic_ai_slim/pydantic_ai/settings.py"
+    ],
+    [
+      "request_deadline",
+      "pydantic_ai_slim"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "a model setting for one deadline, enforced by the agent framework itself rather than the provider SDK, over one logical request to one model: every SDK retry and reading a streamed response through its last chunk, raising a model-API error subclass so a model-fallback wrapper falls back, with each fallback candidate getting a fresh deadline that is carried across continuation polls of a paused response.",
+    "names": [
+      "request_timeout",
+      "ModelRequestTimeout"
+    ]
+  }
+}

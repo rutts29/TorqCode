@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Pydantic AI (pydantic/pydantic-ai, the Python agent framework, with its Harness capability library): a model wrapper that tries several models in turn should keep a per-attempt record (which model, how it failed, when, for how long, what it cost) on the response that finally answered and on the error raised when every model failed; responses it rejected must count towards the run's token and cost totals and limits but not its request count, and each failed attempt gets its own tracing span.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T20:40:21Z",
+ "answer": {
+  "duration_api_ms": 59614,
+  "stop_reason": "end_turn",
+  "session_id": "90aa12cc-edf4-4643-a31f-d8cb7e5c21c7",
+  "total_cost_usd": 0.0969189,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 541,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 9464,
+   "output_tokens_details": {
+    "thinking_tokens": 4865
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 541,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 9464,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 541,
+    "webSearchRequests": 0,
+    "costUSD": 0.0969189,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 4865,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 541,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so import paths and a few internals (`_fallback_on`, `_set_span_attributes`, the agent-graph usage code) may differ slightly in your checkout.\n\n## `pydantic_ai/messages.py`\n\n```python\n@dataclass(repr=False)\nclass ModelAttempt:\n    \"\"\"One attempt by a multi-model wrapper (e.g. `FallbackModel`) to get a response.\"\"\"\n\n    model_name: str\n    provider_name: str | None\n    outcome: Literal['succeeded', 'failed', 'rejected']\n    started_at: datetime\n    duration: float\n    \"\"\"Wall-clock seconds.\"\"\"\n    usage: RequestUsage = field(default_factory=RequestUsage)\n    \"\"\"Tokens consumed. Zero for most `failed` attempts, non-zero for `rejected` ones.\"\"\"\n    cost: Decimal | None = None\n    error_type: str | None = None\n    error_message: str | None = None\n\n    __repr__ = _utils.dataclasses_no_defaults_repr\n\n\n@dataclass(repr=False)\nclass ModelResponse:\n    ...  # existing fields unchanged\n    attempts: list[ModelAttempt] = field(default_factory=list)\n    \"\"\"Every attempt made to produce this response, in order. Empty unless a wrapper set it.\"\"\"\n\n    @property\n    def rejected_attempts(self) -> list[ModelAttempt]:\n        return [a for a in self.attempts if a.outcome == 'rejected']\n\n    def total_usage(self) -> RequestUsage:\n        \"\"\"This response's usage plus the usage of rejected attempts.\"\"\"\n        total = RequestUsage()\n        total.incr(self.usage)\n        for a in self.attempts:\n            if a.outcome != 'succeeded':\n                total.incr(a.usage)\n        return total\n\n    def total_cost(self) -> Decimal | None:\n        \"\"\"This response's cost plus the cost of rejected attempts.\"\"\"\n        try:\n            own = self.cost().total_price\n        except Exception:\n            own = None\n        costs = [c for c in (own, *(a.cost for a in self.attempts if a.outcome != 'succeeded')) if c is not None]\n        return sum(costs, Decimal(0)) if costs else None\n```\n\n## `pydantic_ai/models/__init__.py` (`StreamedResponse`)\n\n```python\n@dataclass\nclass StreamedResponse(ABC):\n    ...\n    attempts: list[ModelAttempt] = field(default_factory=list, init=False)\n\n    def get(self) -> ModelResponse:\n        return ModelResponse(\n            ...,  # existing arguments\n            attempts=list(self.attempts),\n        )\n```\n\n## `pydantic_ai/models/fallback.py`\n\n```python\nfrom __future__ import annotations\n\nimport time\nfrom collections.abc import AsyncIterator, Callable, Iterator\nfrom contextlib import AsyncExitStack, asynccontextmanager, contextmanager\nfrom datetime import datetime, timezone\nfrom decimal import Decimal\nfrom typing import Any\n\nfrom pydantic_ai.exceptions import UnexpectedModelBehavior\nfrom pydantic_ai.messages import ModelAttempt, ModelMessage, ModelResponse\nfrom pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse\nfrom pydantic_ai.settings import ModelSettings, merge_model_settings\n\ntry:\n    from opentelemetry import trace as _trace\n    from opentelemetry.trace import Span, Status, StatusCode\nexcept ImportError:  # pragma: no cover\n    _trace = None\n\nif sys.version_info < (3, 11):\n    from exceptiongroup import ExceptionGroup\n\n\nclass FallbackResponseRejected(UnexpectedModelBehavior):\n    \"\"\"A model answered, but `reject_response` refused the answer.\"\"\"\n\n    def __init__(self, model_name: str, reason: str, response: ModelResponse):\n        super().__init__(f'Response from {model_name} rejected: {reason}')\n        self.reason = reason\n        self.response = response\n\n\nclass FallbackExceptionGroup(ExceptionGroup[Exception]):\n    \"\"\"Raised when every model failed; `attempts` has one record per model tried.\"\"\"\n\n    attempts: tuple[ModelAttempt, ...]\n\n    def __new__(cls, message: str, exceptions: Sequence[Exception], attempts: Sequence[ModelAttempt] = ()):\n        self = super().__new__(cls, message, exceptions)\n        self.attempts = tuple(attempts)\n        return self\n\n    def derive(self, excs: Sequence[Exception]) -> FallbackExceptionGroup:\n        return FallbackExceptionGroup(self.message, excs, self.attempts)\n\n    @property\n    def rejected_usage(self) -> RequestUsage:\n        total = RequestUsage()\n        for a in self.attempts:\n            total.incr(a.usage)\n        return total\n\n    @property\n    def total_cost(self) -> Decimal | None:\n        costs = [a.cost for a in self.attempts if a.cost is not None]\n        return sum(costs, Decimal(0)) if costs else None\n\n\ndef _response_cost(response: ModelResponse) -> Decimal | None:\n    try:\n        return response.cost().total_price\n    except Exception:\n        return None\n\n\n@contextmanager\ndef _attempt_span(model: Model, index: int, total: int) -> Iterator[Any]:\n    if _trace is None:\n        yield None\n        return\n    tracer = _trace.get_tracer('pydantic-ai')\n    with tracer.start_as_current_span(\n        f'fallback attempt {index + 1}/{total}: {model.model_name}',\n        attributes={\n            'fallback.attempt': index + 1,\n            'gen_ai.request.model': model.model_name,\n            'gen_ai.system': model.system,\n        },\n        record_exception=False,\n        set_status_on_exception=False,\n    ) as span:\n        yield span\n\n\ndef _end_span(span: Any, attempt: ModelAttempt, exc: BaseException | None = None) -> None:\n    if span is None:\n        return\n    span.set_attribute('fallback.outcome', attempt.outcome)\n    span.set_attribute('fallback.duration', attempt.duration)\n    span.set_attribute('gen_ai.usage.input_tokens', attempt.usage.input_tokens)\n    span.set_attribute('gen_ai.usage.output_tokens', attempt.usage.output_tokens)\n    if attempt.cost is not None:\n        span.set_attribute('operation.cost', float(attempt.cost))\n    if attempt.outcome != 'succeeded':\n        if exc is not None:\n            span.record_exception(exc)\n        span.set_status(Status(StatusCode.ERROR, attempt.error_message))\n\n\n@dataclass(init=False)\nclass FallbackModel(Model):\n    # existing attributes ...\n    _reject_response: Callable[[ModelResponse], bool | str] | None\n\n    def __init__(\n        self,\n        default_model: Model | KnownModelName | str,\n        *fallback_models: Model | KnownModelName | str,\n        fallback_on=(ModelHTTPError,),\n        reject_response: Callable[[ModelResponse], bool | str] | None = None,\n    ):\n        \"\"\"`reject_response` returns a truthy value (or a reason string) to reject an answer and try the next model.\"\"\"\n        ...  # existing init body\n        self._reject_response = reject_response\n\n    def _record(\n        self, model: Model, outcome: str, started_at: datetime, t0: float, *,\n        response: ModelResponse | None = None, exc: BaseException | None = None, reason: str | None = None,\n    ) -> ModelAttempt:\n        return ModelAttempt(\n            model_name=model.model_name,\n            provider_name=model.system,\n            outcome=outcome,  # type: ignore[arg-type]\n            started_at=started_at,\n            duration=time.perf_counter() - t0,\n            usage=response.usage if response is not None and outcome != 'failed' else RequestUsage(),\n            cost=_response_cost(response) if response is not None and outcome == 'rejected' else None,\n            error_type=type(exc).__name__ if exc is not None else None,\n            error_message=reason or (str(exc) if exc is not None else None),\n        )\n\n    async def request(\n        self,\n        messages: list[ModelMessage],\n        model_settings: ModelSettings | None,\n        model_request_parameters: ModelRequestParameters,\n    ) -> ModelResponse:\n        exceptions: list[Exception] = []\n        attempts: list[ModelAttempt] = []\n        total = len(self.models)\n\n        for index, model in enumerate(self.models):\n            params = model.customize_request_parameters(model_request_parameters)\n            settings = merge_model_settings(model.settings, model_settings)\n            started_at, t0 = datetime.now(timezone.utc), time.perf_counter()\n\n            with _attempt_span(model, index, total) as span:\n                try:\n                    response = await model.request(messages, settings, params)\n                except Exception as exc:\n                    if not self._fallback_on(exc):\n                        raise\n                    attempt = self._record(model, 'failed', started_at, t0, exc=exc)\n                    attempts.append(attempt)\n                    exceptions.append(exc)\n                    _end_span(span, attempt, exc)\n                    continue\n\n                verdict = self._reject_response(response) if self._reject_response else False\n                if verdict:\n                    reason = verdict if isinstance(verdict, str) else 'rejected by reject_response'\n                    exc = FallbackResponseRejected(model.model_name, reason, response)\n                    attempt = self._record(model, 'rejected', started_at, t0, response=response, exc=exc, reason=reason)\n                    attempts.append(attempt)\n                    exceptions.append(exc)\n                    _end_span(span, attempt, exc)\n                    continue\n\n                attempt = self._record(model, 'succeeded', started_at, t0, response=response)\n                attempts.append(attempt)\n                _end_span(span, attempt)\n\n            self._set_span_attributes(model)\n            response.attempts = attempts\n            return response\n\n        raise FallbackExceptionGroup('All models from FallbackModel failed', exceptions, attempts)\n\n    @asynccontextmanager\n    async def request_stream(\n        self,\n        messages: list[ModelMessage],\n        model_settings: ModelSettings | None,\n        model_request_parameters: ModelRequestParameters,\n        run_context: RunContext[Any] | None = None,\n    ) -> AsyncIterator[StreamedResponse]:\n        # Streams can only fail before the first event, so only `failed` attempts occur here;\n        # the succeeded attempt's usage/cost are unknown until the stream ends (see `StreamedResponse.get`).\n        exceptions: list[Exception] = []\n        attempts: list[ModelAttempt] = []\n        total = len(self.models)\n\n        for index, model in enumerate(self.models):\n            params = model.customize_request_parameters(model_request_parameters)\n            settings = merge_model_settings(model.settings, model_settings)\n            started_at, t0 = datetime.now(timezone.utc), time.perf_counter()\n\n            async with AsyncExitStack() as stack:\n                with _attempt_span(model, index, total) as span:\n                    try:\n                        response = await stack.enter_async_context(\n                            model.request_stream(messages, settings, params, run_context)\n                        )\n                    except Exception as exc:\n                        if not self._fallback_on(exc):\n                            raise\n                        attempt = self._record(model, 'failed', started_at, t0, exc=exc)\n                        attempts.append(attempt)\n                        exceptions.append(exc)\n                        _end_span(span, attempt, exc)\n                        continue\n                    attempt = self._record(model, 'succeeded', started_at, t0)\n                    attempts.append(attempt)\n                    _end_span(span, attempt)\n\n                self._set_span_attributes(model)\n                response.attempts = attempts\n                yield response\n                return\n\n        raise FallbackExceptionGroup('All models from FallbackModel failed', exceptions, attempts)\n```\n\n## `pydantic_ai/_agent_graph.py`\n\nRejected attempts add tokens but not `requests`: `RunUsage.incr(RequestUsage)` leaves `requests` untouched, and only `_prepare_request` increments it.\n\n```python\ndef _incr_attempt_usage(usage: RunUsage, attempts: Iterable[ModelAttempt]) -> None:\n    for attempt in attempts:\n        if attempt.outcome != 'succeeded':  # the succeeded one is already in response.usage\n            usage.incr(attempt.usage)  # RequestUsage: tokens only, `requests` unchanged\n\n\n# ModelRequestNode._make_request\nasync def _make_request(self, ctx):\n    ...\n    try:\n        model_response = await ctx.deps.model.request(message_history, model_settings, model_request_parameters)\n    except FallbackExceptionGroup as e:\n        _incr_attempt_usage(ctx.state.usage, e.attempts)  # tokens spent on rejected answers still count\n        ctx.deps.usage_limits.check_tokens(ctx.state.usage)\n        raise\n    ctx.state.usage.incr(model_response.usage)\n    _incr_attempt_usage(ctx.state.usage, model_response.attempts)\n    ctx.deps.usage_limits.check_tokens(ctx.state.usage)\n    ...\n```\n\nAnything that sums run cost (e.g. instrumentation of the run span) should use `response.total_cost()` instead of `response.cost().total_price`, and add `FallbackExceptionGroup.total_cost` when a run fails.",
+  "ttft_ms": 37231,
+  "type": "result",
+  "duration_ms": 59748,
+  "uuid": "832acdca-0258-4d02-9ad7-f49ecf2a4c86",
+  "ttft_stream_ms": 1105,
+  "time_to_request_ms": 131,
+  "first_content_frame_ms": 1105,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

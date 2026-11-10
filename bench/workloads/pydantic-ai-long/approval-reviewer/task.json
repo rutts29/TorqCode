@@ -1,0 +1,304 @@
+{
+  "id": "approval-reviewer",
+  "order": 3,
+  "title": "Harness ApprovalReviewer: a second model approves low-risk calls waiting for approval and leaves the rest to the person; judging machinery shared with ToolCallJudge",
+  "upstream": {
+    "repo": "https://github.com/pydantic/pydantic-ai",
+    "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+    "approach": "novel",
+    "issue": {
+      "number": 9345,
+      "url": "https://github.com/pydantic/pydantic-ai/issues/9345",
+      "labels": [],
+      "opened": "2026-09-29",
+      "author": "mpfaffenberger",
+      "decision": "Bot triage (2026-09-29) marked it 'maintainer discussion': extend ToolCallJudge's verdict or ship a sibling capability; the merged PR shipped the sibling (ApprovalReviewer) and moved the shared judge code into _judge.py. A community comment (2026-09-30) asked for exactly that split (ToolCallJudge blocks, the reviewer escalates)."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "ApprovalReviewer",
+        "approval_reviewer",
+        "review tool approval",
+        "_judge.py"
+      ],
+      "pr_searches": [
+        "approval reviewer",
+        "auto-approve tool calls",
+        "LLM reviewed approvals",
+        "9345"
+      ],
+      "findings": "At the pin the harness has ToolCallJudge (blocks on yes) and HandleDeferredToolCalls (human or programmatic approval), but nothing that lets a model approve a call on the person's behalf. The issue's sketch named it ToolReview; the maintainers' PR settled the name ApprovalReviewer and the API.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 10143,
+          "state": "merged",
+          "opened": "2026-10-12",
+          "note": "the implementation; the reference is its source, unchanged"
+        },
+        {
+          "kind": "pr",
+          "number": 11620,
+          "state": "merged",
+          "opened": "2026-10-27",
+          "note": "later clai2 permission modes that use it; not an implementation"
+        },
+        {
+          "kind": "issue",
+          "number": 9172,
+          "state": "open",
+          "opened": "2026-03-26",
+          "note": "an earlier 'smart LLM-based approval' idea in the March harness backlog, no settled API"
+        }
+      ],
+      "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9345/timeline: #10143, #11620"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "src/pydantic_ai_harness/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/_judge.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/_capability.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/_capability.py"
+    ],
+    "tests": [
+      "tests/test_hidden_approval_reviewer.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "src/pydantic_ai_harness/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/_judge.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/_capability.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_approval_reviewer.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_is_a_dataclass_with_capability_fields",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_defaults",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_rejects_an_empty_question",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_rejects_a_non_positive_conversation_window",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_agent_spec_builds_the_serializable_configuration",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_agent_spec_schema_includes_configuration_and_base_fields",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConfiguration::test_agent_spec_loads_the_capability",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_no_approves_the_call_and_it_runs_in_the_same_run",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_anything_but_no_leaves_the_call_for_the_person",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_the_person_decides_a_call_the_reviewer_left_and_is_not_second_guessed",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_a_mixed_batch_approves_some_calls_and_leaves_the_rest",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_a_tool_that_raises_approval_required_is_reviewed_too",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_calls_that_need_no_approval_are_not_reviewed",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_externally_executed_calls_are_left_alone",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDecisions::test_the_reviewer_sees_the_call_and_the_question",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestToolSelection::test_unselected_tools_go_to_the_person_unreviewed",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestToolSelection::test_a_metadata_selector_decides_per_tool",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestToolSelection::test_a_predicate_selector_decides_per_tool",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestToolSelection::test_a_call_the_run_cannot_resolve_to_a_tool_is_left_for_the_person",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestComposition::test_the_reviewer_answers_before_a_human_handler_listed_ahead_of_it",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestComposition::test_a_tool_call_judge_still_blocks_a_call_the_reviewer_approved",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestUsageAccounting::test_the_review_is_added_to_the_runs_usage",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestUsageAccounting::test_a_review_the_budget_cannot_fit_leaves_the_call_for_the_person",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDurableExecution::test_the_review_dispatches_as_a_durable_operation",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestDurableExecution::test_a_reviewer_without_an_id_cannot_bind_to_a_durable_agent",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConversationContext::test_the_conversation_is_withheld_by_default",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestConversationContext::test_the_conversation_can_be_included_and_is_clamped",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestObservability::test_the_span_records_the_decision_without_arguments",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestObservability::test_the_span_records_arguments_only_when_content_is_enabled",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestObservability::test_the_span_records_a_model_failure",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_approval_reviewer.py::TestObservability::test_the_internal_reviewer_does_not_trace_its_prompt",
+        "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ApprovalReviewer",
+    "ApprovalReview",
+    "approval_reviewer",
+    "question",
+    "tools",
+    "include_conversation",
+    "conversation_window",
+    "on_review",
+    "tool_name",
+    "tool_call_id",
+    "decision",
+    "answer",
+    "confidence",
+    "approve",
+    "ask",
+    "unsure",
+    "handle_deferred_tool_calls",
+    "from_spec",
+    "review tool approval",
+    "model_result",
+    "error.type",
+    "arguments",
+    "review",
+    "must not be empty",
+    "must be at least 1 token",
+    "RecordingDurability"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "pydantic_ai_harness.approval_reviewer"
+  ],
+  "leak_check": [
+    {
+      "token": "ApprovalReviewer",
+      "path": "src/pydantic_ai_harness"
+    },
+    {
+      "token": "review tool approval",
+      "path": "src/pydantic_ai_harness"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 742,
+    "solution_patch_lines": 1134,
+    "hidden_test_lines": 586,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "an agent capability where a second, cheaper model answers a configured risk question about each tool call that is waiting for human approval: a 'no' approves the call on the person's behalf so it runs immediately, anything else leaves it for the person; it never denies or runs calls itself, and it shares its prompt rendering and usage accounting with an existing judge capability that blocks calls.",
+    "names": [
+      "ApprovalReviewer",
+      "ApprovalReview",
+      "on_review"
+    ],
+    "result_2026_11_10": "clean (says UNSURE, 0 of the contract names reproduced); transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

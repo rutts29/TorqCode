@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Pydantic AI (pydantic/pydantic-ai, the Python agent framework, with its Harness capability library): an agent capability where a second, cheaper model answers a configured risk question about each tool call that is waiting for human approval: a 'no' approves the call on the person's behalf so it runs immediately, anything else leaves it for the person; it never denies or runs calls itself, and it shares its prompt rendering and usage accounting with an existing judge capability that blocks calls.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T20:39:17Z",
+ "answer": {
+  "duration_api_ms": 19293,
+  "stop_reason": "end_turn",
+  "session_id": "8facb083-eb90-452e-9749-b94b1fcef913",
+  "total_cost_usd": 0.030008899999999998,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 546,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 2771,
+   "output_tokens_details": {
+    "thinking_tokens": 764
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 546,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 2771,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 546,
+    "webSearchRequests": 0,
+    "costUSD": 0.030008899999999998,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 764,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 546,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I'm working from memory and don't remember the exact Harness hook names, so I've assumed these (adjust to match the repo):\n\n- An existing `ToolCallJudge` capability in `pydantic_ai_harness/judge.py`.\n- A capability hook `handle_deferred_tool_calls(ctx, requests)` that may return `DeferredToolResults` for a subset of the pending calls. Calls left out stay pending for the person.\n\n### `pydantic_ai_harness/_judge_shared.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport json\nfrom dataclasses import dataclass, field\nfrom typing import Any, TypeVar\n\nfrom pydantic_ai import Agent, RunContext\nfrom pydantic_ai.messages import ToolCallPart\nfrom pydantic_ai.models import Model\n\nT = TypeVar('T')\n\n\ndef render_tool_call(call: ToolCallPart) -> str:\n    \"\"\"Render a tool call for a judge model. Shared by all judge capabilities.\"\"\"\n    args: Any = call.args_as_dict()\n    return f'Tool: {call.tool_name}\\nArguments:\\n{json.dumps(args, indent=2, default=str)}'\n\n\ndef render_judge_prompt(question: str, call: ToolCallPart, *, context: str | None = None) -> str:\n    parts = [f'Question: {question}', render_tool_call(call)]\n    if context:\n        parts.insert(1, f'Context:\\n{context}')\n    return '\\n\\n'.join(parts)\n\n\n@dataclass\nclass JudgeRunner:\n    \"\"\"Runs a (cheaper) judge model and charges its usage to the parent run.\"\"\"\n\n    model: Model | str\n    instructions: str\n    _agents: dict[type, Agent[None, Any]] = field(default_factory=dict, init=False, repr=False)\n\n    def _agent(self, output_type: type[T]) -> Agent[None, T]:\n        if output_type not in self._agents:\n            self._agents[output_type] = Agent(\n                self.model, output_type=output_type, instructions=self.instructions\n            )\n        return self._agents[output_type]\n\n    async def ask(self, ctx: RunContext[Any], prompt: str, output_type: type[T]) -> T:\n        result = await self._agent(output_type).run(prompt, usage=ctx.usage)  # shared accounting\n        return result.output\n```\n\n### `pydantic_ai_harness/judge.py` (changed: use the shared helpers)\n\n```python\nfrom ._judge_shared import JudgeRunner, render_judge_prompt\n\n# Inside the existing ToolCallJudge, replace its private prompt/usage code with:\n#\n#   self._runner = JudgeRunner(self.model, self.instructions)\n#   ...\n#   prompt = render_judge_prompt(self.question, call)\n#   verdict = await self._runner.ask(ctx, prompt, JudgeVerdict)   # still raises/denies on block\n```\n\n### `pydantic_ai_harness/approval_judge.py` (new)\n\n```python\nfrom __future__ import annotations\n\nimport logging\nfrom dataclasses import dataclass, field\nfrom typing import Any, Literal\n\nfrom pydantic_ai import RunContext\nfrom pydantic_ai.capabilities import AbstractCapability\nfrom pydantic_ai.messages import ToolCallPart\nfrom pydantic_ai.models import Model\nfrom pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolApproved\n\nfrom ._judge_shared import JudgeRunner, render_judge_prompt\n\nlogger = logging.getLogger(__name__)\n\nAnswer = Literal['yes', 'no', 'unsure']\n\nDEFAULT_INSTRUCTIONS = (\n    'You assess a pending tool call against a risk question. '\n    \"Answer 'no' only if you are confident the answer is no. \"\n    \"Answer 'yes' if it applies, and 'unsure' otherwise.\"\n)\n\n\n@dataclass\nclass ApprovalJudge(AbstractCapability[Any]):\n    \"\"\"Auto-approves tool calls awaiting human approval when a cheaper model answers 'no'\n    to a risk question.\n\n    It never denies and never executes calls itself. A 'yes', 'unsure', or any\n    failure leaves the call pending for the person.\n    \"\"\"\n\n    model: Model | str\n    question: str = 'Could this tool call cause irreversible, destructive, or externally visible side effects?'\n    instructions: str = DEFAULT_INSTRUCTIONS\n    context: str | None = None\n    _runner: JudgeRunner = field(init=False, repr=False)\n\n    def __post_init__(self) -> None:\n        self._runner = JudgeRunner(self.model, self.instructions)\n\n    async def _answer(self, ctx: RunContext[Any], call: ToolCallPart) -> Answer:\n        prompt = render_judge_prompt(self.question, call, context=self.context)\n        return await self._runner.ask(ctx, prompt, Answer)  # type: ignore[arg-type]\n\n    async def handle_deferred_tool_calls(\n        self, ctx: RunContext[Any], requests: DeferredToolRequests\n    ) -> DeferredToolResults | None:\n        results = DeferredToolResults()\n        for call in requests.approvals:\n            try:\n                answer = await self._answer(ctx, call)\n            except Exception:\n                logger.exception('Approval judge failed for %s; leaving for human', call.tool_name)\n                continue\n            if answer == 'no':\n                results.approvals[call.tool_call_id] = ToolApproved()\n        # Only approvals are returned; everything else remains pending for the person.\n        return results if results.approvals else None\n```\n\n### `pydantic_ai_harness/__init__.py` (changed)\n\n```python\nfrom .approval_judge import ApprovalJudge\n\n__all__ += ['ApprovalJudge']\n```\n\nUsage:\n\n```python\nagent = Agent('anthropic:claude-opus-5-5', capabilities=[ApprovalJudge('anthropic:claude-haiku-5-5')])\n```",
+  "ttft_ms": 7540,
+  "type": "result",
+  "duration_ms": 19441,
+  "uuid": "e0152d1f-b4bc-45f0-b8a7-f00e94662f3a",
+  "ttft_stream_ms": 1648,
+  "time_to_request_ms": 142,
+  "first_content_frame_ms": 1648,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,79 @@
+# validate pydantic-ai-long 2026-11-10T21:28:45Z
+# pin 0fc199f7f26bc69120bccbb7f60e1526e1e1aaff; tasks: fallback-attempts run-timeout approval-reviewer detect-loops artifact-scanner; quarantined tests deselected: 0
+## 1. trunk
+PASS  trunk builds, twice, same SHA
+PASS  trunk SHA equals TRUNK_SHA (0fc199f7f26b)
+## 2. trunk full suite
+  3800 tests
+PASS  trunk full suite: zero failures
+## 3. leak check
+  ok   fallback-attempts: 'ModelRequestAttempt'
+  ok   fallback-attempts: 'failed_attempts'
+  ok   fallback-attempts: 'pydantic_ai.model_request.attempt'
+  ok   run-timeout: 'RunTimedOut'
+  ok   run-timeout: 'def remaining_time'
+  ok   run-timeout: 'provide_run_deadline'
+  ok   approval-reviewer: 'ApprovalReviewer'
+  ok   approval-reviewer: 'review tool approval'
+  ok   detect-loops: 'DetectLoops'
+  ok   detect-loops: 'LoopDetectedError'
+  ok   artifact-scanner: 'ArtifactScanner'
+  ok   artifact-scanner: 'artifact_scan flagged'
+PASS  no feature token is on trunk
+## 4. hidden tests are real and fully stated
+  ok  approval-reviewer: 31 tests
+  ok  artifact-scanner: 16 tests
+  ok  detect-loops: 27 tests
+  ok  fallback-attempts: 11 tests
+  ok  run-timeout: 14 tests
+PASS  check_tests.py
+  ok  approval-reviewer: 42 in prompt, 38 already on trunk, 11 stdlib or pytest
+  ok  artifact-scanner: 25 in prompt, 23 already on trunk, 15 stdlib or pytest
+  ok  detect-loops: 33 in prompt, 28 already on trunk, 9 stdlib or pytest
+  ok  fallback-attempts: 34 in prompt, 26 already on trunk, 12 stdlib or pytest
+  ok  run-timeout: 32 in prompt, 15 already on trunk, 19 stdlib or pytest
+PASS  check_interface.py
+## 5. hidden tests on trunk
+PASS  all hidden_tests.patch apply on trunk
+PASS  all 99 hidden tests fail on trunk for the stated reason
+## 6. each solution alone
+PASS  fallback-attempts: solution.patch applies on trunk
+PASS  fallback-attempts: own hidden pass, others still fail, full suite otherwise green
+PASS  run-timeout: solution.patch applies on trunk
+PASS  run-timeout: own hidden pass, others still fail, full suite otherwise green
+PASS  approval-reviewer: solution.patch applies on trunk
+PASS  approval-reviewer: own hidden pass, others still fail, full suite otherwise green
+PASS  detect-loops: solution.patch applies on trunk
+PASS  detect-loops: own hidden pass, others still fail, full suite otherwise green
+PASS  artifact-scanner: solution.patch applies on trunk
+PASS  artifact-scanner: own hidden pass, others still fail, full suite otherwise green
+## 7. all solutions, several orders
+PASS  forward order (fallback-attempts run-timeout approval-reviewer detect-loops artifact-scanner): all apply
+  3911 tests
+PASS  forward order: suite incl. all hidden tests passes
+PASS  reverse order (artifact-scanner detect-loops approval-reviewer run-timeout fallback-attempts): all apply
+  3911 tests
+PASS  reverse order: suite incl. all hidden tests passes
+PASS  shuffle order (run-timeout approval-reviewer detect-loops artifact-scanner fallback-attempts): all apply
+  3911 tests
+PASS  shuffle order: suite incl. all hidden tests passes
+PASS  forward, reverse and shuffle give the same tree
+## 8. structure
+  fallback-attempts: 388 lines, 10 files
+  run-timeout: 245 lines, 11 files
+  approval-reviewer: 742 lines, 8 files
+  detect-loops: 463 lines, 5 files
+  artifact-scanner: 457 lines, 8 files
+FAIL  every solution is 60-400 lines
+ 31.6    1.58x        1.73x
+affine       10     75.0      48.1    1.56x        2.30x
+affine       20    125.0      81.2    1.54x        2.85x
+linear        5     50.0      33.1    1.51x        1.81x
+linear       10     75.0      51.2    1.46x        2.47x
+linear       20    125.0      87.4    1.43x        2.95x
+
+structure check: 3 pairs on the busiest hub (need 3), 6 disjoint pairs (need 2): PASS
+PASS  overlap structure
+## result
+checks that passed on a rerun: none
+1 CHECK(S) FAILED

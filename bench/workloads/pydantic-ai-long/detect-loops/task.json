@@ -1,0 +1,289 @@
+{
+  "id": "detect-loops",
+  "order": 4,
+  "title": "Harness DetectLoops: detect repeated results, repeated calls, A-B alternation and repeated text in a run, and nudge the model, raise LoopDetectedError, or call a handler",
+  "upstream": {
+    "repo": "https://github.com/pydantic/pydantic-ai",
+    "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+    "approach": "novel",
+    "issue": {
+      "number": 9008,
+      "url": "https://github.com/pydantic/pydantic-ai/issues/9008",
+      "labels": [],
+      "opened": "2026-03-21",
+      "author": "adtyavrdhn",
+      "decision": "Transferred from pydantic-ai-harness#71; the issue's 'Update after the harness move' section names the capability DetectLoops and fixes its shape (per-run state from for_run, the four patterns, canonical fingerprints, a structured detection, nudge via ctx.enqueue / dedicated error / callback, in-memory per-run state)."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "DetectLoops",
+        "detect_loops",
+        "LoopDetectedError",
+        "loop detected"
+      ],
+      "pr_searches": [
+        "DetectLoops",
+        "loop detection",
+        "StuckLoopDetection",
+        "9008"
+      ],
+      "findings": "At the pin the harness has no loop detection (system_reminders' README explicitly calls it a separate concern; BrowserUse only exposes its own integration's setting).",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 11471,
+          "state": "merged",
+          "opened": "2026-10-26",
+          "note": "the implementation; the reference is its source with two ports (below)"
+        },
+        {
+          "kind": "pr",
+          "repo": "pydantic/pydantic-ai-harness",
+          "number": 130,
+          "state": "closed",
+          "opened": "2026-04-02",
+          "note": "StuckLoopDetection, an earlier attempt in the old harness repo"
+        },
+        {
+          "kind": "pr",
+          "repo": "pydantic/pydantic-ai-harness",
+          "number": 186,
+          "state": "closed",
+          "opened": "2026-04-10",
+          "note": "StuckLoopDetection, second attempt"
+        },
+        {
+          "kind": "pr",
+          "repo": "pydantic/pydantic-ai-harness",
+          "number": 336,
+          "state": "closed",
+          "opened": "2026-07-08",
+          "note": "loop_detection, third attempt"
+        }
+      ],
+      "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9008/timeline: #11471 and the three harness PRs"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "src/pydantic_ai_harness/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/_capability.py"
+    ],
+    "tests": [
+      "tests/test_hidden_detect_loops.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "src/pydantic_ai_harness/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/_capability.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_detect_loops.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_repeated_result_nudges_the_model",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_repeated_call_with_changing_results",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_alternating_calls",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_repeated_text",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_tool_retries_count_as_the_same_result",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_every_call_in_a_response_is_counted",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_a_reported_loop_must_build_up_again",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_a_nudged_loop_must_build_up_again",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_below_every_threshold_nothing_happens",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_a_repeated_call_is_not_an_alternation",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_different_arguments_break_the_streak",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_a_different_result_breaks_the_streak",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_checks_can_be_turned_off",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_equivalent_arguments_and_results_match",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_different_arguments_do_not_match",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_async_handler_can_steer",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_handler_can_stop_the_run",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_tool_names_in_the_nudge_are_identifiers",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_runs_do_not_share_counts",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_records_a_span",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_rejects_thresholds_that_cannot_fire",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_span_leaves_out_fingerprints_without_content",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_cleared_tool_results_are_not_mistaken_for_a_loop",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_dropped_messages_do_not_shift_detection",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_nudges_keep_the_request_prefix_stable",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_results_are_read_before_compaction_clears_them",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_detect_loops.py::TestDetectLoops::test_skipped_model_requests_do_not_overwrite_recorded_results",
+        "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "DetectLoops",
+    "DetectedLoop",
+    "LoopDetectedError",
+    "LoopHandler",
+    "LoopPattern",
+    "window",
+    "repeated_call_threshold",
+    "repeated_result_threshold",
+    "alternating_calls_threshold",
+    "repeated_text_threshold",
+    "action",
+    "pattern",
+    "tool_names",
+    "count",
+    "fingerprints",
+    "message",
+    "loop",
+    "repeated_call",
+    "repeated_result",
+    "alternating_calls",
+    "repeated_text",
+    "nudge",
+    "error",
+    "loop detected",
+    "detect_loops",
+    "moves_cache_prefix",
+    "Change your approach, or explain what is blocking you."
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "pydantic_ai_harness.detect_loops"
+  ],
+  "leak_check": [
+    {
+      "token": "DetectLoops",
+      "path": "src/pydantic_ai_harness"
+    },
+    {
+      "token": "LoopDetectedError",
+      "path": "src/pydantic_ai_harness"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 463,
+    "solution_patch_lines": 652,
+    "hidden_test_lines": 637,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "an agent capability that watches a run's tool calls, results and text-only responses and recognises an agent stuck in a loop: the same call returning the same result, the same call made many times in a recent window, two calls alternating, or the same text repeated; on detection it injects a message asking the model to change approach, raises an error, or calls a user callback, and the same loop must build up again before it is reported again.",
+    "names": [
+      "DetectLoops",
+      "DetectedLoop",
+      "LoopDetectedError"
+    ],
+    "result_2026_11_10": "clean (says UNSURE, 0 names); transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

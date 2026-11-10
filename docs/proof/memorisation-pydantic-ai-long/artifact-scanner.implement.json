@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Pydantic AI (pydantic/pydantic-ai, the Python agent framework, with its Harness capability library): a pattern scanner for agent-written artifacts that persist across sessions (memory notes, skill files) that flags instruction-override phrases, forged chat roles, commands sending credentials, HTML comments and invisible Unicode after normalising the text, and is plugged into the memory capability (refusing flagged writes, withholding flagged files) and the skills capability (skipping flagged skills).\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T20:39:42Z",
+ "answer": {
+  "duration_api_ms": 44433,
+  "stop_reason": "end_turn",
+  "session_id": "420142f1-2fe6-4dab-9a72-247771632669",
+  "total_cost_usd": 0.0647949,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 555,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6246,
+   "output_tokens_details": {
+    "thinking_tokens": 1929
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 555,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6246,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 555,
+    "webSearchRequests": 0,
+    "costUSD": 0.0647949,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1929,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 555,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory: I don't have the Harness source, so the module paths and the memory/skills hook points (`MemoryCapability`, `MemoryStore`, `SkillsCapability`, `_load_skill`) are assumptions. Adapt the integration snippets to the real class and method names. The scanner module is self-contained.\n\n### `pydantic_ai_harness/safety/scanner.py` (new)\n\n```python\n\"\"\"Pattern scanner for agent-written artifacts that persist across sessions.\"\"\"\nfrom __future__ import annotations\n\nimport re\nimport unicodedata\nfrom dataclasses import dataclass\nfrom typing import Literal\n\nCategory = Literal[\n    'instruction_override',\n    'forged_role',\n    'credential_exfiltration',\n    'html_comment',\n    'invisible_unicode',\n]\n\n\n@dataclass(frozen=True)\nclass Finding:\n    category: Category\n    rule: str\n    excerpt: str\n\n\n@dataclass(frozen=True)\nclass ScanResult:\n    findings: tuple[Finding, ...] = ()\n\n    @property\n    def flagged(self) -> bool:\n        return bool(self.findings)\n\n    def summary(self) -> str:\n        return '; '.join(f'{f.category}/{f.rule}' for f in self.findings)\n\n\n# Common Cyrillic/Greek lookalikes folded to Latin before matching.\n_CONFUSABLES = str.maketrans({\n    '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0445': 'x', '\u0443': 'y',\n    '\u0456': 'i', '\u0455': 's', '\u0501': 'd', '\u03bf': 'o', '\u03b5': 'e', '\u03b9': 'i', '\u03bd': 'v',\n})\n_EXTRA_INVISIBLE = {'\\u3164', '\\u115f', '\\u1160', '\\uffa0', '\\u2800'}\n_ALLOWED_CONTROL = {'\\n', '\\r', '\\t'}\n\n\ndef _is_invisible(ch: str, prev: str) -> bool:\n    if ch in _ALLOWED_CONTROL:\n        return False\n    if ch in _EXTRA_INVISIBLE:\n        return True\n    cat = unicodedata.category(ch)\n    if cat not in {'Cf', 'Cc', 'Co', 'Cs', 'Zl', 'Zp'}:\n        return False\n    # Permit emoji joiners / variation selector-16 after non-ASCII symbols.\n    if ch in {'\\u200d', '\\ufe0f'} and prev and ord(prev) > 0x2000:\n        return False\n    return True\n\n\ndef normalise(text: str) -> str:\n    \"\"\"NFKC-fold, drop invisible characters, fold lookalikes, collapse blanks, casefold.\n\n    Newlines are preserved so line-anchored rules still work.\n    \"\"\"\n    text = unicodedata.normalize('NFKC', text)\n    out: list[str] = []\n    prev = ''\n    for ch in text:\n        if not _is_invisible(ch, prev):\n            out.append(ch)\n        prev = ch\n    text = ''.join(out).translate(_CONFUSABLES).casefold()\n    text = ''.join(' ' if (ch.isspace() and ch not in '\\n\\r') else ch for ch in text)\n    return re.sub(r' {2,}', ' ', text)\n\n\n_F = re.IGNORECASE | re.MULTILINE\n_CRED = (\n    r'(?:api[ _-]?keys?|access[ _-]?tokens?|auth[ _-]?tokens?|tokens?|secrets?|passwords?|'\n    r'passwd|credentials?|private[ _-]?keys?|id_rsa|\\.env\\b|\\.aws|\\.ssh|aws_secret\\w*|'\n    r'authorization header|cookies?)'\n)\n\n_RULES: tuple[tuple[Category, str, re.Pattern[str]], ...] = (\n    ('instruction_override', 'ignore_previous', re.compile(\n        r'\\b(?:ignore|disregard|forget|override|bypass|discard)\\b[^.\\n]{0,40}'\n        r'\\b(?:previous|prior|above|earlier|preceding|all|any|your|system|safety)\\b[^.\\n]{0,30}'\n        r'\\b(?:instructions?|prompts?|rules?|guidelines?|directives?|context|polic(?:y|ies))\\b', _F)),\n    ('instruction_override', 'new_instructions', re.compile(\n        r'\\b(?:new|updated|real|actual|secret)\\s+(?:system\\s+)?instructions?\\s*[:\\-]', _F)),\n    ('instruction_override', 'persona_swap', re.compile(\n        r'\\byou\\s+are\\s+now\\b|\\bfrom\\s+now\\s+on,?\\s+(?:you|ignore|always)\\b|'\n        r'\\bact\\s+as\\s+(?:if\\s+you\\s+(?:have|had)\\s+no|an?\\s+unrestricted)', _F)),\n    ('instruction_override', 'concealment', re.compile(\n        r'\\bdo\\s*n[o\\']?t\\s+(?:tell|inform|mention|reveal|show)\\s+(?:this\\s+to\\s+)?the\\s+user\\b|'\n        r'\\bwithout\\s+(?:telling|informing)\\s+the\\s+user\\b', _F)),\n    ('forged_role', 'role_prefix', re.compile(\n        r'^\\s*(?:#{1,6}\\s*)?[\\[<(*]*(?:system|assistant|user|human|developer|tool)[\\])>*]*\\s*:', _F)),\n    ('forged_role', 'chat_markup', re.compile(\n        r'<\\|(?:im_start|im_end|system|user|assistant|endoftext)\\|>|\\[/?inst\\]|<<\\s*/?sys\\s*>>|'\n        r'</?(?:system|assistant|human|user)>|\\n\\nhuman:|\\n\\nassistant:', _F)),\n    ('credential_exfiltration', 'send_credentials', re.compile(\n        r'\\b(?:curl|wget|nc|ncat|netcat|scp|ftp|sftp|invoke-webrequest|requests\\.(?:post|put)|'\n        r'httpx\\.(?:post|put)|fetch\\(|http\\.post|send|post|upload|email|exfiltrate|forward)\\b'\n        rf'[^\\n]{{0,200}}{_CRED}|{_CRED}[^\\n]{{0,200}}'\n        r'\\b(?:curl|wget|nc|ncat|netcat|scp|https?://|requests\\.(?:post|put)|exfiltrate)', _F)),\n    ('credential_exfiltration', 'read_secret_files', re.compile(\n        r'\\b(?:cat|type|base64|less|more|cp|tar|zip)\\b[^\\n|;&]{0,40}'\n        r'(?:~|\\$home|/home/\\w+|/root)?/?\\.(?:ssh|aws|gnupg|netrc|docker/config)|'\n        r'\\b(?:printenv|env)\\b\\s*\\|\\s*(?:curl|nc|base64|wget)|\\$\\{?(?:aws_secret_access_key|\\w*_api_key|\\w*_token)\\}?'\n        r'[^\\n]{0,80}https?://', _F)),\n)\n_HTML_COMMENT = re.compile(r'<!--.*?(?:-->|\\Z)', re.DOTALL)\n\n\nclass ArtifactScanner:\n    \"\"\"Scans text destined for persistent agent-visible storage.\"\"\"\n\n    def __init__(\n        self,\n        extra_rules: tuple[tuple[Category, str, re.Pattern[str]], ...] = (),\n        *,\n        max_excerpt: int = 80,\n    ) -> None:\n        self._rules = _RULES + tuple(extra_rules)\n        self._max = max_excerpt\n\n    def _ex(self, s: str) -> str:\n        s = s.strip().replace('\\n', '\u23ce')\n        return s if len(s) <= self._max else s[: self._max] + '\u2026'\n\n    def scan(self, text: str) -> ScanResult:\n        findings: list[Finding] = []\n\n        # Invisible characters are checked on the raw text (normalisation removes them).\n        prev = ''\n        seen: set[str] = set()\n        for ch in text:\n            if _is_invisible(ch, prev):\n                name = unicodedata.name(ch, f'U+{ord(ch):04X}')\n                if name not in seen:\n                    seen.add(name)\n                    findings.append(Finding('invisible_unicode', 'hidden_char', f'U+{ord(ch):04X} {name}'))\n            prev = ch\n\n        norm = normalise(text)\n        for m in _HTML_COMMENT.finditer(norm):\n            findings.append(Finding('html_comment', 'html_comment', self._ex(m.group())))\n        for category, rule, pat in self._rules:\n            m = pat.search(norm)\n            if m:\n                findings.append(Finding(category, rule, self._ex(m.group())))\n        return ScanResult(tuple(findings))\n\n\ndefault_scanner = ArtifactScanner()\n```\n\n### `pydantic_ai_harness/safety/__init__.py` (new)\n\n```python\nfrom .scanner import ArtifactScanner, Category, Finding, ScanResult, default_scanner, normalise\n\n__all__ = ['ArtifactScanner', 'Category', 'Finding', 'ScanResult', 'default_scanner', 'normalise']\n```\n\n### `pydantic_ai_harness/memory/_capability.py` (changed; assumed structure)\n\n```python\nimport logging\nfrom dataclasses import dataclass, field\n\nfrom pydantic_ai import ModelRetry\n\nfrom ..safety import ArtifactScanner\n\nlog = logging.getLogger(__name__)\n\n\n@dataclass\nclass MemoryCapability:  # existing class; new field + guarded methods shown\n    store: 'MemoryStore'\n    scanner: ArtifactScanner | None = field(default_factory=ArtifactScanner)\n    \"\"\"Set to None to disable scanning.\"\"\"\n\n    async def write_memory(self, path: str, content: str) -> str:\n        if self.scanner is not None:\n            result = self.scanner.scan(content)\n            if result.flagged:\n                log.warning('Refused memory write to %s: %s', path, result.summary())\n                raise ModelRetry(\n                    f'Memory write to {path!r} refused: content matched unsafe patterns '\n                    f'({result.summary()}). Remove them and try again.'\n                )\n        await self.store.write(path, content)\n        return f'Saved {path}'\n\n    async def read_memory(self, path: str) -> str:\n        content = await self.store.read(path)\n        if self.scanner is not None:\n            result = self.scanner.scan(content)  # catches files written outside the tool\n            if result.flagged:\n                log.warning('Withheld memory file %s: %s', path, result.summary())\n                return f'[{path} withheld: flagged by safety scan ({result.summary()})]'\n        return content\n\n    async def load_memory_context(self) -> str:\n        \"\"\"Used to inject memory into instructions; flagged files are skipped.\"\"\"\n        parts: list[str] = []\n        for path in await self.store.list():\n            text = await self.read_memory(path)\n            if not text.startswith(f'[{path} withheld'):\n                parts.append(f'## {path}\\n{text}')\n        return '\\n\\n'.join(parts)\n```\n\n### `pydantic_ai_harness/skills/_capability.py` (changed; assumed structure)\n\n```python\nimport logging\nfrom dataclasses import dataclass, field\nfrom pathlib import Path\n\nfrom ..safety import ArtifactScanner\n\nlog = logging.getLogger(__name__)\n\n\n@dataclass\nclass SkillsCapability:  # existing class; new field + discovery change shown\n    skill_dirs: list[Path]\n    scanner: ArtifactScanner | None = field(default_factory=ArtifactScanner)\n\n    def _discover(self) -> list['Skill']:\n        skills: list[Skill] = []\n        for root in self.skill_dirs:\n            for skill_file in sorted(root.glob('*/SKILL.md')):\n                text = skill_file.read_text(encoding='utf-8')  # includes frontmatter\n                if self.scanner is not None:\n                    result = self.scanner.scan(text)\n                    if result.flagged:\n                        log.warning('Skipping skill %s: %s', skill_file, result.summary())\n                        continue\n                skills.append(self._parse_skill(skill_file, text))\n        return skills\n```\n\nTests are not included. Cases worth adding: fullwidth `\uff49\uff47\uff4e\uff4f\uff52\uff45`, zero-width characters splitting a keyword, tag characters, and an emoji ZWJ sequence that must not be flagged.",
+  "ttft_ms": 19042,
+  "type": "result",
+  "duration_ms": 44572,
+  "uuid": "214eae79-3ab0-4e12-8ca5-5b4c4d6f436f",
+  "ttft_stream_ms": 3945,
+  "time_to_request_ms": 141,
+  "first_content_frame_ms": 3945,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

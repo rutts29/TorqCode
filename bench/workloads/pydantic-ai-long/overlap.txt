@@ -1,0 +1,39 @@
+# pydantic-ai-long at 0fc199f7f2; tasks (5): approval-reviewer, artifact-scanner, detect-loops, fallback-attempts, run-timeout
+# agents=4 landing=154.8s; leases cover source files in solution.patch
+
+## source files and size
+approval-reviewer  742 lines  src/pydantic_ai_harness/README.md src/pydantic_ai_harness/pydantic_ai_harness/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/_judge.py src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/README.md src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/_capability.py src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/README.md src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/_capability.py
+artifact-scanner   457 lines  src/pydantic_ai_harness/README.md src/pydantic_ai_harness/pydantic_ai_harness/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/README.md src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/_scanner.py src/pydantic_ai_harness/pydantic_ai_harness/memory/_capability.py src/pydantic_ai_harness/pydantic_ai_harness/memory/_toolset.py src/pydantic_ai_harness/pydantic_ai_harness/skills/_capability.py
+detect-loops       463 lines  src/pydantic_ai_harness/README.md src/pydantic_ai_harness/pydantic_ai_harness/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/README.md src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/__init__.py src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/_capability.py
+fallback-attempts  388 lines  pydantic_ai_slim/pydantic_ai/__init__.py pydantic_ai_slim/pydantic_ai/_agent_graph.py pydantic_ai_slim/pydantic_ai/_instrumentation.py pydantic_ai_slim/pydantic_ai/_model_request_attempts.py pydantic_ai_slim/pydantic_ai/exceptions.py pydantic_ai_slim/pydantic_ai/messages.py pydantic_ai_slim/pydantic_ai/models/__init__.py pydantic_ai_slim/pydantic_ai/models/_continuation.py pydantic_ai_slim/pydantic_ai/models/fallback.py pydantic_ai_slim/pydantic_ai/usage.py
+run-timeout        245 lines  pydantic_ai_slim/pydantic_ai/__init__.py pydantic_ai_slim/pydantic_ai/_agent_graph.py pydantic_ai_slim/pydantic_ai/_cancel.py pydantic_ai_slim/pydantic_ai/_run_context.py pydantic_ai_slim/pydantic_ai/agent/__init__.py pydantic_ai_slim/pydantic_ai/agent/abstract.py pydantic_ai_slim/pydantic_ai/agent/wrapper.py pydantic_ai_slim/pydantic_ai/capabilities/abstract.py pydantic_ai_slim/pydantic_ai/capabilities/combined.py pydantic_ai_slim/pydantic_ai/capabilities/wrapper.py pydantic_ai_slim/pydantic_ai/exceptions.py
+
+## pairs
+approval-reviewer x artifact-scanner   shared=README.md  universal=__init__.py  imports=-
+approval-reviewer x detect-loops       shared=README.md  universal=__init__.py  imports=-
+approval-reviewer x fallback-attempts  shared=-  universal=-  imports=_capability.py->__init__.py,_capability.py->__init__.py(universal),_capability.py->exceptions.py,_capability.py->messages.py,_capability.py~>usage.py
+approval-reviewer x run-timeout        shared=-  universal=-  imports=_capability.py->__init__.py(universal),_capability.py->exceptions.py
+artifact-scanner  x detect-loops       shared=README.md  universal=__init__.py  imports=-
+artifact-scanner  x fallback-attempts  shared=-  universal=-  imports=_capability.py->__init__.py,_capability.py->exceptions.py,_capability.py->messages.py,_toolset.py->__init__.py(universal)
+artifact-scanner  x run-timeout        shared=-  universal=-  imports=_capability.py->abstract.py,_capability.py->exceptions.py,_toolset.py->__init__.py(universal)
+fallback-attempts x run-timeout        shared=_agent_graph.py,exceptions.py  universal=__init__.py  imports=__init__.py->__init__.py,__init__.py->__init__.py(universal),__init__.py->_agent_graph.py,__init__.py->_cancel.py,__init__.py->_instrumentation.py,__init__.py->_run_context.py,__init__.py->exceptions.py,__init__.py->messages.py,__init__.py->usage.py,__init__.py~>abstract.py,_agent_graph.py->__init__.py,_agent_graph.py->__init__.py(universal),_agent_graph.py->_cancel.py,_agent_graph.py->_continuation.py,_agent_graph.py->_instrumentation.py,_agent_graph.py->_run_context.py,_agent_graph.py->abstract.py,_agent_graph.py->exceptions.py,_agent_graph.py->messages.py,_agent_graph.py->usage.py,_agent_graph.py~>__init__.py,_continuation.py->__init__.py(universal),_continuation.py->_run_context.py,_continuation.py->exceptions.py,_instrumentation.py~>__init__.py(universal),_run_context.py->__init__.py(universal),_run_context.py->_instrumentation.py,_run_context.py->exceptions.py,_run_context.py->messages.py,_run_context.py~>__init__.py,_run_context.py~>usage.py,abstract.py->__init__.py,abstract.py->__init__.py(universal),abstract.py->_agent_graph.py,abstract.py->exceptions.py,abstract.py->messages.py,abstract.py->usage.py,abstract.py~>__init__.py,abstract.py~>_agent_graph.py,combined.py->exceptions.py,combined.py->messages.py,combined.py~>__init__.py,combined.py~>__init__.py(universal),combined.py~>_agent_graph.py,exceptions.py~>messages.py,exceptions.py~>usage.py,fallback.py->_run_context.py,fallback.py->exceptions.py,messages.py->__init__.py(universal),messages.py->exceptions.py,usage.py->__init__.py(universal),usage.py->exceptions.py,wrapper.py->__init__.py,wrapper.py->__init__.py(universal),wrapper.py->exceptions.py,wrapper.py->messages.py,wrapper.py->usage.py,wrapper.py~>__init__.py
+
+lease-contending pairs: 5 on 3 files
+  src/pydantic_ai_harness/README.md: 3 pairs: [('approval-reviewer', 'artifact-scanner'), ('approval-reviewer', 'detect-loops'), ('artifact-scanner', 'detect-loops')]
+  pydantic_ai_slim/pydantic_ai/_agent_graph.py: 1 pairs: [('fallback-attempts', 'run-timeout')]
+  pydantic_ai_slim/pydantic_ai/exceptions.py: 1 pairs: [('fallback-attempts', 'run-timeout')]
+disjoint pairs (no shared source): 6, of which no import edge either: 2
+
+## Amdahl ceiling (best case; per-task minutes are ESTIMATES until a calibration run)
+weighting     T   serial  parallel  speedup  no-conflict
+uniform       5     37.9      22.7    1.67x        2.12x
+uniform      10     62.9      37.7    1.67x        2.50x
+uniform      20    112.9      67.7    1.67x        2.50x
+affine        5     37.9      24.3    1.56x        2.26x
+affine       10     62.9      40.8    1.54x        2.85x
+affine       20    112.9      73.9    1.53x        2.90x
+linear        5     37.9      25.8    1.47x        2.43x
+linear       10     62.9      43.9    1.43x        2.95x
+linear       20    112.9      80.2    1.41x        3.01x
+
+structure check: 3 pairs on the busiest hub (need 3), 6 disjoint pairs (need 2): PASS

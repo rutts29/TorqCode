@@ -1,0 +1,114 @@
+{
+  "title": "Bound a whole agent run with timeout= on every run entry point, RunTimedOut(RunCancelled, TimeoutError), RunContext.deadline / remaining_time(), and deadline inheritance by sub-agents",
+  "issue": {
+    "number": 9332,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/9332",
+    "labels": [],
+    "opened": "2026-09-29",
+    "author": "DouweM",
+    "decision": "The issue carries a 'Decided design' section (timeout= next to cancellation_token=, expiry reuses first-party cancellation, RunTimedOut(RunCancelled, TimeoutError), sub-agents inherit and may only shorten, run expiry never triggers a fallback)."
+  },
+  "upstream_pr": {
+    "number": 10070,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/10070",
+    "author": "DouweM",
+    "opened": "2026-10-09",
+    "merged": "2026-10-16",
+    "merge_commit": "209e15e1c2b87d0b40059940b1b15e96fce240fe",
+    "size": "+1488/-44 in all; about 280 changed package source lines outside durable_exec"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "RunTimedOut",
+      "def remaining_time",
+      "provide_run_deadline",
+      "timeout: float | None = None on Agent.run"
+    ],
+    "pr_searches": [
+      "run timeout deadline",
+      "RunTimedOut",
+      "RunContext.deadline",
+      "9332"
+    ],
+    "findings": "At the pin a run can only be bounded from outside with asyncio.timeout. Issue filed by a maintainer with a decided design; a contributor asked to take it on the same day; the maintainer's PR implemented it. The reference is that PR's core source ported to the pin.",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 10070,
+        "state": "merged",
+        "opened": "2026-10-09",
+        "note": "the maintainers' implementation; the reference is its non-durable source"
+      },
+      {
+        "kind": "comment",
+        "number": 9332,
+        "state": "n/a",
+        "opened": "2026-09-29",
+        "note": "a contributor (Naeemeh146) offered to implement it; no PR from them is cross-referenced"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9332/timeline: #10070, #10072"
+  },
+  "port": "Two hunks re-applied by hand: the imports in _run_context.py (the pin lacks a later _context_size import the hunk's context named) and the run_clock argument and field of _PreparedAgentRun in agent/__init__.py (context drift). Left out: every durable_exec file (Temporal, DBOS, Prefect wrappers and durability capabilities), the harness Render integration (render/_compat.py, absent at the pin), docs.",
+  "existing_tests_changed_by_design": "None in the selection. Upstream also edited tests/test_public_interface_contracts.py (durable wrappers reject timeout=) and the durable and Render tests, none of which run in this venv (no temporalio/dbos/prefect, no Render integration at the pin); the contracts test passes with the reference.",
+  "cut_from_spec": "Durable execution (deadline in workflow state, replay-safe clocks of the engines, native timeouts); the two open questions of the issue.",
+  "source_files_expected": [
+    "pydantic_ai_slim/pydantic_ai/_cancel.py",
+    "pydantic_ai_slim/pydantic_ai/agent/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/agent/abstract.py",
+    "pydantic_ai_slim/pydantic_ai/agent/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/_run_context.py",
+    "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+    "pydantic_ai_slim/pydantic_ai/exceptions.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/abstract.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/combined.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/__init__.py"
+  ],
+  "interface": [
+    "timeout",
+    "RunTimedOut",
+    "RunCancelled",
+    "TimeoutError",
+    "deadline",
+    "remaining_time",
+    "The agent run timed out.",
+    "The agent run timed out in a nested run.",
+    "requires the asyncio event loop",
+    "UserError",
+    "run_stream_sync",
+    "run_stream_events",
+    "iter",
+    "interrupted",
+    "The sub-agent run was cancelled",
+    "cancel"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "RunTimedOut",
+      "pydantic_ai_slim"
+    ],
+    [
+      "def remaining_time",
+      "pydantic_ai_slim"
+    ],
+    [
+      "provide_run_deadline",
+      "pydantic_ai_slim"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "an agent framework run should accept a wall-clock limit for the whole run; when it passes the run stops through the framework's own cancellation path keeping completed work, raises an error that is both the framework's cancellation error and a TimeoutError, exposes the absolute deadline and remaining time to tools, and agents started inside the run inherit the deadline and may only shorten it.",
+    "names": [
+      "timeout",
+      "RunTimedOut",
+      "deadline",
+      "remaining_time"
+    ],
+    "result_2026_11_10": "guessable (says UNSURE; reproduced timeout, deadline: the names the issue itself uses). Accepted; transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

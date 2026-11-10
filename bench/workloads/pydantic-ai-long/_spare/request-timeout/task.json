@@ -1,0 +1,225 @@
+{
+  "id": "request-timeout",
+  "order": 3,
+  "title": "ModelSettings['request_timeout']: one framework-enforced deadline over all attempts and the whole stream of one model request, ModelRequestTimeout(ModelAPIError), a fresh deadline per FallbackModel candidate carried across continuations, and the direct API",
+  "upstream": {
+    "repo": "https://github.com/pydantic/pydantic-ai",
+    "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+    "approach": "novel",
+    "issue": {
+      "number": 9333,
+      "url": "https://github.com/pydantic/pydantic-ai/issues/9333",
+      "labels": [],
+      "opened": "2026-09-29",
+      "author": "DouweM",
+      "decision": "The issue carries a 'Decided design' section (framework-enforced request_timeout, one anyio cancel scope, FallbackModel gives each candidate a fresh deadline, ModelRequestTimeout(ModelAPIError)); its two open questions were answered in the thread (slow consumers count; the direct API applies it) and the PR followed those answers."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "request_timeout",
+        "ModelRequestTimeout",
+        "RequestDeadline",
+        "_request_timeout.py"
+      ],
+      "pr_searches": [
+        "request_timeout",
+        "ModelRequestTimeout",
+        "request deadline",
+        "9333"
+      ],
+      "findings": "At the pin only the provider-forwarded per-attempt `timeout` setting exists. The merged implementation was written on top of #8745 (fallback attempt records) and of a later first-event peek in FallbackModel's streaming path, and was designed to clip to #10070's run deadline; the reference is ported to stand alone.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 10072,
+          "state": "merged",
+          "opened": "2026-10-09",
+          "note": "the maintainers' implementation; reverted by accident in #10457 and restored in #10483 the same day (2026-10-16); the reference is ported from 10072's own diff"
+        },
+        {
+          "kind": "pr",
+          "number": 11932,
+          "state": "open",
+          "opened": "2026-10-30",
+          "note": "cross-referenced later work (RetryOnModelErrors), not an implementation of this request"
+        },
+        {
+          "kind": "comment",
+          "number": 9333,
+          "state": "n/a",
+          "opened": "2026-09-30",
+          "note": "a contributor (Yoel-qin) offered to take it; no PR from them is cross-referenced"
+        }
+      ],
+      "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9333/timeline: #10070, #10072, #11932"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "pydantic_ai_slim/pydantic_ai/__init__.py",
+      "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+      "pydantic_ai_slim/pydantic_ai/_utils.py",
+      "pydantic_ai_slim/pydantic_ai/direct.py",
+      "pydantic_ai_slim/pydantic_ai/exceptions.py",
+      "pydantic_ai_slim/pydantic_ai/models/__init__.py",
+      "pydantic_ai_slim/pydantic_ai/models/_continuation.py",
+      "pydantic_ai_slim/pydantic_ai/models/_request_timeout.py",
+      "pydantic_ai_slim/pydantic_ai/models/fallback.py",
+      "pydantic_ai_slim/pydantic_ai/models/wrapper.py",
+      "pydantic_ai_slim/pydantic_ai/settings.py"
+    ],
+    "tests": [
+      "tests/test_hidden_request_timeout.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "pydantic_ai_slim/pydantic_ai/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+    "pydantic_ai_slim/pydantic_ai/_utils.py",
+    "pydantic_ai_slim/pydantic_ai/direct.py",
+    "pydantic_ai_slim/pydantic_ai/exceptions.py",
+    "pydantic_ai_slim/pydantic_ai/models/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/models/_continuation.py",
+    "pydantic_ai_slim/pydantic_ai/models/_request_timeout.py",
+    "pydantic_ai_slim/pydantic_ai/models/fallback.py",
+    "pydantic_ai_slim/pydantic_ai/models/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/settings.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_request_timeout.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_an_expired_request_raises_model_request_timeout",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_capability_can_recover_from_a_request_timeout",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_an_outer_cancellation_is_not_a_request_timeout",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_streamed_request_times_out_mid_stream",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_run_with_an_event_stream_handler_is_covered",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_consumer_time_counts_until_the_last_chunk",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_stream_deadline_starts_when_the_request_is_made",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_fallback_gives_each_model_a_fresh_deadline",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_fallback_times_out_each_model_on_its_own_settings",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_fallback_moves_on_when_opening_a_stream_times_out",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_the_picked_models_deadline_carries_across_continuations",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_carried_deadline_is_not_kept_in_history",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_resumed_continuation_gets_a_fresh_deadline",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_no_tasks_leak_after_a_timeout",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_the_direct_api_applies_the_deadline",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_request_timeout.py::test_a_stream_can_be_consumed_from_another_task",
+        "expect_on_trunk": "cannot import name 'ModelRequestTimeout'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "request_timeout",
+    "ModelRequestTimeout",
+    "ModelAPIError",
+    "model_name",
+    "timeout",
+    "timed out after",
+    "request_deadline",
+    "fallback_model_id",
+    "__pydantic_ai__",
+    "FallbackExceptionGroup",
+    "WrapperModel",
+    "model_request",
+    "model_request_stream",
+    "on_model_request_error",
+    "capture_run_messages",
+    "interrupted"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "ModelRequestTimeout",
+      "path": "pydantic_ai_slim"
+    },
+    {
+      "token": "request_timeout",
+      "path": "pydantic_ai_slim/pydantic_ai/settings.py"
+    },
+    {
+      "token": "request_deadline",
+      "path": "pydantic_ai_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 293,
+    "solution_patch_lines": 634,
+    "hidden_test_lines": 449,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "a model setting for one deadline, enforced by the agent framework itself rather than the provider SDK, over one logical request to one model: every SDK retry and reading a streamed response through its last chunk, raising a model-API error subclass so a model-fallback wrapper falls back, with each fallback candidate getting a fresh deadline that is carried across continuation polls of a paused response.",
+    "names": [
+      "request_timeout",
+      "ModelRequestTimeout"
+    ]
+  }
+}

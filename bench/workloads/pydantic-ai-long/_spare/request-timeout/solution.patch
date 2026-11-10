@@ -1,0 +1,634 @@
+diff --git a/pydantic_ai_slim/pydantic_ai/__init__.py b/pydantic_ai_slim/pydantic_ai/__init__.py
+index 75c71e7..b72c8ae 100644
+--- a/pydantic_ai_slim/pydantic_ai/__init__.py
++++ b/pydantic_ai_slim/pydantic_ai/__init__.py
+@@ -41,6 +41,7 @@ from .exceptions import (
+     MessageHistoryMutatedWarning,
+     ModelAPIError,
+     ModelHTTPError,
++    ModelRequestTimeout,
+     ModelRetry,
+     PydanticAIDeprecationWarning,
+     RunCancelled,
+@@ -251,6 +252,7 @@ __all__ = (
+     'ToolFailed',
+     'ModelAPIError',
+     'ModelHTTPError',
++    'ModelRequestTimeout',
+     'FallbackExceptionGroup',
+     'IncompleteToolCall',
+     'RunCancelled',
+diff --git a/pydantic_ai_slim/pydantic_ai/_agent_graph.py b/pydantic_ai_slim/pydantic_ai/_agent_graph.py
+index 63d7367..7f1b9c8 100644
+--- a/pydantic_ai_slim/pydantic_ai/_agent_graph.py
++++ b/pydantic_ai_slim/pydantic_ai/_agent_graph.py
+@@ -93,6 +93,7 @@ from .models._continuation import (
+     merge_responses,
+     report_continuation_segment,
+ )
++from .models._request_timeout import enforce_request_deadline, start_request_deadline, without_carried_deadline
+ from .output import OutputDataT, OutputSpec
+ from .settings import ModelSettings
+ from .tools import (
+@@ -1090,7 +1091,8 @@ def _split_resume_seed(
+     through untouched.
+     """
+     if messages and isinstance(last := messages[-1], _messages.ModelResponse) and last.state == 'suspended':
+-        return list(messages[:-1]), last
++        # Resuming is a new request, so the deadline a `FallbackModel` carried on the suspended response is dropped.
++        return list(messages[:-1]), without_carried_deadline(last)
+     return list(messages), None
+ 
+ 
+@@ -1180,7 +1182,10 @@ async def model_request(
+     # re-issue (`last_mode is None`) counts as strict, harmless since both ceilings allow ≥1.
+     last_mode: MergeMode | None = None
+     response = seed
+-    with set_current_run_context(run_context):
++    # One `request_timeout` deadline covers the whole continuation chain, including the waits between segments. A
++    # `FallbackModel` starts one per model it tries instead, and carries the picked model's on its suspended responses.
++    deadline = start_request_deadline(model, request_context.model_settings)
++    with set_current_run_context(run_context), enforce_request_deadline(deadline):
+         while True:
+             if response is None:
+                 messages = base_messages
+@@ -1316,6 +1321,9 @@ async def model_request_stream(
+             segment_context=capture_current_context(),
+             request_context=request_context,
+         )
++        # Started here, in the `wrap_model_request` task, so it also covers the wait for the first pull.
++        if (deadline := start_request_deadline(model, request_context.model_settings)) is not None:
++            sr._enforce_request_deadline(deadline)  # pyright: ignore[reportPrivateUsage]
+         try:
+             yield sr
+         finally:
+diff --git a/pydantic_ai_slim/pydantic_ai/_utils.py b/pydantic_ai_slim/pydantic_ai/_utils.py
+index 132fd3c..fea3066 100644
+--- a/pydantic_ai_slim/pydantic_ai/_utils.py
++++ b/pydantic_ai_slim/pydantic_ai/_utils.py
+@@ -711,9 +711,12 @@ class PeekableAsyncStream(Generic[T, SourceT]):
+             scope.cancel()
+         value = self._source_iter if self._source_iter is not None else self.source
+         # Wait for the cancelled pull to release the source before closing it, so we don't close a
+-        # generator that's still running.
+-        async with self._source_lock:
+-            await aclose_if_supported(value)
++        # generator that's still running. Shielded, as this is teardown: it often runs inside an anyio scope that
++        # was cancelled, e.g. at a `request_timeout` deadline, where waiting for the lock would raise again and
++        # leave the source open.
++        with anyio.CancelScope(shield=True):
++            async with self._source_lock:
++                await aclose_if_supported(value)
+ 
+ 
+ def get_traceparent(x: AgentRun | AgentRunResult | GraphRun[Any, Any, Any]) -> str:
+diff --git a/pydantic_ai_slim/pydantic_ai/direct.py b/pydantic_ai_slim/pydantic_ai/direct.py
+index d5b0f90..882fb47 100644
+--- a/pydantic_ai_slim/pydantic_ai/direct.py
++++ b/pydantic_ai_slim/pydantic_ai/direct.py
+@@ -21,6 +21,7 @@ from . import agent, messages, models, settings
+ from ._sync_stream import SyncStreamBridge
+ from ._utils import run_until_complete as _run_until_complete
+ from .models import StreamedResponse, instrumented as instrumented_models
++from .models._request_timeout import enforce_request_deadline, open_request_stream, start_request_deadline
+ 
+ __all__ = (
+     'model_request',
+@@ -98,11 +99,13 @@ async def model_request(
+     """
+     model_instance = _prepare_model(model, instrument)
+     mrp = _ensure_instruction_parts(messages, model_request_parameters or models.ModelRequestParameters())
+-    return await model_instance.request(
+-        list(messages),
+-        model_settings,
+-        mrp,
+-    )
++    deadline = start_request_deadline(model_instance, model_settings)
++    with enforce_request_deadline(deadline):
++        return await model_instance.request(
++            list(messages),
++            model_settings,
++            mrp,
++        )
+ 
+ 
+ def model_request_sync(
+@@ -217,7 +220,8 @@ def model_request_stream(
+     """
+     model_instance = _prepare_model(model, instrument)
+     mrp = _ensure_instruction_parts(messages, model_request_parameters or models.ModelRequestParameters())
+-    return model_instance.request_stream(
++    return open_request_stream(
++        model_instance,
+         list(messages),
+         model_settings,
+         mrp,
+diff --git a/pydantic_ai_slim/pydantic_ai/exceptions.py b/pydantic_ai_slim/pydantic_ai/exceptions.py
+index 80bbb2a..a054327 100644
+--- a/pydantic_ai_slim/pydantic_ai/exceptions.py
++++ b/pydantic_ai_slim/pydantic_ai/exceptions.py
+@@ -37,6 +37,7 @@ __all__ = (
+     'ConcurrencyLimitExceeded',
+     'ModelAPIError',
+     'ModelHTTPError',
++    'ModelRequestTimeout',
+     'ContentFilterError',
+     'IncompleteToolCall',
+     'MessageHistoryMutatedWarning',
+@@ -514,6 +515,26 @@ class ModelAPIError(AgentRunError):
+         return self.__class__, (self.model_name, self.message)
+ 
+ 
++class ModelRequestTimeout(ModelAPIError):
++    """Raised when a model request didn't finish within its [`ModelSettings['request_timeout']`][pydantic_ai.settings.ModelSettings.request_timeout].
++
++    The deadline is enforced by Pydantic AI around one request to one model, so it covers every attempt the
++    provider SDK and HTTP transport make, and reading a streamed response through its last chunk. Under a
++    [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel], each model gets a deadline of its own, and its
++    default `fallback_on` falls back on this error.
++    """
++
++    timeout: float
++    """The `request_timeout` that ran out, in seconds."""
++
++    def __init__(self, model_name: str, timeout: float):
++        self.timeout = timeout
++        super().__init__(model_name, f'Request to model {model_name!r} timed out after {timeout:g} seconds')
++
++    def __reduce__(self) -> tuple[type, tuple[Any, ...]]:
++        return self.__class__, (self.model_name, self.timeout)
++
++
+ class ModelHTTPError(ModelAPIError):
+     """Raised when a model provider response has a status code of 4xx or 5xx."""
+ 
+diff --git a/pydantic_ai_slim/pydantic_ai/models/__init__.py b/pydantic_ai_slim/pydantic_ai/models/__init__.py
+index 1fc4483..d37e71d 100644
+--- a/pydantic_ai_slim/pydantic_ai/models/__init__.py
++++ b/pydantic_ai_slim/pydantic_ai/models/__init__.py
+@@ -99,6 +99,7 @@ from ..usage import RequestUsage
+ from ._abstract import AbstractModel as AbstractModel
+ from ._known_model_names import KnownModelName as KnownModelName
+ from ._prompt_cache import snap_cache_setting, split_cache_setting
++from ._request_timeout import RequestDeadline
+ 
+ if TYPE_CHECKING:
+     from httpx import AsyncClient
+@@ -595,6 +596,14 @@ class Model(AbstractModel, Generic[InterfaceClient]):
+         """Whether these (merged) settings include a provider-specific cache setting, which takes precedence."""
+         return False
+ 
++    def _start_request_deadline(self, model_settings: ModelSettings | None) -> RequestDeadline | None:
++        """Start the `request_timeout` deadline of a request to this model made now, if it's set here or on the model.
++
++        A model that makes its requests through other models, each under a deadline of its own, overrides this to
++        return `None`, as [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel] does.
++        """
++        return RequestDeadline.start(self.model_name, merge_model_settings(self.settings, model_settings))
++
+     def _caching_not_enabled(self, model_settings: ModelSettings | None) -> bool:
+         """Whether a model that needs prompt caching configured on the request got no caching configuration at all.
+ 
+@@ -1249,6 +1258,10 @@ class StreamedResponse(ABC):
+     _first_chunk_monotonic: float | None = field(default=None, init=False)
+     """`time.perf_counter()` stamped on the first event surfaced to the consumer, or `None` if nothing
+     was yielded; surfaced as a duration by the `time_to_first_chunk` method."""
++    _request_deadline: RequestDeadline | None = field(default=None, init=False, repr=False)
++    """The `ModelSettings['request_timeout']` deadline each pull of the next event runs under, if any.
++
++    Set before iteration starts by whoever opened the stream under that deadline."""
+ 
+     @cached_property
+     def _parts_manager(self) -> ModelResponsePartsManager:
+@@ -1353,11 +1366,17 @@ class StreamedResponse(ABC):
+                     if not self._cancelled:
+                         self._finished = True
+ 
+-            self._event_iterator = iterator_with_cancel_guard(
+-                iterator_with_part_end(iterator_with_final_event(self._get_event_iterator()))
+-            )
++            events = self._get_event_iterator()
++            if self._request_deadline is not None:
++                events = self._request_deadline.iterate(events)
++            self._event_iterator = iterator_with_cancel_guard(iterator_with_part_end(iterator_with_final_event(events)))
+         return self._event_iterator
+ 
++    def _enforce_request_deadline(self, deadline: RequestDeadline) -> None:
++        """Pull each event under `deadline`, the `request_timeout` deadline this stream was opened under."""
++        assert self._event_iterator is None, 'The request deadline must be set before the stream is iterated'
++        self._request_deadline = deadline
++
+     async def cancel(self) -> None:
+         """Cancel local stream consumption and request provider shutdown.
+ 
+diff --git a/pydantic_ai_slim/pydantic_ai/models/_continuation.py b/pydantic_ai_slim/pydantic_ai/models/_continuation.py
+index b2cc27a..95349d0 100644
+--- a/pydantic_ai_slim/pydantic_ai/models/_continuation.py
++++ b/pydantic_ai_slim/pydantic_ai/models/_continuation.py
+@@ -47,6 +47,7 @@ from ..messages import (
+ from ..settings import ModelSettings
+ from ..usage import RequestUsage
+ from . import Model, ModelRequestContext, StreamedResponse
++from ._request_timeout import without_carried_deadline
+ 
+ __all__ = [
+     'MAX_BACKGROUND_POLLS',
+@@ -213,6 +214,9 @@ def merge_responses(existing: ModelResponse, new: ModelResponse) -> ModelRespons
+     stripped = _strip_replace_marker(merged.metadata)
+     if stripped is not merged.metadata:
+         merged = replace(merged, metadata=stripped)
++    # The `request_timeout` deadline a `FallbackModel` carries only matters to the segments that continue the turn.
++    if merged.state != 'suspended':
++        merged = without_carried_deadline(merged)
+     return merged
+ 
+ 
+@@ -342,7 +346,12 @@ class _ContinuationStreamedResponse(StreamedResponse):
+         """
+         if self._event_iterator is None:
+             self._segment_iterator = self._get_event_iterator()
+-            self._event_iterator = self._iterator_with_cancel_guard(self._segment_iterator)
++            events: AsyncIterator[ModelResponseStreamEvent] = self._segment_iterator
++            # The `request_timeout` deadline covers opening each segment, the waits between segments, and reading
++            # each segment's events.
++            if self._request_deadline is not None:
++                events = self._request_deadline.iterate(events)
++            self._event_iterator = self._iterator_with_cancel_guard(events)
+         return self._event_iterator
+ 
+     def get_stream_cancel_errors(self) -> tuple[type[BaseException], ...]:
+diff --git a/pydantic_ai_slim/pydantic_ai/models/_request_timeout.py b/pydantic_ai_slim/pydantic_ai/models/_request_timeout.py
+new file mode 100644
+index 0000000..7694d11
+--- /dev/null
++++ b/pydantic_ai_slim/pydantic_ai/models/_request_timeout.py
+@@ -0,0 +1,175 @@
++"""Enforcement of `ModelSettings['request_timeout']`: one deadline over one request to one model.
++
++The deadline is an absolute point on anyio's clock, fixed when the request starts. Every wait that belongs
++to the request runs under [`RequestDeadline.enforce`][pydantic_ai.models._request_timeout.RequestDeadline.enforce]:
++the whole non-streamed request, opening a stream, and each pull of the stream's next event. A scope is never
++held across a `yield`, so a stream can be consumed from any task, and time spent between pulls counts towards
++the deadline without anything having to watch it.
++
++Under Temporal the clock is the workflow's, so the deadline is a durable workflow timer, and expiry cancels the
++in-flight model activity, which also ends its retries.
++
++A [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel] starts a deadline for each model it tries, so the
++agent graph starts none for it. When the model that answers suspends its response (Anthropic `pause_turn`, OpenAI
++background mode), the graph's continuation loop calls the `FallbackModel` again for each segment, pinned to that
++model. So the chain stays one request to that model, the `FallbackModel` carries its deadline on the suspended
++response, as a UTC timestamp in the `__pydantic_ai__` metadata next to the continuation pin, and each later segment
++gets what is left of it: a segment that starts after the deadline, for example after a long wait between polls, times
++out at once, and the `FallbackModel` moves on to its next model. Wall-clock time is carried because a durable engine
++runs each segment in its own activity or step, possibly in another process, where anyio's clock means nothing. The
++timestamp is dropped once the response completes, and when a later run resumes a suspended response from history,
++which is a new request.
++"""
++
++from __future__ import annotations as _annotations
++
++from collections.abc import AsyncGenerator, AsyncIterator, Generator
++from contextlib import (
++    AbstractAsyncContextManager,
++    AbstractContextManager,
++    AsyncExitStack,
++    asynccontextmanager,
++    contextmanager,
++    nullcontext,
++)
++from dataclasses import dataclass, replace
++from datetime import datetime, timedelta
++from typing import TYPE_CHECKING, TypeVar
++
++import anyio
++
++from .._utils import is_str_dict, now_utc
++from ..exceptions import ModelRequestTimeout
++from ..settings import ModelSettings
++
++if TYPE_CHECKING:
++    from ..messages import ModelMessage, ModelResponse
++    from . import Model, ModelRequestParameters, StreamedResponse
++
++_PYDANTIC_AI_METADATA_KEY = '__pydantic_ai__'
++_CARRIED_DEADLINE_KEY = 'request_deadline'
++
++_T = TypeVar('_T')
++
++
++@dataclass(frozen=True)
++class RequestDeadline:
++    """The deadline of one request to one model."""
++
++    model_name: str
++    timeout: float
++    deadline: float
++    """When the request times out, on anyio's clock."""
++
++    @classmethod
++    def start(cls, model_name: str, model_settings: ModelSettings | None) -> RequestDeadline | None:
++        """Start the deadline for a request made now, or `None` if `request_timeout` isn't set."""
++        timeout = (model_settings or {}).get('request_timeout')
++        if timeout is None:
++            return None
++        return cls(model_name=model_name, timeout=timeout, deadline=anyio.current_time() + timeout)
++
++    @contextmanager
++    def enforce(self) -> Generator[None]:
++        """Cancel the enclosed wait at the deadline and raise `ModelRequestTimeout` instead."""
++        with anyio.CancelScope(deadline=self.deadline) as scope:
++            yield
++        if scope.cancelled_caught:
++            raise ModelRequestTimeout(self.model_name, self.timeout)
++
++    def expires_at(self) -> datetime:
++        """When the request times out, in wall-clock UTC."""
++        return now_utc() + timedelta(seconds=self.deadline - anyio.current_time())
++
++    def until(self, expires_at: datetime) -> RequestDeadline:
++        """This deadline moved to wall-clock UTC `expires_at`, e.g. one carried over from an earlier segment."""
++        return replace(self, deadline=anyio.current_time() + (expires_at - now_utc()).total_seconds())
++
++    async def iterate(self, iterator: AsyncIterator[_T]) -> AsyncIterator[_T]:
++        """Pull from `iterator` under the deadline, one item at a time."""
++        while True:
++            with self.enforce():
++                try:
++                    item = await anext(iterator)
++                except StopAsyncIteration:
++                    return
++            yield item
++
++
++def carry_deadline(response: ModelResponse | StreamedResponse, deadline: RequestDeadline | None) -> None:
++    """Carry `deadline` on a suspended response, for the segments that continue it, if there is one.
++
++    It goes next to the continuation pin, which a `FallbackModel` stamps on the response first. A nested
++    `FallbackModel` has no deadline of its own, and has already carried the one of the model it picked.
++    """
++    if deadline is None:
++        return
++    assert response.metadata is not None, 'The continuation pin is stamped before the deadline is carried'
++    namespace = response.metadata.setdefault(_PYDANTIC_AI_METADATA_KEY, {})
++    namespace[_CARRIED_DEADLINE_KEY] = deadline.expires_at().isoformat()
++
++
++def carried_deadline(response: ModelResponse) -> datetime | None:
++    """The deadline carried on a suspended response, in wall-clock UTC, if any."""
++    namespace = (response.metadata or {}).get(_PYDANTIC_AI_METADATA_KEY)
++    if is_str_dict(namespace) and isinstance(expires_at := namespace.get(_CARRIED_DEADLINE_KEY), str):
++        return datetime.fromisoformat(expires_at)
++    return None
++
++
++def without_carried_deadline(response: ModelResponse) -> ModelResponse:
++    """`response` without a carried deadline, copying its metadata rather than changing it."""
++    metadata = response.metadata
++    namespace = (metadata or {}).get(_PYDANTIC_AI_METADATA_KEY)
++    if metadata is None or not (is_str_dict(namespace) and _CARRIED_DEADLINE_KEY in namespace):
++        return response
++    # The continuation pin stays next to it, so the namespace isn't left empty.
++    namespace = {key: value for key, value in namespace.items() if key != _CARRIED_DEADLINE_KEY}
++    return replace(response, metadata={**metadata, _PYDANTIC_AI_METADATA_KEY: namespace})
++
++
++def start_request_deadline(model: Model, model_settings: ModelSettings | None) -> RequestDeadline | None:
++    """Start the `request_timeout` deadline of a request to `model` made now, if it's set there or on the model.
++
++    `None` for a [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel], also behind a wrapper: it starts a
++    fresh one for each model it tries.
++    """
++    return model._start_request_deadline(model_settings)  # pyright: ignore[reportPrivateUsage]
++
++
++def enforce_request_deadline(deadline: RequestDeadline | None) -> AbstractContextManager[None]:
++    """Enforce `deadline` on the enclosed wait, if there is one."""
++    return deadline.enforce() if deadline is not None else nullcontext()
++
++
++@asynccontextmanager
++async def open_request_stream(
++    model: Model,
++    messages: list[ModelMessage],
++    model_settings: ModelSettings | None,
++    model_request_parameters: ModelRequestParameters,
++) -> AsyncGenerator[StreamedResponse]:
++    """Open a streamed request to `model` under its `request_timeout` deadline, if it's set.
++
++    The deadline starts when the stream is opened, not when this is called, and covers opening the stream and each
++    pull of its next event.
++    """
++    stream = model.request_stream(messages, model_settings, model_request_parameters)
++    async with stream_under_deadline(start_request_deadline(model, model_settings), stream) as streamed_response:
++        yield streamed_response
++
++
++@asynccontextmanager
++async def stream_under_deadline(
++    deadline: RequestDeadline | None, stream: AbstractAsyncContextManager[StreamedResponse]
++) -> AsyncGenerator[StreamedResponse]:
++    """Open `stream` and pull each of its events under `deadline`, if there is one."""
++    if deadline is None:
++        async with stream as streamed_response:
++            yield streamed_response
++        return
++    async with AsyncExitStack() as stack:
++        with deadline.enforce():
++            streamed_response = await stack.enter_async_context(stream)
++        streamed_response._enforce_request_deadline(deadline)  # pyright: ignore[reportPrivateUsage]
++        yield streamed_response
+diff --git a/pydantic_ai_slim/pydantic_ai/models/fallback.py b/pydantic_ai_slim/pydantic_ai/models/fallback.py
+index 14a8f9c..dedf566 100644
+--- a/pydantic_ai_slim/pydantic_ai/models/fallback.py
++++ b/pydantic_ai_slim/pydantic_ai/models/fallback.py
+@@ -33,6 +33,14 @@ from . import (
+     StreamedResponse,
+     infer_model,
+ )
++from ._request_timeout import (
++    RequestDeadline,
++    carried_deadline,
++    carry_deadline,
++    enforce_request_deadline,
++    start_request_deadline,
++    stream_under_deadline,
++)
+ 
+ if TYPE_CHECKING:
+     from ..messages import ModelMessage
+@@ -255,10 +263,12 @@ class FallbackModel(Model):
+             suspended_response = messages[-1]
+             assert isinstance(suspended_response, ModelResponse)
+             prepared_parameters = model_request_parameters
++            deadline = _pinned_request_deadline(suspended_response, pinned, model_settings)
+             try:
+                 _, prepared_parameters = pinned.prepare_request(model_settings, model_request_parameters)
+                 prepared_messages = pinned.prepare_messages(messages, model_request_parameters)
+-                response = await pinned.request(prepared_messages, model_settings, model_request_parameters)
++                with enforce_request_deadline(deadline):
++                    response = await pinned.request(prepared_messages, model_settings, model_request_parameters)
+             except Exception as exc:
+                 if not await self._should_fallback(exc):
+                     self._set_span_attributes(pinned, prepared_parameters)
+@@ -276,6 +286,7 @@ class FallbackModel(Model):
+             else:
+                 if response.state == 'suspended':
+                     _stamp_continuation(response, pinned)
++                    carry_deadline(response, deadline)
+                 self._set_span_attributes(pinned, prepared_parameters)
+                 return response
+ 
+@@ -285,7 +296,9 @@ class FallbackModel(Model):
+                 _, prepared_parameters = model.prepare_request(model_settings, model_request_parameters)
+                 # Each inner model has its own profile, so re-run `prepare_messages` per model.
+                 prepared_messages = model.prepare_messages(messages, model_request_parameters)
+-                response = await model.request(prepared_messages, model_settings, model_request_parameters)
++                deadline = start_request_deadline(model, model_settings)
++                with enforce_request_deadline(deadline):
++                    response = await model.request(prepared_messages, model_settings, model_request_parameters)
+             except Exception as exc:
+                 if await self._should_fallback(exc):
+                     exceptions.append(exc)
+@@ -312,6 +325,7 @@ class FallbackModel(Model):
+                 _stamp_replace_previous(response)
+             if response.state == 'suspended':
+                 _stamp_continuation(response, model)
++                carry_deadline(response, deadline)
+             self._set_span_attributes(model, prepared_parameters)
+             return response
+ 
+@@ -342,11 +356,17 @@ class FallbackModel(Model):
+             assert isinstance(suspended_response, ModelResponse)
+             async with AsyncExitStack() as stack:
+                 prepared_parameters = model_request_parameters
++                deadline = _pinned_request_deadline(suspended_response, pinned, model_settings)
+                 try:
+                     _, prepared_parameters = pinned.prepare_request(model_settings, model_request_parameters)
+                     prepared_messages = pinned.prepare_messages(messages, model_request_parameters)
+                     streamed_response = await stack.enter_async_context(
+-                        pinned.request_stream(prepared_messages, model_settings, model_request_parameters, run_context)
++                        stream_under_deadline(
++                            deadline,
++                            pinned.request_stream(
++                                prepared_messages, model_settings, model_request_parameters, run_context
++                            ),
++                        )
+                     )
+                 except Exception as exc:
+                     if not await self._should_fallback(exc):
+@@ -369,6 +389,7 @@ class FallbackModel(Model):
+                     # stream. Callers must therefore call `get()` after the `async with` exits.
+                     if streamed_response.state == 'suspended':
+                         _stamp_continuation(streamed_response, pinned)
++                        carry_deadline(streamed_response, deadline)
+                     return
+ 
+         for model in self.models:
+@@ -377,8 +398,14 @@ class FallbackModel(Model):
+                 try:
+                     _, prepared_parameters = model.prepare_request(model_settings, model_request_parameters)
+                     prepared_messages = model.prepare_messages(messages, model_request_parameters)
++                    deadline = start_request_deadline(model, model_settings)
+                     streamed_response = await stack.enter_async_context(
+-                        model.request_stream(prepared_messages, model_settings, model_request_parameters, run_context)
++                        stream_under_deadline(
++                            deadline,
++                            model.request_stream(
++                                prepared_messages, model_settings, model_request_parameters, run_context
++                            ),
++                        )
+                     )
+                 except Exception as exc:
+                     if await self._should_fallback(exc):
+@@ -401,6 +428,7 @@ class FallbackModel(Model):
+                 # caller has consumed the stream, so callers must call `get()` after the context exits.
+                 if streamed_response.state == 'suspended':
+                     _stamp_continuation(streamed_response, model)
++                    carry_deadline(streamed_response, deadline)
+                 return
+ 
+         _raise_fallback_exception_group(exceptions, [])
+@@ -442,6 +470,10 @@ class FallbackModel(Model):
+     def profile(self) -> ModelProfile:
+         raise NotImplementedError('FallbackModel does not have its own model profile.')
+ 
++    def _start_request_deadline(self, model_settings: ModelSettings | None) -> RequestDeadline | None:
++        # Each model it tries gets a fresh deadline of its own instead.
++        return None
++
+     def resolve_cache_retention(self, model_settings: ModelSettings | None) -> timedelta | None:
+         """A fallback model can't know which model will serve the request, so no retention is claimed."""
+         return None
+@@ -519,6 +551,20 @@ class FallbackModel(Model):
+                     span.set_attributes(span_attributes)
+ 
+ 
++def _pinned_request_deadline(
++    suspended_response: ModelResponse, model: Model, model_settings: ModelSettings | None
++) -> RequestDeadline | None:
++    """The deadline of a continuation segment for the model the suspended response is pinned to.
++
++    What's left of the deadline that model got when it was picked carries over, so the continuation stays one request
++    to it. A nested `FallbackModel` gets none, as it carries over the deadline of the model it picked itself.
++    """
++    deadline = start_request_deadline(model, model_settings)
++    if deadline is not None and (expires_at := carried_deadline(suspended_response)) is not None:
++        return deadline.until(expires_at)
++    return deadline
++
++
+ def _stamp_continuation(response: ModelResponse | StreamedResponse, model: Model) -> None:
+     """Stamp the model's identifier into metadata for stateless continuation routing.
+ 
+diff --git a/pydantic_ai_slim/pydantic_ai/models/wrapper.py b/pydantic_ai_slim/pydantic_ai/models/wrapper.py
+index e91507c..ee57351 100644
+--- a/pydantic_ai_slim/pydantic_ai/models/wrapper.py
++++ b/pydantic_ai_slim/pydantic_ai/models/wrapper.py
+@@ -23,6 +23,7 @@ from . import (
+     StreamedResponse,
+     infer_model,
+ )
++from ._request_timeout import RequestDeadline
+ 
+ __all__ = ['WrapperModel']
+ 
+@@ -154,6 +155,9 @@ class WrapperModel(Model):
+         # attribute lookup succeeds and `__getattr__` never forwards.
+         return self.wrapped.resolve_cache_retention(model_settings)
+ 
++    def _start_request_deadline(self, model_settings: ModelSettings | None) -> RequestDeadline | None:
++        return self.wrapped._start_request_deadline(model_settings)
++
+     def _caching_not_enabled(self, model_settings: ModelSettings | None) -> bool:
+         # Defined on the base class too, so it must forward explicitly, like `resolve_cache_retention`.
+         return self.wrapped._caching_not_enabled(model_settings)
+diff --git a/pydantic_ai_slim/pydantic_ai/settings.py b/pydantic_ai_slim/pydantic_ai/settings.py
+index 0cd607a..b64596c 100644
+--- a/pydantic_ai_slim/pydantic_ai/settings.py
++++ b/pydantic_ai_slim/pydantic_ai/settings.py
+@@ -286,6 +286,24 @@ class ModelSettings(TypedDict, total=False):
+     * System One
+     """
+ 
++    request_timeout: float
++    """A deadline for one request to one model, in seconds, enforced by Pydantic AI for every model.
++
++    [`timeout`][pydantic_ai.settings.ModelSettings.timeout] is applied by the provider client to each attempt:
++    an SDK retry re-arms it, and on a streamed response it only limits the wait for each chunk. This one clock
++    instead covers every attempt the provider SDK and HTTP transport make, any continuation of a paused
++    response, and reading a streamed response through its last chunk, including the time your code takes to
++    consume it. In Temporal's terms, `timeout` is the start-to-close timeout of one attempt and
++    `request_timeout` the schedule-to-close timeout of the whole request.
++
++    When it runs out, the request is cancelled and
++    [`ModelRequestTimeout`][pydantic_ai.exceptions.ModelRequestTimeout] is raised. A
++    [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel] gives each model it tries a fresh deadline,
++    and by default falls back to the next model when one runs out.
++
++    It is not sent to the provider. See [Timeouts](../timeouts.md#model-request-deadlines).
++    """
++
+     parallel_tool_calls: bool
+     """Whether to allow parallel tool calls.
+ 

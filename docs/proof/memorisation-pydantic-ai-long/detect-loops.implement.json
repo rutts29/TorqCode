@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Pydantic AI (pydantic/pydantic-ai, the Python agent framework, with its Harness capability library): an agent capability that watches a run's tool calls, results and text-only responses and recognises an agent stuck in a loop: the same call returning the same result, the same call made many times in a recent window, two calls alternating, or the same text repeated; on detection it injects a message asking the model to change approach, raises an error, or calls a user callback, and the same loop must build up again before it is reported again.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T20:39:43Z",
+ "answer": {
+  "duration_api_ms": 43495,
+  "stop_reason": "end_turn",
+  "session_id": "5c519344-449a-4106-9b20-84c8af8ec9a8",
+  "total_cost_usd": 0.0678069,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 553,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 6548,
+   "output_tokens_details": {
+    "thinking_tokens": 2818
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 553,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 6548,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 553,
+    "webSearchRequests": 0,
+    "costUSD": 0.0678069,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 2818,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 553,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Assumptions, since I'm working from memory: the package is `pydantic_ai_harness`, and the `AbstractCapability` hooks (`for_run`, `after_tool_execute`, `before_model_request`, `after_model_request`) have the signatures below. Adjust the imports if either differs.\n\n### `pydantic_ai_harness/loop_detection.py`\n\n```python\nfrom __future__ import annotations\n\nimport hashlib\nimport inspect\nimport json\nimport re\nfrom collections import Counter, deque\nfrom collections.abc import Awaitable, Callable\nfrom dataclasses import dataclass, field, replace\nfrom typing import Any, Literal\n\nfrom pydantic_ai import RunContext\nfrom pydantic_ai.capabilities import AbstractCapability\nfrom pydantic_ai.exceptions import AgentRunError\nfrom pydantic_ai.messages import (\n    ModelRequest,\n    ModelResponse,\n    TextPart,\n    ToolCallPart,\n    UserPromptPart,\n)\nfrom pydantic_ai.tools import AgentDepsT, ToolDefinition\n\nLoopKind = Literal['identical_result', 'repeated_call', 'alternating_calls', 'repeated_text']\nLoopAction = Literal['inject', 'raise', 'callback']\n\n__all__ = ['LoopDetection', 'LoopReport', 'AgentLoopError', 'LoopKind', 'LoopAction']\n\n\n@dataclass(frozen=True)\nclass LoopReport:\n    \"\"\"Describes a detected loop.\"\"\"\n\n    kind: LoopKind\n    description: str\n    count: int\n    tool_names: tuple[str, ...] = ()\n\n    def default_message(self) -> str:\n        return (\n            f'Loop detected: {self.description} '\n            'You appear to be stuck. Do not repeat the same step again; '\n            'change your approach (use a different tool or arguments, rethink the plan, '\n            'or give your best final answer with what you have).'\n        )\n\n\nclass AgentLoopError(AgentRunError):\n    \"\"\"Raised when `LoopDetection(action='raise')` detects a loop.\"\"\"\n\n    def __init__(self, report: LoopReport):\n        super().__init__(f'Agent loop detected ({report.kind}): {report.description}')\n        self.report = report\n\n\ndef _digest(value: Any) -> str:\n    try:\n        raw = json.dumps(value, sort_keys=True, default=repr)\n    except (TypeError, ValueError):\n        raw = repr(value)\n    return hashlib.sha256(raw.encode()).hexdigest()\n\n\ndef _normalize_text(text: str) -> str:\n    return re.sub(r'\\s+', ' ', text).strip().casefold()\n\n\n@dataclass\nclass _Event:\n    tool: str\n    call: str  # digest of (tool, args)\n    result: str  # digest of result\n\n\n@dataclass\nclass LoopDetection(AbstractCapability[AgentDepsT]):\n    \"\"\"Detects an agent stuck in a loop and reacts.\n\n    Detected patterns (all evaluated over the last `window_size` events):\n    - `identical_result`: the same call returned the same result `identical_result_threshold` times.\n    - `repeated_call`: the same call was made `repeated_call_threshold` times.\n    - `alternating_calls`: two different calls alternated for `alternation_cycles` full cycles (A,B,A,B,...).\n    - `repeated_text`: the same text-only response appeared `repeated_text_threshold` times.\n\n    After a report, history is cleared, so the loop has to build up again\n    before it is reported again. State is per run (see `for_run`).\n    \"\"\"\n\n    action: LoopAction = 'inject'\n    \"\"\"`inject`: add a message asking the model to change approach on the next request.\n    `raise`: raise `AgentLoopError`. `callback`: call `on_loop`.\"\"\"\n    on_loop: Callable[[RunContext[AgentDepsT], LoopReport], Awaitable[None] | None] | None = None\n    message: str | Callable[[LoopReport], str] | None = None\n    \"\"\"Custom injected message (or factory). Defaults to `LoopReport.default_message()`.\"\"\"\n\n    window_size: int = 20\n    identical_result_threshold: int = 3\n    repeated_call_threshold: int = 6\n    alternation_cycles: int = 3\n    repeated_text_threshold: int = 3\n    ignore_tools: frozenset[str] = frozenset()\n\n    _events: deque[_Event] = field(init=False, repr=False, default_factory=deque)\n    _texts: deque[str] = field(init=False, repr=False, default_factory=deque)\n    _pending: str | None = field(init=False, repr=False, default=None)\n\n    def __post_init__(self) -> None:\n        if self.action == 'callback' and self.on_loop is None:\n            raise ValueError(\"action='callback' requires `on_loop`\")\n        needed = max(\n            self.identical_result_threshold,\n            self.repeated_call_threshold,\n            self.alternation_cycles * 2,\n            self.repeated_text_threshold,\n        )\n        if self.window_size < needed:\n            raise ValueError(f'window_size ({self.window_size}) must be >= {needed} to satisfy the thresholds')\n        if min(self.identical_result_threshold, self.repeated_call_threshold, self.repeated_text_threshold) < 2:\n            raise ValueError('thresholds must be >= 2')\n        if self.alternation_cycles < 2:\n            raise ValueError('alternation_cycles must be >= 2')\n        self._events = deque(maxlen=self.window_size)\n        self._texts = deque(maxlen=self.window_size)\n\n    # -- per-run state ----------------------------------------------------\n\n    async def for_run(self, ctx: RunContext[AgentDepsT]) -> LoopDetection[AgentDepsT]:\n        return replace(self)  # init=False fields are re-created fresh\n\n    # -- hooks --------------------------------------------------------------\n\n    async def after_tool_execute(\n        self,\n        ctx: RunContext[AgentDepsT],\n        *,\n        call: ToolCallPart,\n        tool_def: ToolDefinition,\n        args: dict[str, Any],\n        result: Any,\n    ) -> Any:\n        if call.tool_name in self.ignore_tools:\n            return result\n        self._events.append(\n            _Event(\n                tool=call.tool_name,\n                call=_digest([call.tool_name, args]),\n                result=_digest(result),\n            )\n        )\n        report = self._check_tools()\n        if report is not None:\n            await self._handle(ctx, report)\n        return result\n\n    async def after_model_request(\n        self,\n        ctx: RunContext[AgentDepsT],\n        *,\n        request_context: Any,\n        response: ModelResponse,\n    ) -> ModelResponse:\n        if any(isinstance(p, ToolCallPart) for p in response.parts):\n            return response\n        text = _normalize_text(''.join(p.content for p in response.parts if isinstance(p, TextPart)))\n        if not text:\n            return response\n        self._texts.append(_digest(text))\n        count = Counter(self._texts)[self._texts[-1]]\n        if count >= self.repeated_text_threshold:\n            await self._handle(\n                ctx,\n                LoopReport(\n                    kind='repeated_text',\n                    description=f'the same text response was produced {count} times.',\n                    count=count,\n                ),\n            )\n        return response\n\n    async def before_model_request(self, ctx: RunContext[AgentDepsT], request_context: Any) -> Any:\n        if self._pending is None:\n            return request_context\n        text, self._pending = self._pending, None\n        part = UserPromptPart(content=text)\n        messages = list(request_context.messages)\n        if messages and isinstance(messages[-1], ModelRequest):\n            messages[-1] = replace(messages[-1], parts=[*messages[-1].parts, part])\n        else:\n            messages.append(ModelRequest(parts=[part]))\n        request_context.messages = messages\n        return request_context\n\n    # -- detection ----------------------------------------------------------\n\n    def _check_tools(self) -> LoopReport | None:\n        events = list(self._events)\n        last = events[-1]\n\n        same_pair = sum(1 for e in events if e.call == last.call and e.result == last.result)\n        if same_pair >= self.identical_result_threshold:\n            return LoopReport(\n                kind='identical_result',\n                description=f'`{last.tool}` was called with the same arguments {same_pair} times '\n                'and returned the same result each time.',\n                count=same_pair,\n                tool_names=(last.tool,),\n            )\n\n        calls = Counter(e.call for e in events)\n        if calls[last.call] >= self.repeated_call_threshold:\n            n = calls[last.call]\n            return LoopReport(\n                kind='repeated_call',\n                description=f'`{last.tool}` was called with the same arguments {n} times '\n                f'in the last {len(events)} tool calls.',\n                count=n,\n                tool_names=(last.tool,),\n            )\n\n        n_tail = self.alternation_cycles * 2\n        if len(events) >= n_tail:\n            tail = events[-n_tail:]\n            a, b = tail[0], tail[1]\n            if a.call != b.call and all(e.call == (a if i % 2 == 0 else b).call for i, e in enumerate(tail)):\n                return LoopReport(\n                    kind='alternating_calls',\n                    description=f'`{a.tool}` and `{b.tool}` calls have alternated '\n                    f'for {self.alternation_cycles} cycles.',\n                    count=self.alternation_cycles,\n                    tool_names=(a.tool, b.tool),\n                )\n        return None\n\n    # -- reaction -----------------------------------------------------------\n\n    async def _handle(self, ctx: RunContext[AgentDepsT], report: LoopReport) -> None:\n        # Reset first so the pattern must fully rebuild before the next report.\n        self._events.clear()\n        self._texts.clear()\n\n        if self.action == 'raise':\n            raise AgentLoopError(report)\n        if self.action == 'callback':\n            assert self.on_loop is not None\n            res = self.on_loop(ctx, report)\n            if inspect.isawaitable(res):\n                await res\n            return\n        if callable(self.message):\n            self._pending = self.message(report)\n        else:\n            self._pending = self.message or report.default_message()\n```\n\n### `pydantic_ai_harness/__init__.py` (addition)\n\n```python\nfrom .loop_detection import AgentLoopError, LoopDetection, LoopReport\n\n__all__ += ['AgentLoopError', 'LoopDetection', 'LoopReport']\n```\n\n### Usage\n\n```python\nfrom pydantic_ai import Agent\nfrom pydantic_ai_harness import LoopDetection\n\nagent = Agent('anthropic:claude-sonnet-5-5', capabilities=[LoopDetection()])                  # inject message\nagent = Agent(..., capabilities=[LoopDetection(action='raise')])                              # AgentLoopError\nagent = Agent(..., capabilities=[LoopDetection(action='callback', on_loop=lambda ctx, r: print(r))])\n```",
+  "ttft_ms": 23597,
+  "type": "result",
+  "duration_ms": 43626,
+  "uuid": "71bebb7b-64ff-4ef7-b36a-11e5d6791c31",
+  "ttft_stream_ms": 1000,
+  "time_to_request_ms": 128,
+  "first_content_frame_ms": 1000,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

@@ -1,0 +1,211 @@
+{
+  "id": "run-timeout",
+  "order": 2,
+  "title": "Bound a whole agent run with timeout= on every run entry point, RunTimedOut(RunCancelled, TimeoutError), RunContext.deadline / remaining_time(), and deadline inheritance by sub-agents",
+  "upstream": {
+    "repo": "https://github.com/pydantic/pydantic-ai",
+    "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+    "approach": "novel",
+    "issue": {
+      "number": 9332,
+      "url": "https://github.com/pydantic/pydantic-ai/issues/9332",
+      "labels": [],
+      "opened": "2026-09-29",
+      "author": "DouweM",
+      "decision": "The issue carries a 'Decided design' section (timeout= next to cancellation_token=, expiry reuses first-party cancellation, RunTimedOut(RunCancelled, TimeoutError), sub-agents inherit and may only shorten, run expiry never triggers a fallback)."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "RunTimedOut",
+        "def remaining_time",
+        "provide_run_deadline",
+        "timeout: float | None = None on Agent.run"
+      ],
+      "pr_searches": [
+        "run timeout deadline",
+        "RunTimedOut",
+        "RunContext.deadline",
+        "9332"
+      ],
+      "findings": "At the pin a run can only be bounded from outside with asyncio.timeout. Issue filed by a maintainer with a decided design; a contributor asked to take it on the same day; the maintainer's PR implemented it. The reference is that PR's core source ported to the pin.",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 10070,
+          "state": "merged",
+          "opened": "2026-10-09",
+          "note": "the maintainers' implementation; the reference is its non-durable source"
+        },
+        {
+          "kind": "comment",
+          "number": 9332,
+          "state": "n/a",
+          "opened": "2026-09-29",
+          "note": "a contributor (Naeemeh146) offered to implement it; no PR from them is cross-referenced"
+        }
+      ],
+      "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9332/timeline: #10070, #10072"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "pydantic_ai_slim/pydantic_ai/__init__.py",
+      "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+      "pydantic_ai_slim/pydantic_ai/_cancel.py",
+      "pydantic_ai_slim/pydantic_ai/_run_context.py",
+      "pydantic_ai_slim/pydantic_ai/agent/__init__.py",
+      "pydantic_ai_slim/pydantic_ai/agent/abstract.py",
+      "pydantic_ai_slim/pydantic_ai/agent/wrapper.py",
+      "pydantic_ai_slim/pydantic_ai/capabilities/abstract.py",
+      "pydantic_ai_slim/pydantic_ai/capabilities/combined.py",
+      "pydantic_ai_slim/pydantic_ai/capabilities/wrapper.py",
+      "pydantic_ai_slim/pydantic_ai/exceptions.py"
+    ],
+    "tests": [
+      "tests/test_hidden_run_timeout.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "pydantic_ai_slim/pydantic_ai/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+    "pydantic_ai_slim/pydantic_ai/_cancel.py",
+    "pydantic_ai_slim/pydantic_ai/_run_context.py",
+    "pydantic_ai_slim/pydantic_ai/agent/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/agent/abstract.py",
+    "pydantic_ai_slim/pydantic_ai/agent/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/abstract.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/combined.py",
+    "pydantic_ai_slim/pydantic_ai/capabilities/wrapper.py",
+    "pydantic_ai_slim/pydantic_ai/exceptions.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_run_timeout.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_run_times_out_during_a_model_request",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_timeout_during_a_tool_call_keeps_resumable_state",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_timed_out_stream_keeps_its_partial_response",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_sync_entry_points_time_out",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_an_expired_deadline_stops_the_run_before_its_first_request",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_the_deadline_and_remaining_time_are_on_the_run_context",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_sub_agent_inherits_and_may_only_shorten_the_deadline",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_sub_agent_times_out_with_the_inherited_deadline",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_sub_agents_own_timeout_is_a_failed_tool_call",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_nested_timeout_reaching_the_run_edge_keeps_its_type",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_cancel_before_expiry_stays_a_plain_cancellation",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_running_out_of_time_does_not_trigger_a_fallback",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_timeout_needs_the_asyncio_event_loop",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_run_timeout.py::test_a_task_outliving_a_timed_run_does_not_inherit_its_deadline",
+        "expect_on_trunk": "cannot import name 'RunTimedOut'|unexpected keyword argument 'timeout'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "timeout",
+    "RunTimedOut",
+    "RunCancelled",
+    "TimeoutError",
+    "deadline",
+    "remaining_time",
+    "The agent run timed out.",
+    "The agent run timed out in a nested run.",
+    "requires the asyncio event loop",
+    "UserError",
+    "run_stream_sync",
+    "run_stream_events",
+    "iter",
+    "interrupted",
+    "The sub-agent run was cancelled",
+    "cancel"
+  ],
+  "missing_modules_allowed_on_trunk": [],
+  "leak_check": [
+    {
+      "token": "RunTimedOut",
+      "path": "pydantic_ai_slim"
+    },
+    {
+      "token": "def remaining_time",
+      "path": "pydantic_ai_slim"
+    },
+    {
+      "token": "provide_run_deadline",
+      "path": "pydantic_ai_slim"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 245,
+    "solution_patch_lines": 860,
+    "hidden_test_lines": 380,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "an agent framework run should accept a wall-clock limit for the whole run; when it passes the run stops through the framework's own cancellation path keeping completed work, raises an error that is both the framework's cancellation error and a TimeoutError, exposes the absolute deadline and remaining time to tools, and agents started inside the run inherit the deadline and may only shorten it.",
+    "names": [
+      "timeout",
+      "RunTimedOut",
+      "deadline",
+      "remaining_time"
+    ],
+    "result_2026_11_10": "guessable (says UNSURE; reproduced timeout, deadline: the names the issue itself uses). Accepted; transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

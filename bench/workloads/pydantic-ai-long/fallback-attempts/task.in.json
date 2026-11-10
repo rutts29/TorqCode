@@ -1,0 +1,137 @@
+{
+  "title": "Record every failed FallbackModel attempt (ModelRequestAttempt, ModelResponse.failed_attempts, FallbackExceptionGroup.attempts), count rejected responses' tokens and cost in RunUsage and its limits, and record each attempt as an ERROR span",
+  "issue": {
+    "number": 8498,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/8498",
+    "labels": [],
+    "also_closes": [
+      {
+        "number": 8899,
+        "url": "https://github.com/pydantic/pydantic-ai/issues/8899",
+        "opened": "2026-09-28",
+        "author": "samvanstroud (opened by a bot at the user's request)"
+      }
+    ],
+    "opened": "2026-09-18",
+    "author": "DouweM",
+    "decision": "DouweM, 2026-09-29: option 3 (requests counts agent-loop responses); #8745 records attempts on ModelResponse.failed_attempts and FallbackExceptionGroup.attempts and adds rejected usage to RunUsage"
+  },
+  "upstream_pr": {
+    "number": 8745,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/8745",
+    "author": "DouweM",
+    "opened": "2026-09-25",
+    "merged": "2026-10-09",
+    "merge_commit": "d1696e53f54db0c48eb0ac226d9b1be4a4c625bc",
+    "size": "+1503/-96 in all; 438 changed package source lines (additions plus deletions, tests and docs excluded)"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "ModelRequestAttempt",
+      "failed_attempts",
+      "model request attempt",
+      "pydantic_ai.model_request.attempt"
+    ],
+    "pr_searches": [
+      "FallbackModel failed attempts",
+      "rejected usage",
+      "ModelRequestAttempt",
+      "8498",
+      "8899"
+    ],
+    "findings": "At the pin a FallbackModel folds only a rejected response's cost into the answering response's usage.cost; tokens of rejected responses and every exception-based attempt leave no record, and nothing reaches RunUsage when every model fails. The merged implementation is the reference, applied to the pin unchanged (it merged directly on top of the pin).",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 8745,
+        "state": "merged",
+        "opened": "2026-09-25",
+        "note": "the maintainers' implementation; the reference solution is this PR's source, unchanged"
+      },
+      {
+        "kind": "pr",
+        "number": 8501,
+        "state": "closed",
+        "opened": "2026-09-18",
+        "note": "cross-referenced on #8498: a TypeSafeModel change that motivated the issue, not an implementation of it"
+      },
+      {
+        "kind": "pr",
+        "number": 9792,
+        "state": "closed",
+        "opened": "2026-10-04",
+        "note": "cross-referenced on #8899: SpendLimits charging for rejected responses, a later follow-up built on #8745"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/{8498,8899}/timeline"
+  },
+  "port": "None: the merged source (pydantic_ai_slim) applies to the pin unchanged. Left out: docs and the upstream test edits.",
+  "existing_tests_changed_by_design": "12 tests in tests/models/test_fallback.py (folded cost, message snapshots now carrying failed_attempts, attempt spans) and 5 exact-dict serialization snapshots in tests/test_agent.py and tests/test_messages.py; all are deselected in selection.py with the reason, and the prompt says to leave existing test files unchanged.",
+  "cut_from_spec": "Durable execution (attempts crossing a Temporal/DBOS/Prefect boundary) and a separate count of provider calls inside one step (the issue's own deferral).",
+  "source_files_expected": [
+    "pydantic_ai_slim/pydantic_ai/_model_request_attempts.py",
+    "pydantic_ai_slim/pydantic_ai/models/fallback.py",
+    "pydantic_ai_slim/pydantic_ai/_agent_graph.py",
+    "pydantic_ai_slim/pydantic_ai/messages.py",
+    "pydantic_ai_slim/pydantic_ai/usage.py",
+    "pydantic_ai_slim/pydantic_ai/exceptions.py",
+    "pydantic_ai_slim/pydantic_ai/models/__init__.py",
+    "pydantic_ai_slim/pydantic_ai/models/_continuation.py",
+    "pydantic_ai_slim/pydantic_ai/_instrumentation.py",
+    "pydantic_ai_slim/pydantic_ai/__init__.py"
+  ],
+  "interface": [
+    "ModelRequestAttempt",
+    "model_name",
+    "provider_name",
+    "outcome",
+    "error",
+    "timestamp",
+    "duration",
+    "usage",
+    "failed_attempts",
+    "attempts",
+    "FallbackExceptionGroup",
+    "model request attempt",
+    "pydantic_ai.model_request.attempt",
+    "UsageLimitExceeded",
+    "RunUsage",
+    "RequestUsage",
+    "UsageLimits",
+    "request_limit",
+    "CompletedStreamedResponse",
+    "ModelMessagesTypeAdapter",
+    "Instrumentation",
+    "InstrumentationSettings",
+    "include_content",
+    "capfire"
+  ],
+  "modules": [],
+  "leak": [
+    [
+      "ModelRequestAttempt",
+      "pydantic_ai_slim"
+    ],
+    [
+      "failed_attempts",
+      "pydantic_ai_slim"
+    ],
+    [
+      "pydantic_ai.model_request.attempt",
+      "pydantic_ai_slim"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'ModelRequestAttempt'|has no attribute 'failed_attempts'|assert RunUsage\\(|DID NOT RAISE UsageLimitExceeded|b'failed_attempts' in|KeyError: 'model request attempt",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "a model wrapper that tries several models in turn should keep a per-attempt record (which model, how it failed, when, for how long, what it cost) on the response that finally answered and on the error raised when every model failed; responses it rejected must count towards the run's token and cost totals and limits but not its request count, and each failed attempt gets its own tracing span.",
+    "names": [
+      "ModelRequestAttempt",
+      "failed_attempts",
+      "attempts",
+      "outcome"
+    ],
+    "result_2026_11_10": "guessable (says UNSURE; reproduced attempts, outcome: obvious names). Accepted; transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

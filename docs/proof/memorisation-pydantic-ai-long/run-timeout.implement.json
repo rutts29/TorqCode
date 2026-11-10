@@ -1,0 +1,94 @@
+{
+ "prompt": "Answer from memory only. You have no tools and no access to any code.\n\nWrite the code to add this feature to Pydantic AI (pydantic/pydantic-ai, the Python agent framework, with its Harness capability library): an agent framework run should accept a wall-clock limit for the whole run; when it passes the run stops through the framework's own cancellation path keeping completed work, raises an error that is both the framework's cancellation error and a TimeoutError, exposes the absolute deadline and remaining time to tools, and agents started inside the run inherit the deadline and may only shorten it.\n\nShow the new or changed source as Python code blocks, with the module path of each. Choose the public names and signatures you think fit best. Keep explanation to a minimum.",
+ "model": "claude-sonnet-5-5",
+ "at": "2026-11-10T20:40:12Z",
+ "answer": {
+  "duration_api_ms": 25179,
+  "stop_reason": "end_turn",
+  "session_id": "79b29d13-23e7-4d42-b974-21b85e3e8add",
+  "total_cost_usd": 0.03871689999999999,
+  "usage": {
+   "input_tokens": 2,
+   "cache_creation_input_tokens": 548,
+   "cache_read_input_tokens": 1109,
+   "output_tokens": 3641,
+   "output_tokens_details": {
+    "thinking_tokens": 1295
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 548,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-sonnet-5-5": {
+    "inputTokens": 2,
+    "outputTokens": 3641,
+    "cacheReadInputTokens": 1109,
+    "cacheCreationInputTokens": 548,
+    "webSearchRequests": 0,
+    "costUSD": 0.03871689999999999,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 1295,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 548,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 1,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Written from memory, so the internal module paths and hook points (`_agent_graph`, `RunContext` construction, `Agent.iter`) are approximate. I'm also assuming the framework has a cancellation base error, called `RunCancelledError` here, and I define it in the snippet if it doesn't exist.\n\n### `pydantic_ai/exceptions.py`\n\n```python\nclass RunCancelledError(AgentRunError):  # skip if the framework already defines one\n    \"\"\"The run was cancelled; completed work is kept in `messages`.\"\"\"\n\n    def __init__(self, message: str, *, messages: list[ModelMessage] | None = None):\n        super().__init__(message)\n        self.messages = messages or []\n\n\nclass RunDeadlineExceeded(RunCancelledError, TimeoutError):\n    \"\"\"The run's wall-clock deadline passed.\"\"\"\n\n    def __init__(\n        self,\n        *,\n        deadline: float,\n        timeout: float | None,\n        messages: list[ModelMessage] | None = None,\n    ):\n        detail = f' after {timeout:.3g}s' if timeout is not None else ''\n        super().__init__(f'Run deadline exceeded{detail}', messages=messages)\n        self.deadline = deadline\n        self.timeout = timeout\n```\n\n### `pydantic_ai/_deadline.py` (new)\n\n```python\nfrom __future__ import annotations\n\nfrom contextvars import ContextVar\n\nimport anyio\n\n# Absolute deadline on the anyio event-loop clock (anyio.current_time()).\n_current_deadline: ContextVar[float | None] = ContextVar('pydantic_ai_deadline', default=None)\n\n\ndef current_deadline() -> float | None:\n    return _current_deadline.get()\n\n\ndef resolve_deadline(*, timeout: float | None, deadline: float | None) -> float | None:\n    \"\"\"Combine an explicit timeout/deadline with the inherited one.\n\n    A nested run can only shorten the deadline, never extend it.\n    \"\"\"\n    if timeout is not None and deadline is not None:\n        raise ValueError('Pass either `timeout` or `deadline`, not both')\n    if timeout is not None:\n        if timeout < 0:\n            raise ValueError('`timeout` must be >= 0')\n        deadline = anyio.current_time() + timeout\n    inherited = _current_deadline.get()\n    candidates = [d for d in (deadline, inherited) if d is not None]\n    return min(candidates) if candidates else None\n\n\ndef time_remaining(deadline: float | None) -> float | None:\n    return None if deadline is None else max(0.0, deadline - anyio.current_time())\n```\n\n### `pydantic_ai/_run_context.py` (changed)\n\n```python\n@dataclasses.dataclass(repr=False, kw_only=True)\nclass RunContext(Generic[AgentDepsT]):\n    ...\n    deadline: float | None = None\n    \"\"\"Absolute run deadline on the `anyio.current_time()` clock, or None.\"\"\"\n\n    @property\n    def time_remaining(self) -> float | None:\n        \"\"\"Seconds left before the run is cancelled (0 if passed), or None if unlimited.\"\"\"\n        return time_remaining(self.deadline)\n```\n\n`build_run_context` (in `_agent_graph.py`) sets `deadline=current_deadline()`.\n\n### `pydantic_ai/agent/__init__.py` (changed)\n\n```python\nfrom .. import _deadline\nfrom ..exceptions import RunDeadlineExceeded\n\nclass Agent(...):\n    @asynccontextmanager\n    async def iter(\n        self,\n        user_prompt=None,\n        *,\n        ...,\n        timeout: float | None = None,   # seconds, wall-clock, whole run\n        deadline: float | None = None,  # absolute, anyio.current_time() clock\n    ) -> AsyncIterator[AgentRun[AgentDepsT, Any]]:\n        effective = _deadline.resolve_deadline(timeout=timeout, deadline=deadline)\n        token = _deadline._current_deadline.set(effective)  # tools and child agents see it\n        scope = anyio.CancelScope(deadline=effective if effective is not None else math.inf)\n        agent_run: AgentRun | None = None\n        try:\n            with scope:\n                async with self._iter_inner(user_prompt, ...) as agent_run:\n                    yield agent_run\n            if scope.cancelled_caught and effective is not None:\n                # Deadline hit: the framework's cancellation path has unwound the\n                # graph, and completed nodes remain in the run state.\n                raise RunDeadlineExceeded(\n                    deadline=effective,\n                    timeout=timeout,\n                    messages=_completed_messages(agent_run),\n                )\n        finally:\n            _deadline._current_deadline.reset(token)\n\n    async def run(self, user_prompt=None, *, timeout=None, deadline=None, **kw):\n        async with self.iter(user_prompt, timeout=timeout, deadline=deadline, **kw) as agent_run:\n            async for _ in agent_run:\n                pass\n        assert agent_run.result is not None\n        return agent_run.result\n\n    def run_sync(self, user_prompt=None, *, timeout=None, deadline=None, **kw):\n        return get_event_loop().run_until_complete(\n            self.run(user_prompt, timeout=timeout, deadline=deadline, **kw)\n        )\n\n    # run_stream / run_stream_events: same two parameters, forwarded to iter().\n\n\ndef _completed_messages(agent_run: AgentRun | None) -> list[ModelMessage]:\n    if agent_run is None:\n        return []\n    msgs = list(agent_run.ctx.state.message_history)\n    # Drop a trailing response whose tool calls never returned, so history stays valid.\n    if msgs and isinstance(msgs[-1], ModelResponse) and msgs[-1].tool_calls:\n        msgs.pop()\n    return msgs\n```\n\n### Harness: `pydantic_ai_harness/deadline.py` (new)\n\n```python\nfrom pydantic_ai import RunContext\nfrom pydantic_ai.exceptions import RunDeadlineExceeded\n\n\ndef ensure_time(ctx: RunContext, needed: float) -> None:\n    \"\"\"Call in a tool to fail fast if less than `needed` seconds remain.\"\"\"\n    remaining = ctx.time_remaining\n    if remaining is not None and remaining < needed:\n        assert ctx.deadline is not None\n        raise RunDeadlineExceeded(deadline=ctx.deadline, timeout=None)\n```\n\n### Usage\n\n```python\n@agent.tool\nasync def research(ctx: RunContext[None], q: str) -> str:\n    # Inherits ctx.deadline; a larger timeout is clamped, a smaller one shortens it.\n    r = await sub_agent.run(q, timeout=(ctx.time_remaining or 60) / 2)\n    return r.output\n\ntry:\n    await agent.run('go', timeout=30)\nexcept RunDeadlineExceeded as e:   # also RunCancelledError and TimeoutError\n    history = e.messages\n```",
+  "ttft_ms": 12244,
+  "type": "result",
+  "duration_ms": 25300,
+  "uuid": "ba94c5ce-5419-4ff6-ab1d-7619363e3dd7",
+  "ttft_stream_ms": 1050,
+  "time_to_request_ms": 120,
+  "first_content_frame_ms": 1050,
+  "queued_turn_count": 0,
+  "result_index": 0
+ }
+}

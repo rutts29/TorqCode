@@ -1,0 +1,195 @@
+{
+ "repo": "https://github.com/pydantic/pydantic-ai",
+ "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+ "pin_evidence": {
+  "upstream_ci": "https://github.com/pydantic/pydantic-ai/actions/runs/37956199289",
+  "note": "push to main, 2026-10-09 16:02Z (#8805), the parent of #8745's merge (the earliest feature in the set). Workflow 'CI': every test job ran and passed (test on 3.11-3.14 for standard, pydantic-ai-slim, pydantic-evals, pydantic-ai-harness, pydantic-clai2; all-extras and lowest-versions shards; durable-exec; examples; coverage), read from the run's jobs list on 2026-11-10."
+ },
+ "verifier": "uv run --no-sync pytest tests",
+ "parallel_args": "-n 2 --dist worksteal",
+ "serial_args": "-n 0",
+ "verifier_departures": [
+  {
+   "from": "upstream CI: `uv run pytest -n logical --dist=loadgroup --ignore=tests/durable_exec -m 'not temporal'` over the whole tests/ tree (about 27,400 tests; collection alone takes 2.3 min on this box), in five install cells",
+   "to": "pytest tests from the repo root with the selection in bench/workloads/pydantic-ai-long/selection.py carried in PYTEST_ADDOPTS (about 3,600 tests), one venv with all workspace packages plus the harness cell's extras, no network, -n 2 --dist loadgroup",
+   "decided": "2026-11-10, builder (proposed; for the coordinator)",
+   "reason": "The full tree does not fit the gate's few-minute budget on 4 vCPU; the selection covers every area the six tasks change and their neighbours. Every left-out entry and deselected node is listed with its reason in selection.py."
+  }
+ ],
+ "env": {
+  "TZ": "UTC",
+  "LANG": "C.UTF-8",
+  "PYTHONHASHSEED": "0",
+  "HOME": "/tmp/home",
+  "TERM": "dumb",
+  "UV_OFFLINE": "1",
+  "UV_NO_SYNC": "1",
+  "PYTEST_ADDOPTS": "--ignore=tests/assets --ignore=tests/benchmarks --ignore=tests/cassettes --ignore=tests/clai2 --ignore=tests/durable_exec --ignore=tests/evals --ignore=tests/example_modules --ignore=tests/ext --ignore=tests/graph --ignore=tests/harness/AGENTS.md --ignore=tests/harness/CLAUDE.md --ignore=tests/harness/absurd --ignore=tests/harness/advisor --ignore=tests/harness/ask_user --ignore=tests/harness/aws_lambda --ignore=tests/harness/background_tools --ignore=tests/harness/browser_use --ignore=tests/harness/bubblewrap_sandbox --ignore=tests/harness/capability_creation --ignore=tests/harness/code_mode --ignore=tests/harness/coder --ignore=tests/harness/compaction --ignore=tests/harness/conversation_search --ignore=tests/harness/day_ai --ignore=tests/harness/dynamic_workflow --ignore=tests/harness/e2b_sandbox --ignore=tests/harness/exa --ignore=tests/harness/experimental --ignore=tests/harness/filesystem --ignore=tests/harness/gh_aw --ignore=tests/harness/github --ignore=tests/harness/google_workspace --ignore=tests/harness/grain --ignore=tests/harness/linear --ignore=tests/harness/localstack --ignore=tests/harness/logfire_mcp --ignore=tests/harness/logfire_variables --ignore=tests/harness/macroscope --ignore=tests/harness/media --ignore=tests/harness/modal_sandbox --ignore=tests/harness/notion --ignore=tests/harness/ordinal --ignore=tests/harness/planning --ignore=tests/harness/playwright --ignore=tests/harness/posthog --ignore=tests/harness/prompt_injection_defender --ignore=tests/harness/pydantic_ai_docs --ignore=tests/harness/pylon --ignore=tests/harness/repair_tool_arguments --ignore=tests/harness/repo_context --ignore=tests/harness/researcher --ignore=tests/harness/shell --ignore=tests/harness/slack --ignore=tests/harness/spend --ignore=tests/harness/sprites_sandbox --ignore=tests/harness/ssh_workspace --ignore=tests/harness/stackone --ignore=tests/harness/step_persistence --ignore=tests/harness/subagents --ignore=tests/harness/system_reminders --ignore=tests/harness/test_callback_events.py --ignore=tests/harness/test_cassettes.py --ignore=tests/harness/test_coder.py --ignore=tests/harness/test_deprecated_arguments.py --ignore=tests/harness/test_doc_snippets.py --ignore=tests/harness/test_docs_examples.py --ignore=tests/harness/test_docs_installation.py --ignore=tests/harness/test_durable_execution_docs.py --ignore=tests/harness/test_durable_tool_io.py --ignore=tests/harness/test_examples.py --ignore=tests/harness/test_import_lightness.py --ignore=tests/harness/test_mcp_auth.py --ignore=tests/harness/test_monty_tracing.py --ignore=tests/harness/test_placeholder.py --ignore=tests/harness/test_readme_quick_start.py --ignore=tests/harness/test_researcher.py --ignore=tests/harness/test_skill_examples.py --ignore=tests/harness/test_workspace_durable_matrix.py --ignore=tests/harness/test_workspace_provider.py --ignore=tests/harness/test_workspace_quickstarts.py --ignore=tests/harness/test_workspace_temporal_replay.py --ignore=tests/harness/tool_output_limits --ignore=tests/harness/trajectory_judge --ignore=tests/harness/warn_on_cache_busts --ignore=tests/harness/youdotcom --ignore=tests/models/anthropic --ignore=tests/models/bedrock --ignore=tests/models/cassettes --ignore=tests/models/google --ignore=tests/models/openrouter --ignore=tests/models/test_anthropic.py --ignore=tests/models/test_anthropic_bedrock_count_tokens.py --ignore=tests/models/test_anthropic_mid_conversation_system.py --ignore=tests/models/test_bedrock.py --ignore=tests/models/test_bedrock_mantle.py --ignore=tests/models/test_cerebras.py --ignore=tests/models/test_cohere.py --ignore=tests/models/test_crusoe.py --ignore=tests/models/test_decision.py --ignore=tests/models/test_decision_instrumentation.py --ignore=tests/models/test_deepseek.py --ignore=tests/models/test_deepseek_responses.py --ignore=tests/models/test_download_item.py --ignore=tests/models/test_github_copilot.py --ignore=tests/models/test_google.py --ignore=tests/models/test_groq.py --ignore=tests/models/test_huggingface.py --ignore=tests/models/test_mcp_sampling.py --ignore=tests/models/test_mistral.py --ignore=tests/models/test_model_names.py --ignore=tests/models/test_model_request_parameters.py --ignore=tests/models/test_multimodal_tool_returns.py --ignore=tests/models/test_ollama.py --ignore=tests/models/test_openai.py --ignore=tests/models/test_openai_chat_stream_parity.py --ignore=tests/models/test_openai_codex.py --ignore=tests/models/test_openai_json_pointer_refs.py --ignore=tests/models/test_openai_legacy_timeout.py --ignore=tests/models/test_openai_prompt_cache.py --ignore=tests/models/test_openai_responses.py --ignore=tests/models/test_openai_responses_stream_parity.py --ignore=tests/models/test_openai_stream.py --ignore=tests/models/test_openai_stream_part_boundaries.py --ignore=tests/models/test_openai_tool_availability_delta.py --ignore=tests/models/test_openrouter.py --ignore=tests/models/test_prompt_cache_retention.py --ignore=tests/models/test_snowflake.py --ignore=tests/models/test_streamed_tool_call_deltas.py --ignore=tests/models/test_system_one.py --ignore=tests/models/test_tool_choice_matrix.py --ignore=tests/models/test_tool_choice_unit.py --ignore=tests/models/test_typesafe.py --ignore=tests/models/test_typesafe_output_matrix.py --ignore=tests/models/test_xai.py --ignore=tests/models/test_zai.py --ignore=tests/models/xai --ignore=tests/profiles --ignore=tests/providers --ignore=tests/realtime --ignore=tests/test_ag_ui.py --ignore=tests/test_agent_output_schemas.py --ignore=tests/test_builtin_tools.py --ignore=tests/test_cache_prefix_invariant.py --ignore=tests/test_cache_prefix_stability.py --ignore=tests/test_cache_setting.py --ignore=tests/test_capability_combine.py --ignore=tests/test_capability_deferred_loading.py --ignore=tests/test_capability_events.py --ignore=tests/test_capability_image_generation.py --ignore=tests/test_capability_native_or_local.py --ignore=tests/test_capability_node_streaming.py --ignore=tests/test_capability_output_hooks.py --ignore=tests/test_capability_output_lifecycle.py --ignore=tests/test_capability_process_event_stream.py --ignore=tests/test_capability_stream_teardown.py --ignore=tests/test_capability_visit_and_replace.py --ignore=tests/test_cassette_hooks.py --ignore=tests/test_cassette_utils.py --ignore=tests/test_choices.py --ignore=tests/test_cli.py --ignore=tests/test_code_execution_files_vcr.py --ignore=tests/test_conftest.py --ignore=tests/test_cost.py --ignore=tests/test_deps.py --ignore=tests/test_display.py --ignore=tests/test_docs_navigation.py --ignore=tests/test_docs_parity.py --ignore=tests/test_embeddings.py --ignore=tests/test_exa.py --ignore=tests/test_examples.py --ignore=tests/test_fallback_native_factory.py --ignore=tests/test_format_as_xml.py --ignore=tests/test_function_schema.py --ignore=tests/test_function_signature.py --ignore=tests/test_gateway_model_name_suggestions.py --ignore=tests/test_http_client_defaults.py --ignore=tests/test_http_client_timeouts.py --ignore=tests/test_httpx2_sdk_readiness.py --ignore=tests/test_images.py --ignore=tests/test_include_binary_content.py --ignore=tests/test_instruction_ids.py --ignore=tests/test_instrumentation_cache_health.py --ignore=tests/test_json_schema.py --ignore=tests/test_local_workspace.py --ignore=tests/test_local_workspace_capability.py --ignore=tests/test_logfire.py --ignore=tests/test_mcp.py --ignore=tests/test_model_name_suggestions.py --ignore=tests/test_model_request_message_persistence.py --ignore=tests/test_native_output_schema.py --ignore=tests/test_native_tool_search_vcr.py --ignore=tests/test_nested_sync_agent.py --ignore=tests/test_otel_context_isolation.py --ignore=tests/test_parts_manager.py --ignore=tests/test_prices.py --ignore=tests/test_readonly_workspace.py --ignore=tests/test_realtime_examples.py --ignore=tests/test_ref_sibling_wire_contract.py --ignore=tests/test_run_context_context_window.py --ignore=tests/test_sanitize_messages.py --ignore=tests/test_skill_examples.py --ignore=tests/test_spec.py --ignore=tests/test_ssrf.py --ignore=tests/test_sync_stream_loop_affinity.py --ignore=tests/test_tavily.py --ignore=tests/test_template.py --ignore=tests/test_tenacity.py --ignore=tests/test_thinking.py --ignore=tests/test_thinking_native_tools.py --ignore=tests/test_thinking_part.py --ignore=tests/test_thinking_wire_contract.py --ignore=tests/test_tool_availability.py --ignore=tests/test_tool_availability_portability.py --ignore=tests/test_tool_failed_wire.py --ignore=tests/test_tool_search.py --ignore=tests/test_toolsets.py --ignore=tests/test_ui.py --ignore=tests/test_ui_web.py --ignore=tests/test_usage_attribution.py --ignore=tests/test_usage_extraction.py --ignore=tests/test_utils.py --ignore=tests/test_uuid.py --ignore=tests/test_validation_context.py --ignore=tests/test_vercel_ai.py --ignore=tests/test_web_fetch.py --ignore=tests/test_workspace.py --ignore=tests/test_workspace_conformance.py --ignore=tests/v2"
+ },
+ "modes": {
+  "parallel": {
+   "runs": [
+    {
+     "label": "parallel-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 164.2,
+     "load_start": 5.08,
+     "load_end": 6.58,
+     "at": "2026-11-10T17:54:39Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 1172,
+     "cpu_s": 198.9
+    },
+    {
+     "label": "parallel-2",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 156.7,
+     "load_start": 6.66,
+     "load_end": 6.72,
+     "at": "2026-11-10T17:57:50Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 1142,
+     "cpu_s": 197.4
+    },
+    {
+     "label": "parallel-3",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 154.8,
+     "load_start": 6.72,
+     "load_end": 6.11,
+     "at": "2026-11-10T18:00:47Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 1164,
+     "cpu_s": 196.6
+    },
+    {
+     "label": "parallel-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 117.4,
+     "load_start": 5.07,
+     "load_end": 4.41,
+     "at": "2026-11-10T18:03:47Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 1193,
+     "cpu_s": 194.3
+    },
+    {
+     "label": "parallel-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 104.1,
+     "load_start": 4.38,
+     "load_end": 2.97,
+     "at": "2026-11-10T18:06:02Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 1137,
+     "cpu_s": 197.4
+    }
+   ]
+  },
+  "serial": {
+   "runs": [
+    {
+     "label": "serial-1",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 173.5,
+     "load_start": 6.87,
+     "load_end": 6.14,
+     "at": "2026-11-10T17:37:47Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 608,
+     "cpu_s": 150.2
+    },
+    {
+     "label": "serial-2",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 176.6,
+     "load_start": 6.16,
+     "load_end": 5.27,
+     "at": "2026-11-10T17:41:04Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 609,
+     "cpu_s": 152.5
+    },
+    {
+     "label": "serial-3",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 177.7,
+     "load_start": 5.47,
+     "load_end": 4.06,
+     "at": "2026-11-10T17:44:23Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 595,
+     "cpu_s": 156.6
+    },
+    {
+     "label": "serial-4",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 172.5,
+     "load_start": 4.39,
+     "load_end": 3.26,
+     "at": "2026-11-10T17:47:39Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 592,
+     "cpu_s": 157.1
+    },
+    {
+     "label": "serial-5",
+     "rc": 0,
+     "stalled_after_report": false,
+     "wall_s": 171.6,
+     "load_start": 3.27,
+     "load_end": 4.39,
+     "at": "2026-11-10T17:50:55Z",
+     "counts": {
+      "skipped": 54,
+      "passed": 3765
+     },
+     "peak_rss_mb": 646,
+     "cpu_s": 157.6
+    }
+   ]
+  }
+ },
+ "tests_seen": 3819,
+ "quarantine_count": 0,
+ "quarantine": [],
+ "parallel_wall_median_s": 154.8,
+ "gate_wall_limit_s": 330.0,
+ "five_serial_five_parallel": true
+}

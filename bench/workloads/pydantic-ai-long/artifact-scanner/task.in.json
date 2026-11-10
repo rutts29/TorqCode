@@ -1,0 +1,142 @@
+{
+  "title": "Harness ArtifactScanner: pattern scanning for prompt injection, role override, credential exfiltration, HTML comments and invisible Unicode, wired into Memory(scanner=...) (refuse writes, withhold MEMORY.md, reads and search snippets) and Skills(scanner=...) (skip flagged skills)",
+  "issue": {
+    "number": 9157,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/9157",
+    "labels": [],
+    "opened": "2026-03-26",
+    "author": "adtyavrdhn",
+    "decision": "The issue describes the threat categories, the integration points (Memory write and load, Skills load) and a sketch; the merged PR settled the API as a scanner object passed to Memory and Skills rather than a standalone capability."
+  },
+  "upstream_pr": {
+    "number": 11470,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/11470",
+    "author": "mpfaffenberger",
+    "opened": "2026-10-26",
+    "merged": "2026-10-29",
+    "merge_commit": "7d9aeb6e",
+    "size": "+1318/-18 in all; 440 changed package source lines"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "ArtifactScanner",
+      "artifact_scanning",
+      "artifact_scan flagged",
+      "scanner="
+    ],
+    "pr_searches": [
+      "artifact scanning",
+      "ArtifactScanner",
+      "memory prompt injection scan",
+      "9157"
+    ],
+    "findings": "At the pin neither Memory nor Skills scans what it stores or loads, and no artifact scanner exists in the harness (guardrails cover user input and model output).",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 11470,
+        "state": "merged",
+        "opened": "2026-10-26",
+        "note": "the implementation; the scanner is applied unchanged and its Memory/Skills integration is ported (below)"
+      },
+      {
+        "kind": "pr",
+        "number": 11475,
+        "state": "merged",
+        "opened": "2026-10-27",
+        "note": "a follow-up hardening (strip default-ignorable characters before phrase matching), not included"
+      },
+      {
+        "kind": "pr",
+        "repo": "hashgraph-online/hol-guard-plugin",
+        "number": 47,
+        "state": "unknown",
+        "opened": "2026-08-21",
+        "note": "a third-party tool-call guard proposed in the issue thread (a different layer: a WrapperToolset), cross-referenced on the issue"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9157/timeline: #11470, #11475, hol-guard-plugin#47"
+  },
+  "port": "The scanner module (artifact_scanning/_scanner.py, its __init__ and README) is upstream's, unchanged. Memory: the scan helper, WITHHELD_SNIPPET and the scanner field were re-applied to the pin's older memory module (before the 2026-10-21 store split and the 2026-10-26 snapshot-in-history change): the field sits after `id` (keyword-only), the MEMORY.md withholding is applied in the pin's `before_model_request` after the snapshot load, and the write/read/search hunks applied as upstream's. Skills: re-implemented on the pin's simpler Skills (no SkippedSkill/SkillCatalog types and no duplicate_names option yet): a flagged skill is skipped with a UserWarning `Skipping <path>: an artifact scan flagged it (<summary>).` and recorded as a span, and it keeps its name (a same-path duplicate is ignored, a different path still raises the pin's duplicate error). Harness __init__: ArtifactScanner is exported through the lazy `_CONSTANT_EXPORTS` table only (as upstream), without a TYPE_CHECKING import or an `__all__` entry, because those lines sit between `Advisor` and `AskUser` exactly where approval-reviewer inserts its own, and the reference patches must apply in any order.",
+  "existing_tests_changed_by_design": "tests/harness/skills/test_skills.py::TestSkills::test_public_constructor_only_exposes_skill_library_configuration (pins the exact Skills.__init__ parameters); deselected in selection.py.",
+  "cut_from_spec": "The `SkippedSkill(reason='flagged', scan=...)` catalog entry (the pin has no skipped-skill catalog); the durable-execution test (stated in the prompt, not in the hidden tests); docs.",
+  "source_files_expected": [
+    "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/_scanner.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/memory/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/memory/_toolset.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/skills/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py"
+  ],
+  "interface": [
+    "ArtifactScanner",
+    "ArtifactScanResult",
+    "ArtifactFinding",
+    "ArtifactThreat",
+    "DEFAULT_ARTIFACT_PATTERNS",
+    "threats",
+    "extra_patterns",
+    "scan",
+    "source",
+    "findings",
+    "flagged",
+    "summary",
+    "threat",
+    "pattern",
+    "excerpt",
+    "scanner",
+    "artifact_scan flagged",
+    "artifact_scan",
+    "rejected_write",
+    "withheld",
+    "skipped",
+    "memory.main_withheld",
+    "Not saved to",
+    "was withheld",
+    "withheld: an artifact scan flagged this file",
+    "Skipping",
+    "ignore_instructions",
+    "replace_system_prompt",
+    "new_identity",
+    "chat_template_token",
+    "role_label",
+    "secret_in_request",
+    "secret_in_url",
+    "read_credential_file",
+    "environment_to_network",
+    "ssh_key_injection",
+    "html_comment",
+    "invisible_character",
+    "injection",
+    "role_override",
+    "exfiltration",
+    "invisible_unicode",
+    "custom"
+  ],
+  "modules": [
+    "pydantic_ai_harness.artifact_scanning"
+  ],
+  "leak": [
+    [
+      "ArtifactScanner",
+      "src/pydantic_ai_harness"
+    ],
+    [
+      "artifact_scan flagged",
+      "src/pydantic_ai_harness"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "a pattern scanner for agent-written artifacts that persist across sessions (memory notes, skill files) that flags instruction-override phrases, forged chat roles, commands sending credentials, HTML comments and invisible Unicode after normalising the text, and is plugged into the memory capability (refusing flagged writes, withholding flagged files) and the skills capability (skipping flagged skills).",
+    "names": [
+      "ArtifactScanner",
+      "ArtifactScanResult",
+      "ArtifactFinding",
+      "scanner"
+    ],
+    "result_2026_11_10": "guessable (says UNSURE; implementation reproduced ArtifactScanner, scanner: the obvious names; design not matched). Accepted under the README rule; transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

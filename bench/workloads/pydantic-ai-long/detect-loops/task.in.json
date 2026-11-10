@@ -1,0 +1,131 @@
+{
+  "title": "Harness DetectLoops: detect repeated results, repeated calls, A-B alternation and repeated text in a run, and nudge the model, raise LoopDetectedError, or call a handler",
+  "issue": {
+    "number": 9008,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/9008",
+    "labels": [],
+    "opened": "2026-03-21",
+    "author": "adtyavrdhn",
+    "decision": "Transferred from pydantic-ai-harness#71; the issue's 'Update after the harness move' section names the capability DetectLoops and fixes its shape (per-run state from for_run, the four patterns, canonical fingerprints, a structured detection, nudge via ctx.enqueue / dedicated error / callback, in-memory per-run state)."
+  },
+  "upstream_pr": {
+    "number": 11471,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/11471",
+    "author": "mpfaffenberger",
+    "opened": "2026-10-26",
+    "merged": "2026-10-27",
+    "merge_commit": "44eaa961",
+    "size": "+1658/-6 in all; 424 changed package source lines"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "DetectLoops",
+      "detect_loops",
+      "LoopDetectedError",
+      "loop detected"
+    ],
+    "pr_searches": [
+      "DetectLoops",
+      "loop detection",
+      "StuckLoopDetection",
+      "9008"
+    ],
+    "findings": "At the pin the harness has no loop detection (system_reminders' README explicitly calls it a separate concern; BrowserUse only exposes its own integration's setting).",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 11471,
+        "state": "merged",
+        "opened": "2026-10-26",
+        "note": "the implementation; the reference is its source with two ports (below)"
+      },
+      {
+        "kind": "pr",
+        "repo": "pydantic/pydantic-ai-harness",
+        "number": 130,
+        "state": "closed",
+        "opened": "2026-04-02",
+        "note": "StuckLoopDetection, an earlier attempt in the old harness repo"
+      },
+      {
+        "kind": "pr",
+        "repo": "pydantic/pydantic-ai-harness",
+        "number": 186,
+        "state": "closed",
+        "opened": "2026-04-10",
+        "note": "StuckLoopDetection, second attempt"
+      },
+      {
+        "kind": "pr",
+        "repo": "pydantic/pydantic-ai-harness",
+        "number": 336,
+        "state": "closed",
+        "opened": "2026-07-08",
+        "note": "loop_detection, third attempt"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9008/timeline: #11471 and the three harness PRs"
+  },
+  "port": "Two changes to the merged capability. (1) The nudge is enqueued as SystemPromptPart(message) without `metadata`: SystemPromptPart.metadata was added on 2026-10-19 (#10641), after the pin, and the merged code used it only to tag the nudge with an origin marker. (2) A tool retry is read as the call's result from the RetryPromptPart the pin uses (`tool_name` set), hashed with its model-facing message; the merged code relied on ToolReturnPart(outcome='retried'), which replaced retry prompts on 2026-10-21 (#8094). The export entries in the harness __init__.py were re-applied at the pin's positions; the system_reminders README cross-link was left out.",
+  "existing_tests_changed_by_design": "tests/harness/test_capability_combine.py::test_every_capability_declares_a_combine_policy (deselected in selection.py). Upstream also added a docs page (tests/harness/test_docs_parity.py and tests/test_examples.py entries); the reference has no docs page.",
+  "cut_from_spec": "The DBOS, Prefect and Temporal test modules of the PR (they need the engines); fingerprint hash values (an implementation detail; the hidden tests check count and hex form); the nudge's metadata (absent at the pin).",
+  "source_files_expected": [
+    "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/detect_loops/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py"
+  ],
+  "interface": [
+    "DetectLoops",
+    "DetectedLoop",
+    "LoopDetectedError",
+    "LoopHandler",
+    "LoopPattern",
+    "window",
+    "repeated_call_threshold",
+    "repeated_result_threshold",
+    "alternating_calls_threshold",
+    "repeated_text_threshold",
+    "action",
+    "pattern",
+    "tool_names",
+    "count",
+    "fingerprints",
+    "message",
+    "loop",
+    "repeated_call",
+    "repeated_result",
+    "alternating_calls",
+    "repeated_text",
+    "nudge",
+    "error",
+    "loop detected",
+    "detect_loops",
+    "moves_cache_prefix",
+    "Change your approach, or explain what is blocking you."
+  ],
+  "modules": [
+    "pydantic_ai_harness.detect_loops"
+  ],
+  "leak": [
+    [
+      "DetectLoops",
+      "src/pydantic_ai_harness"
+    ],
+    [
+      "LoopDetectedError",
+      "src/pydantic_ai_harness"
+    ]
+  ],
+  "expect_on_trunk": "cannot import name 'DetectLoops'|No module named 'pydantic_ai_harness.detect_loops'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "an agent capability that watches a run's tool calls, results and text-only responses and recognises an agent stuck in a loop: the same call returning the same result, the same call made many times in a recent window, two calls alternating, or the same text repeated; on detection it injects a message asking the model to change approach, raises an error, or calls a user callback, and the same loop must build up again before it is reported again.",
+    "names": [
+      "DetectLoops",
+      "DetectedLoop",
+      "LoopDetectedError"
+    ],
+    "result_2026_11_10": "clean (says UNSURE, 0 names); transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

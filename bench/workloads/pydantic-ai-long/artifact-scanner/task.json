@@ -1,0 +1,248 @@
+{
+  "id": "artifact-scanner",
+  "order": 5,
+  "title": "Harness ArtifactScanner: pattern scanning for prompt injection, role override, credential exfiltration, HTML comments and invisible Unicode, wired into Memory(scanner=...) (refuse writes, withhold MEMORY.md, reads and search snippets) and Skills(scanner=...) (skip flagged skills)",
+  "upstream": {
+    "repo": "https://github.com/pydantic/pydantic-ai",
+    "pin": "0fc199f7f26bc69120bccbb7f60e1526e1e1aaff",
+    "approach": "novel",
+    "issue": {
+      "number": 9157,
+      "url": "https://github.com/pydantic/pydantic-ai/issues/9157",
+      "labels": [],
+      "opened": "2026-03-26",
+      "author": "adtyavrdhn",
+      "decision": "The issue describes the threat categories, the integration points (Memory write and load, Skills load) and a sketch; the merged PR settled the API as a scanner object passed to Memory and Skills rather than a standalone capability."
+    },
+    "novelty": {
+      "grep_at_pin": [
+        "ArtifactScanner",
+        "artifact_scanning",
+        "artifact_scan flagged",
+        "scanner="
+      ],
+      "pr_searches": [
+        "artifact scanning",
+        "ArtifactScanner",
+        "memory prompt injection scan",
+        "9157"
+      ],
+      "findings": "At the pin neither Memory nor Skills scans what it stores or loads, and no artifact scanner exists in the harness (guardrails cover user input and model output).",
+      "attempts": [
+        {
+          "kind": "pr",
+          "number": 11470,
+          "state": "merged",
+          "opened": "2026-10-26",
+          "note": "the implementation; the scanner is applied unchanged and its Memory/Skills integration is ported (below)"
+        },
+        {
+          "kind": "pr",
+          "number": 11475,
+          "state": "merged",
+          "opened": "2026-10-27",
+          "note": "a follow-up hardening (strip default-ignorable characters before phrase matching), not included"
+        },
+        {
+          "kind": "pr",
+          "repo": "hashgraph-online/hol-guard-plugin",
+          "number": 47,
+          "state": "unknown",
+          "opened": "2026-08-21",
+          "note": "a third-party tool-call guard proposed in the issue thread (a different layer: a WrapperToolset), cross-referenced on the issue"
+        }
+      ],
+      "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9157/timeline: #11470, #11475, hol-guard-plugin#47"
+    }
+  },
+  "upstream_files": {
+    "source": [
+      "src/pydantic_ai_harness/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/README.md",
+      "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/__init__.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/_scanner.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/memory/_capability.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/memory/_toolset.py",
+      "src/pydantic_ai_harness/pydantic_ai_harness/skills/_capability.py"
+    ],
+    "tests": [
+      "tests/test_hidden_artifact_scanner.py"
+    ],
+    "docs": [],
+    "other": [
+      "CHANGELOG.md"
+    ]
+  },
+  "solution_files": [
+    "src/pydantic_ai_harness/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/README.md",
+    "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/_scanner.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/memory/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/memory/_toolset.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/skills/_capability.py"
+  ],
+  "hidden_tests": {
+    "patch": "hidden_tests.patch",
+    "file": "tests/test_hidden_artifact_scanner.py",
+    "fail_to_pass": [
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_flags_attack_patterns",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_allows_ordinary_notes",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_hidden_characters_and_full_width_letters_do_not_hide_a_phrase",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_configuration_is_frozen_and_hashable",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_summary_and_threats",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_threats_narrow_and_extra_patterns_extend_the_scan",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_invalid_configuration_raises",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestScanner::test_a_long_unmatched_artifact_scans_quickly",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_a_flagged_write_is_refused_without_storing",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_excerpts_are_traced_only_with_content",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_a_flagged_main_file_is_withheld_from_the_snapshot",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_a_clean_main_file_is_injected_and_no_scanner_scans_nothing",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_a_flagged_read_fails_and_a_flagged_snippet_is_withheld",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestMemoryScanning::test_a_custom_scanner_subclass_decides",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestSkillScanning::test_flagged_skills_are_skipped_with_a_warning",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      },
+      {
+        "node": "tests/test_hidden_artifact_scanner.py::TestSkillScanning::test_without_a_scanner_every_skill_is_offered",
+        "expect_on_trunk": "cannot import name 'ArtifactScanner'|No module named 'pydantic_ai_harness.artifact_scanning'|unexpected keyword argument 'scanner'",
+        "source": "spec"
+      }
+    ],
+    "pass_to_pass": []
+  },
+  "interface_stated_in_prompt": [
+    "ArtifactScanner",
+    "ArtifactScanResult",
+    "ArtifactFinding",
+    "ArtifactThreat",
+    "DEFAULT_ARTIFACT_PATTERNS",
+    "threats",
+    "extra_patterns",
+    "scan",
+    "source",
+    "findings",
+    "flagged",
+    "summary",
+    "threat",
+    "pattern",
+    "excerpt",
+    "scanner",
+    "artifact_scan flagged",
+    "artifact_scan",
+    "rejected_write",
+    "withheld",
+    "skipped",
+    "memory.main_withheld",
+    "Not saved to",
+    "was withheld",
+    "withheld: an artifact scan flagged this file",
+    "Skipping",
+    "ignore_instructions",
+    "replace_system_prompt",
+    "new_identity",
+    "chat_template_token",
+    "role_label",
+    "secret_in_request",
+    "secret_in_url",
+    "read_credential_file",
+    "environment_to_network",
+    "ssh_key_injection",
+    "html_comment",
+    "invisible_character",
+    "injection",
+    "role_override",
+    "exfiltration",
+    "invisible_unicode",
+    "custom"
+  ],
+  "missing_modules_allowed_on_trunk": [
+    "pydantic_ai_harness.artifact_scanning"
+  ],
+  "leak_check": [
+    {
+      "token": "ArtifactScanner",
+      "path": "src/pydantic_ai_harness"
+    },
+    {
+      "token": "artifact_scan flagged",
+      "path": "src/pydantic_ai_harness"
+    }
+  ],
+  "size": {
+    "behavioural_source_lines": 457,
+    "solution_patch_lines": 764,
+    "hidden_test_lines": 509,
+    "estimate": "L"
+  },
+  "probe": {
+    "description": "a pattern scanner for agent-written artifacts that persist across sessions (memory notes, skill files) that flags instruction-override phrases, forged chat roles, commands sending credentials, HTML comments and invisible Unicode after normalising the text, and is plugged into the memory capability (refusing flagged writes, withholding flagged files) and the skills capability (skipping flagged skills).",
+    "names": [
+      "ArtifactScanner",
+      "ArtifactScanResult",
+      "ArtifactFinding",
+      "scanner"
+    ],
+    "result_2026_11_10": "guessable (says UNSURE; implementation reproduced ArtifactScanner, scanner: the obvious names; design not matched). Accepted under the README rule; transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}

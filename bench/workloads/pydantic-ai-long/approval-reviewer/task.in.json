@@ -1,0 +1,122 @@
+{
+  "title": "Harness ApprovalReviewer: a second model approves low-risk calls waiting for approval and leaves the rest to the person; judging machinery shared with ToolCallJudge",
+  "issue": {
+    "number": 9345,
+    "url": "https://github.com/pydantic/pydantic-ai/issues/9345",
+    "labels": [],
+    "opened": "2026-09-29",
+    "author": "mpfaffenberger",
+    "decision": "Bot triage (2026-09-29) marked it 'maintainer discussion': extend ToolCallJudge's verdict or ship a sibling capability; the merged PR shipped the sibling (ApprovalReviewer) and moved the shared judge code into _judge.py. A community comment (2026-09-30) asked for exactly that split (ToolCallJudge blocks, the reviewer escalates)."
+  },
+  "upstream_pr": {
+    "number": 10143,
+    "url": "https://github.com/pydantic/pydantic-ai/pull/10143",
+    "author": "mpfaffenberger",
+    "opened": "2026-10-12",
+    "merged": "2026-10-14",
+    "merge_commit": "882b0fe3",
+    "size": "+1803/-168 in all; 606 changed package source lines including the ToolCallJudge refactor"
+  },
+  "novelty": {
+    "grep_at_pin": [
+      "ApprovalReviewer",
+      "approval_reviewer",
+      "review tool approval",
+      "_judge.py"
+    ],
+    "pr_searches": [
+      "approval reviewer",
+      "auto-approve tool calls",
+      "LLM reviewed approvals",
+      "9345"
+    ],
+    "findings": "At the pin the harness has ToolCallJudge (blocks on yes) and HandleDeferredToolCalls (human or programmatic approval), but nothing that lets a model approve a call on the person's behalf. The issue's sketch named it ToolReview; the maintainers' PR settled the name ApprovalReviewer and the API.",
+    "attempts": [
+      {
+        "kind": "pr",
+        "number": 10143,
+        "state": "merged",
+        "opened": "2026-10-12",
+        "note": "the implementation; the reference is its source, unchanged"
+      },
+      {
+        "kind": "pr",
+        "number": 11620,
+        "state": "merged",
+        "opened": "2026-10-27",
+        "note": "later clai2 permission modes that use it; not an implementation"
+      },
+      {
+        "kind": "issue",
+        "number": 9172,
+        "state": "open",
+        "opened": "2026-03-26",
+        "note": "an earlier 'smart LLM-based approval' idea in the March harness backlog, no settled API"
+      }
+    ],
+    "issue_timeline": "gh api repos/pydantic/pydantic-ai/issues/9345/timeline: #10143, #11620"
+  },
+  "port": "None: the merged source (harness package, its README, the shared _judge.py and the ToolCallJudge refactor) applies to the pin unchanged.",
+  "existing_tests_changed_by_design": "tests/harness/test_capability_combine.py::test_every_capability_declares_a_combine_policy (every exported harness capability needs an entry in the test file's COMBINE_POLICY table); deselected in selection.py. Upstream also added a docs page and its entry in tests/harness/test_docs_parity.py; the reference has no docs page, so that test is unaffected.",
+  "cut_from_spec": "The decision-model (DecisionModel) review path is not in the hidden tests (the reviewer answers through any model, which the prompt states); the docs page.",
+  "source_files_expected": [
+    "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/__init__.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/_judge.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/tool_call_judge/_capability.py",
+    "src/pydantic_ai_harness/pydantic_ai_harness/__init__.py"
+  ],
+  "interface": [
+    "ApprovalReviewer",
+    "ApprovalReview",
+    "approval_reviewer",
+    "question",
+    "tools",
+    "include_conversation",
+    "conversation_window",
+    "on_review",
+    "tool_name",
+    "tool_call_id",
+    "decision",
+    "answer",
+    "confidence",
+    "approve",
+    "ask",
+    "unsure",
+    "handle_deferred_tool_calls",
+    "from_spec",
+    "review tool approval",
+    "model_result",
+    "error.type",
+    "arguments",
+    "review",
+    "must not be empty",
+    "must be at least 1 token",
+    "RecordingDurability"
+  ],
+  "modules": [
+    "pydantic_ai_harness.approval_reviewer"
+  ],
+  "leak": [
+    [
+      "ApprovalReviewer",
+      "src/pydantic_ai_harness"
+    ],
+    [
+      "review tool approval",
+      "src/pydantic_ai_harness"
+    ]
+  ],
+  "expect_on_trunk": "No module named 'pydantic_ai_harness.approval_reviewer'",
+  "expect": {},
+  "estimate": "L",
+  "probe": {
+    "description": "an agent capability where a second, cheaper model answers a configured risk question about each tool call that is waiting for human approval: a 'no' approves the call on the person's behalf so it runs immediately, anything else leaves it for the person; it never denies or runs calls itself, and it shares its prompt rendering and usage accounting with an existing judge capability that blocks calls.",
+    "names": [
+      "ApprovalReviewer",
+      "ApprovalReview",
+      "on_review"
+    ],
+    "result_2026_11_10": "clean (says UNSURE, 0 of the contract names reproduced); transcripts in docs/proof/memorisation-pydantic-ai-long"
+  }
+}
