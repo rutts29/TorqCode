@@ -1,0 +1,18 @@
+
+== 0. build both binaries: old = f3f5321, new = this tree
+   ok: old engine: const schemaVersion = 1; new engine:  schemaVersion = 2 oldestSchemaVersion = 1 
+
+== 1. the old fleetd writes a log: init, two agents, one lease
+   ok: every event the old fleetd wrote is version 1 ([1])
+
+== 2. this tree's fleetd replays the version 1 log and appends at version 2
+   ok: same board after the replay: [{"agent":"a1","paths":["a.py"],"state":null}]
+   ok: the first 5 events are untouched (e4f0f5a289522819)
+   ok: events appended by the new fleetd are version 2 ([2])
+
+== 3. the old fleetd refuses the upgraded log at start, naming the version
+   ok: exit 1: event 6: unknown schema version 2
+   ok: the refused start wrote nothing: the first 7 events are untouched (8b00ebefae2aa5bd)
+   ok: and the only event after them is this start's (["daemon_started"])
+
+=== ALL ASSERTIONS PASSED

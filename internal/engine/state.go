@@ -75,7 +75,7 @@ func (s *State) Apply(ev Event) error {
 
 // Decide routes a command by type. A queue command's events come with the
 // lease events they imply: submitting freezes the lease, landing releases it,
-// rejecting hands it back to the agent.
+// rejecting hands it back to the agent (or frees it, if the agent's token has ended).
 func (s *State) Decide(cmd lease.Command, now time.Time) ([]Event, error) {
 	qc, ok := cmd.(queue.Command)
 	if !ok {

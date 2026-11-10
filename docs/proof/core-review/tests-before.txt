@@ -1,0 +1,96 @@
+# the new tests on 2870bfc (the tree the review read), test files copied in
+    cancel_test.go:41: iteration 3: Append returned append: commit: context canceled
+        SQL logic error: cannot rollback - no transaction is active (1), yet the log holds 2 row(s) for its key
+--- FAIL: TestCancelledAppendIsAllOrNothing (0.01s)
+--- PASS: TestRefusedBatchLeavesNoGap (0.00s)
+--- PASS: TestEndedContextWritesNothing (0.00s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/eventlog	0.022s
+FAIL
+    core_review_test.go:108: iteration 10 (err=append: commit: context canceled
+        SQL logic error: cannot rollback - no transaction is active (1)): the log holds event 34 (lease_granted) beyond the engine's last id 33
+--- FAIL: TestCancelledDoIsAllOrNothing (0.01s)
+    core_review_test.go:175: want ErrBroken naming the gap, got <nil>
+--- FAIL: TestGapInTheLogStopsTheEngine (0.00s)
+--- PASS: TestNoGapOnAHealthyLog (0.01s)
+    core_review_test.go:227: [rapid] flaky test, can not reproduce a failure
+        To try to reproduce, specify -run="TestReviewEngineReplayEqualsLiveWhileCallersHangUp" -rapid.failfile="testdata/rapid/TestReviewEngineReplayEqualsLiveWhileCallersHangUp/TestReviewEngineReplayEqualsLiveWhileCallersHangUp-20261110074120-501970.fail" (or -rapid.seed=11415284473247987760)
+        Traceback (<nil>):
+            <no error>
+        Original traceback (step 0 after lease.Acquire{Agent:"a1", Goal:"g", Paths:[]string{}, NewPaths:[]string{"rich", "CHANGELOG.md"}, Checks:[]lease.Check(nil), HumanApproved:false, Wait:0} (err=append: commit: context canceled
+        SQL logic error: cannot rollback - no transaction is active (1)): the log holds event 7 (lease_granted) beyond the engine's last id 6):
+            $GOMODCACHE/pgregory.net/rapid@v1.3.0/engine.go:902 in pgregory.net/rapid.(*T).fail
+            $GOMODCACHE/pgregory.net/rapid@v1.3.0/engine.go:865 in pgregory.net/rapid.(*T).Fatalf
+            internal/engine/core_review_test.go:67 in github.com/rutts29/fleet/internal/engine.crInStep
+            internal/engine/core_review_test.go:279 in github.com/rutts29/fleet/internal/engine.TestReviewEngineReplayEqualsLiveWhileCallersHangUp.func1
+            $GOMODCACHE/pgregory.net/rapid@v1.3.0/engine.go:458 in pgregory.net/rapid.checkOnce
+        Failed test output:
+    core_review_test.go:248: [rapid] draw steps: 2
+    core_review_test.go:249: [rapid] draw dt: 164
+    core_review_test.go:250: [rapid] draw restart: 0
+    review_test.go:344: [rapid] draw agent: "a1"
+    review_test.go:353: [rapid] draw ops: 1
+    review_test.go:367: [rapid] draw kind: 0
+    review_test.go:365: [rapid] draw paths: []string{}
+    review_test.go:365: [rapid] draw new: []string{"rich", "CHANGELOG.md"}
+    core_review_test.go:264: [rapid] draw hangup: 2
+    core_review_test.go:269: [rapid] draw cut_us: 8
+    core_review_test.go:249: [rapid] draw dt: 9
+    core_review_test.go:250: [rapid] draw restart: 12
+    review_test.go:344: [rapid] draw agent: "a2"
+    review_test.go:353: [rapid] draw ops: 13
+    review_test.go:367: [rapid] draw kind: 4
+    core_review_test.go:259: [rapid] draw reuse: 0
+    core_review_test.go:260: [rapid] draw key: "2HJOU3Z2JKJWDDYCU27KZ6BCEJ"
+    core_review_test.go:264: [rapid] draw hangup: 0
+--- FAIL: TestReviewEngineReplayEqualsLiveWhileCallersHangUp (0.03s)
+    core_review_test.go:312: after the restart ticket 1 should be granted to a2, got lease=<nil> denial=&{Reason:queued Agent:a2 LeaseID: Paths:[hub.py] Blockers:[] Ahead:[] Position:1 Ticket:1 Evicted:<nil>}
+--- FAIL: TestTicketServedAtStartWhenServeBatchWasLost (0.01s)
+    core_review_test.go:348: a reaper pass should serve ticket 1, got <nil> &{Reason:queued Agent:a2 LeaseID: Paths:[hub.py] Blockers:[] Ahead:[] Position:1 Ticket:1 Evicted:<nil>}
+--- FAIL: TestReapServesATicketWhoseTurnCame (0.01s)
+    core_review_test.go:382: iteration 8: the log holds event 62 (lease_released) beyond the engine's last id 61
+--- FAIL: TestReleaseCutBeforeServeStillServes (0.04s)
+    core_review_test.go:419: lapsed, not yet reaped: want not_active naming L2, got &{ID:L2 Agent:a2 Goal:g Paths:[hub.py] NewPaths:[] Checks:[] Epoch:2 ExpiresAt:2026-11-10 12:02:00.002 +0000 UTC Status:active Evicted:<nil>} <nil>
+--- FAIL: TestWaitOnATicketWhoseLeaseDiedIsDenied (0.01s)
+    core_review_test.go:465: the rejected job's lease should be released, got &{ID:L1 Agent:a1 Goal:g Paths:[hub.py] NewPaths:[] Checks:[] Epoch:1 ExpiresAt:2026-11-10 12:59:00 +0000 UTC Status:active Evicted:<nil>}
+--- FAIL: TestRejectedJobOfRevokedAgentFreesItsLease (0.01s)
+    core_review_test.go:507: ticket 1 should read expired, got <nil> <nil>
+--- FAIL: TestLapsedTicketOverwrittenReadsExpired (0.02s)
+--- PASS: TestLapsedTicketEndedOnADeadlockDenial (0.03s)
+--- PASS: TestReviewCancelledWaitReplaysItsTicket (0.00s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/engine	0.193s
+FAIL
+    core_review_test.go:63: release of L2 under L1's key: 200 map[event_ids:[7] lease:map[agent:bob epoch:1 expires_at:2026-11-10T08:11:21.504Z goal:g id:L1 paths:[a.py] status:released] replayed:true]
+--- FAIL: TestKeyIsBoundToTheRoute (0.01s)
+    core_review_test.go:107: key "clé-1": 200 map[event_ids:[3] lease:map[agent:bob epoch:1 expires_at:2026-11-10T08:11:21.51Z goal:g id:L1 paths:[u.py] status:active]]
+    core_review_test.go:107: key "a\tb": 200 map[event_ids:[4] lease:map[agent:bob epoch:2 expires_at:2026-11-10T08:11:21.51Z goal:g id:L2 paths:[u.py] status:active]]
+    core_review_test.go:107: key "a\x7fb": 200 map[event_ids:[5] lease:map[agent:bob epoch:3 expires_at:2026-11-10T08:11:21.511Z goal:g id:L3 paths:[u.py] status:active]]
+    core_review_test.go:107: key "a\x01b": 200 map[event_ids:[6] lease:map[agent:bob epoch:4 expires_at:2026-11-10T08:11:21.511Z goal:g id:L4 paths:[u.py] status:active]]
+    core_review_test.go:107: key "\xff": 200 map[event_ids:[7] lease:map[agent:bob epoch:5 expires_at:2026-11-10T08:11:21.512Z goal:g id:L5 paths:[u.py] status:active]]
+--- FAIL: TestKeyMustBePrintableASCII (0.01s)
+    core_review_test.go:143: a wait on a dead grant: 200 map[lease:map[agent:a2 epoch:2 expires_at:2026-11-10T07:41:21.619Z goal:g id:L2 paths:[hub.py] status:active]]
+--- FAIL: TestTicketWaitOnADeadGrantIsNotActive (0.31s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/api	0.334s
+FAIL
+    core_review_test.go:34: lease_wait on a dead grant: map[board:map[intents:[] waiting:[]] digest:map[cursor:28 entries:[]] expires_at:2026-11-10T07:41:24.067Z lease_id:L2 next:Lease L2 held. Edit inside it, commit, then land_submit. paths:[hub.py]]
+--- FAIL: TestLeaseWaitOnADeadGrantSaysNotActive (1.35s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/mcp	1.356s
+FAIL
+
+# F2 alone (docs/proof/core-review/f2only_test.go.txt), three runs on the same tree
+--- PASS: TestF2OnlyNextAppendWorks (5.89s)
+PASS
+ok  	github.com/rutts29/fleet/internal/eventlog	5.902s
+    f2only_test.go:20: iteration 7292: after a cancelled append the next live append fails: append: begin: SQL logic error: cannot start a transaction within a transaction (1)
+--- FAIL: TestF2OnlyNextAppendWorks (2.16s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/eventlog	2.171s
+FAIL
+    f2only_test.go:20: iteration 15697: after a cancelled append the next live append fails: append: begin: SQL logic error: cannot start a transaction within a transaction (1)
+--- FAIL: TestF2OnlyNextAppendWorks (4.44s)
+FAIL
+FAIL	github.com/rutts29/fleet/internal/eventlog	4.446s
+FAIL

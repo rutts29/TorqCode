@@ -279,7 +279,7 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 			ev.ExpiresAt = stamp(now.Add(c.TTL))
 		}
 		return []Event{ev}, nil
-	case Revoke: // its leases run out by TTL and its queued jobs stay: their commits are fleetd's already
+	case Revoke: // its leases run out by TTL (a frozen one is freed when its job is rejected) and its queued jobs stay: their commits are fleetd's already
 		if _, ok := s.Agents[c.Agent]; !ok {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, c.Agent)
 		}
@@ -404,6 +404,8 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 		}
 		if w, ok := s.Waits[agent]; ok && w.Live(now) {
 			return nil, ErrAlreadyWaiting // one ticket per agent: one set of wait-for edges
+		} else if ok { // its lapsed ticket ends on record before the new one replaces it
+			evs = append(evs, Event{Type: WaitEnded, Agent: agent, Reason: string(Lapsed)})
 		}
 		req := Lease{Agent: agent, Goal: l.Goal, Paths: paths, NewPaths: nilIfEmpty(newPaths), Checks: l.Checks}
 		if typ == LeaseExtended {
@@ -503,7 +505,9 @@ func (s *State) settle(c Settle, now time.Time) ([]Event, error) {
 	if l.Status != Frozen {
 		return nil, nil
 	}
-	if c.To == Active {
+	// A lease goes back to its agent only if the agent can still call: one whose token
+	// ended could neither use nor release it, and would hold the paths a full TTL.
+	if c.To == Active && s.Tokens[l.Agent].Ended(now) == TokenValid {
 		return []Event{{Type: LeaseUnfrozen, Agent: l.Agent, LeaseID: l.ID, ExpiresAt: stamp(now.Add(s.Policy.TTL))}}, nil
 	}
 	return []Event{{Type: LeaseReleased, Agent: l.Agent, LeaseID: l.ID}}, nil
@@ -664,6 +668,9 @@ func (s *State) TicketStatus(ticket uint64, now time.Time) (*Lease, *Denial) {
 		return nil, nil
 	case end.LeaseID != "":
 		l := s.Leases[end.LeaseID]
+		if !l.Live(now) { // the grant ended since: say so, never "held" (review 0.1.0 F5)
+			return nil, &Denial{Reason: NotActive, Agent: end.Agent, LeaseID: l.ID, Paths: l.Patterns(), Ticket: ticket}
+		}
 		return &l, nil
 	}
 	return nil, &Denial{Reason: end.Reason, Agent: end.Agent, Ticket: ticket}

@@ -1,0 +1,77 @@
+// openlogs copies each event log given and opens it with this tree's engine (replay, then the
+// appends Open makes: daemon_started and a reap, each through the gap check). Read-only on the originals.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/rutts29/fleet/internal/engine"
+	"github.com/rutts29/fleet/internal/eventlog"
+	"github.com/rutts29/fleet/internal/lease"
+)
+
+func cp(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Close()
+}
+
+func main() {
+	ctx := context.Background()
+	ok, bad, skip := 0, 0, 0
+	for i, src := range os.Args[1:] {
+		dir, _ := os.MkdirTemp("", "ol")
+		dst := filepath.Join(dir, "events.db")
+		for _, sfx := range []string{"", "-wal", "-shm"} {
+			if _, err := os.Stat(src + sfx); err == nil {
+				if err := cp(src+sfx, dst+sfx); err != nil {
+					panic(err)
+				}
+			}
+		}
+		log, err := eventlog.Open(ctx, dst)
+		if err != nil {
+			fmt.Printf("skip %d %s: %v\n", i, src, err)
+			skip++
+			continue
+		}
+		_, before, _, rerr := engine.Replay(ctx, log, lease.DefaultPolicy())
+		if rerr != nil {
+			fmt.Printf("skip %d %s: does not replay before Open either: %v\n", i, src, rerr)
+			skip++
+			_ = log.Close()
+			continue
+		}
+		e, err := engine.Open(ctx, log, lease.DefaultPolicy(), time.Now)
+		if err != nil {
+			fmt.Printf("FAIL %d %s: %v\n", i, src, err)
+			bad++
+		} else {
+			var last int64
+			e.View(func(_ *engine.State, _ time.Time, id int64) { last = id })
+			fmt.Printf("ok   %d %s: last id %d, Open appended to %d with no gap\n", i, src, before, last)
+			ok++
+		}
+		_ = log.Close()
+		_ = os.RemoveAll(dir)
+	}
+	fmt.Printf("%d logs opened, %d failed, %d skipped\n", ok, bad, skip)
+	if bad > 0 {
+		os.Exit(1)
+	}
+}

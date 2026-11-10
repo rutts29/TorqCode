@@ -473,9 +473,10 @@ func (s *server) touch(ctx context.Context, agent string) error {
 // decode reads the JSON body and the idempotency key. fleetd makes the key
 // unless the client sends one; models never choose keys (review A15).
 //
-// A key a client sends is bound to the request body as well as to the agent and the kind
-// of request (review B5): the key fleetd uses is the client's plus a hash of the body as
-// fleetd understood it (canonicalBody: spacing, field order and the wait do not matter). A
+// A key a client sends is bound to the request body and route as well as to the agent and
+// the kind of request (review B5): the key fleetd uses is the client's plus a hash of the
+// method, the URL path and the body as fleetd understood it (canonicalBody: spacing, field
+// order and the wait do not matter). A
 // retry that resends the body replays; the same key with another body is a 409. The
 // check and the write are two steps, so two concurrent requests that share a key and
 // differ in body can both run; a retry that follows a failure cannot.
@@ -485,8 +486,9 @@ func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) (string, 
 	if key == "" {
 		key = engine.NewKey()
 	}
-	if len(key) > 128 || strings.ContainsAny(key, "#~") {
-		s.fail(w, r, http.StatusBadRequest, errors.New("Idempotency-Key: at most 128 bytes, no '#' or '~'"))
+	// Printable ASCII only: the log's key lookups count bytes where SQLite counts characters (review 0.1.0 F6).
+	if len(key) > 128 || strings.ContainsAny(key, "#~") || strings.ContainsFunc(key, func(c rune) bool { return c < 0x20 || c >= 0x7f }) {
+		s.fail(w, r, http.StatusBadRequest, errors.New("Idempotency-Key: at most 128 bytes of printable ASCII, no '#' or '~'"))
 		return "", false
 	}
 	if r.ContentLength != 0 {
@@ -503,7 +505,8 @@ func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) (string, 
 		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("request body: %w", err))
 		return "", false
 	}
-	sum := sha256.Sum256(canon)
+	// The route is part of the request: release and extend name their lease in the URL (review 0.1.0 F4).
+	sum := sha256.Sum256(append([]byte(r.Method+" "+r.URL.Path+"\n"), canon...))
 	tag := hex.EncodeToString(sum[:8])
 	used, usedBy, other, err := s.e.KeyUsedWithOtherBody(r.Context(), key, tag)
 	if err != nil {
@@ -511,11 +514,14 @@ func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) (string, 
 		return "", false
 	}
 	if other {
+		if old := sha256.Sum256(canon); used == key+"~"+hex.EncodeToString(old[:8]) {
+			return used, true // tagged before the route counted: a retry across that upgrade replays as it did then
+		}
 		if agent := s.tokenAgent(r); agent != "" && agent != usedBy {
 			// Another agent's key (review B5): the engine refuses it by name, as before, whatever the body.
 			return used, true
 		}
-		s.fail(w, r, http.StatusConflict, fmt.Errorf("Idempotency-Key %q was already used with a different request body; a retry resends the same body, a different request needs a new key", key))
+		s.fail(w, r, http.StatusConflict, fmt.Errorf("Idempotency-Key %q was already used with a different request body or route; a retry resends the same body, a different request needs a new key", key))
 		return "", false
 	}
 	return key + "~" + tag, true

@@ -99,7 +99,8 @@ func Replay(ctx context.Context, log *eventlog.Log, p lease.Policy) (*State, int
 }
 
 // Open replays the log before accepting anything, records that the daemon
-// started, and serves any ticket whose turn came while it was down.
+// started, and reaps, which serves any ticket whose turn came while it was down
+// (a Serve batch lost to a crash included).
 func Open(ctx context.Context, log *eventlog.Log, p lease.Policy, clock func() time.Time) (*Engine, error) {
 	s, lastID, lastAt, err := Replay(ctx, log, p)
 	if err != nil {
@@ -187,8 +188,8 @@ func (e *Engine) WaitTicket(ctx context.Context, agent string, ticket uint64, ti
 }
 
 // exec is the ordered write path for one request: check the key, decide, append
-// in one transaction, apply. A batch that frees paths is followed, under the same
-// lock, by a Serve batch that grants the tickets whose turn it is.
+// in one transaction, apply. A batch that frees paths, and every Reap, is followed,
+// under the same lock, by a Serve batch that grants the tickets whose turn it is.
 func (e *Engine) exec(ctx context.Context, key string, cmd lease.Command) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -210,18 +211,24 @@ func (e *Engine) exec(ctx context.Context, key string, cmd lease.Command) (Resul
 	}
 	now := e.now()
 	evs, err := e.state.Decide(cmd, now)
-	if err != nil || len(evs) == 0 {
-		return Result{}, err
-	}
-	stored, err := e.commit(ctx, key+"#"+kind, cmd.Actor(), evs, now)
 	if err != nil {
 		return Result{}, err
 	}
-	res := e.outcome(evs, stored)
-	if slices.ContainsFunc(evs, func(ev Event) bool { return ev.Lease != nil && lease.Frees(*ev.Lease) }) {
+	var res Result
+	if len(evs) > 0 {
+		stored, err := e.commit(ctx, key+"#"+kind, cmd.Actor(), evs, now)
+		if err != nil {
+			return Result{}, err
+		}
+		res = e.outcome(evs, stored)
+	}
+	_, reap := cmd.(lease.Reap)
+	if reap || slices.ContainsFunc(evs, func(ev Event) bool { return ev.Lease != nil && lease.Frees(*ev.Lease) }) {
 		if sevs, err := e.state.Decide(lease.Serve{}, now); err == nil && len(sevs) > 0 {
-			// Best effort: if this append fails, the reaper's next pass serves again.
-			if _, err := e.commit(ctx, NewKey()+"#"+fmt.Sprintf("%T", lease.Serve{}), "fleetd", sevs, now); err != nil && e.broken != nil {
+			// The request's own batch is written, so its caller can no longer cut this one. If it
+			// still fails (or fleetd dies first), every Reap serves again: the reaper's next pass,
+			// or Open's at the next start.
+			if _, err := e.commit(context.WithoutCancel(ctx), NewKey()+"#"+fmt.Sprintf("%T", lease.Serve{}), "fleetd", sevs, now); err != nil && e.broken != nil {
 				return res, e.broken
 			}
 		}
@@ -243,6 +250,10 @@ func (e *Engine) commit(ctx context.Context, key, actor string, evs []Event, now
 	stored, err := e.log.Append(ctx, rows)
 	if err != nil {
 		return nil, err
+	}
+	if stored[0].ID != e.lastID+1 { // ids have no gaps (a refused batch rolls back its ids too)
+		e.broken = fmt.Errorf("%w: the log holds events %d to %d that memory never applied", ErrBroken, e.lastID+1, stored[0].ID-1)
+		return nil, e.broken
 	}
 	touched := []string{""}
 	for i, ev := range evs {

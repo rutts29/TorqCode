@@ -1,0 +1,23 @@
+package eventlog
+
+import (
+	"context"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// F2 alone on the pre-fix tree: after a cancelled append, the next append with a live context must work.
+func TestF2OnlyNextAppendWorks(t *testing.T) {
+	ctx := context.Background()
+	l, _ := open(t)
+	for i := range 20000 {
+		cctx, cancel := context.WithCancel(ctx)
+		go func(d time.Duration) { time.Sleep(d); cancel() }(time.Duration(i%60) * time.Microsecond)
+		_, _ = l.Append(cctx, []Event{ev("x", Key("c"+strconv.Itoa(i), 0))})
+		cancel()
+		if _, err := l.Append(ctx, []Event{ev("y", Key("l"+strconv.Itoa(i), 0))}); err != nil {
+			t.Fatalf("iteration %d: after a cancelled append the next live append fails: %v", i, err)
+		}
+	}
+}

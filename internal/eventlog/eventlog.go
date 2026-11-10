@@ -78,12 +78,28 @@ func (l *Log) Close() error { return l.db.Close() }
 
 // Append writes a batch in one BEGIN IMMEDIATE transaction: all or nothing.
 // It fills in each event's ID. A key already present returns ErrDuplicateKey.
+//
+// A caller may give up before the write starts, never during it: once the
+// connection is taken, every statement runs on a context that cannot end. The
+// driver reports ctx.Err() for a statement whose context ended while it ran,
+// even one that succeeded (modernc.org/sqlite stmt.go, only when ctx.Done() is
+// non-nil), which would report a committed batch as failed (review 0.1.0 F1)
+// or leave BEGIN open on the log's one connection (F2). So an error means
+// nothing was written, and success means the batch is durable.
 func (l *Log) Append(ctx context.Context, evs []Event) (out []Event, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("append: %w", err)
+	}
 	conn, err := l.db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("append: %w", err)
 	}
-	defer func() { err = errors.Join(err, conn.Close()) }()
+	defer func() {
+		if cerr := conn.Close(); err != nil { // a batch that committed is reported as written
+			err = errors.Join(err, cerr)
+		}
+	}()
+	ctx = context.WithoutCancel(ctx)
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return nil, fmt.Errorf("append: begin: %w", err)
 	}
@@ -96,7 +112,7 @@ func (l *Log) Append(ctx context.Context, evs []Event) (out []Event, err error) 
 			ev.ID, err = res.LastInsertId()
 		}
 		if err != nil {
-			_, rbErr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+			_, rbErr := conn.ExecContext(ctx, "ROLLBACK")
 			var se *sqlite.Error
 			if errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 				err = fmt.Errorf("%w: %s", ErrDuplicateKey, ev.IdempotencyKey)
@@ -106,7 +122,7 @@ func (l *Log) Append(ctx context.Context, evs []Event) (out []Event, err error) 
 		out[i] = ev
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		_, rbErr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_, rbErr := conn.ExecContext(ctx, "ROLLBACK")
 		return nil, errors.Join(fmt.Errorf("append: commit: %w", err), rbErr)
 	}
 	return out, nil
