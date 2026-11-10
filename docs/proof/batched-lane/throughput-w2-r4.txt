@@ -1,42 +1,42 @@
 
 == machine
-2026-11-10T03:22:19Z
-commit 975c00b + uncommitted batched-lane change; 4 cores
+2026-11-10T13:43:34Z
+commit 982b520 + uncommitted batched-lane change; 4 cores
                total        used        free      shared  buff/cache   available
-Mem:            7746        2225        1552          80        4355        5520
-1.47 1.55 1.29 2/430 256050
-/dev/sda1        75G   57G   16G  79% /
+Mem:            7746        2033         777         125        5369        5712
+1.34 1.47 1.31 2/399 1017867
+/dev/sda1        75G   61G   12G  85% /
 
 == build fleetd, fleet and the checker image fleet-verifier:batched from this tree
 image has the deferred hand-off
 
 == throughput: verify_width 2, repeat 4; four agents, eight disjoint tasks
-   load at start: 1.43 1.54 1.28 3/430 256253
+   load at start: 1.34 1.47 1.31 7/398 1018071
    fleet w2-r4: verify_width 2, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c, deps 83819025aab9ce48
-   a3 submitted prompt-case as J1
-   a1 submitted live-empty as J2
-   a4 submitted probe-rule as J3
-   a2 submitted print-empty-end as J4
-   a3: prompt-case landed as J1
-   a3 submitted proxy-isatty as J5
-   a1: live-empty landed as J2
-   a1 submitted panel-title-bg as J6
-   a4: probe-rule landed as J3
-   a4 submitted probe-padding as J7
-   a2: print-empty-end landed as J4
-   a2 submitted progress-disabled as J8
-   a3: proxy-isatty landed as J5
-   a1: panel-title-bg landed as J6
-   a4: probe-padding landed as J7
-   a2: progress-disabled landed as J8
+   a1 submitted live-empty as J1
+   a4 submitted probe-rule as J2
+   a2 submitted print-empty-end as J3
+   a3 submitted prompt-case as J4
+   a1: live-empty landed as J1
+   a4: probe-rule landed as J2
+   a1 submitted panel-title-bg as J5
+   a4 submitted probe-padding as J6
+   a2: print-empty-end landed as J3
+   a2 submitted progress-disabled as J7
+   a3: prompt-case landed as J4
+   a3 submitted proxy-isatty as J8
+   a1: panel-title-bg landed as J5
+   a4: probe-padding landed as J6
+   a2: progress-disabled landed as J7
+   a3: proxy-isatty landed as J8
    job  spec_on  baseline                         ctr verify_s wait_s p2p_baseline
-   J1   -        computed                           2     23.6 None   945
-   J2   J1       handoff                            1     24.2 10.51  946
-   J3   J2       handoff                            1     13.6 0.0    947
-   J4   J3       handoff                            1     14.0 0.0    948
-   J5   J4       handoff                            1     13.6 0.0    949
-   J6   J5       handoff                            1     13.6 0.0    950
-   J7   J6       handoff                            1     13.9 0.0    952
-   J8   J7       handoff                            1     14.0 0.0    953
-   width 2 rep 4: 8 landings in 68.8 s = 418.4 landings/h; verifications 8, containers 9, peak at once 2, speculative landings 7, hand-offs 7, baselines computed 1; load1 mean 2.15 max 2.35
+   J1   -        computed                           2     24.5 None   945
+   J2   J1       handoff                            1     24.6 11.01  946
+   J3   J2       cached                             1     14.2 None   947
+   J4   J3       handoff                            1     14.6 0.5    948
+   J5   J4       handoff                            1     13.3 0.0    949
+   J6   J5       handoff                            1     13.4 0.0    951
+   J7   J6       handoff                            1     13.6 0.0    952
+   J8   J7       handoff                            1     13.4 0.0    953
+   width 2 rep 4: 8 landings in 69.2 s = 416.4 landings/h; verifications 8, containers 9, peak at once 2, speculative landings 7, hand-offs 6, baselines computed 1; load1 mean 1.69 max 2.23
    ok: width 2 repeat 4: chain, order, baselines and concurrency hold

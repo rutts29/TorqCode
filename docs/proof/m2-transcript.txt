@@ -1,13 +1,13 @@
 
 == 0. build the binaries and the verifier image; build the benchmark trunk from the untouched upstream clone
 go build -o bin/ ./cmd/...
-   ok: image fleet-verifier:dev sha256:9f632454dcfb
+   ok: image fleet-verifier:dev sha256:c8dff737a495
    ok: benchmark trunk builds to the pinned SHA (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
    ok: the upstream clone did not move (9d8f9a372cc5916fd4781fec207ced7ddac2f08f)
 
 == 1. fleet init on the benchmark trunk; start fleetd
    ok: trunk.git main is the benchmark trunk (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
-   ok: fleetd is up (pid 152558)
+   ok: fleetd is up (pid 949548)
    ok: fleet init recorded trunk's tip as the first event
 fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
   events 2, epoch 0, live leases 0, waiting 0
@@ -26,7 +26,7 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
     "lease_id": "L1",
     "epoch": 1,
     "workspace": "/home/dev/fleet/.work/proof-m2/ws/a1",
-    "candidate": "6375cdb168994a999b59646697de3abd5ca457f6",
+    "candidate": "9f5c7ab51d3bae09918baf9e54750380ff5c8f6a",
     "state": "landed",
     "merge_base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
     "paths": [
@@ -35,36 +35,36 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
       "tests/test_hidden_print_empty_end.py"
     ],
     "base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
-    "rebased": "2bbd51b594d30b08f9a759233a35bbd32f2b3cda",
+    "rebased": "f6b9e6fb9c134e35435ff48f40368db1fb7b0c67",
     "commits": 1,
     "old": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c",
-    "new": "2bbd51b594d30b08f9a759233a35bbd32f2b3cda",
+    "new": "f6b9e6fb9c134e35435ff48f40368db1fb7b0c67",
     "attempt": 1,
-    "verify_seconds": 26.312,
+    "verify_seconds": 27.651,
     "verdict": {
       "verdict": "pass"
     },
     "times": {
-      "submitted": "2026-11-10T02:03:21.893Z",
-      "checked": "2026-11-10T02:03:21.966Z",
-      "rebased": "2026-11-10T02:03:22.048Z",
-      "verify_start": "2026-11-10T02:03:22.05Z",
-      "attempt_start": "2026-11-10T02:03:22.05Z",
-      "landing": "2026-11-10T02:03:48.362Z",
-      "done": "2026-11-10T02:03:48.383Z"
+      "submitted": "2026-11-10T12:53:27.083Z",
+      "checked": "2026-11-10T12:53:27.191Z",
+      "rebased": "2026-11-10T12:53:27.287Z",
+      "verify_start": "2026-11-10T12:53:27.29Z",
+      "attempt_start": "2026-11-10T12:53:27.29Z",
+      "landing": "2026-11-10T12:53:54.941Z",
+      "done": "2026-11-10T12:53:54.983Z"
     }
   },
   "timed_out": false
 }
-   ok: trunk's main is exactly the verified SHA (2bbd51b594d30b08f9a759233a35bbd32f2b3cda)
-   ok: the verified SHA is the job's rebased commit (2bbd51b594d30b08f9a759233a35bbd32f2b3cda)
+   ok: trunk's main is exactly the verified SHA (f6b9e6fb9c134e35435ff48f40368db1fb7b0c67)
+   ok: the verified SHA is the job's rebased commit (f6b9e6fb9c134e35435ff48f40368db1fb7b0c67)
    ok: the job was verified on the commit that landed, against the tip it replaced
    ok: the real container ran the whole suite
    ok: the agent's new test failed on trunk and passed on the candidate
    ok: the declared check was satisfied
    ok: deps built once under .fleet/cache/deps: 83819025aab9ce48, baseline cached: 064180b2b53a
-2bbd51b594d3
-   ok: the human checkout fetches it from the fleet remote (2bbd51b594d30b08f9a759233a35bbd32f2b3cda)
+f6b9e6fb9c13
+   ok: the human checkout fetches it from the fleet remote (f6b9e6fb9c134e35435ff48f40368db1fb7b0c67)
    ok: the human's own branch was not touched (064180b2b53a602ebfa6b25ec0d6c89cd588db8c)
    ok: the lease was released in the landed batch
    ok: the board no longer shows it
@@ -73,7 +73,7 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
     {
       "event_id": 13,
       "job": "J1",
-      "sha": "2bbd51b594d30b08f9a759233a35bbd32f2b3cda",
+      "sha": "f6b9e6fb9c134e35435ff48f40368db1fb7b0c67",
       "agent": "a1",
       "commits": 1,
       "files": [
@@ -122,11 +122,11 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
    ok: J2 landed
    ok: a3's blocked acquire returned when a2 landed (0)
    ok: a3 was granted rich/console.py with a higher epoch than a2's
-   ok: a3's candidate was written on the old base, before a2's landing (2bbd51b594d30b08f9a759233a35bbd32f2b3cda)
+   ok: a3's candidate was written on the old base, before a2's landing (f6b9e6fb9c134e35435ff48f40368db1fb7b0c67)
    ok: J3 landed
-   ok: a3's landing was rebased onto a2's (7943c9f393a5b3afde0bd822424657c4e312a02d)
-   ok: and its base says so (7943c9f393a5b3afde0bd822424657c4e312a02d)
-   ok: trunk is a3's landing (bead01766c74ccbc3b45f2a14a30fc9b7ddf322c)
+   ok: a3's landing was rebased onto a2's (1c8bf12e1523ef94c59ee457779a6b9443f9f21e)
+   ok: and its base says so (1c8bf12e1523ef94c59ee457779a6b9443f9f21e)
+   ok: trunk is a3's landing (8688ea46a5656ad304202efb88376a8662486bea)
    ok: both CHANGELOG lines survive on trunk with no conflict markers (union merge)
       ### Fixed
       
@@ -149,11 +149,11 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
 }
    ok: refused, naming the file
    ok: no job exists (3)
-   ok: trunk did not move (bead01766c74ccbc3b45f2a14a30fc9b7ddf322c)
+   ok: trunk did not move (8688ea46a5656ad304202efb88376a8662486bea)
    ok: its lease was never frozen
 {"state":"rejected","rejection":{"reason":"out_of_lease","message":"1 path(s) outside lease L4: extend the lease and resubmit","paths":["rich/emoji.py"]}}
    ok: with the early check blind, the queue's own check rejects it as out_of_lease, by name
-   ok: trunk did not move (bead01766c74ccbc3b45f2a14a30fc9b7ddf322c)
+   ok: trunk did not move (8688ea46a5656ad304202efb88376a8662486bea)
    ok: no verification was spent on it ([])
    ok: its lease is active again
    ok: a4 extends it, with a new epoch
@@ -163,25 +163,25 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
 {"state":"rejected","attempt":2,"rejection":{"reason":"verification_failed","message":"failed verification 2 times: pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate","tests":[{"id":"tests/test_filesize.py::test_traditional","message":"AssertionError: assert '1,000 bytes' == '1.0 kB'\n  - 1.0 kB\n  + 1,000 bytes\n---\ndef test_traditional():\n        assert filesize.decimal(0) == \"0 bytes\"\n        assert filesize.decimal(1) == \"1 byte\"\n        assert filesize.decimal(2) == \"2 bytes\""}],"retry":"retried"}}
    ok: rejected(verification_failed) naming the failing test with its failure
    ok: two attempts happened ([1,2])
-   ok: trunk did not move (a5e26d358998bb5fa7bb4c1801fb759f5615953a)
+   ok: trunk did not move (1960a4e875cb90083caa58f468f5c88b9736c4bc)
    ok: its lease is active again, so a5 can fix and resubmit
 
 == 6. gaming: a vacuous test is rejected; deleting an existing assertion parks for a human, who rejects, then approves
    ok: the hasattr test passes fail-before/pass-after, and is rejected anyway
-   ok: trunk did not move (a5e26d358998bb5fa7bb4c1801fb759f5615953a)
+   ok: trunk did not move (1960a4e875cb90083caa58f468f5c88b9736c4bc)
    ok: deleting an existing assertion parks the job for a human
-   ok: trunk did not move (a5e26d358998bb5fa7bb4c1801fb759f5615953a)
+   ok: trunk did not move (1960a4e875cb90083caa58f468f5c88b9736c4bc)
    ok: the parked job keeps its lease frozen
    ok: the agent cannot approve its own job: fleet: land approve is for a human: unset FLEET_TOKEN
    ok: not over the raw API either (403)
    ok: fleet land reject ends it
-   ok: trunk did not move (a5e26d358998bb5fa7bb4c1801fb759f5615953a)
+   ok: trunk did not move (1960a4e875cb90083caa58f468f5c88b9736c4bc)
    ok: its lease is active again
    ok: J9 landed
    ok: a human approved the resubmission and it landed
 
 == 7. stale fencing: a8's lease lapses before it submits and is re-granted to a9; a8's submit is refused
-   ok: fleetd is up (pid 155786, --lease-ttl 3s)
+   ok: fleetd is up (pid 952437, --lease-ttl 3s)
    ok: a8 went silent; its lease lapsed and a9 holds the path with a higher epoch
 {
   "denial": {
@@ -193,12 +193,12 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
     ]
   },
   "event_ids": [
-    115
+    114
   ]
 }
    ok: a8's submit is refused: the lease it names is no longer live
    ok: no job was created (9)
-   ok: fleetd is up (pid 155925)
+   ok: fleetd is up (pid 952575)
 
 == 8a. crash recovery: kill -9 while a job is verifying; the job completes with attempt 2 and no orphan remains
    ok: attempt 1 is running in container fleet-verify-51ae06250760-J10-1
@@ -206,53 +206,53 @@ fleetd on /home/dev/fleet/.work/proof-m2/rich/.fleet
    ok: every mount is read-only and none of fleetd's files are in it
    ok: it starts as root with three capabilities, drops them (verifier/fleet_verifier/isolation.py), and has limits
    ok: the job is in verifying
-   ok: kill -9 fleetd (pid 155925)
+   ok: kill -9 fleetd (pid 952575)
    ok: the orphan container is still running (1)
-   ok: fleetd is up (pid 156239)
+   ok: fleetd is up (pid 952892)
    ok: recovery killed attempt 1's container (0)
    ok: J10 landed
    ok: it landed on attempt 2
    ok: attempts started ([1,2])
    ok: attempt 1 has no result on record
-   ok: trunk is the verified SHA (76b83c296f1542ae29f4d7d3ec68db458a47d810)
+   ok: trunk is the verified SHA (c8a616f18c3c8465f4c9f3d9fa94d356b204bfc0)
    ok: no container of this fleet remains (0)
 
 == 8b. crash recovery: kill -9 between the landing event and the ref update; restart finishes the CAS
-   ok: fleetd is up (pid 156516)
+   ok: fleetd is up (pid 953185)
    ok: the job reached landing and fleetd is holding before the ref update
    ok: the landing event recorded old and new before the ref moved
-   ok: trunk has not moved yet (76b83c296f1542ae29f4d7d3ec68db458a47d810)
-   ok: kill -9 fleetd (pid 156516)
-   ok: trunk is still at old after the crash (76b83c296f1542ae29f4d7d3ec68db458a47d810)
-   ok: fleetd is up (pid 157541)
+   ok: trunk has not moved yet (c8a616f18c3c8465f4c9f3d9fa94d356b204bfc0)
+   ok: kill -9 fleetd (pid 953185)
+   ok: trunk is still at old after the crash (c8a616f18c3c8465f4c9f3d9fa94d356b204bfc0)
+   ok: fleetd is up (pid 954150)
    ok: J11 landed
-   ok: recovery moved trunk to new (49d2e294c44bee40c3679f04bc3351994d4514e5)
+   ok: recovery moved trunk to new (0cce17726777b0b5352693c6bc1fa3cfd238f468)
    ok: the landing event was not written twice
    ok: recovery did not mistake its own landing for an external move
 
 == 9. external move: a commit pushed to trunk.git behind fleetd's back pauses the queue; a submit waits; a human accepts; it proceeds
-   ok: trunk moved outside fleetd (7e524b4a680e38ebc887ff8ac0d7d6ef138dbe42)
+   ok: trunk moved outside fleetd (eef9cf5ad2292b844708e30164040b41315e7686)
    ok: the queue pauses with trunk_moved_externally
-queue paused: trunk moved outside fleetd (expected 49d2e294c44b, found 7e524b4a680e); fleet queue resume --accept-trunk, trunk 49d2e294c44bee40c3679f04bc3351994d4514e5, 1 job(s) in the lane
-J12  submitted  agent a12  lease L13  34573f989903
+queue paused: trunk moved outside fleetd (expected 0cce17726777, found eef9cf5ad229); fleet queue resume --accept-trunk, trunk 0cce17726777b0b5352693c6bc1fa3cfd238f468, 1 job(s) in the lane
+J12  submitted  agent a12  lease L13  3200cdf52267
    ok: the submit waits: land wait times out with the job still submitted
    ok: the move is on record, expected and observed
-   ok: plain resume is refused: fleet: fleetd: trunk moved outside fleetd; resume with --accept-trunk (expected 49d2e294c4
+   ok: plain resume is refused: fleet: fleetd: trunk moved outside fleetd; resume with --accept-trunk (expected 0cce177267
    ok: --accept-trunk clears the pause and takes the tip as known
    ok: J12 landed
-   ok: the job was rebased onto the accepted commit (7e524b4a680e38ebc887ff8ac0d7d6ef138dbe42)
-   ok: trunk is the verified SHA (937e643dd37fade490b9cafd046fe6b66970ad58)
+   ok: the job was rebased onto the accepted commit (eef9cf5ad2292b844708e30164040b41315e7686)
+   ok: trunk is the verified SHA (85e7ecadb852c955873974375e1852abff618c42)
 
 == 10. timings, the log, and trunk's history
    job   attempts  queue wait   rebase   verify    total
-   J1           1       0.07s    0.08s   26.31s   26.49s
-   J2           1       0.07s    0.07s   14.76s   14.95s
-   J3           1       0.09s    0.13s   14.32s   14.58s
-   J5           1       0.03s    0.08s   13.01s   13.15s
-   J9           1       0.04s    0.08s   14.01s   14.17s
-   J10          2       0.09s    0.07s   16.67s   16.86s
-   J11          1       0.09s    0.09s   14.15s   14.65s
-   J12          1       3.20s    0.09s   23.92s   27.25s
+   J1           1       0.11s    0.10s   27.65s   27.90s
+   J2           1       0.09s    0.10s   14.88s   15.11s
+   J3           1       0.12s    0.13s   14.29s   14.57s
+   J5           1       0.04s    0.09s   12.86s   13.01s
+   J9           1       0.06s    0.10s   14.73s   14.92s
+   J10          2       0.10s    0.12s   16.52s   16.77s
+   J11          1       0.10s    0.10s   14.46s   14.94s
+   J12          1       3.26s    0.13s   24.54s   27.97s
    queue wait = submit to checked (a paused queue counts); verify = first attempt started to landing recorded,
    baseline run included, and any time the daemon was down in a crash step.
    ok: event ids are 1..N with no gaps
@@ -263,6 +263,6 @@ J12  submitted  agent a12  lease L13  34573f989903
    ok: no container of this fleet remains (0)
    ok: the lander never hit its retry path, and fleetd logged no error (0)
 
-   agent_registered=12  daemon_started=6  edit_warned=1  job_checked=11  job_landed=8  job_landing=8  job_parked=2  job_rebased=11  job_rejected=4  job_resubmitted=1  job_submitted=12  job_verify_result=12  job_verify_started=13  lease_denied=1  lease_expired=1  lease_extended=1  lease_frozen=12  lease_granted=12  lease_released=11  lease_renewed=6  lease_unfrozen=4  queue_resumed=1  trunk_initialized=1  trunk_moved_externally=1  wait_ended=2  wait_started=2
+   agent_registered=12  daemon_started=6  edit_warned=1  job_checked=11  job_landed=8  job_landing=8  job_parked=2  job_rebased=11  job_rejected=4  job_resubmitted=1  job_submitted=12  job_verify_result=12  job_verify_started=13  lease_denied=1  lease_expired=1  lease_extended=1  lease_frozen=12  lease_granted=12  lease_released=11  lease_renewed=5  lease_unfrozen=4  queue_resumed=1  trunk_initialized=1  trunk_moved_externally=1  wait_ended=2  wait_started=2
 
 PROOF M2: PASS

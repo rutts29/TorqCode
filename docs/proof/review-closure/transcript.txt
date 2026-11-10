@@ -1,13 +1,13 @@
 
 == machine and tree
-2026-11-10T02:07:46Z
+2026-11-10T12:57:58Z
 7.0.0-42-generic
 4
                total        used        free      shared  buff/cache   available
-Mem:            7746        2553         515          52        5037        5192
-Swap:           4095        1195        2900
-1.78 1.37 1.46 2/449 160184
-HEAD b633b2c9e3dd9e800bb53d420f4af8d73cebf989
+Mem:            7746        2275         843         113        5049        5470
+Swap:           4095        1417        2678
+1.27 1.09 1.44 1/413 956843
+HEAD 982b520d8f00781ac7650f4192eacea65415da11
     M docs/proof/export/transcript.txt
     M docs/proof/m2-transcript.txt
     M docs/proof/review-closure/transcript.txt
@@ -16,8 +16,8 @@ go version go1.27.3 linux/amd64
 git version 2.53.0
 
 == build fleetd and fleet from this tree into the sandbox
-b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
-2984add310051062266a0b055b8b492f580eb65cd28f2e82214d9a93d341550c  bin/fleet
+17553b67fa234f9fe6879aeb555d9e49e07424322c35d980418ff76ad466915c  bin/fleetd
+e95d8db0c33a713a18fa1bec39476a514824719403537c4f71b319d0feee05af  bin/fleet
 
 == A/F2,F3 token-less calls, human-only actions, human_approved (evict: no route, E4/0.0.3, not provable)
    before (v0.0.1): approve WITH bob's token: {"error":"this needs a human: call it without FLEET_TOKEN"}; approve with NO token: {"id":"J4","state":"landing","approved":true} ... {"type":"job_landing","actor":"human"}
@@ -50,7 +50,7 @@ b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
    ok: queue resume with the human token
    ok: approve with the human token (200)
    ok: J1 landed after the human's approval
-   ok: trunk moved to the job's commit (f7d83ba52c53833f3b77854912a11c08ad33d6e9)
+   ok: trunk moved to the job's commit (4c3d0b93055c68dff27596ff43a42acf3ec44835)
    ok: the log's job_landing for J1 is actor human, approved
    ok: '**' with the human token as X-Fleet-Human is granted to bob
    ok: stand-in for eviction (not the eviction proof): al cannot release bob's lease (HTTP 409)
@@ -71,18 +71,18 @@ b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
 
 == B1 push between check and rebase
    before (v0.0.1): TestReviewExternalPushBetweenCheckAndRebaseIsAbsorbedBug: after the landing, parent(tip) == foreign and the log has no external-move event (unit only; the window is milliseconds)
-   ok: trunk is still at the logged tip (2608efce8f3a7011d482af10e9c540021f002a2b)
-   shim: pushed 550e4b487c64ca0cba4e4cd034862b89210fea32 to trunk during: git rev-list --min-parents=2 2608efce8f3a7011d482af10e9c540021f002a2b..c7fa4763a98570a8c3bd1c0e0dae490a2874ed42
-   queue: {"paused":false,"trunk":"2608efce8f","trunk_moved":"{\"expected\":\"2608efce8f3a7011d482af10e9c540021f002a2b\",\"observed\":\"550e4b487c64ca0cba4e4cd034862b89210fea32\"}"}
+   ok: trunk is still at the logged tip (6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db)
+   shim: pushed 1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8 to trunk during: git rev-list --min-parents=2 6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db..940681f4842f1d518719c7794f8efeef7833e899
+   queue: {"paused":false,"trunk":"6e0ad089e2","trunk_moved":"{\"expected\":\"6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db\",\"observed\":\"1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8\"}"}
    ok: the lane holds on the external move, on record (expected the logged tip, observed the foreign one)
    ok: the log has job_checked for J1, then trunk_moved_externally (the push came after the check)
-   ok: trunk's tip is the foreign commit (550e4b487c64ca0cba4e4cd034862b89210fea32)
+   ok: trunk's tip is the foreign commit (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
    ok: J1 has not landed; it was rebased onto the foreign tip
-   ok: nothing landed while the lane holds: tip unchanged (550e4b487c64ca0cba4e4cd034862b89210fea32)
+   ok: nothing landed while the lane holds: tip unchanged (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
    ok: no job_landed in the log (0)
    ok: the human resumes, accepting trunk
    ok: J1 landed with old == the foreign commit
-   ok: the landed commit's parent is the foreign commit (550e4b487c64ca0cba4e4cd034862b89210fea32)
+   ok: the landed commit's parent is the foreign commit (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
    ok: trunk has both changes (b.py) (b = "pushed behind fleetd")
    ok: trunk has both changes (a.py) (a = 2)
    ok: the log's landed chain holds: each job_landing.old is the trunk the log recorded before it
@@ -90,11 +90,11 @@ b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
 
 == B2 kill -9 between update-ref and job_landed
    before (v0.0.1): {"state":"rejected","reason":"trunk_moved_externally"}, then: yet its commit 5da7a1b1... is in trunk's history, and trunk_digest has no entry for it
-   shim: ran git update-ref refs/heads/main 18c7338ead33aaf1886f3674a00623f0d5d785fb bd064aadfdc844c2013812238f9fb525bbd637e8 (exit 0), then kill -9 fleetd pid 161306
-   ok: fleetd died by kill -9 right after its own update-ref: trunk at 18c7338ead
+   shim: ran git update-ref refs/heads/main 07915595ba01d353a6dc9c5ac2d8b8dc7e2964b6 ec5f16c95898a50805da1b0796326453bd097435 (exit 0), then kill -9 fleetd pid 957955
+   ok: fleetd died by kill -9 right after its own update-ref: trunk at 07915595ba
    ok: the log has no job_landed (read the db directly) (0)
    ok: a human pushed on top before fleetd restarts
-   job after restart: {"state":"landed","reason":null,"new":"18c7338ead"}
+   job after restart: {"state":"landed","reason":null,"new":"07915595ba"}
    ok: J1 is recorded as landed, not rejected
    ok: its commit is in trunk's history
    ok: exactly one job_landed for J1 (1)
@@ -111,10 +111,10 @@ b3ba0b2267cd1dbb9333bb157660cc6b9683f024ae948cd3b715f362b86ac7eb  bin/fleetd
    a2 with a1's key: 422 {"error":"this idempotency key was used by another agent or for another kind of request"}
    ok: a2 with a1's key (422)
    ok: and a2 is not handed a1's lease
-   a1's release under its acquire's key: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body; a retry resends the same body, a different request needs a new key"}
+   a1's release under its acquire's key: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body or route; a retry resends the same body, a different request needs a new key"}
    ok: a release under an acquire's key (a different request body since 0.1.0: 409; was 422 for the command kind) (409)
    ok: a1's lease L1 is still live
-   a1, same key, an acquire of different paths: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body; a retry resends the same body, a different request needs a new key","replayed":null,"lease":null}
+   a1, same key, an acquire of different paths: 409 {"error":"Idempotency-Key \"shared-key\" was already used with a different request body or route; a retry resends the same body, a different request needs a new key","replayed":null,"lease":null}
    ok: the same key with another body (409)
    ok: and it is not answered with the first request's lease
    ok: the release under a fresh key works
@@ -195,5 +195,5 @@ pkg/C)
    closed      B7 no flaky rerun of a static verdict
    closed      B8 hot-file rule only for the root CHANGELOG.md
    closed      lease ids compare numerically
-   runtime: 20 s
+   runtime: 21 s
 ALL ASSERTIONS PASSED

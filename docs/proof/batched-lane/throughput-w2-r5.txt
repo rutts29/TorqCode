@@ -1,42 +1,42 @@
 
 == machine
-2026-11-10T03:25:56Z
-commit 975c00b + uncommitted batched-lane change; 4 cores
+2026-11-10T13:47:21Z
+commit 982b520 + uncommitted batched-lane change; 4 cores
                total        used        free      shared  buff/cache   available
-Mem:            7746        2222        1549          80        4362        5523
-1.43 1.56 1.36 1/430 261401
-/dev/sda1        75G   57G   16G  79% /
+Mem:            7746        2007         797         125        5374        5738
+1.50 1.51 1.37 1/404 1023394
+/dev/sda1        75G   61G   12G  85% /
 
 == build fleetd, fleet and the checker image fleet-verifier:batched from this tree
 image has the deferred hand-off
 
 == throughput: verify_width 2, repeat 5; four agents, eight disjoint tasks
-   load at start: 1.43 1.56 1.36 1/430 261595
+   load at start: 1.54 1.52 1.37 7/408 1023594
    fleet w2-r5: verify_width 2, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c, deps 83819025aab9ce48
-   a4 submitted probe-rule as J1
+   a1 submitted live-empty as J1
    a2 submitted print-empty-end as J2
-   a3 submitted prompt-case as J3
-   a1 submitted live-empty as J4
-   a4: probe-rule landed as J1
+   a4 submitted probe-rule as J3
+   a3 submitted prompt-case as J4
+   a1: live-empty landed as J1
    a2: print-empty-end landed as J2
-   a4 submitted probe-padding as J5
+   a1 submitted panel-title-bg as J5
    a2 submitted progress-disabled as J6
-   a3: prompt-case landed as J3
-   a1: live-empty landed as J4
-   a3 submitted proxy-isatty as J7
-   a1 submitted panel-title-bg as J8
-   a4: probe-padding landed as J5
+   a4: probe-rule landed as J3
+   a4 submitted probe-padding as J7
+   a3: prompt-case landed as J4
+   a3 submitted proxy-isatty as J8
+   a1: panel-title-bg landed as J5
    a2: progress-disabled landed as J6
-   a3: proxy-isatty landed as J7
-   a1: panel-title-bg landed as J8
+   a4: probe-padding landed as J7
+   a3: proxy-isatty landed as J8
    job  spec_on  baseline                         ctr verify_s wait_s p2p_baseline
-   J1   -        computed                           2     24.0 None   945
-   J2   J1       handoff                            1     24.2 10.51  946
-   J3   J2       cached                             1     14.0 None   947
-   J4   J3       handoff                            1     14.0 0.0    948
-   J5   J4       cached                             1     13.6 None   949
-   J6   J5       handoff                            1     13.8 0.0    950
-   J7   J6       handoff                            1     13.4 0.0    951
-   J8   J7       handoff                            1     14.2 0.0    952
-   width 2 rep 5: 8 landings in 69.2 s = 415.9 landings/h; verifications 8, containers 9, peak at once 2, speculative landings 7, hand-offs 5, baselines computed 1; load1 mean 1.48 max 1.68
+   J1   -        computed                           2     23.6 None   945
+   J2   J1       handoff                            1     23.8 10.51  946
+   J3   J2       cached                             1     13.6 None   947
+   J4   J3       handoff                            1     13.9 0.5    948
+   J5   J4       handoff                            1     13.7 0.0    949
+   J6   J5       handoff                            1     13.4 0.0    951
+   J7   J6       cached                             1     13.9 None   952
+   J8   J7       handoff                            1     13.7 0.0    953
+   width 2 rep 5: 8 landings in 68.0 s = 423.4 landings/h; verifications 8, containers 9, peak at once 2, speculative landings 7, hand-offs 5, baselines computed 1; load1 mean 1.72 max 1.86
    ok: width 2 repeat 5: chain, order, baselines and concurrency hold

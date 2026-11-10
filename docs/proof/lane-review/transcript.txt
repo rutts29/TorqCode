@@ -1,14 +1,14 @@
 
 == 0. machine, build
-2026-11-10T09:08:54Z
-commit 7971a63 + the lane-review fixes (uncommitted); 4 cores
+2026-11-10T13:03:20Z
+commit 982b520 + the lane-review fixes (uncommitted); 4 cores
                total        used        free      shared  buff/cache   available
-Mem:            7746        2976        1868          22        3234        4769
-3.96 12.20 29.57 2/461 699705
-   ok: built fleet 66be207ef07a  fleetd 8d536aa4c0e3  
+Mem:            7746        2225         832         111        5107        5520
+1.19 1.15 1.35 1/417 971416
+   ok: built fleet e95d8db0c33a  fleetd 17553b67fa23  
 
 == fleet A: stub verifier (verifier_command), verify_width 2, daemon_retry 2s
-   ok: fleetd up (pid 699901); agents a1, a2
+   ok: fleetd up (pid 971528); agents a1, a2
 
 == L7. A directory named like the hot file CHANGELOG.md: out of lease. A real CHANGELOG.md edit still lands
    land submit (exit 2): {  "denial": {    "reason": "out_of_lease",    "agent": "a1",    "lease_id": "L1",    "paths": [      "CHANGELOG.md/deep/conftest.py",      "CHANGELOG.md/payload.py"    ]  }}
@@ -25,7 +25,7 @@ Mem:            7746        2976        1868          22        3234        4769
    ok: the entry is under 64 KB of JSON (3.1 MB in the review)
 
 == L3. An error behind the head does not reject the job: it is held, and verified again
-   J4: {"state":"verifying","attempt":1,"failing":"held until it is the head of the lane, then verified again: the verification on 1feb59e051def7622c65204ee50b70a681d53435, the job ahead's commit that no gate has passed yet, gave no verdict: verifier command output is no","rejection":null}
+   J4: {"state":"verifying","attempt":1,"failing":"held until it is the head of the lane, then verified again: the verification on 63ba82cbb883bf217064bc00888382c0c818ccfd, the job ahead's commit that no gate has passed yet, gave no verdict: verifier command output is no","rejection":null}
    ok: J4 is verifying, not rejected; the failing step says it is held
    ok: J3 (ahead) is still verifying with no verdict
    ok: no rerun of J4 while it is behind (no hot loop) (1)
@@ -37,21 +37,21 @@ Mem:            7746        2976        1868          22        3234        4769
 == L4. verify_width 2 -> 1 while the head needs its retry: the retry starts at once
    ok: J5 (head) and J6 (behind, waiting) are both verifying at width 2
    ok: fleet reload applies verify_width 2 -> 1
-   J5 attempt 2 started .120062200 s after its first attempt was told to fail (the review: never, until the job behind gave up after verify_timeout)
-   ok: the head's retry started within seconds (.120062200 s)
+   J5 attempt 2 started .143955590 s after its first attempt was told to fail (the review: never, until the job behind gave up after verify_timeout)
+   ok: the head's retry started within seconds (.143955590 s)
    ok: J6 landed as a new attempt after J5, on its commit
    ok: fleet A stopped
 
 == fleet B: the real verify.Runner; a fake docker on fleetd's PATH (prints a pass); build-deps.sh runs reqs._roots
-   ok: fleetd up (pid 701069), PATH starts with the fake docker; agents b1, b2
-   fleetd's memory at start: VmRSS:	 15104 kB
+   ok: fleetd up (pid 972631), PATH starts with the fake docker; agents b1, b2
+   fleetd's memory at start: VmRSS:	 15180 kB
 
 == L1. A poetry.lock committed as a symlink to /dev/zero: fleetd reads no host file and its memory stays flat
    ok: the candidate's poetry.lock is a symlink in git (mode 120000) (120000)
    J1: {"state":"needs_human","verdict":{"verdict":"needs_human","codes":["dependency_build_changed"],"failing":["poetry.lock"]}}
    ok: J1 gets a verdict: needs_human, dependency_build_changed, naming poetry.lock
-   fleetd's peak RSS (VmHWM) after the verification: 18136 kB
-   ok: fleetd's peak RSS stayed under 200 MB (18136 kB); the review's depsKey passed 200 MB of heap in 0.5 s
+   fleetd's peak RSS (VmHWM) after the verification: 18272 kB
+   ok: fleetd's peak RSS stayed under 200 MB (18272 kB); the review's depsKey passed 200 MB of heap in 0.5 s
    ok: a human rejects J1
 
 == L6. A pyproject.toml that breaks the dependency build: parked for a human, nothing lands without one
@@ -63,9 +63,9 @@ Mem:            7746        2976        1868          22        3234        4769
 
 == L6 after approval: trunk's dependency build fails; the lane rejects nothing and says why
    ok: a human approves J2; it lands (trunk's dependencies are now the ones the build cannot use)
-   J3: {"state":"verifying","attempt":1,"failing":"trunk f5cc10b25a63d419af1dbd3777b26b76a62484f4: no job can be verified until its dependency build works; the lane retries every 5s. If trunk's dependency files are at fault, a human pushes the repair to trunk.git and runs `fleet queue resume --accept-trunk`; otherwise the build's own needs (Docker, "}
+   J3: {"state":"verifying","attempt":1,"failing":"trunk 3da1c0b1a92e694788bd9f459bf0970f85eb819c: no job can be verified until its dependency build works; the lane retries every 5s. If trunk's dependency files are at fault, a human pushes the repair to trunk.git and runs `fleet queue resume --accept-trunk`; otherwise the build's own needs (Docker, "}
    ok: J3 (the head) is verifying, not rejected; the failing step names trunk's dependency build
-   dependency builds in 6 s (the lander retries a failed step every 5 s): 2
+   dependency builds in 6 s (the lander retries a failed step every 5 s): 1
    ok: the lane retries the build every 5 s, no hot loop, and rejects nothing
    ok: one job_step_failing on record for J3's head failure, not one per retry (1)
    ok: fleetd puts the push on record and pauses the lane (health: trunk_moved)

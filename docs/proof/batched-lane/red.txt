@@ -1,11 +1,11 @@
 
 == machine
-2026-11-10T03:27:11Z
-commit 975c00b + uncommitted batched-lane change; 4 cores
+2026-11-10T13:48:35Z
+commit 982b520 + uncommitted batched-lane change; 4 cores
                total        used        free      shared  buff/cache   available
-Mem:            7746        2225        1543          80        4365        5520
-1.58 1.57 1.38 1/435 264011
-/dev/sda1        75G   57G   16G  79% /
+Mem:            7746        2031         770         125        5377        5714
+1.70 1.59 1.41 2/400 1025906
+/dev/sda1        75G   61G   12G  85% /
 
 == build fleetd, fleet and the checker image fleet-verifier:batched from this tree
 image has the deferred hand-off
@@ -20,15 +20,15 @@ fleet: J1 rejected
      10 job_verify_started       J1 {"attempt": 1}
      13 job_submitted            J2 {}
      14 job_checked              J2 {}
-     15 job_rebased              J2 {"base": "43a0b2f3609054926435abe55d23a7523108bf83", "speculative_on": ["J1"]}
+     15 job_rebased              J2 {"base": "65b737c94ce6d03bdbddc5bbf5783bc1839db4b0", "speculative_on": ["J1"]}
      16 job_verify_started       J2 {"attempt": 1}
      17 job_verify_result        J1 {"attempt": 1, "verdict": "fail"}
      18 job_rejected             J1 {"rejection": "verification_failed"}
-     20 job_verify_invalidated   J2 {"attempt": 1, "built_on": "J1", "reason": "J1 was rejected (verification_failed)", "seconds": 23.477}
+     20 job_verify_invalidated   J2 {"attempt": 1, "built_on": "J1", "reason": "J1 was rejected (verification_failed)", "seconds": 24.444}
      21 job_rebased              J2 {"base": "064180b2b53a602ebfa6b25ec0d6c89cd588db8c"}
      22 job_verify_started       J2 {"attempt": 2}
      23 job_verify_result        J2 {"attempt": 2, "verdict": "pass"}
      24 job_landing              J2 {}
      25 job_landed               J2 {}
-   J2's speculative attempt held a slot 23.3 s and was cut with no verdict (invalidation logged 23.5 s spent); attempt 2 ran on trunk 064180b2 with its cached baseline (945 passing tests) and landed
+   J2's speculative attempt held a slot 24.2 s and was cut with no verdict (invalidation logged 24.4 s spent); attempt 2 ran on trunk 064180b2 with its cached baseline (945 passing tests) and landed
    ok: the red head's dependant was invalidated, verified again on trunk with trunk's baseline, and landed

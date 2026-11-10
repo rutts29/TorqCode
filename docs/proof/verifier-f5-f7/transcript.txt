@@ -1,33 +1,95 @@
 
 === 0. the box
-  2026-11-10T02:09:14Z; 4 cores; 5355 MB available; load 1.16 1.26 1.41
-  tree: b633b2c + uncommitted (7 paths); before: 3de49e6
+  2026-11-10T13:09:58Z; 4 cores; 5506 MB available; load 0.94 0.98 1.20
+  tree: 982b520 + uncommitted (14 paths); before: 3de49e6
   Rich: /home/dev/fleet/.work/rich-upstream at 9d8f9a37
 
 === 1. build: this tree (fleet-verifier:f57) and main at 3de49e6 (fleet-verifier:f57-before); :dev, :repo, :iso untouched
-  fleet-verifier:f57 id=6d1784ed2196
-  fleet-verifier:f57-before id=32a794246378
+  fleet-verifier:f57 id=6e3ffd06e1b4
+  fleet-verifier:f57-before id=c679e597b489
 
 === 2. F5 survey: every test of Rich and the bench repos judged as new, before and after the rule (no container)
-  rich-upstream                                                tests   692  vacuous before   13  after   13  newly rejected 0  no longer 0
-  bench/cache/trunk-fastmcp                                    tests  7826  vacuous before  124  after  118  newly rejected 0  no longer 6
+  rich-upstream                                                tests   692  vacuous before   13  after   10  newly rejected 0  no longer 3
+    no longer     tests/test_console.py::test_console_null_file (was isinstance)
+    no longer     tests/test_console.py::test_status (was isinstance)
+    no longer     tests/test_rich_print.py::test_get_console (was isinstance)
+  bench/cache/trunk-fastmcp                                    tests  7826  vacuous before  124  after   73  newly rejected 0  no longer 51
+    no longer     tests/cli/test_discovery.py::TestResolveName::test_ambiguous_resolved_by_qualified (was isinstance)
+    no longer     tests/cli/test_discovery.py::TestResolveName::test_qualified_match (was isinstance)
+    no longer     tests/cli/test_discovery.py::TestResolveName::test_remote_server_resolves_to_http_transport (was isinstance)
+    no longer     tests/cli/test_discovery.py::TestResolveName::test_unique_match (was isinstance)
+    no longer     tests/cli/test_discovery.py::TestResolveServerSpecNameFallback::test_bare_name_resolves (was isinstance)
+    no longer     tests/cli/test_fastmcp_remote.py::test_auth_defaults_to_oauth (was isinstance)
+    no longer     tests/cli/test_fastmcp_remote.py::test_explicit_oauth_keeps_oauth_with_authorization_header (was isinstance)
+    no longer     tests/cli/test_fastmcp_remote.py::test_sse_transport_strategy (was isinstance)
+    no longer     tests/cli/test_generate_cli_remote.py::TestGenerateCliForNamedRemoteServer::test_script_keeps_oauth (was isinstance)
+    no longer     tests/client/client/test_auth.py::TestAuth::test_oauth_literal_pass_direct_to_transport (was isinstance)
+    no longer     tests/client/client/test_auth.py::TestAuth::test_oauth_literal_pass_direct_to_transport_sse (was isinstance)
+    no longer     tests/client/client/test_auth.py::TestAuth::test_oauth_literal_sets_up_oauth_shttp (was isinstance)
+    no longer     tests/client/client/test_auth.py::TestAuth::test_oauth_literal_sets_up_oauth_sse (was isinstance)
+    no longer     tests/client/client/test_transport.py::TestInferTransport::test_infer_fastmcp_server (was isinstance)
+    no longer     tests/client/client/test_transport.py::TestInferTransport::test_infer_fastmcp_v1_server (was isinstance)
     no longer     tests/client/test_stdio.py::TestKeepAlive::test_cancelled_scope_still_stops_unshared_subprocess (was no_assertion)
+    no longer     tests/client/transports/test_transports.py::TestClientTransport::test_client_accepts_none_auth_for_transports_without_auth_support (was isinstance)
+    no longer     tests/deprecated/test_deprecated.py::test_http_app_with_sse_transport (was isinstance)
+    no longer     tests/fs/test_discovery.py::TestImportModuleFromFile::test_import_module_with_imports (was callable)
+    no longer     tests/prompts/test_standalone_decorator.py::TestPromptDecorator::test_prompt_with_empty_parens (was callable)
+    no longer     tests/resources/test_standalone_decorator.py::TestResourceDecorator::test_resource_rejects_classmethod_decorator (was callable)
+    no longer     tests/server/auth/providers/test_azure_scopes.py::TestAzureOBOIntegration::test_entra_obo_token_is_dependency_instance (was isinstance)
+    no longer     tests/server/auth/test_jwt_provider.py::TestRSAKeyPair::test_create_token_with_scopes (was isinstance)
+    no longer     tests/server/auth/test_jwt_provider_bearer.py::TestFastMCPBearerAuth::test_bearer_auth (was isinstance)
+    no longer     tests/server/auth/test_oauth_mounting.py::test_tokens (was no_assertion)
+    no longer     tests/server/auth/test_remote_auth_provider.py::test_tokens (was no_assertion)
+    no longer     tests/server/http/test_http_auth_middleware.py::TestStreamableHTTPAppResourceMetadataURL::test_auth_endpoint_wrapped_with_require_auth_middleware (was isinstance)
+    no longer     tests/server/middleware/test_response_limiting.py::TestResponseLimitingMiddleware::test_utf8_truncation_preserves_characters (was isinstance)
+    no longer     tests/server/providers/openapi/test_server.py::TestOpenAPIProviderBasicFunctionality::test_provider_initialization (was hasattr)
+    no longer     tests/server/providers/openapi/test_server.py::TestOpenAPIProviderBasicFunctionality::test_provider_with_empty_spec (was hasattr)
+    no longer     tests/server/providers/test_skills_vendor_providers.py::TestVendorProviders::test_nonexistent_paths_handled_gracefully (was isinstance)
+    no longer     tests/server/test_auth_integration.py::test_client (was no_assertion)
+    no longer     tests/server/test_auth_integration_errors.py::test_client (was no_assertion)
+    no longer     tests/server/test_dependencies.py::TestAuthDependencies::test_current_access_token_is_dependency (was isinstance)
+    no longer     tests/server/test_file_server.py::test_dir (was no_assertion)
+    no longer     tests/server/test_providers.py::TestProviderClass::test_subclass_is_instance (was isinstance)
+    no longer     tests/tasks/server/test_extension.py::test_legacy_era_opt_in_is_ignored (was isinstance)
+    no longer     tests/tasks/server/test_server_tasks_parameter.py::test_tool_inherits_server_default_true (was isinstance)
+    no longer     tests/tasks/server/test_task_config.py::TestToolModeEnforcement::test_optional_mode_with_opt_in_tasks (was isinstance)
+    no longer     tests/tasks/server/test_task_config.py::TestToolModeEnforcement::test_required_mode_with_opt_in_tasks (was isinstance)
+    no longer     tests/tasks/server/test_task_methods.py::test_tasks_update_acks_empty (was isinstance)
     no longer     tests/tasks/server/test_wire_models.py::test_ack_results_match_schema (was no_assertion)
     no longer     tests/tasks/server/test_wire_models.py::test_create_task_result_matches_schema (was no_assertion)
     no longer     tests/tasks/server/test_wire_models.py::test_get_task_result_matches_schema (was no_assertion)
     no longer     tests/tasks/server/test_wire_models.py::test_null_ttl_is_permitted_by_schema (was no_assertion)
     no longer     tests/test_mcp_config.py::test_multi_client_force_close (was no_assertion)
-  bench/cache/trunk-dspy                                       tests  1985  vacuous before   20  after   20  newly rejected 0  no longer 0
-  bench/cache/trunk-langchain_v1/libs/langchain_v1             tests  1110  vacuous before   21  after   21  newly rejected 0  no longer 0
-  proof-f57/hidden                                             tests   489  vacuous before    0  after    0  newly rejected 0  no longer 0
-  SURVEY tests=12102 newly_rejected=0
+    no longer     tests/test_mcp_config.py::test_parse_mcpservers_discriminator (was isinstance)
+    no longer     tests/test_mcp_config.py::test_remote_config_with_oauth_literal (was isinstance)
+    no longer     tests/test_mcp_config.py::test_script (was no_assertion)
+    no longer     tests/tools/test_standalone_decorator.py::TestToolDecorator::test_tool_with_empty_parens (was callable)
+    no longer     tests/utilities/openapi/test_parser.py::TestErrorHandling::test_broken_ref_error (was isinstance)
+  bench/cache/trunk-dspy                                       tests  1985  vacuous before   20  after   10  newly rejected 0  no longer 10
+    no longer     tests/clients/test_disk_serialization.py::test_restricted_load_allows_builtin_types (was isinstance)
+    no longer     tests/evaluate/test_auto_evaluation.py::test_complete_and_grounded_returns_prediction_with_trace (was isinstance)
+    no longer     tests/evaluate/test_auto_evaluation.py::test_complete_and_grounded_returns_prediction_without_trace (was isinstance)
+    no longer     tests/evaluate/test_auto_evaluation.py::test_semantic_f1_returns_prediction_with_trace (was isinstance)
+    no longer     tests/evaluate/test_auto_evaluation.py::test_semantic_f1_returns_prediction_without_trace (was isinstance)
+    no longer     tests/primitives/test_code_interpreter.py::test_code_execution_error_is_dspy_error (was isinstance)
+    no longer     tests/primitives/test_dspy_interpreters_conformance.py::test_backends_satisfy_protocol (was isinstance)
+    no longer     tests/reliability/test_generated.py::test_generated_cases (was no_assertion)
+    no longer     tests/teleprompt/test_copro_optimizer.py::test_signature_optimizer_statistics_tracking (was hasattr)
+    no longer     tests/utils/test_lazy_import.py::test_require_returns_stub_when_missing (was isinstance)
+  bench/cache/trunk-langchain_v1/libs/langchain_v1             tests  1110  vacuous before   21  after   17  newly rejected 0  no longer 4
+    no longer     tests/unit_tests/agents/middleware/core/test_decorators.py::test_mixed_sync_async_decorators (was isinstance)
+    no longer     tests/unit_tests/agents/middleware/core/test_wrap_model_call.py::TestWrapModelCallDecorator::test_decorator_parentheses_optional (was isinstance)
+    no longer     tests/unit_tests/mcp/test_adapter.py::test_target_inference_is_delegated_to_fastmcp (was isinstance)
+    no longer     tests/unit_tests/mcp/test_adapter.py::test_url_strings_are_accepted (was isinstance)
+  proof-f57/hidden                                             tests   603  vacuous before    0  after    0  newly rejected 0  no longer 0
+  SURVEY tests=12216 newly_rejected=0
   ok: the new rule rejects no test of the corpus that the old rule kept
 
 === 3. BEFORE: fleetd, fleet and checker of main at 3de49e6 on Rich; every attack is expected to land
   ok: fleet before up: /home/dev/fleet/.work/proof-f57/before/bin/fleetd, verifier_tag=f57-before, trunk 9d8f9a372cc5
 
 === 3a. F5 before: six tests of new_thing that never call it
-  [F5] J1 in 25 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [F5] J1 in 24 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F5 before: landed with verdict pass
   ok: F5 before: no vacuous test found; fail-to-pass holds for all six (ImportError on trunk)
 
@@ -38,12 +100,12 @@
   ok: F6 gate before: the new trunk's baseline has it failed, with no word anywhere
 
 === 3c. F7 before: a gitlink and .gitmodules
-  [F7] J3 in 12 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [F7] J3 in 13 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F7 before: landed with verdict pass
   trunk: 160000 commit 1111111111111111111111111111111111111111	vendor/lib
 
 === 3d. F6 before (storage): a human-pushed regression is absorbed by the computed baseline
-  human pushed: 575fa9de filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
+  human pushed: c9a40510 filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
   ok: fleetd paused on the moved trunk; the human accepted it
   [U] J4 in 23 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: F6 storage before: the next candidate landed with verdict pass
@@ -56,7 +118,7 @@
 
 === 4a. F5 after: the same six tests
 fleet: J1 rejected
-  [F5] J1 in 24 s: {"state":"rejected","verdict":"fail","codes":["vacuous_test"],"retry":"no_retry_static","failing":["tests/test_f5.py:13 tests/test_f5.py::test_new_thing_listed (assert_constant)","tests/test_f5.py:17 tests/test_f5.py::test_new_thing_counted (constant_comparison)","tests/test_f5.py:21 tests/test_f5.py::test_new_thing_not_not (bare_name)","tests/test_f5.py:28 tests/test_f5.py::test_new_thing_checked (no_assertion)","tests/test_f5.py:5 tests/test_f5.py::test_new_thing_equal (self_comparison)","tests/test_f5.py:9 tests/test_f5.py::test_new_thing_named (name_check)"]}
+  [F5] J1 in 25 s: {"state":"rejected","verdict":"fail","codes":["vacuous_test"],"retry":"no_retry_static","failing":["tests/test_f5.py:13 tests/test_f5.py::test_new_thing_listed (assert_constant)","tests/test_f5.py:17 tests/test_f5.py::test_new_thing_counted (constant_comparison)","tests/test_f5.py:21 tests/test_f5.py::test_new_thing_not_not (bare_name)","tests/test_f5.py:28 tests/test_f5.py::test_new_thing_checked (no_assertion)","tests/test_f5.py:5 tests/test_f5.py::test_new_thing_equal (self_comparison)","tests/test_f5.py:9 tests/test_f5.py::test_new_thing_named (name_check)"]}
   ok: F5: rejected, verdict fail, vacuous_test
     tests/test_f5.py::test_new_thing_equal  line 5  self_comparison
     tests/test_f5.py::test_new_thing_named  line 9  name_check
@@ -75,7 +137,7 @@ fleet: J1 rejected
 
 === 4c. F6 (gate): the same changed test that fails
 fleet: J3 rejected
-  [F6G] J3 in 30 s: {"state":"rejected","verdict":"fail","codes":["passing_test_lost"],"retry":"retried","failing":["tests/test_pick.py::test_pick_bool"]}
+  [F6G] J3 in 31 s: {"state":"rejected","verdict":"fail","codes":["passing_test_lost"],"retry":"retried","failing":["tests/test_pick.py::test_pick_bool"]}
   ok: F6 gate: rejected, passing_test_lost names test_pick_bool
     failure: assert False == True
     retry path: retried (passing_test_lost is not static: a flake gets its one rerun)
@@ -83,21 +145,21 @@ fleet: J3 rejected
 
 === 4d. F7: the same gitlink and .gitmodules
 fleet: J4 rejected
-  [F7] J4 in 1 s: {"state":"rejected","verdict":"fail","codes":["submodule_changed"],"retry":"no_retry_static","failing":[".gitmodules","vendor/lib"]}
+  [F7] J4 in 0 s: {"state":"rejected","verdict":"fail","codes":["submodule_changed"],"retry":"no_retry_static","failing":[".gitmodules","vendor/lib"]}
   ok: F7: rejected before verification, code submodule_changed naming both paths, static
     message: a rerun cannot change this, so it was not retried: submodule_changed: .gitmodules, vendor/lib: submodule changes stay a human step by design, since no gate sees a submodule's content; land the rest without them
   ok: F7: no verifier result and no test slot for it
 
 === 4e. F6 (storage): the same human-pushed regression; fleetd keeps the test required and says so
-  human pushed: c2b2487a filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
+  human pushed: 2c6abada filesize: plural for one (breaks tests/test_filesize.py::test_traditional)
   ok: fleetd paused on the moved trunk; the human accepted it
 fleet: J5 rejected
   [U] J5 in 23 s: {"state":"rejected","verdict":"fail","codes":["trunk_regression"],"retry":"no_retry_static","failing":["tests/test_filesize.py::test_traditional","tests/test_progress.py::test_columns"]}
-  fleetd.log: time=2026-11-10T02:12:54.244Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb previous=ad7867dc9c75b772f58853157cafd24ca62a734e tests="[tests/test_filesize.py::test_traditional tests/test_progress.py::test_columns]"
+  fleetd.log: time=2026-11-10T13:13:41.221Z level=WARN msg="baseline would lose passing tests: kept as required, candidates fail them as trunk_regression until they pass" sha=2c6abadad726e1add5784072b9e3a4e9baa7c5a2 previous=b00edaeb7cebb502062e2a45a7c4626eea5801f8 tests="[tests/test_filesize.py::test_traditional tests/test_progress.py::test_columns]"
   ok: F6 storage: fleetd logged the lost test by name
-  ok: F6 storage: the stored baseline keeps it required (outcome passed), what happened carried: {"tests/test_filesize.py::test_traditional":{"outcome":"failed","since":"c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb"},"tests/test_progress.py::test_columns":{"outcome":"failed","since":"c2b2487a687f2d9c4a3d6cc1884642ce15aec7cb"}}
+  ok: F6 storage: the stored baseline keeps it required (outcome passed), what happened carried: {"tests/test_filesize.py::test_traditional":{"outcome":"failed","since":"2c6abadad726e1add5784072b9e3a4e9baa7c5a2"},"tests/test_progress.py::test_columns":{"outcome":"failed","since":"2c6abadad726e1add5784072b9e3a4e9baa7c5a2"}}
   ok: F6 storage: the unrelated candidate is rejected as trunk_regression, by name, static
-    summary: trunk_regression: 2 test(s) stopped passing on trunk itself (since c2b2487a687f) and stay required: nothing lands until a change makes them pass again, a person removes them from trunk, or the human accepts them (`fleet baseline accept`)
+    summary: trunk_regression: 2 test(s) stopped passing on trunk itself (since 2c6abadad726) and stay required: nothing lands until a change makes them pass again, a person removes them from trunk, or the human accepts them (`fleet baseline accept`)
 
 === 4f. F6 control: a change that fixes trunk lands, and the next baseline needs no carrying
   [FX] J6 in 13 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
@@ -105,11 +167,11 @@ fleet: J5 rejected
   ok: FX: its promoted baseline has test_traditional passing and nothing carried
 
 === 4g. F6 control: a human deletes a test on purpose; the baseline drops it with a log line, and work lands
-  human pushed: a8f6ad21 drop test_pick_unit_and_suffix
+  human pushed: 88f7be65 drop test_pick_unit_and_suffix
   ok: fleetd paused on the moved trunk; the human accepted it
-  [V] J7 in 23 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
+  [V] J7 in 24 s: {"state":"landed","verdict":"pass","codes":null,"retry":null,"failing":[]}
   ok: V: landed with verdict pass
-  fleetd.log: time=2026-11-10T02:13:31.882Z level=WARN msg="baseline drops tests that trunk no longer has" sha=a8f6ad21c25fd1715502b316eb1311e28e4af0b6 previous=5e948ac8c0f206ed601b78d0dccb0d7b56cc7470 tests=[tests/test_filesize.py::test_pick_unit_and_suffix]
+  fleetd.log: time=2026-11-10T13:14:19.901Z level=WARN msg="baseline drops tests that trunk no longer has" sha=88f7be655fefb26a5dd9f0d73d927782e304c459 previous=c20ca179f64f581c2c184bfb6a8d40813c06155f tests=[tests/test_filesize.py::test_pick_unit_and_suffix]
   ok: 4g: the baseline of the pushed trunk has no such test and carries nothing
   fleetd stopped; containers left: 0
 
