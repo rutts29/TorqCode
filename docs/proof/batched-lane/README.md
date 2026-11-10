@@ -1,5 +1,8 @@
 # Batched (speculative) verification: proof, 2026-11-09
 
+> **Rerun on the final tree, 2026-11-10 (commit 975c00b: all of 0.0.3, baseline accept and live width merged).** The whole proof passed again and the files in this directory (`throughput.tsv`, `summary.txt`, `runs/`, `red/`, `kill/`, `scale-n100/`) are from that rerun. Width 1: median 124.4 s, 231.5 landings per hour (229.0–233.0). Width 2: median 68.8 s, 418.4 per hour (415.9–427.0). **Width 2 lands 1.81× as many per hour as width 1** (medians of five alternating runs each, 9 containers per run at both widths). Scale at N=100, width 2: 155 landings, 36 verified behind the head, 27 invalidations, every batched invariant true. The text below describes the first run, on the isolation commit, which gave 1.82×; its tables and per-run details (hand-off counts, the red head's seconds, the scale table's latencies) are that run's and were not re-derived.
+
+
 This proof covers the design in `docs/design/0.1.0-batched-verification.md`. Script: `scripts/proof/batched-lane.sh`.
 
 It ran on the real `fleetd`, built from the batched lane merged on top of the verifier-isolation commit (`0a11dcd`; tree on `da20e35`). It used the real verifier container, `fleet-verifier:batched`, built from this tree's `verifier/` (the two-uid checker with the deferred hand-off), and the Rich smoke trunk (`064180b2`). The coordinator reran every part on the merged tree on 2026-11-09 evening; every figure below is from that rerun. The builder's first run on the pre-isolation tree gave 1.76×.
