@@ -27,7 +27,20 @@
     "fastmcp_tasks"
   ],
   "library": "FastMCP (the Python MCP server framework, PrefectHQ/fastmcp, version 4)",
-  "quarantine_extra": [],
+  "quarantine_extra": [
+    {
+      "node": "tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance",
+      "reason": "Asserts a wall-clock bound of under 1 s. Alone on the untouched pin at load 8 it failed 6 of 8 runs. It measures the box, not the code. Carried from the fastmcp-v2 set on 2026-11-10 (checkpoint review): the measured runs put four agents and a verifier on the box, a higher load than this set's gate saw (3.3 at most)."
+    },
+    {
+      "node": "tests/test_mcp_config.py::test_multi_client_lifespan",
+      "reason": "Carries its own 15 s timeout mark, which --timeout does not change. At --timeout=30 it timed out in 3 of 3 runs at load 5-9 in the experiment and 1 of 10 in the gate at load 5-8, so it depends on the machine's load. Carried from the fastmcp-v2 set on 2026-11-10 (checkpoint review): the measured runs put four agents and a verifier on the box, a higher load than this set's gate saw (3.3 at most)."
+    },
+    {
+      "node": "tests/test_mcp_config.py::test_multi_client_force_close",
+      "reason": "Carries its own 15 s timeout mark, which --timeout does not change. At --timeout=30 it timed out in 3 of 3 runs at load 5-9 in the experiment and 1 of 10 in the gate at load 5-8, so it depends on the machine's load. Carried from the fastmcp-v2 set on 2026-11-10 (checkpoint review): the measured runs put four agents and a verifier on the box, a higher load than this set's gate saw (3.3 at most)."
+    }
+  ],
   "verifier_departures": [
     {
       "from": "--timeout=5, in reviews/benchmark-repos-v3-review.md and upstream's CI",
