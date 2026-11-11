@@ -9,6 +9,7 @@ import configparser
 import fnmatch
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -65,7 +66,7 @@ def _differing(trunk, cand, test_paths):
     return {r for r in rels if testdiff.read(trunk, r) != testdiff.read(cand, r)}
 
 
-def composed(trunk, cand, test_paths, a_run, on_cand, c_files, differing):
+def composed(trunk, cand, test_paths, a_run, on_cand, c_files, differing, unrun=()):
     """The full-suite result of the candidate's tree, composed from tree A and tree C, or (None, why).
 
     Tree A ran the candidate's source with trunk's test files; tree C ran the candidate's own versions of every test
@@ -76,10 +77,10 @@ def composed(trunk, cand, test_paths, a_run, on_cand, c_files, differing):
         return None, "candidate run did not finish"
     if c_files and not on_cand.finished:
         return None, "candidate's new tests did not finish"
-    other = sorted(differing - set(c_files))
+    other = sorted(differing - set(c_files) - set(unrun))  # unrun: files the project's selection leaves out of every run
     if other:
         return None, "test files differ beyond what tree C ran: " + ", ".join(other[:5])
-    shared = testdiff.imported_by_others(cand, test_paths, c_files)
+    shared = testdiff.imported_by_others(cand, test_paths, [*c_files, *unrun])
     if shared:
         return None, "another test file imports a changed one, so tree A's results for it are not the candidate's: " + ", ".join(shared[:5])
     replaced = set(c_files)
@@ -136,6 +137,28 @@ def collected_keys(keys, run, full, patterns):
         elif not (full or any(i.startswith(f + "::") for i in run.outcomes)):
             out.append(k)
     return out
+
+
+def selection_ignores(spec):
+    """Whether a repo-relative file is one the project's own options keep out of a run (--ignore, --ignore-glob in
+    PYTEST_ADDOPTS or pytest_args). pytest applies them while it walks directories and never to a file named on the
+    command line, so a run of named files would run what every full run leaves out: its tests would enter the next
+    baseline and no later full run could pass them (run-breakers review, 2026-11-11)."""
+    wd, paths, globs = spec.get("workdir", "."), [], []
+    args = shlex.split((spec.get("env") or {}).get("PYTEST_ADDOPTS", "")) + [str(x) for x in spec.get("pytest_args", [])]
+    for i, x in enumerate(args):
+        for opt, into in (("--ignore-glob", globs), ("--ignore", paths)):
+            v = x[len(opt) + 1:] if x.startswith(opt + "=") else args[i + 1] if x == opt and i + 1 < len(args) else None
+            if v:
+                into.append(os.path.normpath(os.path.join(wd, v)))
+                break
+
+    def ignored(rel):
+        parts = rel.split("/")
+        tops = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]  # the file and every directory above it
+        return any(t in paths or any(fnmatch.fnmatch(t, g) for g in globs) for t in tops)
+
+    return ignored
 
 
 def timed(fn, *a):
@@ -216,18 +239,18 @@ def check(a, spec, deadline, work, out):
     timings["tree_a_seconds"] = round(sum(r["seconds"] for r in runs if r["run"] == "A"), 2)
     versions = versions or {"python": a_run.python, "pytest": a_run.pytest}
 
-    empty = type(a_run)()
+    empty, ignored = type(a_run)(), selection_ignores(spec)
     status = {**{k: "changed" for k in analysis["changed"]}, **{k: "new" for k in analysis["new"]}}
     c_files, on_cand = [], a_run
     if not single:
         c_files = sorted(r for r in differing if r.endswith(".py") and testdiff.under(r, tp) and os.path.basename(r) not in ("conftest.py", "__init__.py")
-                         and testdiff.read(a.cand, r) is not None)
+                         and testdiff.read(a.cand, r) is not None and not ignored(r))
         on_cand = empty
         if c_files:
             log("tree C: the candidate's own versions of", len(c_files), "changed test file(s)")
             on_cand = run("C", "candidate", lambda d: trees.tree_c(a.cand, d), c_files)
             timings["fail_to_pass_candidate_seconds"] = on_cand.seconds
-    keys = collected_keys(list(status), on_cand, single, python_files(spec))
+    keys = [k for k in collected_keys(list(status), on_cand, single, python_files(spec)) if not ignored(k.split("::")[0])]
     dropped = set(status) - set(keys)
     status = {k: status[k] for k in keys}
     files = sorted({k.split("::")[0] for k in keys})
@@ -256,7 +279,7 @@ def check(a, spec, deadline, work, out):
     if single:
         nxt, why = ({**baseline_doc(a_run), "source": "landed_candidate"}, None) if a_run.outcomes else (None, "candidate run reported nothing")
     else:
-        nxt, why = composed(a.trunk, a.cand, tp, a_run, on_cand, c_files, differing)
+        nxt, why = composed(a.trunk, a.cand, tp, a_run, on_cand, c_files, differing, [r for r in differing if r.endswith(".py") and ignored(r)])
     if nxt is None and differing:  # a test file differs and nothing says which passing tests it keeps (finding 1)
         asked = any(f["level"] == "needs_human" for f in flags)  # a person looks anyway: then it is information for them
         flags.append({"rule": "baseline_not_composed", "level": "info" if asked else "needs_human", "file": sorted(differing)[0],

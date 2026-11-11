@@ -134,7 +134,10 @@ def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried
                                      "person approves; for a feature or a fix, add a test that fails without the change"})
     bad_new = [r["test"] for r in f2p if r["status"] == "new" and not r["passes_on_candidate"]]
     if bad_new:
-        fail.append({"code": "new_test_fails_on_candidate", "message": "new test does not pass on the candidate", "tests": bad_new})
+        # say when the outcome is a skip or an xfail: the agent's own run showed green, so "does not pass" alone names nothing to fix
+        idle = sorted({o for r in f2p if r["test"] in bad_new for o in (r.get("candidate") or {}).values() if o in ("skipped", "xfailed")})
+        note = f" ({' and '.join(idle)} here: a new test has to run and pass in this environment, so drop the skip or xfail condition or leave the test out)" if idle else ""
+        fail.append({"code": "new_test_fails_on_candidate", "message": "new test does not pass on the candidate" + note, "tests": bad_new})
     if vacuous:
         fail.append({"code": "vacuous_test", "message": "new test only checks existence or asserts nothing",
                      "tests": [f"{v['file']}:{v['line']} {v['test']} ({v['rule']})" for v in vacuous]})

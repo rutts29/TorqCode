@@ -271,3 +271,34 @@ def test_only_guards_still_fail_when_a_declared_check_asks_for_a_failing_test(en
     _, res = env({"tests/test_guard.py": GUARD},
                  spec={"declared_checks": [{"node_id": "tests/test_guard.py::test_add_still_works", "kind": "establish"}]})
     assert res["verdict"] == "fail" and codes(res) == ["new_test_passes_on_trunk", "declared_check_unsatisfied"]
+
+
+def _host(extra):
+    return {"env": {"PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **extra}}
+
+
+def test_a_file_the_projects_selection_ignores_is_not_run_by_name_and_stays_out_of_the_baseline(env):
+    """pytest applies --ignore and --ignore-glob while it walks directories, never to a file named on the command line.
+    A candidate that changes an existing test (so its changed files run by name) and also adds tests to an ignored file
+    used to put that file's tests into the next baseline, where no later full run could pass them (run-breakers review)."""
+    files = {"pkg/__init__.py": "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n",
+             "tests/test_pkg.py": "from pkg import add, mul\n\ndef test_add():\n    assert add(1, 2) == 3\n    assert mul(2, 2) == 4\n\n"
+                                  "def test_zero():\n    assert add(0, 0) == 0\n",
+             "tests/ignored/test_ign.py": "def test_broken_here():\n    assert False, 'this file needs what the verifier does not have'\n",
+             "tests/tools/test_other.py": "def test_also_ignored():\n    assert False\n"}
+    for opts in ("--ignore=tests/ignored '--ignore-glob=tests/tools/test_[!ad]*'", "--ignore tests/ignored --ignore-glob tests/tools/test_o*"):
+        _, res = env(files, spec=_host({"PYTEST_ADDOPTS": opts}))
+        assert res["evidence"]["run_plan"]["single_run"] is False
+        assert (res["verdict"], codes(res)) == ("pass", []), res["reasons"]
+        assert sorted(res["next_baseline"]["outcomes"]) == ["tests/test_pkg.py::test_add", "tests/test_pkg.py::test_zero"]
+        assert {"tests/ignored/test_ign.py::test_broken_here", "tests/tools/test_other.py::test_also_ignored"} <= set(res["evidence"]["not_tests"])
+    _, res = env(files, spec=_host({}))  # control: without the options both files are tests, and they fail
+    assert res["verdict"] == "fail" and "new_test_fails_on_candidate" in codes(res)
+
+
+def test_a_new_test_skipped_here_is_rejected_with_the_outcome_named(env):
+    _, res = env({"pkg/__init__.py": "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n",
+                  "tests/test_mul.py": "import sys\nimport pytest\nfrom pkg import mul\n\ndef test_mul():\n    assert mul(2, 3) == 6\n\n"
+                                       "@pytest.mark.skipif(sys.platform != 'win32', reason='windows paths')\ndef test_mul_windows():\n    assert mul(2, 3) == 6\n"})
+    assert res["verdict"] == "fail" and codes(res) == ["new_test_fails_on_candidate"]
+    assert "skipped here" in res["reasons"][0]["message"] and res["reasons"][0]["tests"] == ["tests/test_mul.py::test_mul_windows"]

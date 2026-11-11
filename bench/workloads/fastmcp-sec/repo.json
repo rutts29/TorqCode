@@ -39,6 +39,10 @@
     {
       "node": "tests/test_mcp_config.py::test_multi_client_force_close",
       "reason": "Carries its own 15 s timeout mark, which --timeout does not change. At --timeout=30 it timed out in 3 of 3 runs at load 5-9 in the experiment and 1 of 10 in the gate at load 5-8, so it depends on the machine's load. Carried from the fastmcp-v2 set on 2026-11-10 (checkpoint review): the measured runs put four agents and a verifier on the box, a higher load than this set's gate saw (3.3 at most)."
+    },
+    {
+      "node": "tests/client/client/test_timeout.py::TestTimeout::test_timeout_tool_call_overrides_client_timeout_even_if_lower",
+      "reason": "Opens a client with a 0.1 s timeout and needs tools/list answered inside it. In the real two-agent S3 smoke of 2026-11-11 it timed out twice in a row in fleet's verifier (2 CPUs, agents working beside it) on a change that does not touch it, and that change was rejected; the next candidate passed it. It measures the box. The file's other tests expect a timeout, so load cannot fail them. Deselected in every arm and in scoring (protocol A14)."
     }
   ],
   "verifier_departures": [

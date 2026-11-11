@@ -1,0 +1,41 @@
+# The first attempt at the measured run, stopped (2026-11-11, tag bench-freeze-0.1.0, tree ecf37ff)
+2026-11-11 09:46:34 START tree ecf37ff tag bench-freeze-0.1.0
+2026-11-11 10:27:31 pydantic-ai-long S2 r1: done rc=0; - Hidden tests: 4/5 tasks pass (80%); landed: 5/5
+2026-11-11 11:42:04 STOPPED by the coordinator: pydantic-ai-long S3 r1 had every landing after the first answered verifier_error (checker cannot copy a candidate with symlinks over the kept baseline tree)
+
+## pydantic-ai-long S3 r1, the harness's lines
+10:53:39 agent-3 run-timeout: not landed: verifier_error []
+11:05:22 agent-1 artifact-scanner: not landed: verifier_error []
+11:10:45 agent-3 run-timeout: not landed: verifier_error []
+11:16:11 agent-1 artifact-scanner: not landed: verifier_error []
+11:21:30 agent-3 run-timeout: not landed: verifier_error []
+11:26:48 agent-1 artifact-scanner: not landed: verifier_error []
+11:32:09 agent-3 run-timeout: not landed: verifier_error []
+11:32:17 agent-3 run-timeout: not landed: no_landing 
+11:37:28 agent-1 artifact-scanner: not landed: verifier_error []
+11:37:36 agent-1 artifact-scanner: not landed: no_landing 
+
+## fleetd on the first of the eleven failed verifications
+time=2026-11-11T10:42:36.160Z level=WARN msg="verifier container failed: its output is not read" name=fleet-verify-f1debc2b3486-J1-1 err="exit status 2" stdout_tail="{\"schema_version\": 1, \"mode\": \"check\", \"nonce\": \"a88c09caa774b4ca47edf922ba8798628a14ccdb465515bcdf2266fd9fda9353\", \"job\": \"J1\", \"attempt\": 1, \"verdict\": \"error\", \"reasons\": [{\"code\": \"bad_input\", \"message\": \"[('/cand/tests/CLAUDE.md', '/work/v-lqsowcez/B/tests/CLAUDE.md', \\\"[Errno 17] File exists: 'AGENTS.md' -> '/work/v-lqsowcez/B/tests/CLAUDE.md'\\\"), ('/cand/tests/benchmarks/CLAUDE.md', '/work/v-lqsowcez/B/tests/benchmarks/CLAUDE.md', \\\"[Errno 17] File exists: 'AGENTS.md' -> '/work/v-lqsowce
+
+# Two real S3 smokes after the fix (ebfc682), two agents on two tasks each, data discarded
+== smoke2-pai
+12:01:02 agent-1 approval-reviewer: landed 8c26deff05
+12:15:36 agent-2 detect-loops: landed 7ec2c67956
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 64.58 s (configured wait 60.0 s), 247.29 s blocked in lease calls, 1208.56 s blocked in landing calls (longest 497.63 s); ticket queue, informational: longest 393.15 s, 519.96 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 1; naming a test 1, naming files only 0, naming nothing 0; verification attempts per landing 1.5, full-suite runs per attempt 1.333, per landing 2.0 (4 runs, 1 of them baselines); protocol turns per task 7.0 (max 12); conflicts 0, broken-trunk events 0, regressions 0
+| approval-reviewer | agent-1 | landed | pass | 0 | - | 1.65M | 500.5k | $0.77 | 27 | 757.53 | 95.38 | Bash:24 mcp__fleet__lease_acquire:1 mcp__fleet__land_submit:1 | clean |
+| detect-loops | agent-2 | landed | pass | 0 | verification_failed | 5.57M | 743.6k | $1.58 | 56 | 1630.83 | 291.77 | Bash:43 mcp__fleet__lease_acquire:3 mcp__fleet__lease_extend:3 mcp__fleet__lease_drop:2 mcp__fleet__land_submit:2 mcp__fleet__lease_wait:1 mcp__fleet__workspace_sync:1 | clean |
+  rejected J2 a rerun cannot change this, so it was not retried: pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate; vacuous_test: new test only checks existence or asserts nothing | ['tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered', 'tests/harness/detect_loops/test_detect_loops.py:139 tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_none_thresholds_skip_validation (no_assertion)']
+== smoke2-sec
+12:33:10 agent-1 client-schema-eval: landed 8452a53e1a
+13:00:52 agent-2 hashed-tool-visibility: landed 66b60f95b4
+- Hidden tests: 1/2 tasks pass (50%); landed: 2/2
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 0.0 s (configured wait 60.0 s), 0 s blocked in lease calls, 2089.8 s blocked in landing calls (longest 520.08 s); ticket queue, informational: longest 0.0 s, 0 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 3; naming a test 3, naming files only 0, naming nothing 0; verification attempts per landing 4.0, full-suite runs per attempt 1.125, per landing 4.5 (9 runs, 1 of them baselines); protocol turns per task 3.5 (max 5); conflicts 0, broken-trunk events 0, regressions 0
+| client-schema-eval | agent-1 | landed | FAIL | 0 | - | 325.9k | 110.2k | $0.17 | 15 | 508.53 | 49.3 | Bash:12 mcp__fleet__lease_acquire:1 mcp__fleet__land_submit:1 | - |
+| hashed-tool-visibility | agent-2 | landed | pass | 0 | verification_failed,verification_failed,verification_failed | 1.22M | 136.9k | $0.42 | 29 | 2170.36 | 672.35 | Bash:23 mcp__fleet__land_submit:4 mcp__fleet__lease_acquire:1 | - |
+  rejected J2 failed verification 2 times: pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate | ['tests/test_fastmcp_app.py::TestCallToolAppRouting::test_two_apps_same_tool_name_routed_by_address']
+  rejected J3 failed verification 2 times: new_test_fails_on_candidate: new test does not pass on the candidate | ['tests/server/providers/test_hashed_tool_visibility.py::test_session_disable_hides_hashed_call']
+  rejected J4 failed verification 2 times: pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate | ['tests/client/client/test_timeout.py::TestTimeout::test_timeout_tool_call_overrides_client_timeout_even_if_lower']
