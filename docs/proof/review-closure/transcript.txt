@@ -1,23 +1,29 @@
 
 == machine and tree
-2026-11-10T12:57:58Z
+2026-11-11T08:36:15Z
 7.0.0-42-generic
 4
                total        used        free      shared  buff/cache   available
-Mem:            7746        2275         843         113        5049        5470
-Swap:           4095        1417        2678
-1.27 1.09 1.44 1/413 956843
-HEAD 982b520d8f00781ac7650f4192eacea65415da11
-    M docs/proof/export/transcript.txt
+Mem:            7746        1868         936           7        5256        5877
+Swap:           4095        1657        2438
+0.98 1.09 1.14 1/400 2167631
+HEAD 573e50e3a5a18a620aae62486b45ae6f414c97e5
+    M docs/proof/core-review/transcript.txt
+    M docs/proof/lane-review/transcript.txt
+    M docs/proof/lease-merge/transcript.txt
     M docs/proof/m2-transcript.txt
+    M docs/proof/pre-freeze-fixes/transcript.txt
     M docs/proof/review-closure/transcript.txt
-    M docs/proof/schema-upgrade/transcript.txt
+    M docs/proof/surface-review/transcript.txt
+    M docs/proof/ticket-wait/calls.jsonl
+    M docs/proof/ticket-wait/events.json
+    M docs/proof/ticket-wait/transcript.txt
 go version go1.27.3 linux/amd64
 git version 2.53.0
 
 == build fleetd and fleet from this tree into the sandbox
-17553b67fa234f9fe6879aeb555d9e49e07424322c35d980418ff76ad466915c  bin/fleetd
-e95d8db0c33a713a18fa1bec39476a514824719403537c4f71b319d0feee05af  bin/fleet
+c10dd0038c0fcab44b0c9a26806207b86ae71fd0004fd5359c32c81fdc935012  bin/fleetd
+060388e94254c7cb9cfa45a532a414603a50523e9cf76195394d1ac7801621ac  bin/fleet
 
 == A/F2,F3 token-less calls, human-only actions, human_approved (evict: no route, E4/0.0.3, not provable)
    before (v0.0.1): approve WITH bob's token: {"error":"this needs a human: call it without FLEET_TOKEN"}; approve with NO token: {"id":"J4","state":"landing","approved":true} ... {"type":"job_landing","actor":"human"}
@@ -50,7 +56,7 @@ e95d8db0c33a713a18fa1bec39476a514824719403537c4f71b319d0feee05af  bin/fleet
    ok: queue resume with the human token
    ok: approve with the human token (200)
    ok: J1 landed after the human's approval
-   ok: trunk moved to the job's commit (4c3d0b93055c68dff27596ff43a42acf3ec44835)
+   ok: trunk moved to the job's commit (fd29148be6dbab6ac44238fd8d446ca55c3dab33)
    ok: the log's job_landing for J1 is actor human, approved
    ok: '**' with the human token as X-Fleet-Human is granted to bob
    ok: stand-in for eviction (not the eviction proof): al cannot release bob's lease (HTTP 409)
@@ -71,18 +77,18 @@ e95d8db0c33a713a18fa1bec39476a514824719403537c4f71b319d0feee05af  bin/fleet
 
 == B1 push between check and rebase
    before (v0.0.1): TestReviewExternalPushBetweenCheckAndRebaseIsAbsorbedBug: after the landing, parent(tip) == foreign and the log has no external-move event (unit only; the window is milliseconds)
-   ok: trunk is still at the logged tip (6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db)
-   shim: pushed 1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8 to trunk during: git rev-list --min-parents=2 6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db..940681f4842f1d518719c7794f8efeef7833e899
-   queue: {"paused":false,"trunk":"6e0ad089e2","trunk_moved":"{\"expected\":\"6e0ad089e2d555f9c2e59be0dfe6486e3ec8b1db\",\"observed\":\"1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8\"}"}
+   ok: trunk is still at the logged tip (7e6fe0d6f52bd5dbd0e1e3b548a76349c3bd3dad)
+   shim: pushed f1b24e1fe0048d17b650bf4443f4a8a43662968a to trunk during: git rev-list --min-parents=2 7e6fe0d6f52bd5dbd0e1e3b548a76349c3bd3dad..3ab855b89a0b9b3210dc43015e8451a7cb7b2037
+   queue: {"paused":false,"trunk":"7e6fe0d6f5","trunk_moved":"{\"expected\":\"7e6fe0d6f52bd5dbd0e1e3b548a76349c3bd3dad\",\"observed\":\"f1b24e1fe0048d17b650bf4443f4a8a43662968a\"}"}
    ok: the lane holds on the external move, on record (expected the logged tip, observed the foreign one)
    ok: the log has job_checked for J1, then trunk_moved_externally (the push came after the check)
-   ok: trunk's tip is the foreign commit (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
+   ok: trunk's tip is the foreign commit (f1b24e1fe0048d17b650bf4443f4a8a43662968a)
    ok: J1 has not landed; it was rebased onto the foreign tip
-   ok: nothing landed while the lane holds: tip unchanged (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
+   ok: nothing landed while the lane holds: tip unchanged (f1b24e1fe0048d17b650bf4443f4a8a43662968a)
    ok: no job_landed in the log (0)
    ok: the human resumes, accepting trunk
    ok: J1 landed with old == the foreign commit
-   ok: the landed commit's parent is the foreign commit (1bc3efff4d52ca8bb00e5b2089b7140f3560e7e8)
+   ok: the landed commit's parent is the foreign commit (f1b24e1fe0048d17b650bf4443f4a8a43662968a)
    ok: trunk has both changes (b.py) (b = "pushed behind fleetd")
    ok: trunk has both changes (a.py) (a = 2)
    ok: the log's landed chain holds: each job_landing.old is the trunk the log recorded before it
@@ -90,11 +96,11 @@ e95d8db0c33a713a18fa1bec39476a514824719403537c4f71b319d0feee05af  bin/fleet
 
 == B2 kill -9 between update-ref and job_landed
    before (v0.0.1): {"state":"rejected","reason":"trunk_moved_externally"}, then: yet its commit 5da7a1b1... is in trunk's history, and trunk_digest has no entry for it
-   shim: ran git update-ref refs/heads/main 07915595ba01d353a6dc9c5ac2d8b8dc7e2964b6 ec5f16c95898a50805da1b0796326453bd097435 (exit 0), then kill -9 fleetd pid 957955
-   ok: fleetd died by kill -9 right after its own update-ref: trunk at 07915595ba
+   shim: ran git update-ref refs/heads/main 006ef18e5a7777f000f03394ef7fd3223af4ff53 5d4db74f0f168cfb61db11132ca0769ab43e4250 (exit 0), then kill -9 fleetd pid 2168750
+   ok: fleetd died by kill -9 right after its own update-ref: trunk at 006ef18e5a
    ok: the log has no job_landed (read the db directly) (0)
    ok: a human pushed on top before fleetd restarts
-   job after restart: {"state":"landed","reason":null,"new":"07915595ba"}
+   job after restart: {"state":"landed","reason":null,"new":"006ef18e5a"}
    ok: J1 is recorded as landed, not rejected
    ok: its commit is in trunk's history
    ok: exactly one job_landed for J1 (1)

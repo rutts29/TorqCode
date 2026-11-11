@@ -4,34 +4,34 @@
    ok: fleet init writes lease_wait 1m0s and ticket_wait 10m0s (this proof sets 5s and 40s)
    ok: agents a and b registered, each with its own workspace
    ok: the MCP entry fleet agent setup wrote has timeout 1200000 ms (20 min): above the 15 min ticket_wait limit
-   fleetd up (pid 1712888)
+   fleetd up (pid 2155836)
    ok: status shows lease_wait 5s and ticket_wait 40s (lease TTL 20s)
 
 == a. b's first lease_acquire on a path a holds: queued with a ticket after the short wait, not more
-   [a] lease_acquire {"goal": "a holds the hub", "paths": ["rich/console.py"]} -> 0.02s: Lease L1 held. Edit inside it, commit, then land_submit.
+   [a] lease_acquire {"goal": "a holds the hub", "paths": ["rich/console.py"]} -> 0.05s: Lease L1 held. Edit inside it, commit, then land_submit.
    ok: a holds rich/console.py
-   [b] lease_acquire {"goal": "b wants the hub", "paths": ["rich/console.py"]} -> 5.08s (error): You hold ticket 1 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T00:08:29Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
+   [b] lease_acquire {"goal": "b wants the hub", "paths": ["rich/console.py"]} -> 5.17s (error): You hold ticket 1 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T08:30:10Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
    ok: b is queued with a ticket at position 1, the holder named
-   ok: after about lease_wait: 5.08 s, window 4.5-8 s
+   ok: after about lease_wait: 5.17 s, window 4.5-8 s
    ok: the denial says one lease_wait call waits up to 40s (taken from fleetd)
 
 == b. one lease_wait returns the grant within a second of a's release, 12 s later
-   [b] lease_wait {"ticket": 1} -> 12.09s: Lease L2 held. Edit inside it, commit, then land_submit.
-   [a] lease_release {"lease_id": "L1"} -> 0.17s: Released L1.
+   [a] lease_release {"lease_id": "L1"} -> 0.11s: Released L1.
    ok: a released after 12 s
+   [b] lease_wait {"ticket": 1} -> 12.17s: Lease L2 held. Edit inside it, commit, then land_submit.
    ok: b's lease_wait returned the grant
-   ok: the grant came -0.08 s after the release (within 1 s), and the call lasted 12.1 s
+   ok: the grant came +0.06 s after the release (within 1 s), and the call lasted 12.2 s
    ok: in ONE call: b's calls were lease_acquire, lease_wait
    [b] lease_release {"lease_id": "L2"} -> 0.01s: Released L2.
    ok: b released its grant
 
 == c+e. a holds and keeps working; one lease_wait blocks until ticket_wait (40 s), two lease TTLs, and the ticket stays live
-   [a] lease_acquire {"goal": "a holds the hub again", "paths": ["rich/console.py"]} -> 0.04s: Lease L3 held. Edit inside it, commit, then land_submit.
+   [a] lease_acquire {"goal": "a holds the hub again", "paths": ["rich/console.py"]} -> 0.03s: Lease L3 held. Edit inside it, commit, then land_submit.
    ok: a holds rich/console.py again
-   [b] lease_acquire {"goal": "b wants the hub", "paths": ["rich/console.py"]} -> 5.09s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T00:08:46Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
+   [b] lease_acquire {"goal": "b wants the hub", "paths": ["rich/console.py"]} -> 5.13s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T08:30:28Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
    ok: b queued again with a new ticket
-   [b] lease_wait {"ticket": 2} -> 40.09s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T00:09:26Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
-   ok: still queued at ticket_wait: 40.09 s, window 38-46 s (lease_wait is 5 s)
+   [b] lease_wait {"ticket": 2} -> 40.16s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T08:31:13Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
+   ok: still queued at ticket_wait: 40.16 s, window 38-46 s (lease_wait is 5 s)
    ok: same ticket, still position 1, still queued (not lapsed)
    ok: and it says how long the next call blocks: 40s
    ok: the board shows b's ticket live after a wait of two TTLs
@@ -46,8 +46,8 @@
    ok: and the running 15s stays
 
 == d. lease_wait asking for 900 s is capped at the reloaded ticket_wait (15 s) and told so
-   [b] lease_wait {"ticket": 2, "wait_seconds": 900} -> 15.09s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T00:09:45Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
-   ok: returned at the cap: 15.09 s, window 14-20 s
+   [b] lease_wait {"ticket": 2, "wait_seconds": 900} -> 15.19s (error): You hold ticket 2 at position 1 behind a. Expected free: a: when it lands or is released; at the latest 2026-11-11T08:31:25Z, if its holder goes quiet. Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another
+   ok: returned at the cap: 15.19 s, window 14-20 s
    ok: still queued, the cap named: wait_capped_to_seconds 15, asked 15m0s
    ok: and the next call's length is the reloaded one
 
@@ -56,12 +56,12 @@
    fleetd stopped (SIGTERM) after 0.01 s
    ok: b's call ended 0.00 s after the stop, not at the 15 s cap
    ok: it says the wait was cut, the ticket keeps its place, call lease_wait again
-   fleetd up (pid 1713712)
+   fleetd up (pid 2156385)
    ok: after the restart the board still holds b's ticket
-   [b] lease_wait {"ticket": 2} -> 3.1s: Lease L4 held. Edit inside it, commit, then land_submit.
-   [a] lease_release {"lease_id": "L3"} -> 0.15s: Released L3.
+   [a] lease_release {"lease_id": "L3"} -> 0.1s: Released L3.
    ok: a released
-   ok: the second lease_wait on ticket 2 returned the grant -0.05 s after the release
+   [b] lease_wait {"ticket": 2} -> 3.18s: Lease L4 held. Edit inside it, commit, then land_submit.
+   ok: the second lease_wait on ticket 2 returned the grant +0.07 s after the release
 
 == fleetd's own log
    ticket 2: wait_started 1, lease_renewed with it 12, wait_ended ['granted', 'granted']
