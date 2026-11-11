@@ -47,6 +47,10 @@ def tree_b(trunk, cand, dst, test_paths):
     """Trunk source with the candidate's tests (and conftests) laid over it."""
     copy(trunk, dst)
     for rel in [*test_paths, *conftests(cand)]:
+        # Trunk's copy goes first: laying a tree over one that holds the same symlink fails ("File exists"), which made
+        # every verification of a change with new tests an error on a repo with a link under its tests (pydantic-ai's
+        # tests/CLAUDE.md -> AGENTS.md, measured run of 2026-11-11). A test the candidate removed is gone here too.
+        rm(os.path.join(dst, rel))
         copy(os.path.join(cand, rel), os.path.join(dst, rel))
     return dst
 
