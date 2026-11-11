@@ -186,6 +186,9 @@ func overlayFor(t *testing.T, workdir string) {
 	if err := os.MkdirAll(filepath.Join(venv, "lib", "python3.13", "site-packages"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil { // every venv has one; the deps build copies its scripts (ebcc7b4)
+		t.Fatal(err)
+	}
 	overlay := filepath.Join(t.TempDir(), "overlay.json")
 	doc, _ := json.Marshal(map[string]any{"slug": "demo", "venv": venv, "workdir": workdir, "env": map[string]string{}, "pytest_args": []string{}})
 	if err := os.WriteFile(overlay, doc, 0o644); err != nil {

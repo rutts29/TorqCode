@@ -394,8 +394,26 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	if d.Reason != "" {
 		return append(evs, deny(d)), nil
 	}
-	d.Blockers, evs = s.conflicts(agent, add, now, evs)
-	d.Ahead = s.ahead(agent, add, 0, now) // a new request is behind every live ticket
+	// Extending a lease over what the agent already holds in another active lease of its
+	// own is a merge: those paths are behind nobody's ticket. When nothing else it asks
+	// for is contested it is granted now. Before, it queued behind tickets that were
+	// waiting on the agent itself and was refused as a deadlock: an agent with two leases
+	// could not land a commit across both. Safe because no other agent's live lease can
+	// overlap a path this agent holds, so the grant overlaps none; a ticket on that path
+	// waits on the same agent as before.
+	var own []Lease
+	want := add
+	if typ == LeaseExtended {
+		own = s.overlapping(add, func(o Lease) bool { return o.Agent == agent && o.ID != l.ID && o.Status == Active && o.Live(now) })
+		rest := slices.DeleteFunc(slices.Clone(add), func(p string) bool {
+			return slices.ContainsFunc(own, func(o Lease) bool { return within(o.Patterns(), p) })
+		})
+		if len(rest) < len(add) && len(s.blockersOf(agent, rest, now)) == 0 && len(s.ahead(agent, rest, 0, now)) == 0 {
+			want = rest
+		}
+	}
+	d.Blockers, evs = s.conflicts(agent, want, now, evs)
+	d.Ahead = s.ahead(agent, want, 0, now) // a new request is behind every live ticket
 	if len(d.Blockers) > 0 || len(d.Ahead) > 0 {
 		d.Position = len(d.Ahead) + 1
 		if wait == NoWait {
@@ -415,7 +433,18 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	}
 	l.Paths, l.NewPaths, l.Status = merged, mergedNew, Active
 	l.Epoch, l.ExpiresAt = s.Epoch+1, stamp(now.Add(s.Policy.TTL))
+	for _, o := range own { // a lease of the agent's whose every path this one now holds is absorbed: released first, so the batch ends on the grant
+		if !slices.ContainsFunc(o.Patterns(), func(p string) bool { return !within(l.Patterns(), p) }) {
+			evs = append(evs, Event{Type: LeaseReleased, Agent: agent, LeaseID: o.ID})
+		}
+	}
 	return append(evs, Event{Type: typ, Agent: agent, Lease: &l, Dropped: dropped}), nil
+}
+
+// within reports whether pattern p is one of pats or inside one of them. Two globs are
+// only compared for equality: matching one glob against another proves nothing.
+func within(pats []string, p string) bool {
+	return slices.ContainsFunc(pats, func(q string) bool { return q == p || ((!isGlob(p) || !isGlob(q)) && Covers(q, p)) })
 }
 
 // checkEdit answers the edit hook from state alone. Holders are found with
@@ -733,7 +762,8 @@ func (s *State) waitsFor(agent string, want []string, ticket uint64, now time.Ti
 // ahead lists the live tickets on paths overlapping want that are older than
 // ticket, oldest first. A request with no ticket (ticket 0) is behind every one,
 // its own agent's included: an agent queued for a path waits on that ticket and
-// cannot take the path past it with a second request.
+// cannot take the path past it with a second request. The one exception is
+// grow's merge: an extend over paths the agent already holds in another lease.
 func (s *State) ahead(agent string, want []string, ticket uint64, now time.Time) []Ticket {
 	var out []Ticket
 	for a, w := range s.Waits {

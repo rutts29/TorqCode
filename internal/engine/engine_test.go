@@ -528,3 +528,48 @@ func TestDigestWindowMatchesTheLog(t *testing.T) {
 		t.Fatalf("from 0: %d entries, want %d", len(got), n)
 	}
 }
+
+// An extend that absorbs another lease of the agent's answers with the lease that
+// survives, live, the first time and on a retry under the same key; the absorbed
+// lease is released and the other agent's ticket keeps its place, then is served
+// when the surviving lease goes (the smoke of 2026-11-11: an agent with two leases
+// was told "deadlock" and could not land across both).
+func TestExtendThatAbsorbsALeaseAnswersWithTheSurvivor(t *testing.T) {
+	ctx := context.Background()
+	e, log := openEngine(t, filepath.Join(t.TempDir(), "e.db"), time.Now)
+	defer func() { _ = log.Close() }()
+	register(t, e, "a1", "a2")
+	do := func(key string, cmd lease.Command) Result {
+		t.Helper()
+		res, err := e.Do(ctx, key, cmd, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	models := do(NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"models/base.py"}}).Lease
+	wiring := do(NewKey(), lease.Acquire{Agent: "a1", Paths: []string{"agent/agent.py"}}).Lease
+	done := goDo(e, ctx, lease.Acquire{Agent: "a2", Paths: []string{"models/base.py", "agent/agent.py"}}, time.Minute)
+	if err := e.Await(ctx, "", waitingCond("a2")); err != nil {
+		t.Fatal(err)
+	}
+	ext := lease.Extend{Agent: "a1", LeaseID: wiring.ID, Paths: []string{"models/base.py"}}
+	for _, try := range []string{"first", "retry"} {
+		res := do("merge", ext)
+		if res.Denial != nil || res.Lease == nil || res.Lease.ID != wiring.ID || res.Lease.Status != lease.Active || !res.Lease.Covers("models/base.py") || !res.Lease.Covers("agent/agent.py") {
+			t.Fatalf("%s: want %s live over both paths, got lease %+v denial %+v", try, wiring.ID, res.Lease, res.Denial)
+		}
+	}
+	e.View(func(s *State, now time.Time, _ int64) {
+		if got := s.Lease.Leases[models.ID].Status; got != lease.Released {
+			t.Errorf("absorbed lease %s is %s, want released", models.ID, got)
+		}
+		if w, ok := s.Lease.Waits["a2"]; !ok || !w.Live(now) {
+			t.Errorf("a2's ticket is gone: %+v", w)
+		}
+	})
+	do(NewKey(), lease.Release{Agent: "a1", LeaseID: wiring.ID})
+	if got := <-done; got.err != nil || got.res.Lease == nil || !got.res.Lease.Covers("models/base.py") {
+		t.Fatalf("a2 is served once the surviving lease goes: %+v %v", got.res, got.err)
+	}
+}

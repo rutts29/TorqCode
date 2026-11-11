@@ -476,3 +476,42 @@ func TestLeasesOrderByIDNumerically(t *testing.T) {
 		t.Fatalf("LiveOf order: %s", got)
 	}
 }
+
+// An agent with two leases extends one over the other's paths while another agent's
+// ticket waits on both: the smoke of 2026-11-11 (agno, refresh-tools). Before the
+// merge rule the extend queued behind that ticket, the ticket waited on this agent,
+// and the answer was "deadlock": the agent could not land a commit across its leases.
+func TestExtendOverTheAgentsOwnLeaseMergesIt(t *testing.T) {
+	s := newTestState(t, "a1", "a2")
+	models := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"models/base.py"}, NewPaths: []string{"tests/test_new.py"}}, t0)).Lease
+	wiring := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"agent/agent.py"}}, t0)).Lease
+	if ev := last(decideApply(t, s, Acquire{Agent: "a2", Paths: []string{"models/base.py", "agent/agent.py"}, Wait: StartWait}, t0)); ev.Type != WaitStarted {
+		t.Fatalf("a2 queues behind both leases: %+v", ev)
+	}
+	evs := decideApply(t, s, Extend{Agent: "a1", LeaseID: wiring.ID, Paths: []string{"models/base.py"}, NewPaths: []string{"tests/test_new.py"}, Wait: StartWait}, t0)
+	var extended, released bool
+	for _, ev := range evs {
+		extended = extended || (ev.Type == LeaseExtended && ev.Lease.ID == wiring.ID && ev.Lease.Covers("models/base.py") && ev.Lease.Covers("tests/test_new.py"))
+		released = released || (ev.Type == LeaseReleased && ev.LeaseID == models.ID)
+	}
+	if !extended || !released || s.Leases[models.ID].Status != Released {
+		t.Fatalf("want %s extended over %s's paths and %s released, got %+v", wiring.ID, models.ID, models.ID, evs)
+	}
+	if _, d := s.TicketStatus(1, t0); d == nil || d.Reason != Queued {
+		t.Fatalf("a2 keeps its place: %+v", d)
+	}
+	// a path the agent does not hold is still behind the ticket, and with it the whole request
+	if ev := last(decideApply(t, s, Extend{Agent: "a1", LeaseID: wiring.ID, Paths: []string{"other.py"}}, t0)); ev.Type != LeaseExtended {
+		t.Fatalf("a free path no ticket wants: %+v", ev)
+	}
+	decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"kept.py"}}, t0)
+	decideApply(t, s, EndWait{Agent: "a2", Reason: string(Dropped)}, t0)
+	decideApply(t, s, Acquire{Agent: "a2", Paths: []string{"kept.py", "wanted.py"}, Wait: StartWait}, t0)
+	if ev := last(decideApply(t, s, Extend{Agent: "a1", LeaseID: wiring.ID, Paths: []string{"kept.py", "wanted.py"}}, t0)); ev.Type != LeaseDenied || ev.Denial.Reason != Conflict {
+		t.Fatalf("wanted.py is behind a2's ticket, so the request is not a merge: %+v", ev)
+	}
+	// an acquire is not a merge: it names no lease to survive, so it stays behind the ticket
+	if ev := last(decideApply(t, s, Acquire{Agent: "a1", Paths: []string{"kept.py"}}, t0)); ev.Type != LeaseDenied || ev.Denial.Reason != Conflict {
+		t.Fatalf("an acquire of a held path a ticket wants: %+v", ev)
+	}
+}

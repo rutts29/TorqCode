@@ -2,6 +2,7 @@ package lease
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,8 +282,13 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 				}
 			} else if ev.Lease.Agent != cmd.Actor() {
 				t.Fatalf("%s for %s decided on behalf of %s", ev.Type, ev.Lease.Agent, cmd.Actor())
-			} else { // a request with no ticket is behind every live ticket on what it adds
+			} else { // a request with no ticket is behind every live ticket on what it adds, except what its agent already holds
 				added := minus(ev.Lease.Patterns(), s.Leases[ev.Lease.ID].Patterns())
+				for _, o := range s.Leases {
+					if _, ext := cmd.(Extend); ext && o.Agent == ev.Lease.Agent && o.ID != ev.Lease.ID && o.Status == Active && o.Live(now) {
+						added = slices.DeleteFunc(added, func(p string) bool { return within(o.Patterns(), p) })
+					}
+				}
 				for a, w := range s.Waits {
 					if a != ev.Lease.Agent && w.Live(now) && anyOverlap(w.Patterns, added) {
 						t.Fatalf("%s granted %v past %s's ticket %d on %v", ev.Lease.Agent, added, a, w.Ticket, w.Patterns)

@@ -1,0 +1,34 @@
+
+== 0. build this tree; a two-file repo; fleetd up; agents a1 and a2
+   ok: built .work/lease-merge/bin from 81c8701 plus the working tree
+   ok: fleetd up, a1 and a2 registered
+
+== 1. a1 holds two leases; a2 queues for both
+   ok: a1 acquires models/base.py and a new test file (200)
+   ok: a1 acquires agent/agent.py (200)
+   a2: {"reason":"queued","ticket":1,"position":1}
+   ok: a2's acquire of both with a wait is queued with a ticket at position 1 (409 queued 1)
+
+== 2. a1 extends L2 over L1's paths: a merge, granted at once, L1 absorbed, a2 keeps its place
+   the extend: {"lease":{"id":"L2","status":"active","paths":["agent/agent.py","models/base.py"],"new_paths":["tests/test_new.py"]},"denial":null}
+   ok: the extend is a 200 (200)
+   ok: its answer is L2, active, holding all three paths (L2 active agent/agent.py,models/base.py,tests/test_new.py)
+   ok: the board: L1 is no longer live, L2 is the only live lease of a1 (L2)
+   ok: a2's ticket is still queued at position 1, now behind L2 alone (queued 1 L2)
+   ok: the same call again under its key replays the same lease (200 true L2 active)
+   ok: and appended nothing (last event id) (9)
+
+== 3. what is not a merge stays as it was
+   ok: a1 acquires kept.py (free, no ticket wants it) (200)
+   ok: a2 drops its ticket (200)
+   ok: a2 queues again, for kept.py, wanted.py and a1's two files (409 queued)
+   ok: an extend over kept.py (a1's) and wanted.py (free, but a2's ticket wants it) is not a merge: 409 conflict (409 conflict)
+   ok: an acquire of kept.py, which a1 holds and a2's ticket wants, names no lease to survive: 409 conflict (409 conflict)
+   ok: a1 still holds L2 and L4 (L2,L4)
+
+== 4. a1 releases what it holds: a2's ticket is granted everything it asked for
+   ok: release L4 (200)
+   ok: release L2 (200)
+   ok: a2's ticket wait: 200, an active lease over all four paths (200 active agent/agent.py,kept.py,models/base.py,wanted.py)
+
+ALL 20 ASSERTIONS PASSED
