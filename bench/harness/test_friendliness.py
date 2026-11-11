@@ -223,6 +223,20 @@ class Block(unittest.TestCase):
         self.assertIsNone(friendliness.parse_duration(None))
 
 
+class CallStart(unittest.TestCase):
+    def test_a_fleet_call_issued_beside_a_slow_shell_command_is_timed_from_when_it_starts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "t.0.jsonl"
+            # one step issues a shell command and lease_wait; the shell command runs first for 120 s, the wait then takes 497 s
+            log.write_text("\n".join([
+                log_line("assistant", 0, type="tool_use", id="sh", name="Bash", input={}), use("w", "lease_wait", 0),
+                log_line("user", 120, type="tool_result", tool_use_id="sh", content="", is_error=False), result("w", 617),
+                use("x", "lease_acquire", 700), result("x", 760)]) + "\n")  # a call alone is timed as before
+            got = [(c["name"], c["t1"] - c["t0"]) for c in friendliness.session_calls(log)]
+            self.assertEqual(got, [("lease_wait", 497.0), ("lease_acquire", 60.0)])
+
+
 class Gate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -271,7 +285,7 @@ class Gate(unittest.TestCase):
         got = self.status(b)
         self.assertEqual((got["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], got["no blocked lease_wait call longer than the configured ticket_wait"]), ("PASS", "PASS"))
         self.assertNotIn("no blocked lease call longer than the configured wait", got)
-        bl["ticket_wait"]["longest_s"], bl["acquire_extend"]["longest_s"] = 700.0, 70.0
+        bl["ticket_wait"]["longest_s"], bl["acquire_extend"]["longest_s"] = 700.0, 75.0
         got = self.status(b)
         self.assertEqual((got["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], got["no blocked lease_wait call longer than the configured ticket_wait"]), ("FAIL", "FAIL"))
 

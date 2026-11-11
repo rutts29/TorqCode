@@ -68,6 +68,7 @@ def session_calls(log: Path) -> list[dict]:
     """Every fleet tool call of one session, in order: name, start, end (None if the session ended first),
     `end_at` (the log's last timestamp) and whether the result was an error. The session log carries a timestamp on each assistant and user line."""
     calls: dict[str, dict] = {}
+    order: dict[str, int] = {}  # every tool call of the session, fleet's or not, in the order it was issued
     last = None
     for raw in log.read_text(errors="replace").splitlines():
         try:
@@ -81,11 +82,20 @@ def session_calls(log: Path) -> list[dict]:
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
+            if block.get("type") == "tool_use":
+                order.setdefault(block.get("id"), len(order))
             if block.get("type") == "tool_use" and str(block.get("name", "")).startswith(FLEET_TOOL):
                 calls.setdefault(block["id"], {"name": block["name"][len(FLEET_TOOL):], "t0": _when(ev.get("timestamp")), "t1": None, "error": False})
-            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
-                c = calls[block["tool_use_id"]]
-                c["t1"], c["error"] = _when(ev.get("timestamp")), bool(block.get("is_error"))
+            elif block.get("type") == "tool_result":
+                done, at = block.get("tool_use_id"), _when(ev.get("timestamp"))
+                if done in calls:
+                    calls[done]["t1"], calls[done]["error"] = at, bool(block.get("is_error"))
+                # A session that issues several calls in one step runs them one after another: a fleet call issued after
+                # this one and still open has only now started. Without this a 2-minute shell command issued beside a
+                # lease_wait read as 2 more minutes blocked in fleet (617 s against a 600 s cap, smoke of 2026-11-11).
+                for cid, c in calls.items():
+                    if at is not None and c["t1"] is None and cid != done and order.get(done, -1) < order.get(cid, -1) and (c["t0"] is None or at > c["t0"]):
+                        c["t0"] = at
     for c in calls.values():
         c["end_at"] = last  # the last moment the log shows: where a call that never returned stopped
     return list(calls.values())

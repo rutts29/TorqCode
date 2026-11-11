@@ -46,7 +46,10 @@ RERUN_LABEL = "post-pilot S3 rerun against pilot S0/S2/S4 (amendment)"
 SETUPS = ["S0", "S2", "S4", "S3"]
 
 # The 0.1.0 gate (CLAUDE.md, Status): the agent-friendliness counts of an S3 run against these.
-WAIT_TOLERANCE_S = 5.0  # a stream duration includes hook and MCP overhead around the call: 0.8 s on lease_acquire, 2.4 s on lease_wait in the first 0.0.2 run
+WAIT_TOLERANCE_S = 10.0  # what a blocked call may take past its configured wait. Two parts: fleetd looks at the caller's workspace before it
+#   answers a lease call (the out-of-lease advice; internal/api/wscheck.go bounds one look at 5 s), and the session's own hook and MCP overhead
+#   around the call (0.8 s on lease_acquire, 2.4 s on lease_wait in the first 0.0.2 run). It was 5.0 until the fake-agent runs of 2026-11-11:
+#   one 600 s ticket wait took 605.6 s because that look ran into its 5 s limit while a suite had the box (docs/proof/freeze-checks/, protocol A13)
 MAX_SUITES_PER_ATTEMPT = 1.1  # baseline reuse: a rejected attempt is the agent's cost and the rejection lines count it
 MAX_TURNS_PER_TASK = 4        # mean MCP calls per task: lease_acquire, workspace_sync, land_submit
 
