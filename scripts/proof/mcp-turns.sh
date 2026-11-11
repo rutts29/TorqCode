@@ -79,7 +79,9 @@ ok "benchmark trunk at the pinned SHA ${BUILT:0:12}"
 export FLEET_DIR=$D
 [ "$(jq -r .lease_wait "$D/config.json")" = "1m0s" ] || fail "a fresh config must default lease_wait to 1m0s, got $(jq -r .lease_wait "$D/config.json")"
 ok "fleet init writes lease_wait 1m0s: the default wait is one minute"
-jq --arg r "$WSROOT" '.workspace_root=$r' "$D/config.json" >"$OUT/cfg.json" && cp "$OUT/cfg.json" "$D/config.json"
+[ "$(jq -r .ticket_wait "$D/config.json")" = "10m0s" ] || fail "a fresh config must default ticket_wait to 10m0s, got $(jq -r .ticket_wait "$D/config.json")"
+ok "fleet init writes ticket_wait 10m0s; this proof pins it to 1m so b's capped ticket wait ends before a lands (scripts/proof/ticket-wait.sh proves the long one)"
+jq --arg r "$WSROOT" '.workspace_root=$r | .ticket_wait="1m"' "$D/config.json" >"$OUT/cfg.json" && cp "$OUT/cfg.json" "$D/config.json"
 "$FLEETD" --dir "$D" 2>>"$WORK/fleetd.log" &
 DPID=$!
 poll "fleetd is up (pid $DPID)" 30 '.last_event_id > 0' "$FLEET" status --json

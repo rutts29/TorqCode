@@ -140,14 +140,22 @@ type Policy struct {
 	MaxPatterns int           `json:"max_patterns"`
 	HotFiles    []string      `json:"hot_files"`    // merged by rule at landing, never leased (review A11)
 	DefaultWait time.Duration `json:"default_wait"` // how long a tool call blocks on a held path unless it says otherwise (brief §4.2)
+	TicketWait  time.Duration `json:"ticket_wait"`  // how long one wait on a ticket may block (TicketCap)
 }
+
+// TicketCap is the longest one wait on a ticket blocks: TicketWait, never less than
+// DefaultWait. The first call stays short so the agent learns who holds the path and can
+// choose; an agent that then chooses to wait on its ticket waits in one long call, not one
+// per minute (each call is a model turn).
+func (p Policy) TicketCap() time.Duration { return max(p.TicketWait, p.DefaultWait) }
 
 // DefaultPolicy is the brief's defaults: 30 minute TTL, 32 patterns, CHANGELOG.md hot.
 // The wait is one minute: long enough to ride out a holder that is about to release,
 // short enough that the agent is told who holds the path and can work on something else.
 // Ten minutes (the first default) cost agents up to 5,121 s in one call in the pilot.
+// A wait on a ticket, which the agent chose after that first answer, blocks up to ten.
 func DefaultPolicy() Policy {
-	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}, DefaultWait: time.Minute}
+	return Policy{TTL: 30 * time.Minute, RenewStep: time.Minute, MaxPatterns: 32, HotFiles: []string{"CHANGELOG.md"}, DefaultWait: time.Minute, TicketWait: 10 * time.Minute}
 }
 
 // Wait is an agent's ticket: a blocked request kept in the queue for its paths

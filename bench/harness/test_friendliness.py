@@ -130,7 +130,7 @@ class Block(unittest.TestCase):
             b = friendliness.compute(run, d)
         self.assertEqual(b["blocked_lease_calls"]["longest_s"], 59.0)
         self.assertEqual(b["ticket_queue"]["longest_s"], 355.56)
-        self.assertEqual(pilot_rules.gate_lines(b, 60.0)[0][0], "PASS")
+        self.assertEqual({what: s for s, what, _ in pilot_rules.gate_lines(b, 60.0)}["no blocked lease_wait call longer than the configured ticket_wait"], "PASS")  # no ticket_wait in that run: lease_wait's 60 s
 
     def test_a_run_without_session_logs_falls_back_to_the_ticket_queue_and_says_so(self):
         b = friendliness.compute(s3_run(), None)
@@ -237,7 +237,8 @@ class Gate(unittest.TestCase):
 
     def test_the_synthetic_run_fails_what_it_should_and_passes_what_it_should(self):
         got = self.status(friendliness.compute(s3_run(), self.dir))
-        self.assertEqual(got["no blocked lease call longer than the configured wait"], "PASS")  # 600.0 against a 600 s wait
+        self.assertEqual(got["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], "PASS")  # 400.0 against a 600 s wait
+        self.assertEqual(got["no blocked lease_wait call longer than the configured ticket_wait"], "PASS")  # 3.0 against 600 s: no ticket_wait in the config, so lease_wait's
         self.assertEqual(got["zero sessions timed out after a lease wait"], "FAIL")
         self.assertEqual(got["zero rejections naming nothing"], "FAIL")
         self.assertEqual(got["full-suite runs per verification attempt <= 1.1"], "FAIL")
@@ -247,16 +248,39 @@ class Gate(unittest.TestCase):
 
     def test_a_call_past_the_configured_wait_fails_and_the_wait_can_be_given(self):
         b = friendliness.compute(s3_run(), self.dir)
-        b["blocked_lease_calls"]["longest_s"] = 900.0
+        b["blocked_lease_calls"]["acquire_extend"]["longest_s"] = 900.0
+        self.assertEqual(self.status(b)["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], "FAIL")
+        self.assertEqual(self.status(b, 900.0)["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], "PASS")
+        b = friendliness.compute(s3_run(), self.dir)
+        b["blocked_lease_calls"] = {k: v for k, v in b["blocked_lease_calls"].items() if k not in ("acquire_extend", "ticket_wait")}
+        b["blocked_lease_calls"]["longest_s"] = 900.0  # a block recorded before the split: one line, one cap
         self.assertEqual(self.status(b)["no blocked lease call longer than the configured wait"], "FAIL")
         self.assertEqual(self.status(b, 900.0)["no blocked lease call longer than the configured wait"], "PASS")
+
+    def test_lease_wait_calls_are_held_to_ticket_wait_and_acquire_calls_to_lease_wait(self):
+        # a run with the long ticket wait: lease_acquire capped at 60 s, one lease_wait call blocks up to 600 s
+        (self.dir / "fleet-repo/.fleet/config.json").write_text(json.dumps({"lease_wait": "1m0s", "ticket_wait": "10m0s"}))
+        (self.dir / "agents/agent-1/ticket.0.jsonl").write_text("\n".join([
+            use("a", "lease_acquire", 1), result("a", 61), use("b", "lease_wait", 62), result("b", 650)]) + "\n")
+        for f in ("waited-out", "slow-but-not-waiting", "ok"):
+            (self.dir / f"agents/agent-1/{f}.0.jsonl").unlink()
+        b = friendliness.compute(s3_run(), self.dir)
+        bl = b["blocked_lease_calls"]
+        self.assertEqual((bl["acquire_extend"]["longest_s"], bl["acquire_extend"]["configured_wait_s"]), (60.0, 60.0))
+        self.assertEqual((bl["ticket_wait"]["longest_s"], bl["ticket_wait"]["configured_wait_s"], bl["ticket_wait"]["calls"]), (588.0, 600.0, 1))
+        got = self.status(b)
+        self.assertEqual((got["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], got["no blocked lease_wait call longer than the configured ticket_wait"]), ("PASS", "PASS"))
+        self.assertNotIn("no blocked lease call longer than the configured wait", got)
+        bl["ticket_wait"]["longest_s"], bl["acquire_extend"]["longest_s"] = 700.0, 70.0
+        got = self.status(b)
+        self.assertEqual((got["no blocked lease_acquire or lease_extend call longer than the configured lease_wait"], got["no blocked lease_wait call longer than the configured ticket_wait"]), ("FAIL", "FAIL"))
 
     def test_a_count_that_was_not_recorded_is_unknown_not_a_pass(self):
         b = friendliness.compute(s3_run(), None)
         got = self.status(b)
         self.assertEqual(got["zero sessions timed out after a lease wait"], "UNKNOWN")
         self.assertEqual(got["full-suite runs per verification attempt <= 1.1"], "UNKNOWN")
-        self.assertEqual(got["no blocked lease call longer than the configured wait"], "UNKNOWN")
+        self.assertEqual(got["no blocked lease call longer than the configured wait"], "UNKNOWN")  # no logs: no split
 
     def test_a_clean_run_passes_every_friendliness_line(self):
         run = s3_run()

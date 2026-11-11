@@ -24,8 +24,9 @@ import (
 )
 
 // maxBlock caps a single blocking call. It stays under the 20 minute per-server
-// timeout the generated MCP config sets, so fleet answers before Claude Code gives up.
-const maxBlock = 15 * time.Minute
+// timeout the generated MCP config sets, so fleet answers before Claude Code gives up;
+// fleetd refuses a ticket_wait longer than it.
+const maxBlock = api.MaxTicketWait
 
 // Syncer brings the session's workspace up to trunk.
 type Syncer func(ctx context.Context) (workspace.SyncResult, error)
@@ -82,8 +83,8 @@ var toolDefs = []toolDef{
 			`,"checks":{"type":"array","description":"Tests landing must honour. keep: must stay passing; establish: must fail on trunk and pass with your change","items":{"type":"object","properties":{"node":{"type":"string","description":"pytest node id"},"mode":{"enum":["keep","establish"]}},"required":["node","mode"]}}`,
 		"goal")},
 	{"lease_extend", "Add paths to a lease you hold. Waits briefly if held, like lease_acquire.", schema(schemaLeaseID+","+schemaPaths, "lease_id")},
-	{"lease_wait", "Wait on the ticket a denied lease_acquire gave you: returns the grant, or where you stand.", schema(
-		`"ticket":{"type":"integer","description":"The ticket from the denial"},"wait_seconds":{"type":"integer","description":"Omit: the configured wait. 0: just look. Longer is capped to the configured wait"}`, "ticket")},
+	{"lease_wait", "Wait on the ticket a denied lease_acquire gave you: one call returns the grant when it comes, or where you stand.", schema(
+		`"ticket":{"type":"integer","description":"The ticket from the denial"},"wait_seconds":{"type":"integer","description":"Omit: the ticket wait (10 min by default). 0: just look. Longer is capped"}`, "ticket")},
 	{"lease_drop", "Give up your place in the queue when you no longer need those paths.", schema(`"ticket":{"type":"integer"}`, "ticket")},
 	{"lease_release", "Give up a lease whose work you are abandoning. Landing releases it for you.", schema(schemaLeaseID, "lease_id")},
 	{"board_intents", "Who holds which paths, and why.", schema("")},
@@ -348,12 +349,26 @@ func (s *Server) granted(ctx context.Context, res engine.Result, first bool, cut
 
 // ---- tickets ---------------------------------------------------------------
 
-// waitDuration is how long a ticket wait may block: omitted is the configured wait,
-// 0 only looks, and a longer request is capped to the configured wait like every lease call.
-func (s *Server) waitDuration(ctx context.Context, sec *int) (time.Duration, *capped) {
-	limit := s.waitCapOf(ctx)
+// ticketCap reads how long one wait on a ticket blocks (ticket_wait) from fleetd on
+// every call, so a reload is seen at once. 0 when fleetd did not say: the daemon caps
+// every request anyway.
+func (s *Server) ticketCap(ctx context.Context) time.Duration {
+	var st api.Status
+	if _, err := s.client.Call(ctx, "GET", "/v1/status", "", nil, &st); err != nil {
+		return 0
+	}
+	d, err := time.ParseDuration(st.TicketWait)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return min(d, maxBlock)
+}
+
+// waitDuration is how long a ticket wait may block: omitted is ticket_wait, 0 only
+// looks, and a longer request is capped to ticket_wait, and told so.
+func waitDuration(limit time.Duration, sec *int) (time.Duration, *capped) {
 	if limit <= 0 {
-		limit = time.Minute // not learned (fleetd did not say): the shipped default
+		limit = maxBlock // not learned: fleetd caps it to its own ticket_wait
 	}
 	switch {
 	case sec == nil:
@@ -367,6 +382,10 @@ func (s *Server) waitDuration(ctx context.Context, sec *int) (time.Duration, *ca
 	}
 	return asked, nil
 }
+
+// ticketSlack is how much longer than its wait a lease_wait call may take before it
+// gives up on fleetd: the round trips, and a short restart the client rides out.
+const ticketSlack = 30 * time.Second
 
 func ticketPath(ticket uint64, rest string) string {
 	return "/v1/leases/tickets/" + strconv.FormatUint(ticket, 10) + rest
@@ -392,11 +411,25 @@ func (s *Server) leaseWait(ctx context.Context, raw json.RawMessage) (answer, er
 	if a.Ticket == 0 {
 		return answer{}, errors.New("ticket is required: the number a denied lease_acquire gave you")
 	}
-	timeout, cut := s.waitDuration(ctx, a.Wait)
+	limit := s.ticketCap(ctx)
+	timeout, cut := waitDuration(limit, a.Wait)
 	var res engine.Result
 	path := ticketPath(a.Ticket, "/wait?timeout="+url.QueryEscape(timeout.String()))
-	if _, err := s.client.Call(ctx, "GET", path, "", nil, &res); err != nil {
-		return answer{}, ticketError(err, a.Ticket)
+	// One deadline for the whole call, whatever the client retries on the way: the
+	// session's own tool timeout is never reached.
+	cctx, cancel := context.WithTimeout(ctx, timeout+ticketSlack)
+	defer cancel()
+	if _, err := s.client.Call(cctx, "GET", path, "", nil, &res); err != nil {
+		var e *api.Error
+		switch {
+		case ctx.Err() != nil: // the caller left: nobody reads this
+			return answer{}, ctx.Err()
+		case errors.As(err, &e) && e.Status != http.StatusServiceUnavailable:
+			return answer{}, ticketError(err, a.Ticket) // fleetd answered: not yours, or a bad request
+		}
+		// fleetd stopped, restarted or did not answer in time. The ticket is in its log.
+		return answer{bad: true, next: fmt.Sprintf("This wait was cut before fleetd answered (%v). Ticket %d keeps its place in the queue: call lease_wait with it again.", err, a.Ticket),
+			data: map[string]any{"ticket": a.Ticket, "interrupted": true}}, nil
 	}
 	if res.Denial != nil {
 		out := s.denied(ctx, *res.Denial, "lease_wait")
@@ -457,7 +490,8 @@ func (s *Server) leaseRelease(ctx context.Context, raw json.RawMessage) (answer,
 }
 
 // denied turns a lease denial into data plus the one thing to do next. A blocker
-// frozen in landing has a job, which only the lane knows, so it is looked up here.
+// frozen in landing has a job, which only the lane knows, so it is looked up here, and
+// so is how long one lease_wait blocks, which a reload can change.
 func (s *Server) denied(ctx context.Context, d lease.Denial, tool string) answer {
 	var jobs map[string]string
 	for _, b := range d.Blockers {
@@ -466,7 +500,14 @@ func (s *Server) denied(ctx context.Context, d lease.Denial, tool string) answer
 			break
 		}
 	}
-	return denied(d, tool, jobs, time.Now())
+	a := denied(d, tool, jobs, time.Now())
+	if d.Reason == lease.Queued {
+		if limit := s.ticketCap(ctx); limit > 0 {
+			a.next += fmt.Sprintf(" One lease_wait call waits up to %s and returns the moment the ticket is granted.", limit)
+			a.data["lease_wait_blocks_seconds"] = int(limit.Seconds())
+		}
+	}
+	return a
 }
 
 // laneJobs maps each lease with a job in the lane to that job. An error gives an

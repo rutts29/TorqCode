@@ -24,7 +24,13 @@ type Config struct {
 	// wait_seconds: "1m" by default. A denial after it names the blockers, their goals and
 	// when each frees, so the agent works on another file or task instead of waiting.
 	// A config written before 0.0.2 says "10m0s" and keeps it until edited.
-	LeaseWait   string `json:"lease_wait"`
+	LeaseWait string `json:"lease_wait"`
+	// TicketWait is how long one wait on a ticket (lease_wait, the ticket route) blocks
+	// before it answers "still queued": "10m" by default, at least lease_wait and at most
+	// MaxTicketWait. The agent chose to wait, so it waits in one call, not one per minute.
+	// A config written before it has none, and its ticket waits keep lease_wait's cap
+	// raised to the default.
+	TicketWait  string `json:"ticket_wait"`
 	MaxPatterns int    `json:"max_patterns"`
 	// MaxLeasesPerAgent bounds one agent's live leases plus its ticket in the queue
 	// (DefaultMaxLeasesPerAgent when unset), so no agent can fill every other agent's
@@ -96,7 +102,7 @@ const ruleUnion = "union"
 // DefaultConfig mirrors lease.DefaultPolicy.
 func DefaultConfig() Config {
 	p := lease.DefaultPolicy()
-	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), MaxPatterns: p.MaxPatterns, MaxLeasesPerAgent: DefaultMaxLeasesPerAgent, HotFiles: p.HotFiles,
+	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), TicketWait: p.TicketWait.String(), MaxPatterns: p.MaxPatterns, MaxLeasesPerAgent: DefaultMaxLeasesPerAgent, HotFiles: p.HotFiles,
 		VerifierTag: "dev", VerifyCPUs: "2", VerifyMemory: "2g", VerifyPids: 1024, VerifyWorkTmpfs: "1g",
 		VerifyTimeout: "15m", TestPaths: []string{"tests"}}
 }
@@ -111,6 +117,7 @@ func LoadConfig(dir string) (Config, error) {
 	if err != nil {
 		return c, fmt.Errorf("read config: %w", err)
 	}
+	c.TicketWait = "" // absent from the file is a config from before ticket_wait, not the default
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("parse config: %w", err)
 	}
@@ -135,8 +142,21 @@ func (c Config) Policy(ttl time.Duration) (lease.Policy, error) {
 	if err != nil || wait < 0 {
 		return lease.Policy{}, fmt.Errorf("config lease_wait %q: want a duration", c.LeaseWait)
 	}
-	return lease.Policy{TTL: ttl, RenewStep: min(time.Minute, ttl/4), MaxPatterns: c.MaxPatterns, HotFiles: c.HotFiles, DefaultWait: wait}, nil
+	ticket := max(lease.DefaultPolicy().TicketWait, wait) // no ticket_wait: a config from before it
+	if c.TicketWait != "" {
+		t, err := time.ParseDuration(c.TicketWait)
+		if err != nil || t < wait || t > MaxTicketWait {
+			return lease.Policy{}, fmt.Errorf("config ticket_wait %q: want a duration from lease_wait (%s) to %s", c.TicketWait, wait, MaxTicketWait)
+		}
+		ticket = t
+	}
+	return lease.Policy{TTL: ttl, RenewStep: min(time.Minute, ttl/4), MaxPatterns: c.MaxPatterns, HotFiles: c.HotFiles, DefaultWait: wait, TicketWait: ticket}, nil
 }
+
+// MaxTicketWait is the longest ticket_wait fleetd takes: the MCP server's longest
+// blocking call, which stays under the 20 minute per-server tool timeout that
+// `fleet agent setup` writes for Claude Code, so fleet answers before the client gives up.
+const MaxTicketWait = 15 * time.Minute
 
 // Verifier is the verifier's share of the config. A relative or empty
 // verifier_dir is resolved against the directory of the fleetd binary.

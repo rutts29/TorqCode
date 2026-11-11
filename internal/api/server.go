@@ -69,7 +69,8 @@ type (
 		LiveLeases  int       `json:"live_leases"`
 		Waiting     int       `json:"waiting"`
 		LeaseTTL    string    `json:"lease_ttl"`
-		LeaseWait   string    `json:"lease_wait"` // the configured wait, which is also the longest any call may block
+		LeaseWait   string    `json:"lease_wait"`  // the longest lease_acquire or lease_extend blocks
+		TicketWait  string    `json:"ticket_wait"` // the longest one wait on a ticket blocks
 		RenewStep   string    `json:"renew_step"`
 		MaxPatterns int       `json:"max_patterns"`
 		HotFiles    []string  `json:"hot_files"`
@@ -230,8 +231,8 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A caller may shorten the wait, 0 included, never lengthen it: the configured wait
-	// is the longest any lease call blocks.
+	// A caller may shorten the wait, 0 included, never lengthen it: lease_wait is the
+	// longest an acquire or extend blocks (a wait on the ticket after it: ticket_wait).
 	s.e.View(func(st *engine.State, _ time.Time, _ int64) { wait = min(wait, st.Lease.Policy.DefaultWait) })
 	id := r.PathValue("id")
 	if action := r.PathValue("action"); action == "" || action == "extend" {
@@ -272,9 +273,10 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 }
 
 // ticketWait blocks until the caller's ticket is granted or ends, or the timeout
-// (default 10m) passes: one call, however long the holder takes. It answers 200
-// with the lease, or 409 with the ticket's denial: still queued (with its place,
-// the holders and the tickets ahead), or how it ended.
+// passes (default and cap: ticket_wait, 10m unless configured). It answers 200 with
+// the lease, or 409 with the ticket's denial: still queued (with its place, the
+// holders and the tickets ahead), or how it ended. If fleetd stops meanwhile it
+// answers 503: the ticket is in the log and keeps its place, so the call can be made again.
 func (s *server) ticketWait(w http.ResponseWriter, r *http.Request) {
 	agent, ok := s.auth(w, r, true)
 	if !ok {
@@ -282,16 +284,18 @@ func (s *server) ticketWait(w http.ResponseWriter, r *http.Request) {
 	}
 	ticket, err1 := strconv.ParseUint(r.PathValue("ticket"), 10, 64)
 	var cap time.Duration
-	s.e.View(func(st *engine.State, _ time.Time, _ int64) { cap = st.Lease.Policy.DefaultWait })
+	s.e.View(func(st *engine.State, _ time.Time, _ int64) { cap = st.Lease.Policy.TicketCap() })
 	timeout, err2 := time.ParseDuration(cmpOr(r.URL.Query().Get("timeout"), cap.String()))
 	if err := errors.Join(err1, err2); err != nil || timeout < 0 {
 		s.fail(w, r, http.StatusBadRequest, fmt.Errorf("ticket id and timeout: %w", err))
 		return
 	}
-	timeout = min(timeout, cap) // a ticket wait blocks at most the configured wait, like /v1/leases (review C/F)
+	timeout = min(timeout, cap) // a ticket wait blocks at most ticket_wait (review C/F: every blocking call is capped)
 	res, err := s.e.WaitTicket(r.Context(), agent, ticket, timeout)
 	switch {
 	case r.Context().Err() != nil:
+		// The caller left (then nobody reads this), or fleetd is stopping: say so, never an empty 200.
+		s.fail(w, r, http.StatusServiceUnavailable, fmt.Errorf("fleetd stopped while you waited (a restart or an upgrade); ticket %d is kept in the log with its place: wait on it again", ticket))
 	case err != nil:
 		s.fail(w, r, errStatus(err), err)
 	case res.Denial != nil:
@@ -407,7 +411,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		ls := es.Lease
 		p := ls.Policy
 		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
-			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
+			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), TicketWait: p.TicketCap().String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
 			DaemonRetry: s.daemonRetry().String()}
 		for a := range ls.Agents {
 			st.Agents = append(st.Agents, a)

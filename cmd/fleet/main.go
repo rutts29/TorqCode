@@ -533,8 +533,8 @@ func (c *cli) status(args []string) error {
 	}
 	var st api.Status
 	return c.call("GET", "/v1/status", nil, &st, func(p *printer) {
-		p.printf("fleetd on %s\n  events %d, epoch %d, live leases %d, waiting %d\n  agents %s\n  lease TTL %s (renew step %s), max %d patterns, hot files %s\n",
-			c.dir, st.LastEventID, st.Epoch, st.LiveLeases, st.Waiting, strings.Join(st.Agents, " "), st.LeaseTTL, st.RenewStep, st.MaxPatterns, strings.Join(st.HotFiles, " "))
+		p.printf("fleetd on %s\n  events %d, epoch %d, live leases %d, waiting %d\n  agents %s\n  lease TTL %s (renew step %s), max %d patterns, hot files %s\n  lease wait %s (acquire, extend), ticket wait %s (one lease_wait call)\n",
+			c.dir, st.LastEventID, st.Epoch, st.LiveLeases, st.Waiting, strings.Join(st.Agents, " "), st.LeaseTTL, st.RenewStep, st.MaxPatterns, strings.Join(st.HotFiles, " "), st.LeaseWait, st.TicketWait)
 	})
 }
 

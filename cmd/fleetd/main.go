@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -259,7 +260,7 @@ func (l *liveConfig) daemonRetry() time.Duration {
 	return l.retry
 }
 
-// reload applies lease_ttl, lease_wait, max_patterns (the lease policy: Apply never reads
+// reload applies lease_ttl, lease_wait, ticket_wait, max_patterns (the lease policy: Apply never reads
 // it, so the log replays the same whatever was in force), daemon_retry, log_level,
 // verify_width and verify_timeout (taken by each verification as it starts: one running
 // keeps what it started with). Everything else is reported as needing a restart and left
@@ -304,6 +305,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 		note(&rep.NeedsRestart, "lease_ttl (fleetd runs with --lease-ttl)", old.LeaseTTL, next.LeaseTTL)
 	}
 	note(&rep.Changed, "lease_wait", old.LeaseWait, next.LeaseWait)
+	note(&rep.Changed, "ticket_wait", cmp.Or(old.TicketWait, "unset"), cmp.Or(next.TicketWait, "unset"))
 	note(&rep.Changed, "max_patterns", old.MaxPatterns, next.MaxPatterns)
 	note(&rep.Changed, "max_leases_per_agent", old.MaxLeasesPerAgent, next.MaxLeasesPerAgent)
 	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
@@ -330,7 +332,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	}
 	// What needs a restart keeps its started value, also in the policy: the hot files.
 	cur := l.cfg
-	cur.LeaseTTL, cur.LeaseWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
+	cur.LeaseTTL, cur.LeaseWait, cur.TicketWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.TicketWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
 	cur.MaxLeasesPerAgent = next.MaxLeasesPerAgent
 	cur.VerifyWidth = next.VerifyWidth
 	if l.land != nil {

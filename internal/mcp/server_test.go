@@ -1308,10 +1308,11 @@ func TestLeaseWaitReturnsTheGrant(t *testing.T) {
 	}
 }
 
-// A longer request than the configured wait is capped, and the reply says so.
+// A longer request than the configured ticket wait is capped, and the reply says so; an
+// omitted wait blocks for the ticket wait, not the shorter acquire wait.
 func TestLeaseWaitIsCappedAtTheConfiguredWait(t *testing.T) {
 	p := lease.DefaultPolicy()
-	p.DefaultWait = time.Second
+	p.DefaultWait, p.TicketWait = 200*time.Millisecond, time.Second
 	r := newRigWith(t, p)
 	a1, a2 := r.session(r.agent("a1"), noSync), r.session(r.agent("a2"), noSync)
 	if _, bad := a1.call("lease_acquire", map[string]any{"goal": "hub", "paths": []string{"a.py"}}); bad {
@@ -1327,6 +1328,9 @@ func TestLeaseWaitIsCappedAtTheConfiguredWait(t *testing.T) {
 	}
 	if next := data["next"].(string); data["wait_capped_to_seconds"] != float64(1) || !strings.Contains(next, "capped at the configured 1s") {
 		t.Errorf("the reply must say the wait was capped: %v", data)
+	}
+	if next := data["next"].(string); data["lease_wait_blocks_seconds"] != float64(1) || !strings.Contains(next, "One lease_wait call waits up to 1s") {
+		t.Errorf("a still-queued reply says how long the next call blocks: %v", data)
 	}
 	start = time.Now()
 	if data, _ = a2.call("lease_wait", map[string]any{"ticket": 1}); time.Since(start) < 900*time.Millisecond || data["wait_capped_to_seconds"] != nil {

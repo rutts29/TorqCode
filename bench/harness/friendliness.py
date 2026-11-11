@@ -13,10 +13,13 @@ changes a measured quantity or an existing field; every number is read from one 
                                                      tool_use to tool_result, of what the agent's tool call experienced
   <run_dir>/fleet-repo/.fleet/verify/                slots.jsonl (`containers` per verification attempt) and
                                                      <job>-<attempt>.json (`timings`): which full-suite runs happened
-  <run_dir>/fleet-repo/.fleet/config.json            `lease_wait`: the configured wait
+  <run_dir>/fleet-repo/.fleet/config.json            `lease_wait`: the configured wait of lease_acquire and lease_extend;
+                                                     `ticket_wait`: that of lease_wait (absent before it existed, when
+                                                     lease_wait capped all three)
 
 Three different times are kept apart (version 2 of the block). A *lease call* (`lease_acquire`, `lease_extend`, `lease_wait`)
-is capped at the configured wait, and is what the gate's "no blocked call longer than the configured wait" measures. A
+is capped at its configured wait, and is what the gate's "no blocked call longer than the configured wait" measures:
+`acquire_extend` against `lease_wait`, `ticket_wait` (the lease_wait tool) against `ticket_wait`, each kept apart. A
 *landing call* (`land_submit`, `land_wait`) blocks through verification, which is the lane's work and not a lease wait. The
 *ticket queue* is fleet's own record, from `wait_started` to `wait_ended`: with tickets an agent is queued for minutes
 while each of its calls is capped, so that figure is informational and not a gate line. Before tickets (the pilot) a lease
@@ -242,10 +245,10 @@ def _protocol_turns(run: dict) -> dict:
             "per_task_max": max(sums.values()) if sums else None, "by_tool": totals, "per_task": sums}
 
 
-def _configured_wait(run_dir: Path | None) -> float | None:
+def _configured_wait(run_dir: Path | None, key: str = "lease_wait") -> float | None:
     path = run_dir / "fleet-repo" / ".fleet" / "config.json" if run_dir else None
     try:
-        return parse_duration(json.loads(path.read_text()).get("lease_wait")) if path and path.exists() else None
+        return parse_duration(json.loads(path.read_text()).get(key)) if path and path.exists() else None
     except ValueError:
         return None
 
@@ -282,8 +285,14 @@ def _blocked(fleet: dict | None, run_dir: Path | None) -> tuple[dict, dict]:
         return ({"longest_s": q["longest_s"], "total_s": q["total_s"], "calls": q["tickets"], "configured_wait_s": cfg, "from_stream": False,
                  "source": "no session logs in this run: the ticket-queue figures stand in (extras.fleet.lease_waits), which overstate a lease call when tickets queue"},
                 {"longest_s": None, "total_s": None, "calls": None, "source": "no session logs in this run: not recorded"})
+    ticket_cfg = _configured_wait(run_dir, "ticket_wait")
+    if ticket_cfg is None:
+        ticket_cfg = cfg  # a run from before ticket_wait: lease_wait capped the ticket wait too
     return ({**_stream_blocked(durations, LEASE_CALLS), "configured_wait_s": cfg, "from_stream": True,
-             "source": "session logs: mcp__fleet__lease_acquire/lease_extend/lease_wait, tool_use to tool_result, calls of 1 s or more; configured wait: fleet-repo/.fleet/config.json"},
+             "acquire_extend": {**_stream_blocked(durations, LEASE_CALLS[:2]), "configured_wait_s": cfg},
+             "ticket_wait": {**_stream_blocked(durations, LEASE_CALLS[2:]), "configured_wait_s": ticket_cfg},
+             "source": "session logs: mcp__fleet__lease_acquire/lease_extend/lease_wait, tool_use to tool_result, calls of 1 s or more; "
+                       "configured waits: fleet-repo/.fleet/config.json lease_wait (acquire, extend) and ticket_wait (lease_wait)"},
             {**_stream_blocked(durations, LANDING_CALLS),
              "source": "session logs: mcp__fleet__land_submit/land_wait, tool_use to tool_result, calls of 1 s or more (verification, not a lease wait)"})
 

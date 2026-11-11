@@ -204,8 +204,16 @@ def gate_lines(b: dict, wait_s: float | None = None) -> list[tuple[str, str, str
     def add(ok: bool | None, what: str, detail: str) -> None:
         lines.append(("UNKNOWN" if ok is None else "PASS" if ok else "FAIL", what, detail))
 
-    add(None if cfg is None else bl["longest_s"] <= cfg + WAIT_TOLERANCE_S, "no blocked lease call longer than the configured wait",
-        f"longest {bl['longest_s']} s against {cfg if cfg is not None else 'unknown'} s (+{WAIT_TOLERANCE_S:g} s clock tolerance); {bl['total_s']} s blocked in all, {bl['calls']} calls")
+    ae, tw = bl.get("acquire_extend"), bl.get("ticket_wait")
+    if ae is None or tw is None:  # a block from before the split: every lease call had one cap
+        add(None if cfg is None else bl["longest_s"] <= cfg + WAIT_TOLERANCE_S, "no blocked lease call longer than the configured wait",
+            f"longest {bl['longest_s']} s against {cfg if cfg is not None else 'unknown'} s (+{WAIT_TOLERANCE_S:g} s clock tolerance); {bl['total_s']} s blocked in all, {bl['calls']} calls")
+    else:  # lease_acquire/lease_extend against lease_wait; the lease_wait tool against ticket_wait (lease_wait's when unset)
+        tcfg = cfg if tw["configured_wait_s"] is None else tw["configured_wait_s"]
+        for part, limit, what in ((ae, cfg, "no blocked lease_acquire or lease_extend call longer than the configured lease_wait"),
+                                  (tw, tcfg, "no blocked lease_wait call longer than the configured ticket_wait")):
+            add(None if limit is None else part["longest_s"] <= limit + WAIT_TOLERANCE_S, what,
+                f"longest {part['longest_s']} s against {limit if limit is not None else 'unknown'} s (+{WAIT_TOLERANCE_S:g} s clock tolerance); {part['total_s']} s blocked in all, {part['calls']} calls")
     add(None if to["after_lease_wait"] is None else to["after_lease_wait"] == 0, "zero sessions timed out after a lease wait",
         f"{to['after_lease_wait']} ({to['blocked_at_timeout']} of them blocked on a lease call at the kill; {to['sessions_timed_out']} sessions timed out in all; tasks {to['tasks'] or '-'})")
     add(rj["naming_nothing"] == 0, "zero rejections naming nothing",
