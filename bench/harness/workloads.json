@@ -60,9 +60,9 @@
   },
   "pydantic-ai-long": {
     "leak_target": "pydantic_ai",
-    "task_timeout_s": 11300,
-    "max_turns": 250,
-    "suite_timeout_s": 475,
-    "note": "PRE-CALIBRATION GUESS, deliberately generous (2026-11-10, builder): no agent has run on this set. The tasks are long by design (merged maintainer features of 245-742 changed source lines over 5-11 files in a ~200k-line package; a lone agent is expected to need 30-90 min). Rule as for the other workloads: max(900, 2x longest agent time) + 3x the gate's median -n 2 wall (154.8 s, bench/workloads/pydantic-ai-long/gate.json) = 2x a guessed 5400 s + 464 = 11264 -> 11300 s. Turns: 250, guessed from the length. Suite timeout: 3x 154.8 s. The token-lifetime check of a run caps each task slot at 450 min, which this guess stays under. Recompute all three from an S0 calibration before any measured run."
+    "task_timeout_s": 3150,
+    "max_turns": 160,
+    "suite_timeout_s": 465,
+    "note": "Calibrated 2026-11-11 on the development box (docs/proof/calibration-pydantic-ai-long; one S0 invocation per task from a fresh trunk, protocol A12 item 4): longest agent time 1340 s, most turns 79. Rule: max(900, 2x longest) + 3x the gate's -n 2 median (154.8 s) = 3150 s; turns max(60, 2x most) = 160; suite 3x the median."
   }
 }
