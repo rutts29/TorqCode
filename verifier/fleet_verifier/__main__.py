@@ -47,8 +47,16 @@ def load_spec(path):
 
 
 def baseline_doc(run):
-    return {"outcomes": run.outcomes, "collect_errors": {k: v[:600] for k, v in run.collect_errors.items()},
-            "seconds": run.seconds, "python": run.python, "pytest": run.pytest, "finished": run.finished}
+    doc = {"outcomes": run.outcomes, "collect_errors": {k: v[:600] for k, v in run.collect_errors.items()},
+           "seconds": run.seconds, "python": run.python, "pytest": run.pytest, "finished": run.finished}
+    if run.retried:  # only when the project's retry plugin tried a test again: older documents stay byte for byte
+        doc["retried"] = retried_rows(run)
+    return doc
+
+
+def retried_rows(run):
+    """Tests the project's own retry plugin tried again, with their final outcome (the result) and the first failure."""
+    return {k: {"outcome": run.outcomes.get(k, "incomplete"), "first_failure": v[:600]} for k, v in sorted(run.retried.items())}
 
 
 def _differing(trunk, cand, test_paths):
@@ -78,6 +86,7 @@ def composed(trunk, cand, test_paths, a_run, on_cand, c_files, differing):
     keep = lambda d: {k: v for k, v in d.items() if k.split("::")[0] not in replaced}  # noqa: E731
     run = type(a_run)(outcomes={**keep(a_run.outcomes), **on_cand.outcomes},
                       collect_errors={**keep(a_run.collect_errors), **on_cand.collect_errors},
+                      retried={**keep(a_run.retried), **on_cand.retried},
                       python=a_run.python, pytest=a_run.pytest, finished=True,
                       seconds=round(a_run.seconds + on_cand.seconds, 2))
     return {**baseline_doc(run), "source": "landed_candidate"}, None
@@ -164,7 +173,7 @@ def await_handoff(path, limit):
 
 
 def check(a, spec, deadline, work, out):
-    timings, versions, runs = {}, {}, []
+    timings, versions, runs, retried = {}, {}, [], []
     tp = spec["test_paths"]
     analysis = testdiff.analyse(a.trunk, a.cand, tp, spec.get("harness_patterns"), deadline, spec.get("pythonpath", ["."]))
     base, handoff = spec.get("baseline"), spec.get("baseline_file")
@@ -178,6 +187,7 @@ def check(a, spec, deadline, work, out):
             a.iso.rm(dst, trees.rm)
             a.iso.sweep()
         runs.append({"run": name, "tree": tree, "targets": list(targets), "full": list(targets) == list(tp), "seconds": r.seconds})
+        retried.extend({"run": name, "id": k, **v} for k, v in retried_rows(r).items())
         return r
 
     def inline_baseline():
@@ -263,6 +273,8 @@ def check(a, spec, deadline, work, out):
                        "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost,
                        "test_module_shadowed": analysis["shadowed"], "runs": runs,
                        "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
+    if retried:
+        out["evidence"]["retried"] = retried
     out["timings"] = timings
     out["versions"] = versions
     out["next_baseline"] = nxt

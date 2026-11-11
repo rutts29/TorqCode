@@ -126,6 +126,15 @@ class Watchdog:
         with self.cv:
             self.cur = None
 
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_call(self, item):
+        """The limit covers a test's whole protocol, every try of a project's retry plugin included (pytest-retry and
+        pytest-rerunfailures both try again inside it). A test already interrupted fails each later try at once, so
+        its final report is the limit's failure and a retry cannot run it past the hard stop."""
+        cur = self.cur
+        if cur is not None and cur[0] == item.nodeid and cur[3] and threading.current_thread() is threading.main_thread():
+            raise PerTestTimeout(f"fleet_verifier: test exceeded {self.limit:g}s on an earlier try; not tried again")
+
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_protocol(self, item, nextitem):
         main = threading.current_thread() is threading.main_thread()

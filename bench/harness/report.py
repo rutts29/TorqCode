@@ -334,6 +334,14 @@ def secret_scan(run_dir: Path, setup) -> dict:
     git stores are skipped, except that the final trunk tree is grepped."""
     files, hits = [], 0
     secrets = setup.secrets()
+    from common import git
+    # A repository may carry token-shaped test fixtures of its own (pydantic-ai's secret-detector tests do). A string
+    # that is already in the workload's first commit, the pin, is the repository's and not a leak of this run; the
+    # run's real secrets are searched for by value below whatever they look like.
+    root = git(setup.trunk, "rev-list", "--max-parents=0", "main", check=False).stdout.split()
+    known = set()
+    if root:
+        known = set(SECRET.findall(git(setup.trunk, "grep", "-hoE", SECRET_PATTERN, root[-1], check=False).stdout.encode()))
     # cache and tmp hold fleet's dependency tree and verifier scratch: third-party code and trunk exports.
     skip = {"trunk.git", "ws", "landing", "score", "cache", "tmp", "scratch"}
     for d, dirs, names in os.walk(run_dir):
@@ -341,17 +349,18 @@ def secret_scan(run_dir: Path, setup) -> dict:
         for name in names:
             path = Path(d) / name
             data = path.read_bytes()
-            found = len(SECRET.findall(data)) + sum(data.count(s) for s in secrets)
+            found = sum(m not in known for m in SECRET.findall(data)) + sum(data.count(s) for s in secrets)
             if found:
                 hits += found
                 files.append(str(path.relative_to(run_dir)))
-                data = SECRET.sub(b"<REDACTED>", data)
+                data = SECRET.sub(lambda m: m.group(0) if m.group(0) in known else b"<REDACTED>", data)
                 for s in secrets:
                     data = data.replace(s, b"<REDACTED>")
                 path.write_bytes(data)
-    from common import git
     in_trunk: list[str] = []
-    in_trunk += git(setup.trunk, "grep", "-cE", SECRET_PATTERN, "main", check=False).stdout.strip().splitlines()
+    for line in git(setup.trunk, "grep", "-oE", SECRET_PATTERN, "main", check=False).stdout.strip().splitlines():
+        if line.rsplit(":", 1)[-1].encode() not in known:  # main:path:match
+            in_trunk.append(line.rsplit(":", 1)[0])
     for needle in (s.decode() for s in secrets):
         in_trunk += git(setup.trunk, "grep", "-c", needle, "main", check=False).stdout.strip().splitlines()
     return {"hits": hits + len(in_trunk), "files": files + in_trunk}

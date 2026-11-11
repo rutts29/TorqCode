@@ -1,0 +1,97 @@
+# fastmcp-sec at 455c911 (tree ee36603), baseline mode, fleetd's docker run line (cpus 2, memory 3g, /work 1g)
+# image fleet-verifier:retried-pre = the reporter fix only (retry outcomes accepted), the old layout (no /workspace link,
+# /deps without the venv's bin/), /deps = the fake S3 run's cache e65f58be79828621. 2026-11-11, 173.96 s.
+# Before the reporter fix this run ended at the first 'retried' line as runner_died (the fake S3 run's 24 verdicts).
+counts: failed 30, passed 7947, skipped 2, xfailed 3
+retried by pytest-retry (failed on every try): tests/test_mcp_config.py::test_multi_client_transform_with_filtering, tests/test_mcp_config.py::test_single_server_config_include_tags_filtering
+failed (all pass in the gate, 10 of 10 runs):
+  tests/cli/test_run.py::TestMCPConfig::test_run_mcp_config
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_call_tool[False]
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_call_tool[True]
+  tests/server/test_server.py::TestSettingsFromEnvironment::test_server_starts_without_auth
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_string_result
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_chaining
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_call_tool_errors_are_catchable[unknown-tool]
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_call_tool_errors_are_catchable[tool-error]
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_uncaught_call_tool_error_surfaces
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_bare_call_returns_empty
+  tests/experimental/transforms/test_code_mode.py::test_monty_provider_forwards_limits
+  tests/experimental/transforms/test_code_mode.py::test_monty_provider_forwards_inputs
+  tests/experimental/transforms/test_code_mode.py::test_monty_provider_applies_default_limits
+  tests/experimental/transforms/test_code_mode.py::test_monty_provider_explicit_none_disables_limits
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_is_error_result_raises_in_sandbox
+  tests/experimental/transforms/test_code_mode.py::test_code_mode_validation_error_names_valid_parameters
+  tests/experimental/transforms/test_code_mode.py::test_error_result_without_text_uses_generic_message[content0]
+  tests/experimental/transforms/test_code_mode.py::test_error_result_without_text_uses_generic_message[content1]
+  tests/experimental/transforms/test_code_mode.py::test_error_result_preserves_text_with_structured_content[backend exploded]
+  tests/experimental/transforms/test_code_mode.py::test_error_result_preserves_text_with_structured_content[]
+  tests/experimental/transforms/test_code_mode.py::test_mounted_validation_error_uses_public_identity
+  tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_waits_for_unawaited_callback_cleanup[False]
+  tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_waits_for_unawaited_callback_cleanup[True]
+  tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_joins_callbacks_on_cancellation[False]
+  tests/tasks/server/test_task_catalog_transforms.py::TestNestedCallsRunInForeground::test_code_mode_returns_task_tool_result
+  tests/test_mcp_config.py::test_multi_client_with_transforms
+  tests/test_mcp_config.py::test_canonical_multi_client_with_transforms
+  tests/test_mcp_config.py::test_multi_client_transform_with_filtering
+  tests/test_mcp_config.py::test_single_server_config_include_tags_filtering
+  tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_joins_callbacks_on_cancellation[True]
+
+Messages (check mode with these tests required, same image):
+== tests/cli/test_run.py::TestMCPConfig::test_run_mcp_config
+assert 0 == 1
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_call_tool[False]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_call_tool[True]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/server/test_server.py::TestSettingsFromEnvironment::test_server_starts_without_auth
+mcp.shared.exceptions.MCPError: Connection closed
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_string_result
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_execute_chaining
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_call_tool_errors_are_catchable[unknown-tool]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_call_tool_errors_are_catchable[tool-error]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_uncaught_call_tool_error_surfaces
+AssertionError: Regex pattern did not match.
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_monty_bare_call_returns_empty
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_monty_provider_forwards_limits
+AssertionError: Regex pattern did not match.
+== tests/experimental/transforms/test_code_mode.py::test_monty_provider_forwards_inputs
+IndexError: 4
+== tests/experimental/transforms/test_code_mode.py::test_monty_provider_applies_default_limits
+IndexError: 4
+== tests/experimental/transforms/test_code_mode.py::test_monty_provider_explicit_none_disables_limits
+IndexError: 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_is_error_result_raises_in_sandbox
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_code_mode_validation_error_names_valid_parameters
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_error_result_without_text_uses_generic_message[content0]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_error_result_without_text_uses_generic_message[content1]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_error_result_preserves_text_with_structured_content[backend exploded]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_error_result_preserves_text_with_structured_content[]
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_code_mode.py::test_mounted_validation_error_uses_public_identity
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_waits_for_unawaited_callback_cleanup[False]
+IndexError: 4
+== tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_waits_for_unawaited_callback_cleanup[True]
+AssertionError: Regex pattern did not match.
+== tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_joins_callbacks_on_cancellation[False]
+Failed: Timeout (>30.0s) from pytest-timeout.
+== tests/tasks/server/test_task_catalog_transforms.py::TestNestedCallsRunInForeground::test_code_mode_returns_task_tool_result
+fastmcp.exceptions.ToolError: Error calling tool 'execute': 4
+== tests/experimental/transforms/test_monty_callback_lifecycle.py::test_monty_provider_joins_callbacks_on_cancellation[True]
+IndexError(4) [single exception in ExceptionGroup]
+== tests/test_mcp_config.py::test_multi_client_transform_with_filtering (first try)
+RuntimeError: Client failed to connect: All MCP servers failed to connect
+== tests/test_mcp_config.py::test_single_server_config_include_tags_filtering (first try)
+AssertionError: assert 'add' in set()
+
+After (image fleet-verifier:retried, /deps rebuilt by the new build_deps.py), the same files: {"passed":286}, verdict pass, nothing retried

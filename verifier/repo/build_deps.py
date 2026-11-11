@@ -52,14 +52,24 @@ def editable_roots(site):
     return sorted({r for r in rel if r != "."}) + ["."]
 
 
-def venv_shell(out):
+def venv_shell(out, venv):
     """A venv whose site-packages is /deps itself. Tests start servers with sys.executable, and some clients scrub the
-    child's environment, so what the gate's venv gives them has to come from the interpreter, not from a variable."""
+    child's environment, so what the gate's venv gives them has to come from the interpreter, not from a variable.
+    Its bin/ holds the venv's own scripts and binaries, as the gate's PATH does (`uv run`): a project's code finds a
+    tool there by PATH (pydantic-monty's `monty` worker binary) or starts a console script whose #! line names the
+    gate's /opt/venv, which the image links to this shell (verifier/repo/Dockerfile)."""
     root = os.path.join(out, VENV)
     lib = os.path.join(root, "lib", "python" + IMAGE_PYTHON)
     os.makedirs(os.path.join(root, "bin"))
     os.makedirs(lib)
-    os.symlink(f"/usr/local/bin/python{IMAGE_PYTHON}", os.path.join(root, "bin", "python"))
+    src = os.path.join(venv, "bin")
+    for name in sorted(os.listdir(src)):
+        path = os.path.join(src, name)
+        if name.startswith(("python", "activate", "deactivate")) or os.path.islink(path) or not os.path.isfile(path):
+            continue  # the interpreter is linked below; activation scripts are for shells
+        shutil.copy2(path, os.path.join(root, "bin", name))
+    for name in ("python", "python3", f"python{IMAGE_PYTHON}"):
+        os.symlink(f"/usr/local/bin/python{IMAGE_PYTHON}", os.path.join(root, "bin", name))
     os.symlink("/deps", os.path.join(lib, "site-packages"))
     with open(os.path.join(root, "pyvenv.cfg"), "w") as f:
         f.write(f"home = /usr/local/bin\ninclude-system-site-packages = false\nversion = {IMAGE_PYTHON}\n")
@@ -91,7 +101,7 @@ def main(tree, out, overlay_path):
     site = sites[0]
     print(f"fleet-deps: {overlay['slug']}: copying {site}", file=sys.stderr)
     subprocess.run(["cp", "-a", f"{site}/.", out], check=True)
-    venv_shell(out)
+    venv_shell(out, overlay["venv"])
     workdir = overlay.get("workdir", ".")
     shutil.copyfile(tree_file(tree, os.path.join(workdir, "pyproject.toml")), os.path.join(out, CONFIG_NAME))
     spec = {

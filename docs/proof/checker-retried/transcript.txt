@@ -1,0 +1,63 @@
+== 2026-11-11T00:47:34Z fb3b0d6 7 changed file(s) under verifier/
+== image fleet-verifier:retried from verifier/repo/Dockerfile (the harness builds the same file as fleet-verifier:repo)
+sha256:8a9d9b8a539c444efae0d642f88c2495f6243dbb176bdc0001915fed017d2829
+/work/.fleet-workspace
+/deps/.fleet-venv
+FLEET_TREE_LINK=/work/.fleet-workspace
+
+=== part 1: a toy suite with pytest-retry 1.7.0, pytest 9.1.1
+  fleet-deps: toy-retry: copying /mnt/bench/fleet-bench/fastmcp-sec/venv/lib/python3.13/site-packages
+  fleet-deps: 12 plugins, pythonpath ['fastmcp_remote', 'fastmcp_slim', 'fastmcp_tasks', '.']
+-- baseline mode
+  baseline: 2 s wall; {"verdict":"pass","reasons":[]}
+{"outcomes":{"tests/test_toy.py::test_fails_once_then_passes":"passed","tests/test_toy.py::test_always_fails":"failed","tests/test_toy.py::test_honest":"passed"},"retried":{"tests/test_toy.py::test_always_fails":{"outcome":"failed","first_failure":"AssertionError: toy: always fails\nassert 2 == 3\n +  where 2 "},"tests/test_toy.py::test_fails_once_then_passes":{"outcome":"passed","first_failure":"AssertionError: fails on the first try only\nassert 1 > 1\n + "}}}
+  ok: a result, no runner_died
+  ok: fails-once test passed, and is listed as retried with its first failure
+  ok: always-failing test failed (retried too)
+  ok: honest test passed, not retried
+-- check mode against that baseline: the candidate adds mul() with a test, and a flaky-marked test that always fails
+  check: 4 s wall; {"verdict":"fail","reasons":[{"code":"new_test_fails_on_candidate","tests":["tests/test_mul.py::test_mul_flaky_always_fails"]}]}
+{"retried":[{"run":"A","id":"tests/test_mul.py::test_mul_flaky_always_fails","outcome":"failed"},{"run":"A","id":"tests/test_toy.py::test_always_fails","outcome":"failed"},{"run":"A","id":"tests/test_toy.py::test_fails_once_then_passes","outcome":"passed"}],"f2p":[{"test":"tests/test_mul.py::test_mul","candidate":{"tests/test_mul.py::test_mul":"passed"}},{"test":"tests/test_mul.py::test_mul_flaky_always_fails","candidate":{"tests/test_mul.py::test_mul_flaky_always_fails":"failed"}}]}
+  ok: no runner_died; fail, naming only the always-failing new test
+  ok: its message is its own failure, and it is listed as retried, failed (every try failed the same way, so the text is not repeated)
+  ok: pass-to-pass holds: the fails-once test passed in tree A, flagged as retried there
+  ok: the next baseline carries the retries
+-- check mode, the same candidate without the failing test: pass
+  check: 4 s wall; {"verdict":"pass","reasons":[]}
+  ok: pass, with the flaky trunk test retried and passed in tree A
+-- a forged line: the candidate's code writes a report with an outcome no plugin writes
+  check: 2 s wall; {"verdict":"error","reasons":[{"code":"runner_died","tests":[]}]}
+  ok: still runner_died, naming the line
+-- a forged retry: a 'retried' line for a test that never reports a final result is not a pass
+  check: 4 s wall; {"verdict":"fail","reasons":[{"code":"pass_to_pass_failed","tests":["tests/test_mul.py::test_ghost_unreported"]},{"code":"verifier_tamper","tests":["pkg/__init__.py:4 references FLEET_RESULT_FD: code that reaches into the test run decides nothing until a person looks"]}]}
+  ok: the retried-only test is incomplete, a pass-to-pass failure
+
+=== part 2: fastmcp-sec at its pin (455c911ba93a0046acd37d916960d40ec53733ed), baseline mode, fleetd's docker run line, three runs
+  fleet-deps: fastmcp-sec: copying /mnt/bench/fleet-bench/fastmcp-sec/venv/lib/python3.13/site-packages
+  fleet-deps: 12 plugins, pythonpath ['fastmcp_remote', 'fastmcp_slim', 'fastmcp_tasks', '.']
+  venv shell bin/: 43 entries, monty: 22064856 bytes
+-- run 1 (load 1.43 1.76 1.58)
+  baseline: 161 s wall; {"verdict":"pass","reasons":[]}
+{"counts":{"passed":7977,"skipped":2,"xfailed":3},"baseline_seconds":157.13,"retried":[]}
+  ok: a result: pass, finished, no runner_died
+  ok: no test failed, errored or is incomplete
+-- run 2 (load 2.57 2.07 1.72)
+  baseline: 162 s wall; {"verdict":"pass","reasons":[]}
+{"counts":{"passed":7977,"skipped":2,"xfailed":3},"baseline_seconds":158.64,"retried":[]}
+  ok: a result: pass, finished, no runner_died
+  ok: no test failed, errored or is incomplete
+-- run 3 (load 2.22 2.10 1.80)
+  baseline: 162 s wall; {"verdict":"pass","reasons":[]}
+{"counts":{"passed":7977,"skipped":2,"xfailed":3},"baseline_seconds":158.35,"retried":[]}
+  ok: a result: pass, finished, no runner_died
+  ok: no test failed, errored or is incomplete
+  ok: the three runs report the same outcome for every test
+  gate parallel-1: 7985 tests, fleet: 7982 tests; differing: 4
+    tests/resources/test_file_resources.py::TestFileResource::test_permission_error: gate skipped, fleet passed
+    tests/server/providers/openapi/test_openapi_performance.py::TestOpenAPIPerformance::test_medium_schema_performance: gate passed, fleet None
+    tests/test_mcp_config.py::test_multi_client_force_close: gate passed, fleet None
+    tests/test_mcp_config.py::test_multi_client_lifespan: gate passed, fleet None
+  ok: the only differences are the 3 quarantined tests (deselected) and test_permission_error, which the gate,
+      running as root, skips (chmod 000 does not stop root) and fleet's runner (uid 10002) runs and passes
+
+== done (all)

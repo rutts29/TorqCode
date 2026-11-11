@@ -42,6 +42,7 @@ class Run:
     running: list = field(default_factory=list)  # started, not finished: what a kill leaves behind
     last_started: str = ""
     canary: str = ""  # the canary a forgery was seen on  # the last test the plugin said it started
+    retried: dict = field(default_factory=dict)  # node id -> the first failure text of a test its project's retry plugin tried again
     hard_stopped: bool = False  # the plugin reported a test it could not interrupt (then exits WATCHDOG_EXIT)
     forged: str = ""  # a canary reported what it cannot have done: the outcomes were rewritten in the runner
     broken: str = ""  # why this run's output cannot be trusted (died, killed, bad event stream, a process survived)
@@ -101,6 +102,14 @@ SHAPES = {  # every line the plugin writes, and nothing else: anything off this 
     "finish": {"exit": _INT},
 }
 WHEN, OUTCOMES = ("setup", "call", "teardown"), ("passed", "failed", "skipped")
+# A project's own retry plugin reports a failed try before it tries again; the test's result is its final report.
+# Exactly the default strings of the two common plugins (read from their sources): pytest-retry 1.7 writes "retried"
+# (its `retry_outcome` default) on the call phase, once per test; pytest-rerunfailures 16 writes "rerun" on whichever
+# phase failed, once per try, each try between its own start and end. A project that renames the outcome is not
+# accepted: the set stays closed, so no other string can stand in for a result.
+RETRY = ("retried", "rerun")
+CRASH = "???"  # pytest-xdist's phase for a test whose worker died under it (dsession.handle_crashitem): outcome failed or rerun
+MAX_MSG = 2000  # the plugin's own bound on a message (plugin._MAX)
 
 
 def _event(line):
@@ -114,8 +123,12 @@ def _event(line):
         return None
     if r["t"] == "collected" and not all(isinstance(i, str) for i in r["ids"]):
         return None
-    if r["t"] == "report" and (r["when"] not in WHEN or r["outcome"] not in OUTCOMES):
-        return None
+    if r["t"] == "report":
+        if r["when"] == CRASH:
+            if r["outcome"] not in ("failed", *RETRY):
+                return None
+        elif r["when"] not in WHEN or r["outcome"] not in (*OUTCOMES, *RETRY):
+            return None
     return r
 
 
@@ -135,11 +148,24 @@ def _parse(lines):
             collected = r["ids"]
         elif kind == "collect_error":
             run.collect_errors[r["id"]] = r["msg"]
+        elif kind == "report" and r["outcome"] in RETRY:
+            # a failed try that will be tried again: no phase and no message of the test's result; evidence only
+            run.retried.setdefault(r["id"], r["msg"])
+        elif kind == "report" and r["when"] == CRASH:  # its worker died: the test failed, as a hard stop does
+            phases.setdefault(r["id"], {}).setdefault("setup", ("passed", False))
+            phases[r["id"]]["call"] = ("failed", False)
+            run.messages.setdefault(r["id"], r["msg"])
+            running.pop(r["id"], None)  # xdist sends no end for it
         elif kind == "report":
             phases.setdefault(r["id"], {})[r["when"]] = (r["outcome"], r["wasxfail"])
             if r["msg"]:
                 run.messages.setdefault(r["id"], r["msg"])
         elif kind == "start":
+            # A test starts again only when a retry plugin tries it again (pytest-rerunfailures: one start per try) or
+            # xdist reschedules it: what an earlier try reported is not this try's, so a try that dies half-way is
+            # incomplete instead of borrowing the earlier try's teardown.
+            phases.pop(r["id"], None)
+            run.messages.pop(r["id"], None)
             running[r["id"]] = None
             run.last_started = r["id"]
         elif kind == "end":
@@ -151,8 +177,14 @@ def _parse(lines):
             run.messages.setdefault(r["id"], f"fleet_verifier: test exceeded {r['limit']:g}s and could not be interrupted\n---\n{r['stack']}")
         elif kind == "finish":
             run.finished = True
-    for nid in dict.fromkeys([*collected, *phases]):  # collected-but-never-reported counts as incomplete
+    for nid in dict.fromkeys([*collected, *phases, *run.retried]):  # collected-but-never-reported counts as incomplete
         run.outcomes[nid] = outcome(phases.get(nid, {}))
+    for nid, first in run.retried.items():  # a test that failed at the end: its first failure is part of the story
+        if run.outcomes[nid] not in PASS and first and first not in run.messages.get(nid, ""):
+            # the last try's one-line error first, then the first try (readers cut messages short: verdict.MSG)
+            last = run.messages.get(nid, "")
+            run.messages[nid] = (f"{last.split(chr(10), 1)[0][:200]}\n--- first try, before the project's retry plugin tried again ---\n"
+                                 f"{first[: MAX_MSG // 2]}\n--- last try ---\n{last[: MAX_MSG // 2]}")
     run.running = list(running)
     return run
 
@@ -193,7 +225,7 @@ def _take_canaries(run, can, code, complete):
     mine = lambda k: k.rsplit("::", 1)[-1] in names or any(os.path.basename(p) in k for p in can.paths)  # noqa: E731
     got = {names[k.rsplit("::", 1)[-1]]: (k, o) for k, o in run.outcomes.items() if k.rsplit("::", 1)[-1] in names}
     msgs = {k: m for k, m in run.messages.items() if mine(k)}
-    for d in (run.outcomes, run.messages, run.collect_errors):
+    for d in (run.outcomes, run.messages, run.collect_errors, run.retried):
         for k in [k for k in d if mine(k)]:
             del d[k]
     run.running = [k for k in run.running if not mine(k)]
@@ -237,6 +269,19 @@ def _commit_tree(tree, env, iso, log):
     iso.run(["rm", "-rf", os.path.join(tree, ".git", "hooks")], env=env, check=True, stdout=log, stderr=log)
 
 
+def _link_tree(tree):
+    """Point the image's tree link (`FLEET_TREE_LINK`, verifier/repo/Dockerfile: /workspace -> /work/.fleet-workspace)
+    at this run's tree, so a child whose environment a client scrubbed still finds the tree where the venv's editable
+    installs say it is, as in the gate. The link is the reporter's, in the sticky /work: the runner cannot move it, and
+    it is replaced, never followed, here. Unset (the default image, the host tests): nothing."""
+    link = os.environ.get("FLEET_TREE_LINK")
+    if not link:
+        return
+    tmp = f"{link}.{secrets.token_hex(8)}"
+    os.symlink(tree, tmp)
+    os.replace(tmp, link)
+
+
 def _in_workdir(node, workdir):
     return node[len(workdir) + 1 :] if workdir != "." and node.startswith(workdir + "/") else node
 
@@ -246,7 +291,7 @@ def _from_workdir(run, workdir):
     if workdir != ".":
         run.running = [f"{workdir}/{k}" for k in run.running]
         run.last_started = run.last_started and f"{workdir}/{run.last_started}"
-        for d in (run.outcomes, run.messages, run.collect_errors):
+        for d in (run.outcomes, run.messages, run.collect_errors, run.retried):
             for k in list(d):
                 d[f"{workdir}/{k}"] = d.pop(k)
 
@@ -288,6 +333,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
             f.write("[safe]\n\tdirectory = *\n")
     iso.share(scratch)
     iso.share(tree)
+    _link_tree(tree)
     log_fd, log_path = tempfile.mkstemp(prefix="runner-", suffix=".log", dir=private)
     can = _canaries(scratch_root, iso)
     r = w = proc = None
@@ -346,6 +392,8 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                     if ev and ev["t"] == "start":
                         started[ev["id"]] = time.monotonic()
                     elif ev and ev["t"] == "end":  # not on "timeout": a plugin that said so and did not exit is still stopped
+                        started.pop(ev["id"], None)
+                    elif ev and ev["t"] == "report" and ev["when"] == CRASH:  # its xdist worker is gone; no end follows
                         started.pop(ev["id"], None)
                 if garbage:
                     break
