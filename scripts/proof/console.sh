@@ -9,6 +9,8 @@
 #   2. fleet console serves every view's data, equal to what fleet board, fleet status, fleet queue status,
 #      fleet land status and fleet events print (--json); overlaps and the files view name calc.py as shared by a and b;
 #      Needs you holds the parked job and the paused lane;
+#   2b. nothing is served without the cookie that the printed URL's key sets (401, no fleet data, fleetd not read);
+#      the key URL sets an HttpOnly SameSite=Strict cookie and redirects to /; the key never appears in the page;
 #   3. a POST (or any non-GET) is refused, as are a foreign Origin, a foreign Host and a cross-site fetch, and none of
 #      it reached fleetd (its log did not grow); unknown paths, fleetd's own route names included, are 404;
 #   4. the hostile goal comes back JSON-escaped (\u003cimg), the page is static with a strict CSP, app.js builds text
@@ -172,10 +174,36 @@ step "2. fleet console: every view's data equals what the CLI prints"
 "$BIN/fleet" console --addr 127.0.0.1:0 >"$W/console.out" 2>"$W/console.err" &
 PIDS+=($!)
 for _ in $(seq 50); do grep -q '^  http://' "$W/console.out" 2>/dev/null && break; sleep 0.1; done
-URL=$(grep -o 'http://127.0.0.1:[0-9]*/' "$W/console.out") || fail "the console printed no URL: $(cat "$W/console.out" "$W/console.err")"
-sed 's/^/   | /' "$W/console.out"
-URL=${URL%/}
+KEYURL=$(grep -o 'http://127.0.0.1:[0-9]*/?key=[0-9a-f]*' "$W/console.out") || fail "the console printed no keyed URL: $(cat "$W/console.out" "$W/console.err")"
+redact() { sed -E 's/key=[0-9a-f]+/key=<this run'"'"'s key, redacted>/g'; }
+redact <"$W/console.out" | sed 's/^/   | /'
+KEY=${KEYURL##*key=}
+[ ${#KEY} -eq 64 ] || fail "the key must be 32 random bytes in hex, got ${#KEY} characters"
+URL=${KEYURL%/?key=*}
 HOSTPORT=${URL#http://}
+
+step "2b. a login of its own: the printed URL's key, then a cookie"
+BEFORE_LOGIN=$("$BIN/fleet" status --json | jq .last_event_id)
+for p in "" api/snapshot "api/events?since=0&limit=1000" app.js fonts/inter-400.woff2 "?key=0000" "api/snapshot?key=${KEY:0:32}"; do
+	c=$(curl -s -o "$W/nocookie.txt" -w '%{http_code}' "$URL/$p")
+	[ "$c" = 401 ] || fail "GET /$p without the cookie must be 401, got $c"
+	grep -q 'calc.py\|lease' "$W/nocookie.txt" && fail "a refused request carried fleet data"
+	grep -q 'printed' "$W/nocookie.txt" || fail "the refusal must say to open the printed URL: $(cat "$W/nocookie.txt")"
+done
+ok "no cookie: 401 for the page, the data, the script and the fonts, a wrong or partial key included; the refusal says: $(head -1 "$W/nocookie.txt")"
+JAR=$W/cookies.txt
+c=$(curl -s -c "$JAR" -D "$W/login-headers.txt" -o /dev/null -w '%{http_code}' "$KEYURL")
+[ "$c" = 303 ] || fail "the key URL must redirect, got $c"
+grep -qi '^location: /\s*$' "$W/login-headers.txt" || fail "the key URL must redirect to / (the key leaves the address bar): $(grep -i location "$W/login-headers.txt")"
+grep -i '^set-cookie:' "$W/login-headers.txt" | grep -qi 'httponly' || fail "the cookie must be HttpOnly"
+grep -i '^set-cookie:' "$W/login-headers.txt" | grep -qi 'samesite=strict' || fail "the cookie must be SameSite=Strict"
+grep -qF "$KEY" "$W/login-headers.txt" "$JAR" && fail "the cookie must not carry the key itself"
+ok "the key URL: 303 to /, cookie HttpOnly and SameSite=Strict, carrying a MAC of the key, not the key"
+AFTER_LOGIN=$("$BIN/fleet" status --json | jq .last_event_id)
+[ "$BEFORE_LOGIN" = "$AFTER_LOGIN" ] || fail "fleetd's log grew during the refused requests"
+COOKIE=$(awk -F'\t' 'NF >= 7 && $1 ~ /127\.0\.0\.1$/ {print $6 "=" $7}' "$JAR")
+[ -n "$COOKIE" ] || fail "no cookie in the jar: $(cat "$JAR")"
+curl() { command curl -b "$JAR" "$@"; } # every request below is the logged-in browser's, unless it says otherwise
 sleep 1.1 # past the snapshot cache: what follows is read fresh
 curl -sf "$URL/api/snapshot" >"$W/snap.json" || fail "the console did not answer: curl -sf "$URL/api/snapshot" >"$W/snap.json""
 curl -sf "$URL/api/events?since=0&limit=1000" >"$W/events.json" || fail "the console did not answer: curl -sf "$URL/api/events?since=0&limit=1000" >"$W/events.json""
@@ -210,7 +238,12 @@ jq -e '.queue.paused and (.queue.lane | map(.id)) == ["J5"] and .queue.lane[0].s
 ok "lane view: J1, J2 landed; J3 rejected naming calc.py and J2 (b, add mul to calc); J4 rejected naming tests/test_calc.py::TestCalc::test_add; Needs you: J5 parked, lane paused"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" = 200 ] || fail "the page must load"
 for a in app.js app.css favicon.svg; do [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/$a")" = 200 ] || fail "$a must load"; done
-ok "the page and its three assets load"
+for f in syne-700 inter-400 inter-600 jetbrains-mono-400 jetbrains-mono-500; do
+	[ "$(curl -s -o "$W/font.woff2" -w '%{http_code} %{content_type}' "$URL/fonts/$f.woff2")" = "200 font/woff2" ] || fail "font $f must load as font/woff2"
+	[ "$(head -c4 "$W/font.woff2")" = wOF2 ] || fail "font $f is not woff2"
+done
+grep -oE 'url\("[^"]*"\)' <(curl -s "$URL/app.css") | grep -v '^url("/fonts/' && fail "app.css must load fonts from the console only"
+ok "the page, its three assets and its five embedded fonts (font/woff2, wOF2) load; app.css names no other origin"
 
 step "3. read-only and same-origin only: nothing reaches fleetd's write routes"
 BEFORE=$("$BIN/fleet" status --json | jq .last_event_id)
@@ -230,7 +263,9 @@ ok "GET of anything outside the console's own paths (fleetd's route names includ
 [ "$(code -H "Host: evil.example:${HOSTPORT#*:}" "$URL/api/snapshot")" = 403 ] || fail "a foreign Host (DNS rebinding) must be refused"
 [ "$(code -H 'Sec-Fetch-Site: cross-site' "$URL/api/events")" = 403 ] || fail "a cross-site fetch must be refused"
 [ "$(code -H "Origin: http://$HOSTPORT" "$URL/api/snapshot")" = 200 ] || fail "the console's own origin must be served"
-[ "$(code -H 'Host: localhost:8000' -H 'Origin: http://localhost:8000' "$URL/api/snapshot")" = 200 ] || fail "a forwarded port (ssh -L 8000:...) must be served"
+# A browser on a forwarded port opens the key URL there and holds the cookie for that name; curl matches its
+# jar against the Host header, so the cookie is sent by hand here.
+[ "$(code -H 'Host: localhost:8000' -H 'Origin: http://localhost:8000' -H "Cookie: $COOKIE" "$URL/api/snapshot")" = 200 ] || fail "a forwarded port (ssh -L 8000:...) must be served"
 curl -s -H 'Origin: https://evil.example' "$URL/api/snapshot" | grep -q calc.py && fail "a refused request carried fleet data"
 ok "foreign Origin, null Origin, foreign Host, cross-site fetch: 403 with no data; the console's own origin and a forwarded port: 200"
 AFTER=$("$BIN/fleet" status --json | jq .last_event_id)
@@ -246,19 +281,22 @@ grep -q '<img' "$W/events.json" && fail "raw <img in the events"
 ok "the hostile goal is \u003cimg... in the snapshot and the events, and decodes to exactly what agent a wrote"
 curl -sD "$W/headers.txt" -o "$W/index.html" "$URL"
 grep -qi "^content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" "$W/headers.txt" || fail "strict CSP missing: $(cat "$W/headers.txt")"
+grep -qi "^content-security-policy: .*; font-src 'self'\s*$" "$W/headers.txt" || fail "fonts must be allowed from the console only: $(grep -i content-security "$W/headers.txt")"
 grep -qi '^x-content-type-options: nosniff' "$W/headers.txt" || fail "nosniff missing"
 grep -q 'onerror\|calc.py\|<script>' "$W/index.html" && fail "index.html must be static"
 curl -s "$URL/app.js" >"$W/app.js"
 grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function' "$W/app.js" && fail "app.js must not build HTML from strings"
 if command -v node >/dev/null; then node --check "$W/app.js" || fail "app.js does not parse"; fi
-ok "strict CSP and nosniff on every reply; index.html static; app.js builds DOM from text nodes only (no innerHTML, eval)"
+ok "strict CSP (fonts from 'self' only) and nosniff on every reply; index.html static; app.js builds DOM from text nodes only (no innerHTML, eval)"
 for n in a b c; do
 	tok=$(jq -r .token "$W/setup-$n.json")
 	grep -rqF "$tok" "$W/snap.json" "$W/events.json" "$W/index.html" "$W/app.js" "$W/console.out" "$W/console.err" && fail "agent $n's token leaked"
 done
 human=$(cat "$D/human.token")
 grep -rqF "$human" "$W/snap.json" "$W/events.json" "$W/index.html" "$W/app.js" "$W/console.out" "$W/console.err" && fail "the human token leaked"
-ok "no agent token and no human token in the snapshot, the events, the page, the script or the console's output"
+curl -s "$URL/app.css" >"$W/app.css"
+grep -rqF "$KEY" "$W/snap.json" "$W/events.json" "$W/index.html" "$W/app.js" "$W/app.css" "$W/console.err" "$W/fleetd.log" && fail "the console's key leaked into what it served, its errors or fleetd's log"
+ok "no agent token and no human token in the snapshot, the events, the page, the script or the console's output; the console's key only in the URL it printed"
 
 step "4b. fleetd stops and comes back: the console says so, then recovers by itself"
 FLEETD_PID=${PIDS[0]}
@@ -287,9 +325,14 @@ if [ ! -d "$RUN" ]; then fail "no recorded run at $RUN (set REPLAY_RUN)"; fi
 "$BIN/fleet" console --addr 127.0.0.1:0 --replay "$RUN" >"$W/replay.out" 2>"$W/replay.err" &
 PIDS+=($!)
 for _ in $(seq 100); do grep -q '^  http://' "$W/replay.out" 2>/dev/null && break; sleep 0.1; done
-RURL=$(grep -o 'http://127.0.0.1:[0-9]*/' "$W/replay.out") || fail "the replay console printed no URL: $(cat "$W/replay.err")"
-sed 's/^/   | /' "$W/replay.out"
-RURL=${RURL%/}
+RKEYURL=$(grep -o 'http://127.0.0.1:[0-9]*/?key=[0-9a-f]*' "$W/replay.out") || fail "the replay console printed no keyed URL: $(cat "$W/replay.err")"
+redact <"$W/replay.out" | sed 's/^/   | /'
+RURL=${RKEYURL%/?key=*}
+[ "${RKEYURL##*key=}" != "$KEY" ] || fail "each console must make its own key"
+[ "$(command curl -s -o /dev/null -w '%{http_code}' "$RURL/api/snapshot")" = 401 ] || fail "the replay console must want its key too"
+[ "$(command curl -s -b "$JAR" -o /dev/null -w '%{http_code}' "$RURL/api/snapshot")" = 401 ] || fail "the live console's cookie must not open the replay console"
+command curl -s -c "$JAR" -o /dev/null "$RKEYURL"
+ok "the replay console has its own key: 401 without it, and the live console's cookie does not open it"
 curl -sf "$RURL/api/snapshot" >"$W/replay-end.json" || fail "the console did not answer: curl -sf "$RURL/api/snapshot" >"$W/replay-end.json""
 jq -e '.mode == "replay" and .replay.count == 190 and .replay.first == 1 and .replay.last == 190' "$W/replay-end.json" >/dev/null || fail "replay position: $(jq -c .replay "$W/replay-end.json")"
 diff <(jq -S .land.jobs "$W/replay-end.json") <(jq -S . "$RUN/fleet-jobs.json") >"$W/diff-replay-jobs.txt" || fail "replayed jobs differ from the run's fleet-jobs.json: $(head "$W/diff-replay-jobs.txt")"
@@ -298,11 +341,12 @@ curl -sf "$RURL/api/events?since=0&limit=1000" | jq -S . >"$W/replay-events.json
 diff "$W/replay-events.json" <(jq -S . "$RUN/fleet-events.json") >/dev/null || fail "replayed events differ from the run's fleet-events.json"
 ok "its timeline is the run's fleet-events.json, all 190 rows"
 curl -sf "$RURL/api/snapshot?at=60" >"$W/replay-60.json" || fail "the console did not answer: curl -sf "$RURL/api/snapshot?at=60" >"$W/replay-60.json""
+jq -e '.replay.mode_from == "config_now"' "$W/replay-60.json" >/dev/null || fail "the replay must mark its lease mode as config.json now, not history"
 jq -e '.replay.at == 60 and .status.lease_mode == "exclusive" and (.board.waits | map(.agent)) == ["agent-3"] and .board.waits[0].blockers[0].agent == "agent-1" and .board.waits[0].blockers[0].status == "frozen"' "$W/replay-60.json" >/dev/null ||
 	fail "at event 60 agent-3 must wait on agent-1's frozen lease: $(jq -c '{at:.replay.at, waits:.board.waits}' "$W/replay-60.json")"
 jq -e '[.files[] | select(.contended)] | length > 0 and (.[0].pattern == "libs/agno/agno/agent/agent.py")' "$W/replay-60.json" >/dev/null || fail "at event 60 agent.py must be the contended file"
 [ "$(curl -sf "$RURL/api/events?since=0&limit=1000&at=60" | jq length)" = 60 ] || fail "the timeline at 60 must hold 60 events"
-ok "scrubbed to event 60: lease mode exclusive (that run's config), agent-3 waits on agent-1's frozen lease over agent.py, 60 events"
+ok "scrubbed to event 60: lease mode exclusive (that run's config.json now, marked mode_from config_now), agent-3 waits on agent-1's frozen lease over agent.py, 60 events"
 [ "$(code -X POST "$RURL/api/snapshot")" = 405 ] || fail "the replay console must be read-only too"
 ok "the replay console is GET-only"
 

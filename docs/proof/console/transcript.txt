@@ -14,8 +14,12 @@ fleet: J5 is waiting for a human: fleet land approve|reject J5
 
 == 2. fleet console: every view's data equals what the CLI prints
    | fleet console for /home/dev/fleet/.work/proof-console/repo
-   |   http://127.0.0.1:34563/
-   |   read-only; Ctrl-C stops it
+   |   http://127.0.0.1:35103/?key=<this run's key, redacted>
+   |   read-only; the key in the URL is this run's login (keep it to yourself); Ctrl-C stops it
+
+== 2b. a login of its own: the printed URL's key, then a cookie
+   ok: no cookie: 401 for the page, the data, the script and the fonts, a wrong or partial key included; the refusal says: fleet console: open the URL `fleet console` printed when it started (it carries this console's key); this browser has not opened it yet
+   ok: the key URL: 303 to /, cookie HttpOnly and SameSite=Strict, carrying a MAC of the key, not the key
    ok: board: the console's data equals `fleet board --json`
    ok: status: the console's data equals `fleet status --json`
    ok: queue: the console's data equals `fleet queue status --json`
@@ -23,7 +27,7 @@ fleet: J5 is waiting for a human: fleet land approve|reject J5
    ok: timeline: 56 events, the same rows as `fleet events --json`
    ok: agents and files views: L5 (a) and L6 (b) overlap on calc.py, listed first as contended
    ok: lane view: J1, J2 landed; J3 rejected naming calc.py and J2 (b, add mul to calc); J4 rejected naming tests/test_calc.py::TestCalc::test_add; Needs you: J5 parked, lane paused
-   ok: the page and its three assets load
+   ok: the page, its three assets and its five embedded fonts (font/woff2, wOF2) load; app.css names no other origin
 
 == 3. read-only and same-origin only: nothing reaches fleetd's write routes
    ok: POST, PUT, DELETE, PATCH on the console, fleetd's write paths included: 405
@@ -33,27 +37,28 @@ fleet: J5 is waiting for a human: fleet land approve|reject J5
 
 == 4. agent text stays data; no secret leaves
    ok: the hostile goal is \u003cimg... in the snapshot and the events, and decodes to exactly what agent a wrote
-   ok: strict CSP and nosniff on every reply; index.html static; app.js builds DOM from text nodes only (no innerHTML, eval)
-   ok: no agent token and no human token in the snapshot, the events, the page, the script or the console's output
+   ok: strict CSP (fonts from 'self' only) and nosniff on every reply; index.html static; app.js builds DOM from text nodes only (no innerHTML, eval)
+   ok: no agent token and no human token in the snapshot, the events, the page, the script or the console's output; the console's key only in the URL it printed
 
 == 4b. fleetd stops and comes back: the console says so, then recovers by itself
    ok: fleetd stopped: the console answers 200 with up false: fleetd is not running: nothing answers on /tmp/fleet-console-proof-1000.sock. Start it with `fleetd --dir <repo>/.fleet`.
    ok: fleetd restarted: the same console reads it again, five jobs and the paused lane as before (replayed from the log)
 
 == 5. a non-loopback address needs --allow-remote
-   | fleet: --addr 0.0.0.0:0 is reachable from other machines, and the console shows every agent's goals and files with no login of its own; keep it on 127.0.0.1 (reach it over `ssh -L 7474:127.0.0.1:7474`), or pass --allow-remote if this network is yours
+   | fleet: --addr 0.0.0.0:0 is reachable from other machines, and the console serves every agent's goals and files over plain HTTP, its key in clear on the network; keep it on 127.0.0.1 (reach it over `ssh -L 7474:127.0.0.1:7474`), or pass --allow-remote if this network is yours
    ok: --addr 0.0.0.0:0 refused, saying why
 
 == 6. --replay of the recorded agno S3-r2 run
    | fleet console for replay of /mnt/bench/fleet-bench/m010b/agno/S3-r2
-   |   http://127.0.0.1:37875/
-   |   read-only; Ctrl-C stops it
+   |   http://127.0.0.1:35985/?key=<this run's key, redacted>
+   |   read-only; the key in the URL is this run's login (keep it to yourself); Ctrl-C stops it
+   ok: the replay console has its own key: 401 without it, and the live console's cookie does not open it
    ok: replayed to the end: 190 events; its 8 jobs equal the run's fleet-jobs.json field for field
    ok: its timeline is the run's fleet-events.json, all 190 rows
-   ok: scrubbed to event 60: lease mode exclusive (that run's config), agent-3 waits on agent-1's frozen lease over agent.py, 60 events
+   ok: scrubbed to event 60: lease mode exclusive (that run's config.json now, marked mode_from config_now), agent-3 waits on agent-1's frozen lease over agent.py, 60 events
    ok: the replay console is GET-only
 
 == 7. no new dependency
    ok: go.mod and go.sum unchanged (27 third-party modules)
 
-all assertions passed: 29
+all assertions passed: 32

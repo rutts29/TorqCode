@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -33,7 +35,7 @@ func (c *cli) consoleCmd(args []string) error {
 		return err
 	}
 	if !console.Loopback(*addr) && !*remote {
-		return fmt.Errorf("--addr %s is reachable from other machines, and the console shows every agent's goals and files with no login of its own; "+
+		return fmt.Errorf("--addr %s is reachable from other machines, and the console serves every agent's goals and files over plain HTTP, its key in clear on the network; "+
 			"keep it on 127.0.0.1 (reach it over `ssh -L 7474:127.0.0.1:7474`), or pass --allow-remote if this network is yours", *addr)
 	}
 	var src console.Source
@@ -66,7 +68,14 @@ func (c *cli) consoleCmd(args []string) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w (another console? pass --addr 127.0.0.1:0 for a free port)", *addr, err)
 	}
-	access := console.Access{Names: slices.Clone(console.LoopbackAccess.Names)}
+	// A key of this run, printed once inside the URL: the TCP port is open to every
+	// local user, and fleetd's socket and token are the owner's only.
+	var k [32]byte
+	if _, err := rand.Read(k[:]); err != nil {
+		return fmt.Errorf("make the console's key: %w", err)
+	}
+	key := hex.EncodeToString(k[:])
+	access := console.Access{Names: slices.Clone(console.LoopbackAccess.Names), Key: key}
 	if *remote { // this machine's name and IP literals too; a rebinding page's DNS name still is not
 		access.AnyIP = true
 		if name, err := os.Hostname(); err == nil {
@@ -74,12 +83,14 @@ func (c *cli) consoleCmd(args []string) error {
 		}
 	}
 	srv := &http.Server{Handler: console.Handler(src, access), ReadHeaderTimeout: 5 * time.Second}
-	url := "http://" + ln.Addr().String() + "/"
-	if _, err := fmt.Fprintf(c.out, "fleet console for %s\n  %s\n  read-only; Ctrl-C stops it\n", safeText(what), url); err != nil {
+	url := "http://" + ln.Addr().String() + "/?key=" + key
+	if _, err := fmt.Fprintf(c.out, "fleet console for %s\n  %s\n  read-only; the key in the URL is this run's login (keep it to yourself); Ctrl-C stops it\n", safeText(what), url); err != nil {
 		return err
 	}
 	if *open {
-		openBrowser(url)
+		if stop := openBrowser(url); stop != nil {
+			defer stop()
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -94,21 +105,37 @@ func (c *cli) consoleCmd(args []string) error {
 }
 
 // openBrowser asks the desktop to open url, when there is a desktop: on a server over
-// ssh there is none, and the printed URL is the way in.
-func openBrowser(url string) {
+// ssh there is none, and the printed URL is the way in. The keyed URL never goes on a
+// command line (any local user can read those): the browser is handed a file only this
+// user can read, which sends it on. stop removes that file.
+func openBrowser(url string) (stop func()) {
+	f, err := os.CreateTemp("", "fleet-console-*.html") // mode 0600
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fleet console: could not open a browser:", err)
+		return nil
+	}
+	stop = func() { _ = os.Remove(f.Name()) }
+	_, err = fmt.Fprintf(f, "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=\"0;url=%s\"><title>fleet console</title>", url)
+	if err = errors.Join(err, f.Close()); err != nil {
+		stop()
+		fmt.Fprintln(os.Stderr, "fleet console: could not open a browser:", err)
+		return nil
+	}
+	target := "file://" + f.Name()
 	var cmd *exec.Cmd
 	switch {
 	case runtime.GOOS == "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", target)
 	case os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "":
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", target)
 	default:
 		fmt.Fprintln(os.Stderr, "fleet console: no display here, so no browser opened; open the URL above (over ssh: ssh -L 7474:127.0.0.1:7474)")
-		return
+		return stop
 	}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "fleet console: could not open a browser:", err)
-		return
+		return stop
 	}
 	go func() { _ = cmd.Wait() }()
+	return stop
 }

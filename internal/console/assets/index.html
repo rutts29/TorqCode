@@ -4,8 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>fleet console</title>
+<meta name="color-scheme" content="dark light">
+<title>Fleet console</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
@@ -14,12 +17,22 @@
 <header class="top">
   <div class="wrap top-in">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M8 9h16M8 16h11M8 23h6"/><circle cx="23" cy="23" r="3"/></svg>
-      <span class="brand-name">fleet</span><span class="brand-sub">console</span>
+      <!-- The Fleet mark, geometry from assets/branding/fleet-mark.svg, unchanged. -->
+      <svg class="mark" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 26 H34 C48 26 50 60 62 60" stroke-width="9"/>
+          <path d="M14 60 H62" stroke-width="9"/>
+          <path d="M14 94 H34 C48 94 50 60 62 60" stroke-width="9"/>
+          <path d="M62 60 H104" stroke-width="26"/>
+        </g>
+        <circle cx="62" cy="60" r="6.5"/>
+      </svg>
+      <span class="brand-name">Fleet</span><span class="brand-sub">console</span>
     </div>
+    <span class="slash" aria-hidden="true">/</span>
     <dl class="where">
-      <div><dt id="repo-label">Repository</dt><dd><code id="repo">connecting</code></dd></div>
-      <div id="socket-row"><dt>Socket</dt><dd><code id="socket">-</code></dd></div>
+      <div class="where-item"><dt id="repo-label" class="sr">Repository</dt><dd><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1.5 4.5v8h13v-6.5h-7l-1.5-1.5z"/></svg><code id="repo">connecting</code></dd></div>
+      <div class="where-item" id="socket-row"><dt>socket</dt><dd><code id="socket">-</code></dd></div>
     </dl>
     <p id="conn" class="conn" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="conn-text">Connecting</span></p>
   </div>
@@ -28,11 +41,11 @@
 <section id="replay" class="replay" aria-label="Replay controls" hidden>
   <div class="wrap replay-in">
     <div class="replay-buttons">
-      <button type="button" id="rp-start" class="btn icon" aria-label="First event" title="First event">|&#9664;</button>
-      <button type="button" id="rp-prev" class="btn icon" aria-label="Previous event" title="Previous event">&#9664;</button>
+      <button type="button" id="rp-start" class="btn icon" aria-label="First event" title="First event"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 3v10M12.5 3.5 6 8l6.5 4.5z"/></svg></button>
+      <button type="button" id="rp-prev" class="btn icon" aria-label="Previous event" title="Previous event"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M11 3.5 4.5 8 11 12.5z"/></svg></button>
       <button type="button" id="rp-play" class="btn play" aria-pressed="false">Play</button>
-      <button type="button" id="rp-next" class="btn icon" aria-label="Next event" title="Next event">&#9654;</button>
-      <button type="button" id="rp-end" class="btn icon" aria-label="Last event" title="Last event">&#9654;|</button>
+      <button type="button" id="rp-next" class="btn icon" aria-label="Next event" title="Next event"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.5 11.5 8 5 12.5z"/></svg></button>
+      <button type="button" id="rp-end" class="btn icon" aria-label="Last event" title="Last event"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M12 3v10M3.5 3.5 10 8l-6.5 4.5z"/></svg></button>
     </div>
     <label class="scrub" for="rp-scrub">
       <span class="sr">Event in the recorded log</span>
@@ -46,7 +59,7 @@
   <section class="overview" aria-label="Overview">
     <a class="stat" href="#agents"><span class="stat-k">fleetd</span><span class="stat-v" id="ov-up">-</span><span class="stat-s" id="ov-up-s">&nbsp;</span></a>
     <a class="stat" href="#lane"><span class="stat-k">Trunk</span><span class="stat-v mono" id="ov-trunk">-</span><span class="stat-s" id="ov-trunk-s">&nbsp;</span></a>
-    <a class="stat" href="#files"><span class="stat-k">Lease mode</span><span class="stat-v" id="ov-mode">-</span><span class="stat-s" id="ov-mode-s">&nbsp;</span></a>
+    <a class="stat" href="#files"><span class="stat-k" id="ov-mode-k">Lease mode</span><span class="stat-v" id="ov-mode">-</span><span class="stat-s" id="ov-mode-s">&nbsp;</span></a>
     <a class="stat" href="#agents"><span class="stat-k">Agents</span><span class="stat-v" id="ov-agents">-</span><span class="stat-s" id="ov-agents-s">&nbsp;</span></a>
     <a class="stat" href="#files"><span class="stat-k">Live leases</span><span class="stat-v" id="ov-leases">-</span><span class="stat-s" id="ov-leases-s">&nbsp;</span></a>
     <a class="stat" href="#lane"><span class="stat-k">In the lane</span><span class="stat-v" id="ov-lane">-</span><span class="stat-s" id="ov-lane-s">&nbsp;</span></a>
@@ -66,32 +79,38 @@
   </nav>
 
   <section id="view-agents" class="view" role="tabpanel" aria-labelledby="tab-agents" tabindex="-1">
+    <div class="view-head"><h2 class="view-title">Agents</h2><div class="legend" id="agents-legend"></div></div>
     <p class="lede">Each agent, what it is doing and the files it holds. Where two agents are in the same files, both cards say so.</p>
     <div id="agents" class="cards"></div>
   </section>
   <section id="view-files" class="view" role="tabpanel" aria-labelledby="tab-files" tabindex="-1" hidden>
+    <div class="view-head"><h2 class="view-title">Files</h2><div class="legend" id="files-legend"></div></div>
     <p class="lede">Every leased path or pattern and who is in it. Files with more than one agent come first.</p>
     <div id="files"></div>
   </section>
   <section id="view-lane" class="view" role="tabpanel" aria-labelledby="tab-lane" tabindex="-1" hidden>
+    <div class="view-head"><h2 class="view-title">Landing lane</h2></div>
     <p class="lede">One serial lane onto trunk. Each job is rebased onto the newest trunk, verified on that exact commit, and lands only on a pass.</p>
     <div id="lane"></div>
   </section>
   <section id="view-timeline" class="view" role="tabpanel" aria-labelledby="tab-timeline" tabindex="-1" hidden>
-    <p class="lede">fleetd's event log, newest first. The log is append-only and is the record: every view on this page, and fleetd itself on each start, is rebuilt from it.</p>
+    <div class="view-head"><h2 class="view-title">Timeline</h2></div>
+    <p class="lede">The event log, newest first. The log is append-only and is the record: every view on this page, and the daemon itself on each start, is rebuilt from it.</p>
     <div class="filters" id="filters">
-      <label for="f-agent">Agent <select id="f-agent"><option value="">All agents</option></select></label>
-      <label for="f-job">Job <select id="f-job"><option value="">All jobs</option></select></label>
-      <label for="f-type">Type <select id="f-type"><option value="">All types</option></select></label>
+      <span class="filters-k">Filter</span>
+      <label for="f-agent"><span>Agent</span> <select id="f-agent"><option value="">All agents</option></select></label>
+      <label for="f-job"><span>Job</span> <select id="f-job"><option value="">All jobs</option></select></label>
+      <label for="f-type"><span>Type</span> <select id="f-type"><option value="">All types</option></select></label>
       <label class="check" for="f-renew"><input type="checkbox" id="f-renew"> Show lease renewals</label>
     </div>
     <div id="timeline"></div>
   </section>
   <section id="view-needs" class="view" role="tabpanel" aria-labelledby="tab-needs" tabindex="-1" hidden>
-    <p class="lede">What fleet will not decide without a person. The console is read-only: run the command shown, on the host, in the repository.</p>
+    <div class="view-head"><h2 class="view-title">Needs you</h2></div>
+    <p class="lede">What will not be decided without a person. The console is read-only: run the command shown, on the host, in the repository.</p>
     <div id="needs"></div>
   </section>
 </main>
-<footer class="wrap foot"><span>Read-only. Served from the fleet binary on this machine; nothing loads from the network.</span></footer>
+<footer class="wrap foot"><span>Read-only. Served from the binary on this machine; nothing loads from the network.</span></footer>
 </body>
 </html>

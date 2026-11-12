@@ -212,12 +212,12 @@ removed /home/dev/fleet/.work/demo/rich/.fleet, the fleet remote and the exclude
 $ git -C $DEMO/rich status --short --branch; git -C $DEMO/rich remote; git -C $DEMO/rich log --oneline -3
 ### See your fleet: `fleet console`
 
-    fleet console            # http://127.0.0.1:7474/
+    fleet console            # prints http://127.0.0.1:7474/?key=...
     fleet console --open     # and open the browser
 
 A live, read-only console for one fleet, served from the fleet binary itself: no install, nothing fetched from the network. It shows each agent's goal and files, who else is in the same files, the landing lane with every verdict and the reason for any rejection, the event log as a filterable timeline, and what waits for you, with the exact command to run. It never runs a command for you.
 
-It listens on 127.0.0.1 only and refuses requests from other sites. On a remote box, forward the port: `ssh -L 7474:127.0.0.1:7474 host`. Everything an agent wrote is shown as text, never as markup.
+It listens on 127.0.0.1 only, refuses requests from other sites, and needs the key in the URL it prints at start (the browser keeps it as a cookie), so another user on the same machine cannot read your fleet through it. On a remote box, forward the port: `ssh -L 7474:127.0.0.1:7474 host`. Everything an agent wrote is shown as text, never as markup.
 
     fleet console --replay path/to/run    # serve a recorded fleet from its event log
 

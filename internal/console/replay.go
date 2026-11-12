@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rutts29/fleet/internal/api"
@@ -77,11 +78,17 @@ func OpenReplay(ctx context.Context, dir, scratch string) (*Replay, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	unlock, err := notRunning(fleetDir)
+	if err != nil {
+		return nil, err
+	}
 	for _, suffix := range []string{"", "-wal"} {
 		if err := copyFile(db+suffix, filepath.Join(tmp, "events.db"+suffix)); err != nil && !(suffix != "" && errors.Is(err, os.ErrNotExist)) {
+			unlock()
 			return nil, fmt.Errorf("copy the log: %w", err)
 		}
 	}
+	unlock() // the copy is made: a fleetd may start now
 	log, err := eventlog.Open(ctx, filepath.Join(tmp, "events.db"))
 	if err != nil {
 		return nil, err
@@ -182,7 +189,8 @@ func (r *Replay) Snapshot(_ context.Context, at int64) (Snapshot, error) {
 	now, lastID := row.CreatedAt, row.ID
 	st := r.state
 	s := Snapshot{Mode: "replay", Repo: r.dir, Up: true, Replay: &Position{At: lastID, First: r.rows[0].ID, Last: r.rows[len(r.rows)-1].ID,
-		Count: len(r.rows), AtTime: now, FirstTime: r.rows[0].CreatedAt, LastTime: r.rows[len(r.rows)-1].CreatedAt, Source: r.dir}}
+		Count: len(r.rows), AtTime: now, FirstTime: r.rows[0].CreatedAt, LastTime: r.rows[len(r.rows)-1].CreatedAt, Source: r.dir,
+		ModeFrom: ModeFromConfigNow}}
 	var err error
 	put := func(dst *json.RawMessage, v any) {
 		if err == nil {
@@ -270,6 +278,31 @@ func (r *Replay) Events(_ context.Context, since int64, limit int, at int64) (js
 		}
 	}
 	return json.Marshal(out)
+}
+
+// notRunning refuses a .fleet whose fleetd is running: its log and WAL are still being
+// written, and two plain file copies could mix two moments. fleetd holds an exclusive
+// flock on fleetd.lock while it runs; a shared lock taken here, held until the copy is
+// made, proves it is not, and keeps one from starting meanwhile (a fleetd started in
+// that instant refuses to start, as with any second fleetd). The lock file is opened
+// read-only and never created: a recorded run's directory is only read.
+func notRunning(fleetDir string) (unlock func(), err error) {
+	f, err := os.Open(filepath.Join(fleetDir, "fleetd.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check whether fleetd is running: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("fleetd is running on %s (it holds fleetd.lock), so its log is still being written and a copy now could be torn; "+
+				"watch it live with `fleet console`, or replay it once fleetd has stopped", fleetDir)
+		}
+		return nil, fmt.Errorf("check whether fleetd is running: %w", err)
+	}
+	return func() { _ = f.Close() }, nil // closing drops the lock
 }
 
 func copyFile(src, dst string) error {

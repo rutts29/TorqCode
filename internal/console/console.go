@@ -12,9 +12,14 @@ package console
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -86,7 +91,14 @@ type Position struct {
 	FirstTime time.Time `json:"first_time"`
 	LastTime  time.Time `json:"last_time"`
 	Source    string    `json:"source"` // the directory the log was read from
+	// ModeFrom says where the lease mode in Status comes from. A replay reads it from
+	// config.json as it is now: fleetd does not log a config reload, so the mode in
+	// force at an earlier event is not in the record.
+	ModeFrom string `json:"mode_from,omitempty"`
 }
+
+// ModeFromConfigNow marks a replay's lease mode as today's config.json, not history.
+const ModeFromConfigNow = "config_now"
 
 // Source is where the console's data comes from.
 type Source interface {
@@ -175,18 +187,26 @@ func derive(s *Snapshot) {
 	})
 }
 
-// MinInterval is the shortest time between two snapshots fleetd is asked for, however
-// many pages are open: a page polls every two seconds, and more tabs add no load.
+// MinInterval is the shortest time between two snapshots fleetd is asked for, and
+// between two reads of its event log, however many pages are open: a page polls every
+// two seconds, and more tabs add no load.
 const MinInterval = time.Second
 
-// Access says which Host names the console answers to. A page reached through any
-// other name (a DNS rebinding page, whose name resolves to this machine) is refused;
-// the port is not checked, so an ssh or IDE port forward still works. Names are the
+// Access says who the console answers. A page reached through a Host name not in
+// Names (a DNS rebinding page, whose name resolves to this machine) is refused; the
+// port is not checked, so an ssh or IDE port forward still works. Names are the
 // loopback names unless --allow-remote adds this machine's name and any IP literal
 // (an IP literal cannot be rebound).
+//
+// Key, when set, is a secret `fleet console` makes at start and prints once inside the
+// console's URL: the first request carrying it gets a cookie, and nothing is served
+// without that cookie. fleetd's socket and token are the owner's only; the key keeps
+// the console's TCP port from handing the same reads to every other local user.
+// `fleet console` always sets it; an empty Key (tests) checks no login.
 type Access struct {
 	Names []string
 	AnyIP bool
+	Key   string
 }
 
 // LoopbackAccess is the console on 127.0.0.1, the default.
@@ -198,15 +218,29 @@ func Handler(src Source, access Access) http.Handler {
 	if err != nil {
 		panic(err) // the embed pattern above guarantees the directory
 	}
-	_, live := src.(*Live)
-	return &handler{src: src, access: access, static: static, live: live}
+	h := &handler{src: src, access: access, static: static}
+	if l, ok := src.(*Live); ok {
+		h.live, h.tail = true, newTail(l.get)
+	}
+	if access.Key != "" {
+		name := sha256.Sum256([]byte("fleet console cookie name\x00" + access.Key))
+		mac := hmac.New(sha256.New, []byte(access.Key))
+		mac.Write([]byte("fleet console cookie"))
+		// The cookie is named per console process (two consoles on one host do not
+		// overwrite each other's) and carries a MAC of the key, never the key.
+		h.cookieName, h.cookieValue = "fleet_console_"+hex.EncodeToString(name[:6]), hex.EncodeToString(mac.Sum(nil))
+	}
+	return h
 }
 
 type handler struct {
 	src    Source
 	access Access
 	static fs.FS
-	live   bool // a live source: snapshots are cached for MinInterval
+	live   bool  // a live source: snapshots are cached for MinInterval
+	tail   *tail // a live source: the console's copy of the end of the log
+
+	cookieName, cookieValue string // set when access.Key is
 
 	mu     sync.Mutex
 	cached []byte
@@ -220,12 +254,19 @@ var files = map[string]string{
 	"/app.js":      "app.js",
 	"/app.css":     "app.css",
 	"/favicon.svg": "favicon.svg",
+	// The page's three families, embedded (assets/fonts/LICENSES.md): nothing comes
+	// from a font service.
+	"/fonts/syne-700.woff2":           "fonts/syne-700.woff2",
+	"/fonts/inter-400.woff2":          "fonts/inter-400.woff2",
+	"/fonts/inter-600.woff2":          "fonts/inter-600.woff2",
+	"/fonts/jetbrains-mono-400.woff2": "fonts/jetbrains-mono-400.woff2",
+	"/fonts/jetbrains-mono-500.woff2": "fonts/jetbrains-mono-500.woff2",
 }
 
-// CSP allows the page's own script, style and data calls and nothing else: no inline
-// script or style, no other origin, no frames, no forms, no plugins.
+// CSP allows the page's own script, style, fonts and data calls and nothing else: no
+// inline script or style, no other origin, no frames, no forms, no plugins.
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'; font-src 'self'"
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd := w.Header()
@@ -236,8 +277,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Cross-Origin-Resource-Policy", "same-origin")
 	hd.Set("Cross-Origin-Opener-Policy", "same-origin")
 	hd.Set("Cache-Control", "no-store")
-	if why := h.foreign(r); why != "" {
+	if why := h.foreign(r); why != "" && !h.keyNavigation(r) {
 		http.Error(w, "fleet console: "+why, http.StatusForbidden)
+		return
+	}
+	if h.access.Key != "" && !h.loggedIn(w, r) {
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -275,6 +319,8 @@ func contentType(name string) string {
 		return "text/css; charset=utf-8"
 	case strings.HasSuffix(name, ".svg"):
 		return "image/svg+xml"
+	case strings.HasSuffix(name, ".woff2"):
+		return "font/woff2"
 	}
 	return "text/html; charset=utf-8"
 }
@@ -298,6 +344,46 @@ func (h *handler) foreign(r *http.Request) string {
 		return "cross-site request refused: another site cannot read your fleet"
 	}
 	return ""
+}
+
+// loggedIn says whether r carries this console's cookie. A GET carrying the key
+// itself (the printed URL) sets the cookie and redirects to the page without it, so
+// the key leaves the address bar; anything else is refused 401, naming the way in.
+func (h *handler) loggedIn(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet && h.validKey(r) {
+		http.SetCookie(w, &http.Cookie{Name: h.cookieName, Value: h.cookieValue, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+			// Arrived from another page (--open's forwarding file): a redirect would keep
+			// the chain cross-site and be refused, so a page of the console's own origin
+			// moves on to / instead. It holds no data and no key.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/">`+
+				`<title>Fleet console</title><p><a href="/">Open the console</a></p>`)
+			return false
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return false
+	}
+	if c, err := r.Cookie(h.cookieName); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(h.cookieValue)) == 1 {
+		return true
+	}
+	http.Error(w, "fleet console: open the URL `fleet console` printed when it started (it carries this console's key); "+
+		"this browser has not opened it yet", http.StatusUnauthorized)
+	return false
+}
+
+func (h *handler) validKey(r *http.Request) bool {
+	k := r.URL.Query().Get("key")
+	return h.access.Key != "" && k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(h.access.Key)) == 1
+}
+
+// keyNavigation is the one cross-site request let in: the browser opening the keyed URL
+// at the top level from another page, as `fleet console --open` makes it do. The Host
+// must still be the console's and there is no Origin; the key is the credential, and
+// the answer carries only the cookie.
+func (h *handler) keyNavigation(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/" && h.known(r.Host) && r.Header.Get("Origin") == "" &&
+		r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" && h.validKey(r)
 }
 
 // known says whether a Host header names this console (see Access).
@@ -327,7 +413,13 @@ func (h *handler) snapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	// A live read runs on a context of its own: its result is cached for every page,
+	// so one page giving up (a reload, a closed tab) must not cut it short.
+	base := r.Context()
+	if h.live {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, 10*time.Second)
 	defer cancel()
 	s, err := h.src.Snapshot(ctx, at)
 	if err != nil {
@@ -356,6 +448,18 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	if h.live { // the console's own copy of the log's end; fleetd read at most once per MinInterval
+		b, err := h.tail.serve(ctx, since, int(limit))
+		switch {
+		case errors.Is(err, errBusy):
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		default:
+			writeJSON(w, b)
+		}
+		return
+	}
 	b, err := h.src.Events(ctx, since, int(limit), at)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

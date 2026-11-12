@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -42,6 +43,9 @@ func (l *Live) Snapshot(ctx context.Context, _ int64) (Snapshot, error) {
 	out := []*json.RawMessage{&s.Health, &s.Status, &s.Board, &s.Queue, &s.Land}
 	for i, path := range liveRoutes {
 		raw, err := l.get(ctx, path)
+		if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+			return Snapshot{}, ctx.Err() // our caller gave up: says nothing about fleetd
+		}
 		if err != nil {
 			s.Error = fmt.Sprintf("fleetd did not answer %s: %v", path, err)
 			if api.IsDown(err) {
