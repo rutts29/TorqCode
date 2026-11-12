@@ -123,11 +123,15 @@ class Runner:
         if cfg.fake:
             token = b"fake-token"
         else:
-            # Each start, not the run, is checked against the login (auth.py): a short host token is waited for here, outside
-            # the measured wall-clock (recorded in token_waits), and the safety stop is brought inside the token's life, so an
-            # expired token never fails a session mid-turn: the harness stops it first and records it as an instrument failure.
-            tok = self.token_for(agent, task)
+            # Each start, not the run, is checked against the login (auth.py): a host token that would not outlive this
+            # invocation's own safety stop is waited for here, outside the measured wall-clock (recorded in token_waits). The
+            # stop is never lowered to fit the token; invocation_hard_s only guards the impossible case (token_cut), which the
+            # gate refuses to judge.
+            tok = self.token_for(agent, task, hard)
             stop, hard_lowered = auth.invocation_hard_s(hard, tok)
+            if hard_lowered:
+                log(f"{agent.name} {task['id']}: the login changed after its check; safety stop lowered from {hard} s to {int(stop)} s "
+                    "(token_cut if it is reached; the gate gives no verdict over this run)")
             hard = int(stop)
             token = tok.value.encode()
             del tok
@@ -188,10 +192,14 @@ class Runner:
             self.abort(f"account limit hit in {agent.name} on {task['id']}")
         return inv
 
-    def token_for(self, agent: Agent, task: dict) -> auth.Token:
-        """The login for one agent start, waiting for the host to renew it when it is too short. The wait is recorded and
-        left out of the run's wall-clock; the run is refused only when nobody renews the login for cfg.token_wait_max_s."""
-        need = auth.invocation_need_s(self.setup_timeout)
+    def token_for(self, agent: Agent, task: dict, hard_s: float | None = None) -> auth.Token:
+        """The login for one agent start, waiting for the host to renew it until it outlives the start's safety stop `hard_s`
+        (default: the setup's, budget.HARD_FACTOR budgets). The wait is recorded (token_waits); the gate takes out of its times
+        only the part in which no agent was working (analysis/login_stall.py). The run is refused only when nobody renews the
+        login for cfg.token_wait_max_s."""
+        if hard_s is None:
+            hard_s = int(self.setup_timeout * budget.HARD_FACTOR)
+        need = auth.invocation_need_s(hard_s)
         started = time.monotonic()
         said = [0.0]
 

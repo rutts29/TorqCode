@@ -77,12 +77,28 @@ class HostSource(Env):
         self.assertTrue(lowered)
         self.assertEqual(stop, 10_000 - auth.STOP_MARGIN_S)
 
-    def test_need_covers_the_active_budget_twice(self) -> None:
-        need = auth.invocation_need_s(1000)
-        self.assertEqual(need, 2000 + auth.START_MARGIN_S)
-        tok = auth.Token("t", need, "host")
-        stop, _ = auth.invocation_hard_s(4000, tok, now=0)
-        self.assertGreater(stop, 2 * 1000)  # a start that passed the check is never stopped inside twice its active budget
+    def test_need_covers_the_whole_safety_stop_so_it_is_never_lowered(self) -> None:
+        # gate review finding 1: a start checked for 2 x budget + 300 s ran under a 4 x budget stop, lowered to fit the token,
+        # so only sessions long blocked in fleet's lane (S3) could be cut. Now the start needs the stop itself and more.
+        hard = 4 * 1700  # agno: HARD_FACTOR budgets
+        need = auth.invocation_need_s(hard)
+        self.assertEqual(need, hard + auth.CONTAINER_SLACK_S + auth.KILL_GRACE_S + auth.STOP_MARGIN_S + auth.START_MARGIN_S)
+        tok = auth.Token("t", need, "host")  # a token that just passed the check
+        for late in (0, 60, auth.START_MARGIN_S):  # the start follows the check by up to START_MARGIN_S
+            stop, lowered = auth.invocation_hard_s(hard, tok, now=late)
+            self.assertEqual((stop, lowered), (hard, False))
+        old_need = 2 * 1700 + 300  # what the old check let start
+        stop, lowered = auth.invocation_hard_s(hard, auth.Token("t", old_need, "host"), now=0)
+        self.assertTrue(lowered)  # the old window, now never started: wait_for_token(need) holds such a start instead
+        self.assertLess(old_need, need)
+
+    def test_the_kill_grace_matches_the_budgets(self) -> None:
+        import budget
+        self.assertEqual(auth.KILL_GRACE_S, budget.KILL_GRACE_S)
+
+    def test_a_token_without_expiry_never_waits_and_never_lowers(self) -> None:
+        tok = auth.Token("t", math.inf, "env-file")
+        self.assertEqual(auth.invocation_hard_s(4 * 3150, tok, now=0), (4 * 3150, False))
 
     def test_read_token_keeps_its_contract(self) -> None:  # tools/cloud/fleetcloud.py calls it
         import time

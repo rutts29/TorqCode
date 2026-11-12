@@ -170,6 +170,22 @@ class S3Rounds(Base):
         self.assertEqual(c["rounds"][0]["calls_by_tool"], {"workspace_sync": 1, "land_submit": 1})
 
 
+    def test_a_round_across_a_resume_counts_only_time_inside_sessions(self) -> None:
+        # Rejected in session 0 at 5 s, which goes on to 8 s and ends; the resume runs 30 to 40 s and resubmits at 35 s. The round
+        # is (8 - 5) + (35 - 30) = 8 s: the 22 s between sessions (the harness, any login wait) is left out, as in S2's round.
+        l0 = self.log("agent-1", "a", 0, [msg("m1", 1, ("u1", "land_submit")),
+                                          result(5, "u1", {"job": "J1", "state": "rejected", "reason": "rebase_conflict"}, True), msg("m2", 8)])
+        l1 = self.log("agent-1", "a", 1, [msg("m3", 30, ("u2", "workspace_sync")), result(31, "u2", {"status": "rebased"}),
+                                          msg("m4", 35, ("u3", "land_submit")), result(40, "u3", {"job": "J2", "state": "landed"})])
+        self.diff("a", CLEAN)
+        t = {"id": "a", "agent": "agent-1", "landed": True, "status": "landed",
+             "rejections": [{"reason": "no_landing", "attempt": 0}], "invocations": [inv(0, log=l0), inv(1, log=l1)]}
+        c = conflicts.compute({"setup": "S3", "tasks": [t]}, self.dir)
+        self.assertEqual((c["rounds_total"], c["rounds"][0]["seen"]), (1, "in_session"))
+        self.assertEqual(c["rounds"][0]["wall_s"], 8.0)
+        self.assertEqual(c["version"], 2)
+
+
 class Friendliness(unittest.TestCase):
     def test_a_conflict_rejection_names_its_cause(self) -> None:
         run = {"tasks": [{"rejections": [
@@ -207,14 +223,21 @@ class Gate(Base):
         (cfg / "config.json").write_text(json.dumps({"lease_mode": "shared"}))
         self.assertEqual(conflicts.lease_mode(run, self.dir), "shared")
 
-    def test_token_waits_leave_the_times(self) -> None:
-        run = {"wall": {"run_s": 1000, "token_wait_s": 300, "token_waits": [
-            {"start_s": 100, "end_s": 300}, {"start_s": 200, "end_s": 400}, {"start_s": 900, "end_s": 950}]}}
-        self.assertEqual(pilot_rules.token_wait_before(run, 350), 250)
-        self.assertEqual(pilot_rules.task_end(run, {"ended_s": 800}), 500)
-        self.assertEqual(pilot_rules.run_length(run), 700)
+    def test_only_stalled_login_time_leaves_the_times(self) -> None:
+        # A held 100-300 and 900-950, B held 200-400, C works until 350. 100-400 always had someone working (C until 350, A again
+        # from 300), so none of it leaves the times; the old rule took out the union, 350 s (gate review, finding 2). 900-950 had
+        # nobody working (B ended at 800, C at 350): those 50 s are the whole adjustment.
+        waits = [{"agent": "A", "start_s": 100, "end_s": 300}, {"agent": "B", "start_s": 200, "end_s": 400},
+                 {"agent": "A", "start_s": 900, "end_s": 950}]
+        tasks = [{"id": "a", "agent": "A", "assigned_s": 0, "ended_s": 1000}, {"id": "b", "agent": "B", "assigned_s": 0, "ended_s": 800},
+                 {"id": "c", "agent": "C", "assigned_s": 0, "ended_s": 350}]
+        run = {"wall": {"run_s": 1000, "token_wait_s": 350, "token_waits": waits}, "tasks": tasks}
+        self.assertEqual(pilot_rules.stalled_before(run, 375), 0)
+        self.assertEqual(pilot_rules.stalled_before(run, 920), 20)
+        self.assertEqual(pilot_rules.task_end(run, {"ended_s": 800}), 800)
+        self.assertEqual(pilot_rules.task_end(run, {"ended_s": 1000}), 950)
+        self.assertEqual(pilot_rules.run_length(run), 950)
         self.assertEqual(pilot_rules.task_end({"wall": {"run_s": 5}}, {"ended_s": 4}), 4)  # a run from before: unchanged
-
 
 if __name__ == "__main__":
     unittest.main()

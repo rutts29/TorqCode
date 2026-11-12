@@ -21,7 +21,9 @@ What is reported, not judged:
                    `rebase_conflict` rejection, normally answered inside the session by land_submit or land_wait, and each
                    workspace_sync that stopped on conflict markers before any rejection (`sync`: the agent found the conflict
                    before submitting). The round runs from that tool result to the agent's next land_submit, across a resume
-                   if the session ended first; its tokens are the assistant messages in that span, costed from each message's
+                   if the session ended first, counting only time inside sessions: the gap between two sessions (the harness's
+                   step and any wait for the login) is left out, as it is from S2's round, which is one invocation's own time
+                   (version 2; version 1 counted the gap); its tokens are the assistant messages in that span, costed from each message's
                    final usage (<log>.usage.json, from the session transcript) when the run kept it, else from the stream's
                    snapshot at the message's start, whose output is a lower bound (`token_basis` says which). A round closes
                    at a land_submit that queued a job (one refused before queueing leaves it open), at the time of that call.
@@ -40,7 +42,24 @@ from pathlib import Path
 import pricing
 from stream import add_tokens, tokens_total, zero_tokens
 
-VERSION = 1
+VERSION = 2  # 2: an S3 round that spans a resume counts only time inside sessions (the gap, login waits included, is left out)
+
+# What a round is in each arm, and what each cannot see: printed with every comparison of the two (pilot_rules.py), because
+# the arms' rounds are not like for like (gate review, finding 5). Same start and end where the data allows: from the moment
+# the agent is shown the conflict to its next queued submission, with no time between sessions.
+ROUND_DEFINITIONS = {
+    "S2": ("a `conflict` rejection from the lane's rebase, found by the harness after the session ended; the round is the whole "
+           "resumed invocation that follows (start: the resume, when the agent is shown the conflict; end: the session's end, which "
+           "is its next submission), tokens exact from its result line, including the reload of the session's context; no time "
+           "before the resume (harness, login wait). Cannot see: the agent works on a trunk bundled at the task's start, and the "
+           "harness has no record of a conflict the agent meets and fixes inside a session; only the lane's rebase after it is a round"),
+    "S3": ("a `rebase_conflict` rejection (answered in the session by land_submit/land_wait, or after it) or a workspace_sync that "
+           "stopped on markers before any rejection (`sync`); start: that answer, or the first message of the resume after a "
+           "rejection the session never saw; end: the next land_submit that queued a job; only time inside sessions; tokens: the "
+           "messages in that span (the closing submit's own session goes on after it uncounted; a sync round counts every message "
+           "in its span, an upper bound, and its conflict need not be another agent's). Cannot see: the harness has no record of a "
+           "conflict the agent resolves without a fleet call (its own git in the shell)"),
+}
 CONFLICT_REASONS = ("conflict", "rebase_conflict")  # S0/S2/S4's word, and fleet's
 FLEET_TOOL = "mcp__fleet__"
 SUBMIT = "land_submit"
@@ -225,7 +244,7 @@ def _stream_rounds(task: dict, logs: list[tuple[int, Path]]) -> list[dict]:
     exact = True
 
     def open_round(kind: str, seen: str, job, t) -> dict:
-        return {"task": task["id"], "kind": kind, "seen": seen, "job": job, "resubmitted": False, "t0": t, "t1": t,
+        return {"task": task["id"], "kind": kind, "seen": seen, "job": job, "resubmitted": False, "t0": t, "t1": t, "acc": 0.0,
                 "usage": {}, "calls_by_tool": {}}
 
     for attempt, log in logs:
@@ -233,6 +252,11 @@ def _stream_rounds(task: dict, logs: list[tuple[int, Path]]) -> list[dict]:
         if final:
             finals.update(final)
         events = timeline(log)
+        if cur is not None:  # a round still open when the last session ended: its time so far is kept, the gap is not counted
+            if cur["t0"] is not None and cur["t1"] is not None:
+                cur["acc"] += cur["t1"] - cur["t0"]
+            cur["t0"] = cur["t1"] = None
+            cur.pop("submit_t", None)
         prev = after_session.get(attempt - 1)
         if cur is None and prev is not None and prev.get("job") not in seen_jobs:
             first_t = next((e["t"] for e in events if e["t"] is not None), None)
@@ -240,6 +264,8 @@ def _stream_rounds(task: dict, logs: list[tuple[int, Path]]) -> list[dict]:
             seen_jobs.add(prev.get("job"))
         for e in events:
             if cur is not None and e["t"] is not None and "submit_t" not in cur:
+                if cur["t0"] is None:
+                    cur["t0"] = e["t"]
                 cur["t1"] = e["t"]
             if e["kind"] == "message" and cur is not None:
                 f = finals.get(e["id"])
@@ -275,9 +301,9 @@ def _stream_rounds(task: dict, logs: list[tuple[int, Path]]) -> list[dict]:
             for c in pricing.CLASSES:
                 into[c] += priced[c]
             tokens = add_tokens(tokens, _tokens_of(priced))
-        t0, t1 = r.pop("t0"), r.pop("t1")
+        t0, t1, acc = r.pop("t0"), r.pop("t1"), r.pop("acc")
         out.append({**r, "tokens": tokens, "tokens_total": tokens_total(tokens), "cost_usd": round(pricing.cost(usage)[0], 4),
-                    "wall_s": round((t1 - t0) if t0 is not None and t1 is not None else 0.0, 2),
+                    "wall_s": round(acc + ((t1 - t0) if t0 is not None and t1 is not None else 0.0), 2),
                     "token_basis": ("each message's final usage (transcript)" if exact else
                                     "the stream's per-message usage: input classes exact, output a lower bound")})
     return out
@@ -362,11 +388,12 @@ def summary_line(c: dict) -> str:
 
 def totals(blocks: list[dict]) -> dict:
     """Sum of several runs' blocks (one arm)."""
-    out = {"runs": len(blocks), "conflict_rejections": 0, "sync_rounds": 0, "rounds_total": 0, "resolved_and_landed": 0,
+    out = {"runs": len(blocks), "conflict_rejections": 0, "rejection_rounds": 0, "sync_rounds": 0, "rounds_total": 0, "resolved_and_landed": 0,
            "unresolved": 0, "tokens_total": 0, "cost_usd": 0.0, "wall_s": 0.0, "marker_lines": 0}
     for c in blocks:
         out["conflict_rejections"] += c["conflict_rejections"]
         out["sync_rounds"] += c["sync_rounds"]
+        out["rejection_rounds"] += c.get("rejection_rounds", c["rounds_total"] - c["sync_rounds"])
         out["rounds_total"] += c["rounds_total"]
         out["resolved_and_landed"] += c["resolved_and_landed"]
         out["unresolved"] += len(c["unresolved_at_end"])

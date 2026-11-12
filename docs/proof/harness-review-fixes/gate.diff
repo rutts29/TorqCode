@@ -1,0 +1,79 @@
+2c2
+< workloads ['pydantic-ai-long', 'agno']; 13 tasks; runs per arm: S2 [3], S3 [3]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']
+---
+> workloads ['pydantic-ai-long', 'agno']; 13 tasks; runs per arm: S2 [3], S3 [3]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']; login source ['host']
+48a49
+>   no run held an agent start for the login: the times above are the raw times, no adjustment
+64c65,67
+< -- Conflict rounds, both arms (reported, not judged): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync
+---
+> -- Conflict rounds, both arms (reported, not judged; NOT like for like): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync. What a round is in each arm:
+>    S2: a `conflict` rejection from the lane's rebase, found by the harness after the session ended; the round is the whole resumed invocation that follows (start: the resume, when the agent is shown the conflict; end: the session's end, which is its next submission), tokens exact from its result line, including the reload of the session's context; no time before the resume (harness, login wait). Cannot see: the agent works on a trunk bundled at the task's start, and the harness has no record of a conflict the agent meets and fixes inside a session; only the lane's rebase after it is a round
+>    S3: a `rebase_conflict` rejection (answered in the session by land_submit/land_wait, or after it) or a workspace_sync that stopped on markers before any rejection (`sync`); start: that answer, or the first message of the resume after a rejection the session never saw; end: the next land_submit that queued a job; only time inside sessions; tokens: the messages in that span (the closing submit's own session goes on after it uncounted; a sync round counts every message in its span, an upper bound, and its conflict need not be another agent's). Cannot see: the harness has no record of a conflict the agent resolves without a fleet call (its own git in the shell)
+89,90c92
+<   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+103,104c105
+<   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+117,118c118
+<   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+131,132c131
+<   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+145,146c144
+<   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+159,160c157
+<   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+170c167,169
+<   INFO      conflict rounds per run, S3 against S2 (reported, not judged): S3 0.00 (0 of 0 resolved and landed, $0.0000 rework), S2 1.17 (7 of 7, $0.4424 rework)
+---
+>   INFO      conflict rounds per run, S3 beside S2 (NOT like for like: each arm counts a different thing, see the notes; reported, not judged): S3 0.00 (0.00 from a rejection, 0.00 found at workspace_sync; 0 of 0 resolved and landed, $0.0000 rework), S2 1.17 (all from a rejection; 7 of 7, $0.4424 rework)
+>               note, S3's round: a `rebase_conflict` rejection (answered in the session by land_submit/land_wait, or after it) or a workspace_sync that stopped on markers before any rejection (`sync`); start: that answer, or the first message of the resume after a rejection the session never saw; end: the next land_submit that queued a job; only time inside sessions; tokens: the messages in that span (the closing submit's own session goes on after it uncounted; a sync round counts every message in its span, an upper bound, and its conflict need not be another agent's). Cannot see: the harness has no record of a conflict the agent resolves without a fleet call (its own git in the shell)
+>               note, S2's round: a `conflict` rejection from the lane's rebase, found by the harness after the session ended; the round is the whole resumed invocation that follows (start: the resume, when the agent is shown the conflict; end: the session's end, which is its next submission), tokens exact from its result line, including the reload of the session's context; no time before the resume (harness, login wait). Cannot see: the agent works on a trunk bundled at the task's start, and the harness has no record of a conflict the agent meets and fixes inside a session; only the lane's rebase after it is a round
+181c180
+< 0.1.0 gate over 2 workload(s), 6 S3 run(s): FAIL (61 lines pass, 6 fail, 0 not recorded, 1 not shown at this size)
+---
+> 0.1.0 gate over 2 workload(s), 6 S3 run(s): FAIL (55 lines pass, 6 fail, 0 not recorded, 1 not shown at this size)
+184c183
+< workloads ['fastmcp-sec']; 8 tasks; runs per arm: S2 [1], S3 [1]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']
+---
+> workloads ['fastmcp-sec']; 8 tasks; runs per arm: S2 [1], S3 [1]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']; login source ['host']
+212a212
+>   no run held an agent start for the login: the times above are the raw times, no adjustment
+225c225,227
+< -- Conflict rounds, both arms (reported, not judged): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync
+---
+> -- Conflict rounds, both arms (reported, not judged; NOT like for like): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync. What a round is in each arm:
+>    S2: a `conflict` rejection from the lane's rebase, found by the harness after the session ended; the round is the whole resumed invocation that follows (start: the resume, when the agent is shown the conflict; end: the session's end, which is its next submission), tokens exact from its result line, including the reload of the session's context; no time before the resume (harness, login wait). Cannot see: the agent works on a trunk bundled at the task's start, and the harness has no record of a conflict the agent meets and fixes inside a session; only the lane's rebase after it is a round
+>    S3: a `rebase_conflict` rejection (answered in the session by land_submit/land_wait, or after it) or a workspace_sync that stopped on markers before any rejection (`sync`); start: that answer, or the first message of the resume after a rejection the session never saw; end: the next land_submit that queued a job; only time inside sessions; tokens: the messages in that span (the closing submit's own session goes on after it uncounted; a sync round counts every message in its span, an upper bound, and its conflict need not be another agent's). Cannot see: the harness has no record of a conflict the agent resolves without a fleet call (its own git in the shell)
+240,241c242
+<   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+<   PASS      no task ends on an unresolved conflict: 0
+---
+>   PASS      zero conflicts: 0
+251c252,254
+<   INFO      conflict rounds per run, S3 against S2 (reported, not judged): S3 2.00 (2 of 2 resolved and landed, $0.0850 rework), S2 0.00 (0 of 0, $0.0000 rework)
+---
+>   INFO      conflict rounds per run, S3 beside S2 (NOT like for like: each arm counts a different thing, see the notes; reported, not judged): S3 2.00 (0.00 from a rejection, 2.00 found at workspace_sync; 2 of 2 resolved and landed, $0.0850 rework), S2 0.00 (all from a rejection; 0 of 0, $0.0000 rework)
+>               note, S3's round: a `rebase_conflict` rejection (answered in the session by land_submit/land_wait, or after it) or a workspace_sync that stopped on markers before any rejection (`sync`); start: that answer, or the first message of the resume after a rejection the session never saw; end: the next land_submit that queued a job; only time inside sessions; tokens: the messages in that span (the closing submit's own session goes on after it uncounted; a sync round counts every message in its span, an upper bound, and its conflict need not be another agent's). Cannot see: the harness has no record of a conflict the agent resolves without a fleet call (its own git in the shell)
+>               note, S2's round: a `conflict` rejection from the lane's rebase, found by the harness after the session ended; the round is the whole resumed invocation that follows (start: the resume, when the agent is shown the conflict; end: the session's end, which is its next submission), tokens exact from its result line, including the reload of the session's context; no time before the resume (harness, login wait). Cannot see: the agent works on a trunk bundled at the task's start, and the harness has no record of a conflict the agent meets and fixes inside a session; only the lane's rebase after it is a round
+256c259
+< 0.1.0 gate over 1 workload(s), 1 S3 run(s): guarantees hold; cost bound not shown at this size (12 lines pass, 0 fail, 0 not recorded, 1 not shown at this size)
+---
+> 0.1.0 gate over 1 workload(s), 1 S3 run(s): guarantees hold; cost bound not shown at this size (11 lines pass, 0 fail, 0 not recorded, 1 not shown at this size)

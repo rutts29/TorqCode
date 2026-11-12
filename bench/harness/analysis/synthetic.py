@@ -28,7 +28,8 @@ def task(tid: str, cost: float, passed: bool = True, landed: bool = True, ended_
 
 def write_run(d: Path, setup: str, tasks: list[dict], workload: str = "wa", label: str | None = None, test_slots: int | None = 1,
               verify_width: int | None = None, complete: bool = True, aborted: str | None = None, friendliness: dict | None = None,
-              lease: dict | None = None, run_s: float = 1000.0, markers: set[str] = frozenset()) -> Path:
+              lease: dict | None = None, run_s: float = 1000.0, markers: set[str] = frozenset(), lease_mode: str | None = None,
+              token_source: str | None = None, token_waits: list[dict] | None = None) -> Path:
     """Write d/run.json, and d/landed-diffs/<task>.diff for each landed task (conflicts.py reads them; a task in `markers` gets a
     conflict marker in its diff). `test_slots`/`verify_width` None leave the key out (a run from before --test-slots)."""
     d.mkdir(parents=True, exist_ok=True)
@@ -37,8 +38,12 @@ def write_run(d: Path, setup: str, tasks: list[dict], workload: str = "wa", labe
         cfg["test_slots"] = test_slots
     if verify_width is not None:
         cfg["verify_width"] = verify_width
+    if lease_mode is not None:
+        cfg["lease_mode"] = lease_mode
+    if token_source is not None:
+        cfg["token_source"] = token_source
     run = {"schema_version": 2, "run_id": f"{setup}-{d.name}", "workload": {"name": workload}, "setup": setup, "label": label,
-           "complete": complete, "aborted": aborted, "config": cfg, "wall": {"run_s": run_s},
+           "complete": complete, "aborted": aborted, "config": cfg, "wall": {"run_s": run_s, **({"token_waits": token_waits} if token_waits else {})},
            "cost_computed_usd": round(sum(t["cost_computed_usd"] for t in tasks), 4), "tasks_hidden_pass": sum(bool(t["hidden_pass"]) for t in tasks),
            "tasks": tasks}
     if setup == "S3":

@@ -19,8 +19,12 @@ Both go to the container the same way, over the stdin of `docker exec` to file d
 (bench/agent-image/agent_entry.sh), never as an environment variable the Bash tool's children inherit.
 
 With the host source each agent invocation, not the run, is checked (driver.Runner.invoke): its start waits,
-outside the measured wall-clock, until the host's token has at least the invocation's need left, and the
-invocation's safety stop is brought inside the token's life (`wait_for_token`, `invocation_hard_s`).
+outside the measured wall-clock, until the host's token outlives the invocation's own safety stop (the same
+`hard_stop_s` the session then runs under) plus margins (`invocation_need_s`, `wait_for_token`). The stop is never
+lowered to fit a shorter token: a lowered stop could cut only sessions that stay long in fleet's lane, which are S3's,
+and the cut tasks were then dropped from both arms (reviews/2026-11-12/gate-review.md, finding 1). `invocation_hard_s`
+stays as a check of the impossible case (a token that changed under the run): a session stopped there is `token_cut`,
+and the gate refuses to give a verdict over a run that has one (analysis/pilot_rules.py).
 """
 from __future__ import annotations
 
@@ -42,10 +46,12 @@ SCAN_SHAPE = re.compile(r"sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]{20,}")
 SOURCES = ("host", "env-file", "api-key")
 API_KEY_VAR = "FLEET_REMOTE_CLAUDE_TOKEN"  # an API key, billed per token
 
-# Each invocation's need from the host token (driver.Runner.invoke): its active budget, as much time again blocked in
-# fleet calls (the factor the run-level check used for S3), and this margin. The safety stop is then brought inside the
-# token's life, STOP_MARGIN_S before it ends.
-BLOCKED_ALLOWANCE = 2
+# Each invocation's need from the host token (driver.Runner.invoke): its safety stop (the container's `timeout` is that plus
+# CONTAINER_SLACK_S, and a stopped session gets KILL_GRACE_S before KILL), STOP_MARGIN_S that the stop must keep before the
+# token ends, and START_MARGIN_S for the clock to move between the check and the start. invocation_hard_s then never lowers
+# the stop: room = need - STOP_MARGIN_S - (time since the check) >= the stop as long as the start follows within START_MARGIN_S.
+CONTAINER_SLACK_S = 30.0   # driver.Runner.invoke: agent_entry.sh's timeout is hard + 30
+KILL_GRACE_S = 20.0        # budget.KILL_GRACE_S
 START_MARGIN_S = 300.0
 STOP_MARGIN_S = 120.0
 POLL_S = 30.0
@@ -134,15 +140,18 @@ def read_token(min_lifetime_s: float, what: str = "one agent may run", source: s
     return token
 
 
-def invocation_need_s(active_budget_s: float) -> float:
-    """What one invocation asks of the host token at its start: its active budget, as much again blocked, and a margin."""
-    return active_budget_s * BLOCKED_ALLOWANCE + START_MARGIN_S
+def invocation_need_s(hard_s: float) -> float:
+    """What one invocation asks of the host token at its start: the whole safety stop it will run under (`hard_s`, the same
+    number driver.Runner.invoke passes to the budget and the container), the container's slack and the kill grace past it,
+    and the two margins. A start whose token has less waits (wait_for_token); it is never started with a lower stop."""
+    return hard_s + CONTAINER_SLACK_S + KILL_GRACE_S + STOP_MARGIN_S + START_MARGIN_S
 
 
 def invocation_hard_s(hard_s: float, token: Token, now: float | None = None) -> tuple[float, bool]:
-    """(the invocation's safety stop, whether the token's life lowered it). The container's limit and the active-time
-    budget's hard stop come from this, so a session is stopped by the harness, and recorded as such, before its token
-    would expire under it, never failed by an expired token mid-turn. With the env-file source nothing is lowered."""
+    """(the invocation's safety stop, whether the token's life lowered it). After a start was checked against
+    invocation_need_s(hard_s) this never lowers it; the lowering is kept for the impossible case (the token changed
+    between the check and the start), so a session is stopped, and recorded as token_cut, rather than failed by an expired
+    token mid-turn, and the gate refuses a verdict over that run. With a token that has no expiry nothing is lowered."""
     room = token.remaining_s(now) - STOP_MARGIN_S
     return (hard_s, False) if room >= hard_s else (max(0.0, room), True)
 

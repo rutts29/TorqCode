@@ -65,7 +65,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--lease-mode", choices=["shared", "exclusive"], default=None, help="S3: fleetd's lease_mode; default what fleet init writes (shared). "
                    "exclusive: every lease is, as before 0.1.0 (the Rich S3 proofs assert turns taken on a held file)")
     p.add_argument("--token-source", choices=["host", "env-file", "api-key"], default="host", help="the agents' login: the host's own (default; "
-                   "each agent start waits, outside the measured wall-clock, until the host token outlives it) or env-file: the token "
+                   "each agent start waits, outside the measured wall-clock, until the host token outlives its whole safety stop) or env-file: the token "
                    "`claude setup-token` printed, saved once as FLEET_CLAUDE_OAUTH_TOKEN in ~/.config/fleet/cloud.env (mode 600); no expiry checked")
     p.add_argument("--token-wait-max", type=float, default=600.0, help="minutes an agent start may wait for the host to renew the login "
                    "before the run is refused (host source)")
@@ -91,6 +91,9 @@ def main(argv: list[str]) -> int:
                 "so a width above the slots would let the verifier alone run more full suites at once than every other setup may")
     if a.forced_conflict and a.label:
         p.error("--forced-conflict changes every task's prompt: smoke runs only, never with --label")
+    if a.token_source == "api-key" and a.label:
+        p.error("--token-source api-key is for development runs only, never with --label: a labelled run is a measured run, "
+                "and its login is the account's (host, or env-file for a start that never waits)")
     setups = a.setup.split(",")
     known = {"S0", "S1", "S2", "S3", "S4"}
     if set(setups) - known or len(set(setups)) != len(setups):

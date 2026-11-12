@@ -302,7 +302,8 @@ class Gate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             spec = uniform(root, "wa", FOUR, {})
-            syn.write_run(root / "wa" / "S3-2", "S3", [syn.task(k, v) for k, v in FOUR.items()], markers={"b"})
+            for i in (1, 2, 3):  # the marker line is judged for shared-mode runs (in exclusive mode the old "zero conflicts" is)
+                syn.write_run(root / "wa" / f"S3-{i}", "S3", [syn.task(k, v) for k, v in FOUR.items()], markers={"b"} if i == 2 else set(), lease_mode="shared")
             code, out = run_main([spec])
             self.assertEqual(code, 0, out)
             self.assertIn("wa S3 run 2: FAIL no landed change carries conflict markers", out)
@@ -355,6 +356,191 @@ class SingleRunGateWallClock(unittest.TestCase):
             self.assertIn("recorded, not judged: A9", line)
             gate_lines = [ln for ln in out.splitlines() if ln.startswith("  PASS") or ln.startswith("  FAIL") or ln.startswith("  UNKNOWN")]
             self.assertIn(f"{sum(ln.startswith('  PASS') for ln in gate_lines)} lines pass, {sum(ln.startswith('  FAIL') for ln in gate_lines)} fail", out.splitlines()[-1])
+
+
+class TokenCut(unittest.TestCase):
+    """Gate review finding 1: a token_cut task is never dropped from the arms; the gate refuses the set and names it."""
+
+    def check(self, task: dict, which: str = "S3-2") -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            spec = uniform(root, "wa", FOUR, {})
+            tasks = [syn.task(k, v) for k, v in FOUR.items() if k != "c"] + [task]
+            syn.write_run(root / "wa" / which, which[:2], tasks)
+            code, out = run_main([spec])
+            self.assertIsInstance(code, str, out)
+            self.assertIn("no verdict", code)
+            self.assertIn(f"wa {which[:2]} {root / 'wa' / which}: task(s) ['c']", code)
+            self.assertNotIn("0.1.0 gate over", out)
+            self.assertNotIn("left out for an instrument failure", out)
+
+    def test_a_cut_task_that_did_not_land_refuses_the_set(self):
+        self.check(syn.task("c", 0.7, False, False, 900.0, "token_cut"))
+
+    def test_a_cut_task_whose_job_landed_afterwards_refuses_it_too(self):
+        self.check({**syn.task("c", 1.0), "token_cut": True})  # status landed, the row's flag set (report._task_row)
+
+    def test_an_invocation_flag_alone_is_enough(self):
+        self.check({**syn.task("c", 1.0), "invocations": [{"attempt": 0, "token_cut": True}]}, which="S2-1")
+
+    def test_the_single_run_analysis_refuses_it_as_well(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            for s in pr.SETUPS:
+                syn.write_run(root / s, s, [syn.task("a", 1.0), syn.task("b", 1.0, status="token_cut", landed=False, passed=False)])
+            code, _ = run_main([f"w={root}:S0,S2,S4,S3"])
+            self.assertIn("no verdict", str(code))
+
+    def test_token_cut_is_not_an_instrument_status_the_gate_drops(self):
+        self.assertNotIn("token_cut", pr.INSTRUMENT)
+
+
+class LoginSource(unittest.TestCase):
+    """Gate review finding 4: one login source across arms and pooled runs; api-key never in a measured set."""
+
+    def test_arms_on_different_sources_are_refused_and_named(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            spec = uniform(root, "wa", FOUR, {})
+            for i in (1, 2, 3):
+                syn.write_run(root / "wa" / f"S3-{i}", "S3", [syn.task(k, v) for k, v in FOUR.items()], token_source="env-file")
+            code, _ = run_main([spec])
+            self.assertIn("runs with different login sources", str(code))
+            self.assertIn("env-file: 3 run(s)", str(code))
+            self.assertIn("host: 3 run(s)", str(code))  # S2's runs record none: host, the only source before it was recorded
+
+    def test_one_run_on_another_source_inside_an_arm_is_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            spec = uniform(root, "wa", FOUR, {}, token_source="env-file")
+            syn.write_run(root / "wa" / "S2-2", "S2", [syn.task(k, v) for k, v in FOUR.items()], token_source="host")
+            code, _ = run_main([spec])
+            self.assertIn("runs with different login sources", str(code))
+
+    def test_one_source_is_printed(self):
+        with tempfile.TemporaryDirectory() as t:
+            code, out = run_main([uniform(Path(t), "wa", FOUR, {}, token_source="env-file")])
+            self.assertEqual(code, 0, out)
+            self.assertIn("login source ['env-file']", out)
+
+    def test_api_key_is_refused_in_a_labelled_set_and_allowed_unlabelled(self):
+        with tempfile.TemporaryDirectory() as t:  # run.py refuses this combination; a run.json edited by hand is still caught
+            code, _ = run_main([uniform(Path(t), "wa", FOUR, {}, token_source="api-key", label="0.1.0 measured")])
+            self.assertIn("a labelled (measured) run on login source api-key", str(code))
+        with tempfile.TemporaryDirectory() as t:  # what run.py produces: a development run, unlabelled
+            code, out = run_main([uniform(Path(t), "wa", FOUR, {}, token_source="api-key")])
+            self.assertEqual(code, 0, out)
+            self.assertIn("login source ['api-key']", out)
+
+    def test_the_single_run_analysis_refuses_mixed_sources(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            for s in pr.SETUPS:
+                syn.write_run(root / s, s, [syn.task("a", 1.0)], token_source="env-file" if s == "S3" else None)
+            code, _ = run_main([f"w={root}:S0,S2,S4,S3"])
+            self.assertIn("runs with different login sources", str(code))
+
+    def test_run_py_refuses_api_key_with_a_label(self):
+        import run as runpy_
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as e:
+            runpy_.main(["--setup", "S3", "--out", "/nonexistent", "--token-source", "api-key", "--label", "x"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("api-key is for development runs only", err.getvalue())
+
+
+class LoginStall(unittest.TestCase):
+    """Gate review finding 2: only time in which no agent was working while a start was held leaves the times."""
+
+    def test_the_reviews_example_removes_50_not_100(self):
+        import login_stall
+        waits = [{"agent": "A", "start_s": 100, "end_s": 200}, {"agent": "B", "start_s": 150, "end_s": 200}]
+        tasks = [{"id": "a1", "agent": "A", "assigned_s": 0, "ended_s": 100}, {"id": "a2", "agent": "A", "assigned_s": 100, "ended_s": 300},
+                 {"id": "b1", "agent": "B", "assigned_s": 0, "ended_s": 150}, {"id": "b2", "agent": "B", "assigned_s": 150, "ended_s": 320}]
+        self.assertEqual(login_stall.stalls(waits, tasks), [(150, 200)])
+        run = {"wall": {"run_s": 320, "token_wait_s": 100, "token_waits": waits}, "tasks": tasks}
+        self.assertEqual(pr.run_length(run), 270)
+        self.assertEqual(pr.task_end(run, {"ended_s": 300}), 250)
+        self.assertEqual(pr.task_end(run, {"ended_s": 120}), 120)  # nothing stalled before it
+
+    def test_a_held_start_while_the_other_agent_lands_in_the_harness_is_not_stalled(self):
+        import login_stall  # S2's landing runs in the harness after the session, inside its task's assigned..ended span
+        waits = [{"agent": "A", "start_s": 100, "end_s": 200}]
+        tasks = [{"id": "a", "agent": "A", "assigned_s": 90, "ended_s": 400}, {"id": "b", "agent": "B", "assigned_s": 0, "ended_s": 250}]
+        self.assertEqual(login_stall.stalls(waits, tasks), [])
+
+    def test_an_agent_with_nothing_left_does_not_count_as_working(self):
+        import login_stall
+        waits = [{"agent": "A", "start_s": 100, "end_s": 200}]
+        tasks = [{"id": "a", "agent": "A", "assigned_s": 90, "ended_s": 400}, {"id": "b", "agent": "B", "assigned_s": 0, "ended_s": 120}]
+        self.assertEqual(login_stall.stalls(waits, tasks), [(120, 200)])
+
+    def test_a_run_from_before_waits_is_unchanged(self):
+        run = {"wall": {"run_s": 5}, "tasks": [{"id": "a", "ended_s": 4}]}
+        self.assertEqual((pr.run_length(run), pr.task_end(run, {"ended_s": 4})), (5, 4))
+
+    def test_the_wall_clock_section_prints_raw_adjusted_and_the_adjustment(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            spec = uniform(root, "wa", FOUR, {})
+            tasks = [{**syn.task(k, v, ended_s=e), "agent": ag, "assigned_s": a}
+                     for (k, v), (ag, a, e) in zip(FOUR.items(), [("A", 0, 100), ("A", 100, 400), ("B", 0, 150), ("B", 150, 420)])]
+            waits = [{"agent": "A", "start_s": 100, "end_s": 200}, {"agent": "B", "start_s": 150, "end_s": 200}]
+            syn.write_run(root / "wa" / "S3-1", "S3", tasks, token_waits=waits)
+            code, out = run_main([spec])
+            self.assertEqual(code, 0, out)
+            self.assertIn("wa            S3 run 1: last settled raw 7.0 min, adjusted 6.2 min: 0.8 min taken out", out)
+            self.assertIn("a start was held 1.7 min in all", out)
+
+
+class LeaseModeLines(unittest.TestCase):
+    """Gate review finding 3: "zero conflicts" is replaced by the two conflict lines only for shared-mode runs."""
+
+    @staticmethod
+    def run_with_a_conflict(mode: str | None) -> dict:
+        run = {"setup": "S3", "config": {"lease_mode": mode} if mode else {}, "merge_conflicts": 1,  # report.py: conflict + rebase_conflict rejections
+               "tasks": [{"id": "a", "landed": True, "status": "landed", "tool_counts": {}, "invocations": [],
+                          "rejections": [{"reason": "rebase_conflict", "attempt": 0, "job": "J1", "conflicts": [{"path": "x.py", "job": "J0"}]}]}]}
+        return run
+
+    def lines(self, mode: str | None) -> dict[str, str]:
+        import conflicts
+        import friendliness
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "landed-diffs").mkdir()
+            (d / "landed-diffs" / "a.diff").write_text("diff --git a/x.py b/x.py\n+++ b/x.py\n+x = 1\n")
+            run = self.run_with_a_conflict(mode)
+            b = friendliness.compute(run, None)
+            self.assertEqual(b["conflicts"], 1)
+            return {what: status for status, what, _ in pr.gate_lines({**syn.GOOD_FRIENDLINESS, "conflicts": b["conflicts"]}, None, conflicts.compute(run, d))}
+
+    def test_exclusive_mode_fails_the_old_line(self):
+        got = self.lines("exclusive")
+        self.assertEqual(got["zero conflicts"], "FAIL")
+        self.assertNotIn("no landed change carries conflict markers", got)
+        self.assertEqual(got["conflict rounds (reported, not judged)"], "INFO")
+
+    def test_an_unknown_mode_is_judged_as_exclusive(self):
+        self.assertEqual(self.lines(None)["zero conflicts"], "FAIL")
+
+    def test_shared_mode_judges_the_two_lines(self):
+        got = self.lines("shared")
+        self.assertNotIn("zero conflicts", got)
+        self.assertEqual(got["no landed change carries conflict markers"], "PASS")
+        self.assertEqual(got["no task ends on an unresolved conflict"], "PASS")
+
+
+class ConflictRoundsLine(unittest.TestCase):
+    def test_the_comparison_says_it_is_not_like_for_like_and_prints_each_definition(self):
+        import conflicts
+        with tempfile.TemporaryDirectory() as t:
+            code, out = run_main([uniform(Path(t), "wa", FOUR, {})])
+            self.assertEqual(code, 0, out)
+            self.assertIn("conflict rounds per run, S3 beside S2 (NOT like for like", out)
+            for s in ("S2", "S3"):
+                self.assertIn(f"note, {s}'s round: {conflicts.ROUND_DEFINITIONS[s]}", out)
+                self.assertIn("Cannot see", conflicts.ROUND_DEFINITIONS[s])
 
 
 if __name__ == "__main__":

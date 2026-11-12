@@ -23,8 +23,21 @@ conflict ever reaches trunk and a conflict costs its author a resolve round, so 
 rebase_conflict rejections, the design working under shared leases) is replaced by two checkable lines from conflicts.py: no
 landed change carries conflict markers, and no task ends on an unresolved conflict; the conflict rounds themselves (count,
 resolved, rework tokens, cost and time) are reported for both arms, not judged. Each S3 run's lease mode is printed, and one
-pooled S3 arm of mixed modes is refused. Time an agent start was held for the login (run.json wall.token_waits) is taken out of
-every time printed, with the raw figure beside it.
+pooled S3 arm of mixed modes is refused.
+
+After the review of 2026-11-12 (reviews/2026-11-12/gate-review.md; the rules are written out for the protocol in
+docs/proof/harness-review-fixes/amendment.md):
+  - The two conflict lines replace "zero conflicts" only for S3 runs in shared mode. In exclusive mode (and a run whose mode is
+    not known) a rebase conflict means two agents changed one leased file, and the old line is judged as before.
+  - A task whose session the harness cut for the login (token_cut, status or flag, landed or not) makes the gate refuse to print
+    a verdict, naming the run and the task; it is never dropped from the arms. Since 2026-11-12 a start waits until the login
+    outlives its whole safety stop, so a cut cannot happen with the host login and there is nothing to wait for with env-file.
+  - Only time in which the whole run stalled on the login (a start held and no agent working, login_stall.py) is taken out of
+    the times printed; each run's raw time and the size of the adjustment are printed beside.
+  - Every pooled run must have one login source (run.json config.token_source; absent is host, the only source before it was
+    recorded), printed; a measured (not development-rerun) set on api-key is refused.
+  - The conflict-rounds lines compare unlike things between the arms; each arm's definition and what it cannot see is printed
+    with them. Reported, never judged.
 
 Unit: the task, paired across setups. Interval: paired bootstrap, 10,000 resamples of the pooled tasks with
 replacement, percentile 95% interval. Per-task differences are printed beside every aggregate. A task that never
@@ -50,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import conflicts  # noqa: E402
 import friendliness  # noqa: E402
+import login_stall  # noqa: E402
 
 RERUN_LABEL = "post-pilot S3 rerun against pilot S0/S2/S4 (amendment)"
 SETUPS = ["S0", "S2", "S4", "S3"]
@@ -69,30 +83,77 @@ RULES = [  # descriptive per-task lines, bootstrapped on the mean paired differe
     ("R1 descriptive: tokens per task, S3 - S2", "tokens", "S3", "S2"),
 ]
 ALPHA = 0.05
-INSTRUMENT = ("harness_error", "token_refused", "rate_limited", "not_started", "token_cut")  # report.INSTRUMENT_STATUSES: not the agent's result
+# report.INSTRUMENT_STATUSES less token_cut: not the agent's result. token_cut is never dropped: the gate refuses the run (refuse_token_cut).
+INSTRUMENT = ("harness_error", "token_refused", "rate_limited", "not_started")
+TOKEN_SOURCES_MEASURED = ("host", "env-file")  # api-key is for development runs only (run.py refuses it with --label)
 
 
-def token_wait_before(run: dict, t: float) -> float:
-    """Seconds before t (from the run's start) in which at least one agent start was held for the login (run.json
-    wall.token_waits, driver.Runner.token_for). Zero for every run from before 2026-11-12, which waited before starting instead."""
-    spans = sorted((w["start_s"], min(w["end_s"], t)) for w in (run.get("wall") or {}).get("token_waits") or [] if w["start_s"] < t)
-    total, end = 0.0, None
-    for a, b in spans:
-        if end is None or a > end:
-            total, end = total + (b - a), b
-        elif b > end:
-            total, end = total + (b - end), b
-    return total
+def stalled_before(run: dict, t: float) -> float:
+    """Seconds before t (from the run's start) in which the whole run stalled on the login: a start held and no agent working
+    (login_stall.py). Zero for every run from before 2026-11-12, which waited before starting instead."""
+    return login_stall.before(login_stall.of_run(run), t)
 
 
 def task_end(run: dict, t: dict) -> float | None:
-    """A task's ended_s with the login waits before it taken out (see token_wait_before)."""
+    """A task's ended_s with the stalled login time before it taken out (see stalled_before)."""
     e = t.get("ended_s")
-    return None if e is None else e - token_wait_before(run, e)
+    return None if e is None else e - stalled_before(run, e)
 
 
 def run_length(run: dict) -> float:
-    return run["wall"]["run_s"] - ((run.get("wall") or {}).get("token_wait_s") or 0.0)
+    return run["wall"]["run_s"] - login_stall.total(login_stall.of_run(run))
+
+
+def token_cuts(run: dict) -> list[str]:
+    """The tasks of a run with a session the harness cut for the login: status token_cut, the row's flag (a cut task whose job
+    landed afterwards keeps status landed), or an invocation's flag."""
+    ts = run.get("tasks") or []
+    ts = list(ts.values()) if isinstance(ts, dict) else ts
+    return [t["id"] for t in ts if t.get("status") == "token_cut" or t.get("token_cut")
+            or any((i or {}).get("token_cut") for i in t.get("invocations") or [])]
+
+
+def token_source(run: dict) -> str:
+    """The run's login source; a run from before the field was recorded used the host's login, the only source then."""
+    return (run.get("config") or {}).get("token_source") or "host"
+
+
+def source_refusals(runs: list[tuple[str, dict]]) -> list[str]:
+    """One login source over every compared run (one has expiries and waits, another none: the arms would not be run alike;
+    gate review, finding 4), and api-key never in a labelled (measured) run, as run.py refuses it there."""
+    bad, sources = [], {}
+    for who, run in runs:
+        sources.setdefault(token_source(run), []).append(who)
+    if len(sources) > 1:
+        bad.append("runs with different login sources (run.json config.token_source; absent is host): "
+                   + "; ".join(f"{k}: {len(v)} run(s), e.g. {v[0]}" for k, v in sorted(sources.items())))
+    labelled = [who for who, run in runs if token_source(run) not in TOKEN_SOURCES_MEASURED and run.get("label")]
+    if labelled:
+        bad.append(f"a labelled (measured) run on login source api-key, which is for development runs only: {labelled}")
+    return bad
+
+
+def stall_lines(name: str, run: dict, ended: list[float]) -> list[str]:
+    """For a run that held any start for the login: its raw last settled time, the adjusted one and the adjustment."""
+    waits = (run.get("wall") or {}).get("token_waits") or []
+    if not waits:
+        return []
+    held = sum(b - a for a, b in login_stall._merge([(v["start_s"], v["end_s"]) for v in waits]))
+    spans = login_stall.of_run(run)
+    raw = max(ended) if ended else run["wall"]["run_s"]
+    return [f"{name}: last settled raw {raw / 60:.1f} min, adjusted {(raw - login_stall.before(spans, raw)) / 60:.1f} min: "
+            f"{login_stall.total(spans) / 60:.1f} min taken out (no agent working while a start was held for the login); a start was held "
+            f"{held / 60:.1f} min in all, the rest overlapped other agents' work and stays in"]
+
+
+def refuse_token_cut(runs: list[tuple[str, dict]]) -> None:
+    """No verdict over a set that holds a token_cut task (who, run.json) pairs. Dropping the task from both arms, as instrument
+    failures are, selected on the outcome: only a session long blocked in fleet's lane could be cut (gate review, finding 1)."""
+    cut = [f"{who}: task(s) {ids}" for who, run in runs if (ids := token_cuts(run))]
+    if cut:
+        raise SystemExit("no verdict: a session was cut because the login would have ended under it (token_cut); the gate does not "
+                         "drop such a task from the arms, it refuses the set. Rerun the run with a login that outlives every start "
+                         "(--token-source env-file):\n  " + "\n  ".join(cut))
 
 
 def load(spec: str, s3_override: str | None = None) -> tuple[str, dict[str, dict]]:
@@ -109,6 +170,7 @@ def load(spec: str, s3_override: str | None = None) -> tuple[str, dict[str, dict
         if r.get("scoring_incomplete"):
             raise SystemExit(f"{name} {setup}: {paths[setup]} has incomplete scoring ({r['scoring_incomplete'].get('detail')}); "
                              "a cut run is discarded whole and repeated once (protocol A12 item 5)")
+        refuse_token_cut([(f"{name} {setup} {paths[setup]}", r)])
         ts = r["tasks"]
         ts = list(ts.values()) if isinstance(ts, dict) else ts
         out[setup] = {"run": r, "tasks": {t["id"]: t for t in ts}, "dir": paths[setup]}
@@ -233,7 +295,10 @@ def counterfactuals(works: list[tuple[str, dict]], names: list[str]) -> None:
 def gate_lines(b: dict, wait_s: float | None = None, c: dict | None = None) -> list[tuple[str, str, str]]:
     """(PASS | FAIL | UNKNOWN | INFO, what is checked, the numbers) for one S3 run's agent-friendliness block `b` and its conflicts
     block `c` (conflicts.of). UNKNOWN is a count the run did not record: it is neither a pass nor a fail, and it keeps the gate
-    from reading as proven. INFO is reported and not judged. Without `c` the conflict line is the old "zero conflicts"."""
+    from reading as proven. INFO is reported and not judged. The conflict line is the old "zero conflicts" unless `c` says the
+    run was in shared mode: in exclusive mode (or an unknown one) a rebase conflict means two agents changed one leased file,
+    which the lease exists to prevent, so it still fails. Only under shared leases is a conflict the design working, and the two
+    lines of conflict_lines replace it (gate review, finding 3)."""
     bl, to, rj, vf, pt = b["blocked_lease_calls"], b["lease_wait_timeouts"], b["rejections"], b["verifications"], b["protocol_turns"]
     cfg = bl["configured_wait_s"] if wait_s is None else wait_s
     lines = []
@@ -266,10 +331,12 @@ def gate_lines(b: dict, wait_s: float | None = None, c: dict | None = None) -> l
     add(None if mean is None else mean <= MAX_TURNS_PER_TASK, f"protocol turns per task <= {MAX_TURNS_PER_TASK}",
         f"mean {mean} MCP calls over {pt['tasks_started']} tasks (max {pt['per_task_max']}); by tool {pt['by_tool']}"
         + (f"; of them in conflict rounds {c['calls_by_tool'] or '{}'}" if c is not None else ""))
-    if c is None:
-        add(None if b["conflicts"] is None else b["conflicts"] == 0, "zero conflicts", f"{b['conflicts']}")
-    else:
+    if c is not None and c.get("lease_mode") == "shared":
         lines.extend(conflict_lines(c))
+    else:
+        add(None if b["conflicts"] is None else b["conflicts"] == 0, "zero conflicts", f"{b['conflicts']}")
+        if c is not None:
+            lines.append(rounds_line(c))
     add(None if b["broken_trunk_events"] is None else b["broken_trunk_events"] == 0, "zero broken-trunk events", f"{b['broken_trunk_events']}")
     add(None if b["regressions"] is None else b["regressions"] == 0, "zero regressions on final trunk (the guarantees hold)", f"{b['regressions']}")
     return lines
@@ -279,7 +346,7 @@ def conflict_lines(c: dict) -> list[tuple[str, str, str]]:
     """The 0.1.0 promise on conflicts, as checkable lines: no landed change carries conflict markers, and no task ends on an
     unresolved conflict. How many conflicts there were, and what resolving them cost, is reported (INFO), not judged: with shared
     leases a conflict is expected, found at landing (or at workspace_sync) and resolved by its author (conflicts.py)."""
-    m, rw, un = c["markers"], c["rework"], c["unresolved_at_end"]
+    m, un = c["markers"], c["unresolved_at_end"]
     out = []
     if m["missing"]:
         out.append(("UNKNOWN", "no landed change carries conflict markers", f"no landed diff on disk for {m['missing']}"))
@@ -288,11 +355,16 @@ def conflict_lines(c: dict) -> list[tuple[str, str, str]]:
                     f"{m['marker_lines']} marker lines in {m['diffs']} landed diffs{' (' + ', '.join(m['where']) + ')' if m['where'] else ''}"))
     out.append(("PASS" if not un else "FAIL", "no task ends on an unresolved conflict",
                 f"{len(un)}" + (": " + "; ".join(f"{u['task']} ({u['why']}, status {u['status']})" for u in un) if un else "")))
-    out.append(("INFO", "conflict rounds (reported, not judged)",
-                f"{c['conflict_rejections']} conflict rejections, {c['sync_rounds']} found at workspace_sync first; {c['rounds_total']} rounds, "
-                f"{c['resolved_and_landed']} resolved and landed; rework {rw['tokens_total']:,} tokens, ${rw['cost_usd']:.4f}, {rw['wall_s'] / 60:.1f} min"
-                + (f" ({'; '.join(rw['token_basis'])})" if rw["token_basis"] else "")))
+    out.append(rounds_line(c))
     return out
+
+
+def rounds_line(c: dict) -> tuple[str, str, str]:
+    rw = c["rework"]
+    return ("INFO", "conflict rounds (reported, not judged)",
+            f"{c['conflict_rejections']} conflict rejections, {c['sync_rounds']} found at workspace_sync first; {c['rounds_total']} rounds, "
+            f"{c['resolved_and_landed']} resolved and landed; rework {rw['tokens_total']:,} tokens, ${rw['cost_usd']:.4f}, {rw['wall_s'] / 60:.1f} min"
+            + (f" ({'; '.join(rw['token_basis'])})" if rw["token_basis"] else ""))
 
 
 def gate_section(works: list[tuple[str, dict]], wait_s: float | None, rerun: bool) -> None:
@@ -442,10 +514,12 @@ def validate_pooled(works: list[tuple[str, dict[str, list[dict]]]], allow_unbala
         bad.append(f"S3 runs with different lease modes across workloads: {sorted(map(str, every_mode))}; one pooled S3 arm is one design")
     if len(labels) > 1:
         bad.append("development reruns mixed with measured runs (run.json label): " + "; ".join(f"label={k!r}: {len(v)} run(s), e.g. {v[0]}" for k, v in labels.items()))
+    bad += source_refusals([(f"{w} {setup} {x['dir']}", x["run"]) for w, arms in works for setup, runs in arms.items() for x in runs])
     if len(counts) > 1 and not allow_unbalanced:
         bad.append("arms with different numbers of runs (" + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(counts.items())) + "); give --allow-unbalanced to pool them anyway")
     if bad:
         raise SystemExit("pooled analysis refused:\n  " + "\n  ".join(bad))
+    refuse_token_cut([(f"{w} {setup} {x['dir']}", x["run"]) for w, arms in works for setup, runs in arms.items() for x in runs])
     notes = []
     for w, arms in works:  # instrument failures are not the agent's result (protocol §3): the task leaves the denominator in every run
         out = sorted({tid for runs in arms.values() for x in runs for tid, t in x["tasks"].items() if t.get("status") in INSTRUMENT})
@@ -568,7 +642,8 @@ def pooled_main(specs: list[str], wait_s: float | None, allow_unbalanced: bool) 
     print(f"workloads {[w for w, _ in works]}; {len(tasks)} tasks; runs per arm: S2 {ks['S2']}, S3 {ks['S3']}"
           + ("  [UNBALANCED, --allow-unbalanced]" if allow_unbalanced and (len(ks['S2']) > 1 or len(ks['S3']) > 1 or ks['S2'] != ks['S3']) else "")
           + f"; test_slots {sorted({c[0] for v in cfgs.values() for c in v})}, S3 verify_width {sorted({c[1] for c in cfgs['S3']})}"
-          + f"; S3 lease_mode {sorted({str(conflicts.lease_mode(x['run'], x['dir'])) for _, arms in works for x in arms['S3']})}")
+          + f"; S3 lease_mode {sorted({str(conflicts.lease_mode(x['run'], x['dir'])) for _, arms in works for x in arms['S3']})}"
+          + f"; login source {sorted({token_source(x['run']) for _, arms in works for runs in arms.values() for x in runs})}")
     for line in notes + [f"{i} is given but not analysed in pooled mode (S0 and S4 are not part of the 0.1.0 comparison)" for i in ignored]:
         print(f"NOTE {line}")
 
@@ -625,11 +700,16 @@ def pooled_main(specs: list[str], wait_s: float | None, allow_unbalanced: bool) 
         for setup in POOLED_ARMS:
             print(f"  {w:13s} {setup} " + "  ".join(f"run {i}: {settled_s({'r': x}, 'r') / 60:6.1f} min" for i, x in enumerate(arms[setup], 1))
                   + f"   mean {st.fmean(settled_s({'r': x}, 'r') for x in arms[setup]) / 60:6.1f} min")
-    waited = [(w, s, i, x["run"]["wall"].get("token_wait_s") or 0.0) for w, arms in works for s in POOLED_ARMS for i, x in enumerate(arms[s], 1)]
-    for w, s, i, ws in waited:
-        if ws > 0:
-            raw = max([t.get("ended_s") or 0 for t in dict(works)[w][s][i - 1]["tasks"].values()] or [0])
-            print(f"  {w:13s} {s} run {i}: {ws / 60:.1f} min of agent starts held for the login are left out of the times above (raw last end {raw / 60:.1f} min)")
+    held_any = False
+    for w, arms in works:
+        for s in POOLED_ARMS:
+            for i, x in enumerate(arms[s], 1):
+                ends = [t["ended_s"] for t in x["tasks"].values() if t.get("ended_s") is not None and t.get("status") not in INSTRUMENT]
+                for line in stall_lines(f"{w:13s} {s} run {i}", x["run"], ends):
+                    held_any = True
+                    print(f"  {line}")
+    if not held_any:
+        print("  no run held an agent start for the login: the times above are the raw times, no adjustment")
     wp, wl, wh = makespan_ratio(units, fallback)
     t3, t2 = makespan(units, list(range(len(units))), "S3", fallback), makespan(units, list(range(len(units))), "S2", fallback)
     print(f"  pooled (sum over workloads of the mean over runs): S3 {t3 / 60:.1f} min, S2 {t2 / 60:.1f} min; S3/S2 = {wp:.3f}; 95% interval [{wl:.3f}, {wh:.3f}]")
@@ -658,8 +738,10 @@ def pooled_main(specs: list[str], wait_s: float | None, allow_unbalanced: bool) 
           f"{'FIRES' if fewer >= 2 and two < ALPHA else 'does not fire'}; hidden passes are printed beside the cost bound and are not a line of the gate")
 
     # ---- conflict rounds, both arms: reported, not judged
-    print("\n-- Conflict rounds, both arms (reported, not judged): a conflict costs its author a resolve round; S2 finds it at the lane's rebase "
-          "after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync")
+    print("\n-- Conflict rounds, both arms (reported, not judged; NOT like for like): a conflict costs its author a resolve round; S2 finds it at the "
+          "lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync. What a round is in each arm:")
+    for s_ in POOLED_ARMS:
+        print(f"   {s_}: {conflicts.ROUND_DEFINITIONS[s_]}")
     arm_c = {s: [] for s in POOLED_ARMS}
     for w, arms in works:
         for setup in POOLED_ARMS:
@@ -703,9 +785,13 @@ def pooled_main(specs: list[str], wait_s: float | None, allow_unbalanced: bool) 
     emit("comparison", status, f"cost bound S3/S2 at most +{COST_BOUND:.0%} on cost per landed passing change (pooled, whole interval)",
          f"{point:.4f}, interval [{lo:.4f}, {hi:.4f}]: {word}")
     print(f"  {'INFO':9s} S3 against S2 on time to the last settled task (recorded, not judged: A9): S3/S2 = {wp:.3f}, interval [{wl:.3f}, {wh:.3f}]")
-    print(f"  {'INFO':9s} conflict rounds per run, S3 against S2 (reported, not judged): S3 {ct['S3']['rounds_total'] / max(1, ct['S3']['runs']):.2f} "
-          f"({ct['S3']['resolved_and_landed']} of {ct['S3']['rounds_total']} resolved and landed, ${ct['S3']['cost_usd']:.4f} rework), "
-          f"S2 {ct['S2']['rounds_total'] / max(1, ct['S2']['runs']):.2f} ({ct['S2']['resolved_and_landed']} of {ct['S2']['rounds_total']}, ${ct['S2']['cost_usd']:.4f} rework)")
+    r3, r2 = max(1, ct["S3"]["runs"]), max(1, ct["S2"]["runs"])
+    print(f"  {'INFO':9s} conflict rounds per run, S3 beside S2 (NOT like for like: each arm counts a different thing, see the notes; reported, "
+          f"not judged): S3 {ct['S3']['rounds_total'] / r3:.2f} ({ct['S3']['rejection_rounds'] / r3:.2f} from a rejection, {ct['S3']['sync_rounds'] / r3:.2f} "
+          f"found at workspace_sync; {ct['S3']['resolved_and_landed']} of {ct['S3']['rounds_total']} resolved and landed, ${ct['S3']['cost_usd']:.4f} rework), "
+          f"S2 {ct['S2']['rounds_total'] / r2:.2f} (all from a rejection; {ct['S2']['resolved_and_landed']} of {ct['S2']['rounds_total']}, ${ct['S2']['cost_usd']:.4f} rework)")
+    for s_ in ("S3", "S2"):
+        print(f"  {'':9s}   note, {s_}'s round: {conflicts.ROUND_DEFINITIONS[s_]}")
     if failing:
         print("\nlines not passing:")
         for f in failing:
@@ -758,6 +844,9 @@ def main(argv: list[str]) -> int:
         raise SystemExit(f"--s3 names workloads that are not given: {sorted(set(overrides) - set(names))}")
     s3_override = bool(overrides)
     works = [load(s, overrides.get(s.split("=", 1)[0])) for s in argv]
+    bad = source_refusals([(f"{w} {setup} {S[setup]['dir']}", S[setup]["run"]) for w, S in works for setup in SETUPS])
+    if bad:
+        raise SystemExit("analysis refused:\n  " + "\n  ".join(bad))
     if s3_override:
         print(f"*** {RERUN_LABEL.upper()} ***\nS3 replaced for {sorted(overrides)}: " + "; ".join(f"{w}={d}" for w, d in overrides.items()) + "\nS0, S2 and S4 are the pilot's, measured earlier on the same tasks; this is not a pre-registered comparison.\n")
     for w, S in works:
@@ -788,6 +877,10 @@ def main(argv: list[str]) -> int:
     for w, S in works:
         for label, fn in (("last settled", settled_s), ("last landing", wall_s)):
             print(f"  {w:13s} {label:13s} " + "  ".join(f"{s}={fn(S, s) / 60:6.1f} min" for s in ["S0", "S2", "S4", "S3"]) + f"   S3-S0={(fn(S, 'S3') - fn(S, 'S0')) / 60:+.1f} min")
+        for s in SETUPS:
+            ends = [t["ended_s"] for t in S[s]["tasks"].values() if t.get("ended_s") is not None and t.get("status") not in INSTRUMENT]
+            for line in stall_lines(f"{w:13s} {s}", S[s]["run"], ends):
+                print(f"  {line}")
     print("\ncost per landed, hidden-passing change (run-level, the protocol's primary measure as a ratio)")
     for w, S in works:
         print(f"  {w:13s} " + "  ".join(f"{s}=${cost_per_landed(S, s):.3f}" for s in ["S0", "S2", "S4", "S3"]))

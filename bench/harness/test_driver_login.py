@@ -108,7 +108,7 @@ class Harness(unittest.TestCase):
 
 class Login(Harness):
     def test_a_short_token_is_waited_for_and_the_wait_recorded(self) -> None:
-        self.host("old-" + FAKE, 0.5)  # less than this start needs (2 x 0.5 s + 300 s)
+        self.host("old-" + FAKE, 0.5)  # less than this start needs (its 2 s stop + 470 s of margins)
 
         def renew() -> None:
             time.sleep(0.3)
@@ -124,15 +124,33 @@ class Login(Harness):
         self.assertFalse(inv["hard_lowered_by_token"])
         self.assertFalse(inv["token_cut"])
 
-    def test_the_safety_stop_comes_inside_the_tokens_life_and_a_kill_there_is_token_cut(self) -> None:
-        self.host(FAKE, 1.6)
+    def test_a_token_that_would_not_outlive_the_safety_stop_is_waited_for_not_cut(self) -> None:
+        # timeout 0.5 s: the stop is int(4 x 0.5) = 2 s, so the start needs 2 + 30 + 20 + 120 + 300 = 472 s. 400 s passed the old
+        # check (2 x 0.5 + 300 = 301 s) and would have started under a lowered stop; now the start waits for a renewed login.
+        self.host("old-" + FAKE, 400)
+
+        def renew() -> None:
+            time.sleep(0.3)
+            self.host(FAKE, 8 * 3600)
+        threading.Thread(target=renew).start()
+        with mock.patch.object(auth, "POLL_S", 0.05):
+            inv, runner = self.invoke([assistant("m1"), RESULT], ends=True)
+        self.assertEqual(len(runner.token_waits), 1)
+        self.assertEqual(self.stdin_seen, [FAKE.encode() + b"\n"])
+        self.assertEqual((inv["hard_stop_s"], inv["hard_lowered_by_token"], inv["token_cut"]), (2, False, False))
+
+    def test_the_impossible_case_a_token_changed_after_its_check_is_still_cut_and_flagged(self) -> None:
+        # The check passed, then the login under it changed (only this can make the stop lower now): the session is stopped
+        # before the token ends and recorded as token_cut, which the gate refuses to judge (test_pilot_rules.TokenCut).
+        self.host(FAKE, 8 * 3600)
         blocked = assistant("m1", {"type": "tool_use", "id": "u1", "name": "mcp__fleet__land_wait", "input": {}})  # never answered: blocked
-        with mock.patch.object(auth, "START_MARGIN_S", 0.0), mock.patch.object(auth, "STOP_MARGIN_S", 0.3):
+        short = auth.Token(FAKE, time.time() + 1.6, "host")
+        with mock.patch.object(driver.Runner, "token_for", lambda self, agent, task, hard_s=None: short), \
+             mock.patch.object(auth, "STOP_MARGIN_S", 0.3):
             inv, runner = self.invoke([blocked], ends=False)
         self.assertTrue(inv["hard_lowered_by_token"])
-        self.assertEqual(inv["hard_stop_s"], 1)  # int(1.6 - 0.3); four budgets would be 2 s
+        self.assertEqual(inv["hard_stop_s"], 1)  # int(1.6 - 0.3); the stop would be 2 s
         self.assertEqual((inv["killed_by"], inv["exit"], inv["token_cut"]), ("hard_stop", 124, True))
-        self.assertEqual(runner.token_waits, [])
 
     def test_a_refusal_after_the_longest_wait_names_no_secret(self) -> None:
         self.host("old-" + FAKE, 0.1)

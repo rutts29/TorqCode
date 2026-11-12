@@ -12,6 +12,7 @@ from pathlib import Path
 
 import budget
 import conflicts
+import login_stall
 import friendliness
 import pricing
 from common import SCHEMA_VERSION, Config, concurrency
@@ -120,11 +121,16 @@ def _task_row(rec: dict, score: dict, probe: str | None = None) -> dict:
         "phases": rec["phases"],
         "assigned_s": rec.get("assigned_s"),
         "ended_s": rec.get("ended_s"),
+        # A session the harness stopped because the login would have ended under it (driver.Runner.invoke; impossible since the
+        # start is checked against the whole safety stop). Kept on the row even when the task's job landed afterwards, so the
+        # gate can refuse the run whatever the outcome (pilot_rules.refuse_token_cut).
+        "token_cut": bool(rec.get("token_cut")),
         "invocations": [
             {k: i.get(k) for k in ("attempt", "resume", "exit", "failed", "subtype", "terminal_reason", "stop_reason",
                                    "api_error_status", "num_turns", "wall_s", "cpu_s", "started_s", "duration_ms",
                                    "duration_api_ms", "throttle_ms", "cost_usd", "cost_computed_usd", "first_edit", "exploration_tokens", "tokens", "cumulative_tokens", "cumulative_cost_usd", "usage_source", "message_tokens",
-                                   "models", "malformed_lines", "lines", "log", "active_s", "blocked_s", "killed_by", "tokens_truncated")}
+                                   "models", "malformed_lines", "lines", "log", "active_s", "blocked_s", "killed_by", "tokens_truncated",
+                                   "hard_stop_s", "hard_lowered_by_token", "token_cut")}
             for i in invs
         ],
     }
@@ -280,10 +286,12 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "tasks_landed": sum(r["landed"] for r in rows),
         "tasks_hidden_pass": n_pass,
         "wall": {"run_s": round(run_s, 1), "last_landing_s": last_landing_s(rows), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1),
-                 # Agent starts held for the host to renew the login (driver.Runner.token_for): recorded apart from the run's time, as
-                 # throttle_s is. token_wait_s is the union of those intervals (seconds when at least one agent was held at its start);
-                 # pilot_rules.py takes it out of the times it reports and prints the raw figure beside them.
+                 # Agent starts held for the host to renew the login (driver.Runner.token_for). token_wait_s is the union of those
+                 # intervals (seconds when at least one start was held), recorded and NOT taken out of any time: other agents and the
+                 # lane may have been working then. login_stall_s is the part in which no agent was working at all (the whole run
+                 # stalled on the login, login_stall.py); pilot_rules.py takes only that out of its times and prints the raw beside.
                  "token_wait_s": round(budget._union_s([(w["start_s"], w["end_s"]) for w in token_waits or []]), 1),
+                 "login_stall_s": round(login_stall.total(login_stall.stalls(token_waits or [], rows)), 1),
                  "token_waits": token_waits or [], "pre_run_token_wait_s": round(pre_run_token_wait_s, 1)},
         "cpu": {
             "agent_containers_s": round(sum(per_agent_cpu.values()), 1), "per_agent_s": per_agent_cpu,
@@ -434,7 +442,8 @@ def summary(run: dict) -> str:
     if run.get("conflicts"):
         lines.append(conflicts.summary_line(run["conflicts"]))
     if (run["wall"].get("token_wait_s") or 0) > 0:
-        lines.append(f"- Agent starts held for the login (left out of the measured times): {run['wall']['token_wait_s']} s over {len(run['wall']['token_waits'])} waits")
+        lines.append(f"- Agent starts held for the login: {run['wall']['token_wait_s']} s over {len(run['wall']['token_waits'])} waits (at least one start held); "
+                     f"of it the whole run stalled, no agent working, {run['wall'].get('login_stall_s', 0)} s: only that is left out of the gate's times")
     lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in run["tasks"]:
