@@ -141,7 +141,7 @@ func TestUpgradeToExclusiveCoversTheWholeLeaseAndDeadlockIsBroken(t *testing.T) 
 		t.Fatalf("two shared holders upgrading on one file must be broken as a deadlock: %+v", evs)
 	}
 	for a, w := range s.Waits {
-		if !w.Victim && s.cycle(a, w.Patterns, w.shared(), nil, t0) != nil {
+		if want, shared := s.claim(w); !w.Victim && s.cycle(a, want, shared, nil, t0) != nil {
 			t.Fatalf("cycle left in the graph through %s", a)
 		}
 	}

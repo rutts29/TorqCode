@@ -445,6 +445,15 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 		return append(evs, s.enqueue(req, dropped, d, now)...), nil
 	}
 	l.Paths, l.NewPaths, l.Status = merged, mergedNew, Active
+	// The grant changes the claim of the agent's own ticket on this lease, so its edges:
+	// a cycle closed here is denied (no other edge into the agent changes: a ticket the
+	// new paths would block is ahead of this request, which then waits).
+	if w, ok := s.Waits[agent]; ok && typ == LeaseExtended && w.Live(now) && !w.Victim && w.Request != nil && w.Request.ID == l.ID {
+		if want, shared := claimOn(w, l, true); s.cycle(agent, want, shared, nil, now) != nil {
+			d.Reason = Deadlock
+			return append(evs, deny(d)), nil
+		}
+	}
 	l.Epoch, l.ExpiresAt = s.Epoch+1, stamp(now.Add(s.Policy.TTL))
 	for _, o := range own { // a lease of the agent's whose every path this one now holds, as strongly, is absorbed: released first, so the batch ends on the grant
 		if o.Shared == l.Shared && !slices.ContainsFunc(o.Patterns(), func(p string) bool { return !within(l.Patterns(), p) }) {
@@ -634,10 +643,12 @@ func (s *State) serve(now time.Time) []Event {
 			continue // a ticket of an agent whose token ended is never served; the reaper ends it
 		}
 		w := s.Waits[t.Agent]
-		l, typ, want := *w.Request, LeaseGranted, w.Patterns
+		l, typ := *w.Request, LeaseGranted
+		want, shared := s.claim(w)
+		l.Shared = shared
 		cur, isExtend := s.Leases[l.ID]
 		if isExtend { // an extend: grow the lease as it is now, in its mode (never weakened)
-			typ, l.Goal, l.Checks, l.Shared = LeaseExtended, cur.Goal, cur.Checks, cur.Shared && l.Shared
+			typ, l.Goal, l.Checks = LeaseExtended, cur.Goal, cur.Checks
 			l.Paths = union(cur.Paths, l.Paths)
 			l.NewPaths = nilIfEmpty(minus(union(cur.NewPaths, l.NewPaths), l.Paths))
 			var end Reason
@@ -650,9 +661,6 @@ func (s *State) serve(now time.Time) []Event {
 			if end != "" { // decided before the paths: a ticket that can never be granted stands ahead of nobody
 				evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(end)})
 				continue
-			}
-			if cur.Shared && !l.Shared { // becoming exclusive: all of it must be free
-				want = union(cur.Patterns(), want)
 			}
 		}
 		if slices.ContainsFunc(before, func(h held) bool { return blocks(l.Shared, h.shared) && anyOverlap(h.pats, want) }) || len(s.blockersOf(t.Agent, want, l.Shared, now)) > 0 {
@@ -705,7 +713,8 @@ func (s *State) TicketStatus(ticket uint64, now time.Time) (*Lease, *Denial) {
 			d.LeaseID = w.Request.ID
 		}
 		if w.Live(now) {
-			d.Blockers, d.Ahead = s.blockersOf(a, w.Patterns, w.shared(), now), s.ahead(a, w.Patterns, w.shared(), ticket, now)
+			want, shared := s.claim(w)
+			d.Blockers, d.Ahead = s.blockersOf(a, want, shared, now), s.ahead(a, want, shared, ticket, now)
 			d.Position = len(d.Ahead) + 1
 		} else {
 			d.Reason = Lapsed
@@ -751,7 +760,8 @@ func (s *State) cycle(agent string, want []string, shared bool, victims []string
 			return nil
 		}
 		seen[n] = true
-		for _, next := range s.waitsFor(n, w.Patterns, w.shared(), w.Ticket, now) {
+		want, shared := s.claim(w)
+		for _, next := range s.waitsFor(n, want, shared, w.Ticket, now) {
 			if c := walk(next, append(slices.Clone(path), n)); c != nil {
 				return c
 			}
@@ -791,8 +801,8 @@ func (s *State) waitsFor(agent string, want []string, shared bool, ticket uint64
 func (s *State) ahead(agent string, want []string, shared bool, ticket uint64, now time.Time) []Ticket {
 	var out []Ticket
 	for a, w := range s.Waits {
-		if (a != agent || ticket == 0) && w.Live(now) && !w.Victim && (ticket == 0 || w.Ticket < ticket) && blocks(shared, w.shared()) && anyOverlap(w.Patterns, want) {
-			out = append(out, Ticket{Agent: a, Ticket: w.Ticket, Paths: w.Patterns})
+		if pats, sh := s.claim(w); (a != agent || ticket == 0) && w.Live(now) && !w.Victim && (ticket == 0 || w.Ticket < ticket) && blocks(shared, sh) && anyOverlap(pats, want) {
+			out = append(out, Ticket{Agent: a, Ticket: w.Ticket, Paths: pats})
 		}
 	}
 	slices.SortFunc(out, func(x, y Ticket) int { return cmp.Compare(x.Ticket, y.Ticket) })
@@ -805,7 +815,8 @@ func (s *State) Ahead(agent string, now time.Time) []Ticket {
 	if !ok {
 		return nil
 	}
-	return s.ahead(agent, w.Patterns, w.shared(), w.Ticket, now)
+	want, shared := s.claim(w)
+	return s.ahead(agent, want, shared, w.Ticket, now)
 }
 
 // youngest is the cycle member holding the highest-epoch live lease.
@@ -828,7 +839,8 @@ func (s *State) Blockers(agent string, now time.Time) []Blocker {
 	if !ok {
 		return nil
 	}
-	return s.blockersOf(agent, w.Patterns, w.shared(), now)
+	want, shared := s.claim(w)
+	return s.blockersOf(agent, want, shared, now)
 }
 
 // blockersOf lists the live leases of other agents that block a request for want in

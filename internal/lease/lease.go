@@ -165,8 +165,8 @@ func DefaultPolicy() Policy {
 // until fleetd can grant it. Tickets are served in the order of the events that
 // created them. Serve grants a ticket when no live lease of another agent and no
 // older live ticket overlaps it, whether or not its agent is on a call right then;
-// a ticket outlives the call that took it. The wait-for edges are computed from
-// Patterns against live leases and older tickets, so they are never stale.
+// a ticket outlives the call that took it. Patterns is what was asked; what it waits
+// for is its claim, computed from the state now, so the edges are never stale.
 type Wait struct {
 	Patterns []string  `json:"patterns"`
 	Victim   bool      `json:"victim,omitempty"`  // chosen to break a deadlock (dropped in the same batch)
@@ -177,8 +177,25 @@ type Wait struct {
 	Since    time.Time `json:"since,omitzero"`    // when the ticket was taken (zero in logs from before 0.1.0)
 }
 
-// shared is the mode the ticket asks for; a wait logged before modes is exclusive.
-func (w Wait) shared() bool { return w.Request != nil && w.Request.Shared }
+// claim is what granting ticket w needs now, read against the lease it extends as that
+// lease stands: serve, who is ahead, ticket status, the board and the wait-for edges all
+// read it, so they cannot disagree (review 2026-11-12 #2). A wait from before modes is exclusive.
+func (s *State) claim(w Wait) ([]string, bool) {
+	if w.Request == nil {
+		return w.Patterns, false
+	}
+	cur, extend := s.Leases[w.Request.ID]
+	return claimOn(w, cur, extend)
+}
+
+// claimOn is claim against cur, the lease w extends (none for an acquire). An extend is
+// granted in the lease's mode, never weaker; one that makes it exclusive needs all of it free.
+func claimOn(w Wait, cur Lease, extend bool) ([]string, bool) {
+	if extend && cur.Shared && !w.Request.Shared {
+		return union(cur.Patterns(), w.Patterns), false
+	}
+	return w.Patterns, w.Request.Shared && (!extend || cur.Shared)
+}
 
 // blocks is the one rule for who stands in whose way: two overlapping claims of different
 // agents (leases or tickets) block each other unless both are shared.

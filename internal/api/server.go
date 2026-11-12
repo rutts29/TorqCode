@@ -45,7 +45,8 @@ type (
 		HumanApproved bool          `json:"human_approved,omitempty"` // ignored: fleetd decides it from HumanHeader (review A, F3)
 		Wait          string        `json:"wait,omitempty"`           // Go duration, e.g. "30s", or WaitDefault
 		// Exclusive asks for a lease no other agent may overlap (a rename, a reformat, a
-		// migration). Under lease_mode exclusive every lease is, and the flag changes nothing.
+		// migration). Under lease_mode exclusive every new lease is. On an extend it makes the
+		// lease exclusive; without it an extend keeps the lease's mode, whatever lease_mode says.
 		Exclusive bool `json:"exclusive,omitempty"`
 	}
 	// EditCheckRequest asks whether the caller may edit a repo-relative path now.
@@ -261,7 +262,9 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: s.approved(r), Shared: s.shared(req)}
 	case "extend":
-		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r), Shared: s.shared(req)}
+		// lease_mode is for new leases: an extend keeps its lease's mode (extend never weakens
+		// an exclusive one) unless it asks for exclusive, so a reload changes no held lease.
+		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r), Shared: !req.Exclusive}
 	case "release":
 		cmd = lease.Release{Agent: agent, LeaseID: id}
 	default:

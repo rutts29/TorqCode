@@ -22,6 +22,7 @@ import (
 	"github.com/rutts29/fleet/internal/gitx"
 	"github.com/rutts29/fleet/internal/queue"
 	"github.com/rutts29/fleet/internal/verify"
+	"github.com/rutts29/fleet/internal/workspace"
 )
 
 // mainRef is the branch fleetd owns inside trunk.git.
@@ -426,11 +427,31 @@ func (l *Lander) check(ctx context.Context, j queue.Job) error {
 		return reject(queue.EmptyDiff, fmt.Sprintf("no changes between %s and %s", base, j.Candidate))
 	}
 	var paths []string
+	renamed := map[string]string{}
 	for _, c := range changes {
 		if c.OldPath != "" { // a rename touches both sides
 			paths = append(paths, c.OldPath)
+			renamed[c.Path] = c.OldPath
 		}
 		paths = append(paths, c.Path)
+	}
+	// No unresolved conflict reaches trunk: a staged half-resolved file merges cleanly and
+	// a test sees it only if it imports it. The rule is workspace.MarkerRule, on the
+	// candidate's own change; a rejection, not a park, as it is almost always the agent's.
+	ms, err := workspace.FindMarkers(ctx, l.trunk, base, j.Candidate, renamed)
+	if err != nil {
+		return err
+	}
+	if len(ms) > 0 {
+		var files, where []string
+		for i, m := range ms {
+			files = append(files, m.Path)
+			if i < maxConflictFiles {
+				where = append(where, m.String())
+			}
+		}
+		return l.do(ctx, queue.Reject{Job: j.ID, Rejection: queue.Rejection{Reason: queue.ConflictMarkers, Paths: files,
+			Message: fmt.Sprintf("unresolved conflict markers at %s (file:first-last line). A conflict block is %s. Edit each so both changes hold, commit, then submit again", strings.Join(where, " "), workspace.MarkerRule)}, Width: l.width()})
 	}
 	return l.do(ctx, queue.CheckDone{Job: j.ID, MergeBase: base, Paths: paths, Width: l.width()})
 }

@@ -27,6 +27,9 @@ type SyncResult struct {
 	Status    SyncStatus `json:"status"`
 	Base      string     `json:"base"`                // trunk's tip (the new base unless Conflict)
 	Conflicts []string   `json:"conflicts,omitempty"` // unmerged paths, set with Conflict
+	// Markers is set with Conflict when every path is staged but some still hold a conflict
+	// block (MarkerRule): "path:start-end" each. The rebase was not continued.
+	Markers []string `json:"markers,omitempty"`
 }
 
 // Sync brings the workspace branch up to trunk and records the new base in the
@@ -141,7 +144,8 @@ func alreadyLanded(ctx context.Context, dir, tip string) string {
 // continued here: `git rebase --continue` opens an editor for the message, which an
 // agent's shell has none of ("Terminal is dumb, but EDITOR unset"), so the agent could
 // not finish it. It goes on until the rebase ends (Rebased) or stops on the next
-// commit's conflict.
+// commit's conflict. Staged is not resolved: while a staged file still holds a conflict
+// block the commit would add (MarkerRule), it is not continued, and the blocks are named.
 func conflictOrContinue(ctx context.Context, dir, base string) (SyncResult, error) {
 	for {
 		out, err := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
@@ -152,6 +156,17 @@ func conflictOrContinue(ctx context.Context, dir, base string) (SyncResult, erro
 			return SyncResult{Status: Conflict, Base: base, Conflicts: strings.Split(out, "\n")}, nil
 		case !inRebase(ctx, dir):
 			return SyncResult{Status: Rebased, Base: base}, nil
+		}
+		ms, err := FindMarkers(ctx, gitx.Repo{Dir: dir}, "HEAD", "", nil)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		if len(ms) > 0 {
+			res := SyncResult{Status: Conflict, Base: base}
+			for _, m := range ms {
+				res.Conflicts, res.Markers = append(res.Conflicts, m.Path), append(res.Markers, m.String())
+			}
+			return res, nil
 		}
 		if _, err := (gitx.Repo{Dir: dir, Env: []string{"GIT_EDITOR=true"}}).Run(ctx, "rebase", "--continue"); err != nil && inRebase(ctx, dir) {
 			if u, _ := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U"); u == "" { // stopped, and not on a conflict

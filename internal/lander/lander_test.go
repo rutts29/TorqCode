@@ -410,6 +410,10 @@ func TestRejections(t *testing.T) {
 			git(t, ws, "merge", "--quiet", "--no-edit", "side")
 			return git(t, ws, "rev-parse", "HEAD")
 		}, queue.MergeCommit, nil},
+		{"unresolved conflict markers in a markdown file", []string{"docs"}, func(t *testing.T, ws string) string {
+			writeFile(t, ws, "docs/guide.md", "# Guide\n\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> 1a2b3c (theirs)\n")
+			return commitAll(t, ws, "half resolved")
+		}, queue.ConflictMarkers, []string{"docs/guide.md"}},
 		{"empty diff", []string{"rich"}, func(t *testing.T, ws string) string {
 			return git(t, ws, "rev-parse", "HEAD")
 		}, queue.EmptyDiff, nil},
@@ -437,6 +441,19 @@ func TestRejections(t *testing.T) {
 				t.Fatalf("trunk moved or verified: %s, %+v", e.tip(), e.fake.requests())
 			}
 		})
+	}
+}
+
+// A heading underline is not a conflict: a lone ======= line lands (review 2026-11-12 #1).
+func TestHeadingUnderlineLands(t *testing.T) {
+	e := newEnv(t)
+	e.startDaemon()
+	id := e.acquire("a1", "docs")
+	ws := e.workspace("ws")
+	writeFile(t, ws, "docs/guide.rst", "Guide\n=======\n\nText.\n")
+	job := e.settled(e.submit("a1", id, ws, commitAll(t, ws, "doc")))
+	if job.State != queue.Landed {
+		t.Fatalf("a lone ======= must land: %+v %+v", job, job.Rejection)
 	}
 }
 

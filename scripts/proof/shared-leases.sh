@@ -13,7 +13,12 @@
 #   4. a change outside its lease is refused (out_of_lease), shared or not;
 #   5. an exclusive request waits for both sharers, and a later shared request waits behind its ticket (not
 #      ahead of it); when the sharers leave the exclusive one is granted, then the shared one after it;
-#   6. lease_mode exclusive (fleet reload) reproduces today's denial on overlap;
+#   3b. the review of 2026-11-12, finding 1: two conflicting hunks in a shared Markdown file, one fixed, git add -A,
+#      workspace_sync: refused, naming the block left, the rebase still in progress; resolved, it lands with no marker;
+#   3c. markers committed by hand in a Markdown file inside the lease: rejected conflict_markers naming file and
+#      lines, trunk unchanged; the same lease then lands a file whose only ======= is a heading underline;
+#   6. lease_mode exclusive (fleet reload) reproduces today's denial on overlap; a shared lease held across the
+#      reload, extended with one free file, is granted and stays shared (finding 3); a new acquire is exclusive;
 #   7. a log written by the fleetd of the commit before this change (OLD, 1bec9bb by default) is served by this fleetd:
 #      its lease replays exclusive and still blocks a shared request.
 # Any mismatch exits non-zero. Run through tools/capped.sh. Transcript: docs/proof/shared-leases/

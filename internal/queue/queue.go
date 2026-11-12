@@ -74,6 +74,7 @@ const (
 	MergeCommit          RejectReason = "merge_commit"
 	EmptyDiff            RejectReason = "empty_diff"
 	RebaseConflict       RejectReason = "rebase_conflict"
+	ConflictMarkers      RejectReason = "conflict_markers" // the change adds a conflict block (workspace.MarkerRule): never retried
 	VerificationFailed   RejectReason = "verification_failed"
 	VerifierError        RejectReason = "verifier_error"
 	TrunkMovedExternally RejectReason = "trunk_moved_externally"
@@ -84,7 +85,7 @@ const (
 type Rejection struct {
 	Reason    RejectReason  `json:"reason"`
 	Message   string        `json:"message,omitempty"`
-	Paths     []string      `json:"paths,omitempty"`     // out_of_lease, rebase_conflict
+	Paths     []string      `json:"paths,omitempty"`     // out_of_lease, rebase_conflict, conflict_markers
 	Tests     []FailingTest `json:"tests,omitempty"`     // verification_failed
 	Retry     RetryPath     `json:"retry,omitempty"`     // verification_failed: which way the rule went
 	Conflicts []Overlap     `json:"conflicts,omitempty"` // rebase_conflict: what landed on each file meanwhile

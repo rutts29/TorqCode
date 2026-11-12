@@ -1115,6 +1115,8 @@ func nextAfterRejection(j queue.Job, r *queue.Rejection) string {
 		return fmt.Sprintf("Rejected: the verifier failed on your commit rebased onto trunk. Fix what message and tests describe (call workspace_sync first if the failure may come from what landed), commit, then land_submit again with lease %s.%s", j.LeaseID, codeHints(j))
 	case queue.EmptyDiff:
 		return "Rejected: every change in your commit is already on trunk. Call workspace_sync; if your task still needs work, make it, commit and land_submit again."
+	case queue.ConflictMarkers:
+		return fmt.Sprintf("Rejected: your commit adds unresolved conflict markers (message names each file and its lines). Edit each block so both changes hold and no <<<<<<<, ======= or >>>>>>> line is left, commit, then land_submit again with lease %s. If a file must contain such a block on purpose, end your turn and report it: a person has to land it.", j.LeaseID)
 	case queue.MergeCommit:
 		return "Rejected: landing takes a linear branch, not merge commits. Call workspace_sync to rebase, then land_submit again."
 	case queue.BadCandidate:
@@ -1263,10 +1265,16 @@ func (s *Server) workspaceSync(ctx context.Context, _ json.RawMessage) (answer, 
 		next = "Your commits are rebased onto trunk's tip. Rerun your tests before land_submit."
 	case workspace.Conflict:
 		next = "The rebase stopped with conflict markers in these files (landed names what trunk got on each meanwhile). Edit each so both changes hold (your lease must cover it), git add them, then call workspace_sync again: it finishes the rebase, or stops at the next conflict. Do not run git rebase --continue yourself: it needs an editor. Then rerun your tests and land_submit. " + quotedNote
+		if len(res.Markers) > 0 {
+			next = "Not continued: these staged files still hold conflict markers (markers names each block's lines). Edit each block so both changes hold and no <<<<<<<, ======= or >>>>>>> line is left, git add them, then call workspace_sync again. Do not run git rebase --continue yourself. " + quotedNote
+		}
 	}
 	data := map[string]any{"status": res.Status, "base": res.Base}
 	if len(res.Conflicts) > 0 {
 		data["conflicts"] = clipList(res.Conflicts)
+		if len(res.Markers) > 0 {
+			data["markers"] = clipList(res.Markers)
+		}
 		landed, left := fit(quoteOverlaps(s.landedOn(ctx, res.Conflicts)), sectionBudget)
 		data["landed"] = landed
 		if left > 0 {

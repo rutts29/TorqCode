@@ -179,11 +179,7 @@ func checkQueue(t *rapid.T, s *State, now time.Time) {
 	var older []claim
 	for _, tk := range s.tickets(func(w Wait) bool { return w.Live(now) && w.Request != nil }) {
 		w := s.Waits[tk.Agent]
-		want := w.Patterns
-		if cur, ok := s.Leases[w.Request.ID]; ok && cur.Shared && !w.shared() {
-			want = union(cur.Patterns(), want)
-		}
-		shared := w.shared() && (w.Request.ID == "" || s.Leases[w.Request.ID].Shared)
+		want, shared := s.claim(w) // the code under test: serve and every reader of a ticket use it
 		free := len(s.blockersOf(tk.Agent, want, shared, now)) == 0
 		for _, o := range older {
 			free = free && !(blocks(shared, o.shared) && anyOverlap(o.pats, want))
@@ -319,8 +315,8 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 					}
 				}
 				for a, w := range s.Waits {
-					if a != ev.Lease.Agent && w.Live(now) && blocks(ev.Lease.Shared, w.shared()) && anyOverlap(w.Patterns, added) {
-						t.Fatalf("%s granted %v past %s's ticket %d on %v", ev.Lease.Agent, added, a, w.Ticket, w.Patterns)
+					if pats, shared := s.claim(w); a != ev.Lease.Agent && w.Live(now) && blocks(ev.Lease.Shared, shared) && anyOverlap(pats, added) {
+						t.Fatalf("%s granted %v past %s's ticket %d on %v", ev.Lease.Agent, added, a, w.Ticket, pats)
 					}
 				}
 			}
@@ -444,7 +440,8 @@ func checkState(t *rapid.T, s *State, now time.Time, monotonic bool) {
 			if w.Victim || !w.Live(now) { // a lapsed ticket holds no place and has no edges
 				continue
 			}
-			if c := s.cycle(a, w.Patterns, w.shared(), nil, now); c != nil {
+			if want, shared := s.claim(w); s.cycle(a, want, shared, nil, now) != nil {
+				c := s.cycle(a, want, shared, nil, now)
 				t.Fatalf("wait-for cycle without a victim: %v", c)
 			}
 		}
