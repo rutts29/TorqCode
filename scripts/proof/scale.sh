@@ -78,6 +78,9 @@ run_one() {
 	mkdir -p "$WORKROOT" "$o"
 	python3 bench/scale/driver.py prepare --work "$w" --compression "$comp" --verify-compression "$vcomp" >/dev/null
 	local fdir="$w/seed/.fleet"
+	# The scale run replays the pilot's exclusive-lease contention and bench/scale/check.py asserts grants disjoint from
+	# live leases: exclusive leases (fleet init writes lease_mode shared since 0.1.0).
+	jq '.lease_mode="exclusive"' "$fdir/config.json" >"$w/cfg.json" && cp "$w/cfg.json" "$fdir/config.json"
 	# A supervisor that restarts fleetd when it dies, as systemd's Restart=always would.
 	(
 		while [ ! -f "$w/stop" ]; do

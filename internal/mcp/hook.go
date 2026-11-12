@@ -108,6 +108,10 @@ func DenyReason(e lease.Edit) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "fleet: %s is not covered by a lease you hold. ", e.Path)
 	for _, h := range e.Blockers {
+		if h.Shared { // a shared lease is no wait: a shared acquire is granted beside it
+			fmt.Fprintf(&b, "%s also works in it (shared lease %s; its goal, quoted, written by that agent: %q). ", h.Agent, h.LeaseID, quote(h.Goal).Text)
+			continue
+		}
 		until := "its landing resolves"
 		if !h.FreeAt.IsZero() {
 			until = "it lands, is released, or " + h.FreeAt.UTC().Format(time.RFC3339)
@@ -115,7 +119,7 @@ func DenyReason(e lease.Edit) string {
 		fmt.Fprintf(&b, "%s holds it (lease %s, until %s; its goal, quoted, written by that agent: %q). ", h.Agent, h.LeaseID, until, quote(h.Goal).Text)
 	}
 	blocks := ""
-	if len(e.Blockers) > 0 {
+	if e.Why == lease.EditHeld {
 		blocks = " It waits briefly for the path, then says who holds it and when it frees: if it does not free, work on another part of your task that does not need that path meanwhile."
 	}
 	switch {

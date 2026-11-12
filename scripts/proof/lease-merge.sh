@@ -42,6 +42,8 @@ rm -rf "$W"; mkdir -p "$W/bin" "$W/seed/models" "$W/seed/agent"
 ok "built .work/lease-merge/bin from $(git -C "$ROOT" rev-parse --short HEAD) plus the working tree"
 (cd "$W/seed" && git init -q -b main . && echo 'a = 1' >models/base.py && echo 'b = 1' >agent/agent.py && git add -A && git -c user.name=t -c user.email=t@fleet.invalid commit -qm seed)
 "$W/bin/fleet" init --repo "$W/seed" >/dev/null
+# It proves denials and waits on overlapping leases, so it runs with exclusive leases (fleet init writes shared since 0.1.0).
+jq '.lease_mode = "exclusive"' "$D/config.json" >"$D/config.json.new" && mv "$D/config.json.new" "$D/config.json"
 "$W/bin/fleetd" --dir "$D" >>"$W/fleetd.log" 2>&1 & DPID=$!
 for _ in $(seq 100); do [ -S "$SOCK" ] && curl -sf -o /dev/null --unix-socket "$SOCK" http://x/v1/health && break; sleep 0.1; done
 curl -sf -o /dev/null --unix-socket "$SOCK" http://x/v1/health || fail "fleetd did not come up"

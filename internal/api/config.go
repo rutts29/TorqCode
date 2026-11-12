@@ -37,6 +37,12 @@ type Config struct {
 	// board and grants. Changed live by a reload.
 	MaxLeasesPerAgent int      `json:"max_leases_per_agent,omitempty"`
 	HotFiles          []string `json:"hot_files"`
+	// LeaseMode is "shared" (what `fleet init` writes) or "exclusive". Shared: a lease may
+	// overlap other shared leases, and only a request with exclusive set (a rename, a
+	// reformat, a migration) waits for the file to be free; a real conflict is found at
+	// landing and resolved by its author. Exclusive: every lease is exclusive, as before
+	// 0.1.0. A config.json written before it has none and stays exclusive. Changed live by a reload.
+	LeaseMode string `json:"lease_mode,omitempty"`
 	// HotFileRules says how a hot file merges at landing; a hot file not
 	// listed gets ruleUnion, the only rule in v0.
 	HotFileRules map[string]string `json:"hot_file_rules,omitempty"`
@@ -99,10 +105,27 @@ func (c Config) Level() (slog.Level, error) {
 
 const ruleUnion = "union"
 
+// The two values of lease_mode.
+const (
+	LeaseShared    = "shared"
+	LeaseExclusive = "exclusive"
+)
+
+// Mode is lease_mode, checked: absent is exclusive (a config from before it).
+func (c Config) Mode() (string, error) {
+	switch c.LeaseMode {
+	case "", LeaseExclusive:
+		return LeaseExclusive, nil
+	case LeaseShared:
+		return LeaseShared, nil
+	}
+	return "", fmt.Errorf("config lease_mode %q: want %q or %q", c.LeaseMode, LeaseShared, LeaseExclusive)
+}
+
 // DefaultConfig mirrors lease.DefaultPolicy.
 func DefaultConfig() Config {
 	p := lease.DefaultPolicy()
-	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), TicketWait: p.TicketWait.String(), MaxPatterns: p.MaxPatterns, MaxLeasesPerAgent: DefaultMaxLeasesPerAgent, HotFiles: p.HotFiles,
+	return Config{LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), TicketWait: p.TicketWait.String(), MaxPatterns: p.MaxPatterns, MaxLeasesPerAgent: DefaultMaxLeasesPerAgent, HotFiles: p.HotFiles, LeaseMode: LeaseShared,
 		VerifierTag: "dev", VerifyCPUs: "2", VerifyMemory: "2g", VerifyPids: 1024, VerifyWorkTmpfs: "1g",
 		VerifyTimeout: "15m", TestPaths: []string{"tests"}}
 }
@@ -118,6 +141,7 @@ func LoadConfig(dir string) (Config, error) {
 		return c, fmt.Errorf("read config: %w", err)
 	}
 	c.TicketWait = "" // absent from the file is a config from before ticket_wait, not the default
+	c.LeaseMode = ""  // and from before lease_mode: exclusive, as it was
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("parse config: %w", err)
 	}

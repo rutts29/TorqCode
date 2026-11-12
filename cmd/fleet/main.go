@@ -42,8 +42,8 @@ const usage = `usage: fleet <command> [flags]
   agent command NAME [--workspace W]      print the claude -p command line for that agent
   mcp                                     the MCP server for one agent session (Claude Code starts it)
   hook pre-tool-use                       the edit hook (Claude Code runs it)
-  lease acquire --goal G --path P [--path P ...] [--new-path P] [--check NODE=keep|establish] [--wait 30s]
-  lease extend ID --path P [--new-path P] [--wait 30s]
+  lease acquire --goal G --path P [--path P ...] [--new-path P] [--check NODE=keep|establish] [--wait 30s] [--exclusive]
+  lease extend ID --path P [--new-path P] [--wait 30s] [--exclusive]
   lease release ID | --all                give up a lease, or every lease you hold that is not frozen for landing
   lease list                              your live leases (needs FLEET_TOKEN)
   lease check [--commit]                  files you changed outside your leases (the post-commit hook runs this)
@@ -322,6 +322,7 @@ func (c *cli) acquireOrExtend(extend bool, args []string) error {
 	c.fs.Var(&checks, "check", "pytest node id with =keep or =establish (repeatable)")
 	c.fs.DurationVar(&wait, "wait", 0, "block up to this long if the paths are held")
 	c.fs.BoolVar(&req.HumanApproved, "human-approved", false, "allow a root glob (needs a terminal)")
+	c.fs.BoolVar(&req.Exclusive, "exclusive", false, "no other agent may overlap this lease (lease_mode shared; a rename, a reformat, a migration)")
 	positional := ""
 	if extend {
 		positional = "lease ID"
@@ -425,6 +426,12 @@ func (p *printer) result(res engine.Result) {
 	}
 	if l := res.Lease; l != nil {
 		p.printf("%s %s epoch %d %s until %s: %s\n", l.ID, l.Status, l.Epoch, l.Agent, l.ExpiresAt.Local().Format(time.RFC3339), strings.Join(l.Patterns(), " "))
+		if l.Shared {
+			p.printf("  shared: other agents may work in these files too; a real conflict is found at landing\n")
+		}
+	}
+	for _, o := range res.Others {
+		p.printf("  also here: %s in %s for goal %q: %s\n", o.Agent, o.LeaseID, o.Goal, strings.Join(o.Paths, " "))
 	}
 	for _, d := range res.Dropped {
 		p.printf("  %s is a hot file: not leased, handled by union-merge at landing\n", d)
@@ -535,6 +542,7 @@ func (c *cli) status(args []string) error {
 	return c.call("GET", "/v1/status", nil, &st, func(p *printer) {
 		p.printf("fleetd on %s\n  events %d, epoch %d, live leases %d, waiting %d\n  agents %s\n  lease TTL %s (renew step %s), max %d patterns, hot files %s\n  lease wait %s (acquire, extend), ticket wait %s (one lease_wait call)\n",
 			c.dir, st.LastEventID, st.Epoch, st.LiveLeases, st.Waiting, strings.Join(st.Agents, " "), st.LeaseTTL, st.RenewStep, st.MaxPatterns, strings.Join(st.HotFiles, " "), st.LeaseWait, st.TicketWait)
+		p.printf("  lease mode %s (config lease_mode; a request may still ask for exclusive)\n", st.LeaseMode)
 	})
 }
 

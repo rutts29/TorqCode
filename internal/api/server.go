@@ -44,6 +44,9 @@ type (
 		Checks        []lease.Check `json:"checks,omitempty"`
 		HumanApproved bool          `json:"human_approved,omitempty"` // ignored: fleetd decides it from HumanHeader (review A, F3)
 		Wait          string        `json:"wait,omitempty"`           // Go duration, e.g. "30s", or WaitDefault
+		// Exclusive asks for a lease no other agent may overlap (a rename, a reformat, a
+		// migration). Under lease_mode exclusive every lease is, and the flag changes nothing.
+		Exclusive bool `json:"exclusive,omitempty"`
 	}
 	// EditCheckRequest asks whether the caller may edit a repo-relative path now.
 	EditCheckRequest struct {
@@ -76,6 +79,7 @@ type (
 		HotFiles    []string  `json:"hot_files"`
 		Now         time.Time `json:"now"`
 		DaemonRetry string    `json:"daemon_retry"` // how long the hook and the MCP server retry a fleetd that does not answer
+		LeaseMode   string    `json:"lease_mode"`   // shared or exclusive: what a request gets unless it asks for exclusive
 	}
 	errorBody struct {
 		Error string `json:"error"`
@@ -107,6 +111,9 @@ type Options struct {
 	// MaxLeasesPerAgent is config max_leases_per_agent as it stands now; nil or 0 means
 	// DefaultMaxLeasesPerAgent.
 	MaxLeasesPerAgent func() int
+	// LeaseMode is config lease_mode as it stands now: LeaseShared makes a request shared
+	// unless it asks for exclusive. nil or anything else: every lease is exclusive.
+	LeaseMode func() string
 }
 
 // HumanHeader carries the human's token on an agent's call that a human approved
@@ -252,9 +259,9 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer done()
-		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: s.approved(r)}
+		cmd = lease.Acquire{Agent: agent, Goal: req.Goal, Paths: req.Paths, NewPaths: req.NewPaths, Checks: req.Checks, HumanApproved: s.approved(r), Shared: s.shared(req)}
 	case "extend":
-		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r)}
+		cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: req.Paths, NewPaths: req.NewPaths, HumanApproved: s.approved(r), Shared: s.shared(req)}
 	case "release":
 		cmd = lease.Release{Agent: agent, LeaseID: id}
 	default:
@@ -268,8 +275,24 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 	case res.Denial != nil:
 		s.reply(w, r, http.StatusConflict, res)
 	default:
-		s.reply(w, r, http.StatusOK, res)
+		s.reply(w, r, http.StatusOK, s.withOthers(res))
 	}
+}
+
+// shared applies lease_mode: under shared a request is shared unless it says exclusive.
+func (s *server) shared(req LeaseRequest) bool {
+	return s.opts.LeaseMode != nil && s.opts.LeaseMode() == LeaseShared && !req.Exclusive
+}
+
+// withOthers adds to a grant who else is in its files: every other agent's live lease
+// overlapping it, read after the grant. Advice: it never changes what was granted.
+func (s *server) withOthers(res engine.Result) engine.Result {
+	if res.Lease != nil {
+		s.e.View(func(st *engine.State, now time.Time, _ int64) {
+			res.Others = st.Lease.Others(res.Lease.Agent, res.Lease.Patterns(), now)
+		})
+	}
+	return res
 }
 
 // ticketWait blocks until the caller's ticket is granted or ends, or the timeout
@@ -301,7 +324,7 @@ func (s *server) ticketWait(w http.ResponseWriter, r *http.Request) {
 	case res.Denial != nil:
 		s.reply(w, r, http.StatusConflict, res)
 	default:
-		s.reply(w, r, http.StatusOK, res)
+		s.reply(w, r, http.StatusOK, s.withOthers(res))
 	}
 }
 
@@ -407,18 +430,25 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var st Status
+	// The live config has its own lock, which a reload holds while it takes the engine's
+	// (SetPolicy): read it before View, never inside, or a status during a reload deadlocks.
+	retry := s.daemonRetry().String()
 	s.e.View(func(es *engine.State, now time.Time, lastID int64) {
 		ls := es.Lease
 		p := ls.Policy
 		st = Status{Epoch: ls.Epoch, LastEventID: lastID, Agents: []string{}, Waiting: len(ls.Waits), Now: now,
 			LeaseTTL: p.TTL.String(), LeaseWait: p.DefaultWait.String(), TicketWait: p.TicketCap().String(), RenewStep: p.RenewStep.String(), MaxPatterns: p.MaxPatterns, HotFiles: p.HotFiles,
-			DaemonRetry: s.daemonRetry().String()}
+			DaemonRetry: retry}
 		for a := range ls.Agents {
 			st.Agents = append(st.Agents, a)
 		}
 		st.LiveLeases = len(ls.LiveLeases(now))
 	})
 	sort.Strings(st.Agents)
+	st.LeaseMode = LeaseExclusive // read outside View, as retry above
+	if s.shared(LeaseRequest{}) {
+		st.LeaseMode = LeaseShared
+	}
 	s.reply(w, r, http.StatusOK, st)
 }
 

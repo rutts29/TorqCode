@@ -21,7 +21,9 @@ transcript=docs/proof/m5-s3-transcript.txt
 [[ ${M5S3_ONLY_REAL:-0} == 1 ]] && transcript=docs/proof/m5-s3-real-transcript.txt
 exec > >(tee "$transcript") 2>&1
 
-run() { uv run bench/harness/run.py "$@"; }
+# Exclusive leases: its S3 runs assert turns taken on a held file and an agent blocked on a dead holder's lease
+# (fleet init writes lease_mode shared since 0.1.0; the flag only changes S3).
+run() { uv run bench/harness/run.py --lease-mode exclusive "$@"; }
 assert() { python3 bench/harness/proof_assert.py "$@"; }
 section() { printf '\n===== %s =====\n' "$*"; }
 die() { echo "PROOF FAILED: $*"; exit 1; }

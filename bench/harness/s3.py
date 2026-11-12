@@ -160,6 +160,8 @@ class S3Fleet(Setup):
         # a one-slot run's config is the one it always was.
         if self.verify_width() > 1:
             cfg["verify_width"] = self.verify_width()
+        if self.cfg.lease_mode:  # unset: what fleet init wrote (shared), recorded in fleet-repo/.fleet/config.json
+            cfg["lease_mode"] = self.cfg.lease_mode
         (self.dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
         # The dependency build uses the network and has nothing to do with what S3 is compared on, so
         # one built copy is shared between runs. Same lockfile, same bytes: fleetd keys it by hash.

@@ -166,7 +166,7 @@ import json, sys
 p, stub, vdir, retry, wsroot = sys.argv[1:]
 c = json.load(open(p))
 c.update({"verifier_command": [stub], "verify_timeout": "5m", "verifier_dir": vdir, "lease_wait": "5m", "daemon_retry": retry + "s",
-          "workspace_root": wsroot})
+          "workspace_root": wsroot, "lease_mode": "exclusive"})  # it proves waits on a held lease: exclusive (init writes shared since 0.1.0)
 json.dump(c, open(p, "w"), indent=1)
 PY
 ok "config: stub verifier, lease_wait 5m, daemon_retry ${RETRY}s"

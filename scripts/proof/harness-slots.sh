@@ -54,7 +54,8 @@ run() { # name args...: one fake run, which must exit 0
 	dir=$(fresh "$name")
 	echo "   run.py $* --out $dir"
 	local t0=$SECONDS rc=0
-	uv run bench/harness/run.py "$@" --fake-agent --out "$dir" >"$WORK/$name.log" 2>&1 || rc=$?
+	# exclusive leases: its S3 runs end in expect_S3, which asserts turns taken on rich/console.py (init writes shared since 0.1.0)
+	uv run bench/harness/run.py --lease-mode exclusive "$@" --fake-agent --out "$dir" >"$WORK/$name.log" 2>&1 || rc=$?
 	echo "   exit $rc after $((SECONDS - t0)) s; load $(cut -d' ' -f1-3 /proc/loadavg); $(free -m | awk '/^Mem/ {print $7 " MB available"}')"
 	[ "$rc" = 0 ] || { tail -20 "$WORK/$name.log"; fail "$name exited $rc"; }
 	[ -f "$dir/run.json" ] || fail "$name wrote no run.json"

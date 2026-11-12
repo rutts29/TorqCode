@@ -41,7 +41,10 @@ const rigHuman = "rig-human-token"
 
 func newRig(t *testing.T) *rig { return newRigWith(t, lease.DefaultPolicy()) }
 
-func newRigWith(t *testing.T, policy lease.Policy) *rig {
+func newRigWith(t *testing.T, policy lease.Policy) *rig { return newRigMode(t, policy, "") }
+
+// newRigMode is a rig whose fleetd runs with lease_mode mode ("": exclusive).
+func newRigMode(t *testing.T, policy lease.Policy, mode string) *rig {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "fm") // short: a socket path has a 108 byte limit
 	if err != nil {
@@ -84,7 +87,8 @@ func newRigWith(t *testing.T, policy lease.Policy) *rig {
 			}
 			return nil, nil
 		},
-		FleetDir: dir,
+		FleetDir:  dir,
+		LeaseMode: func() string { return mode },
 	}
 	srv := &http.Server{Handler: api.Handler(eng, discard, opts)}
 	go func() { _ = srv.Serve(ln) }()

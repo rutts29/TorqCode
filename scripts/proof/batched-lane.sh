@@ -94,8 +94,10 @@ new_fleet() {
 	export FLEET_DIR=$D
 	LABEL=$(printf %s "$D" | sha256sum | cut -c1-12)
 	local sock=${XDG_RUNTIME_DIR:-/tmp}/fleet-batched-$1.sock # a unix socket path has 108 bytes; the worktree path is long
+	# Exclusive leases: its agents apply Rich solutions on fresh clones and wait (--wait 5m) for a held file rather
+	# than resolve a conflict (fleet init writes lease_mode shared since 0.1.0).
 	jq --arg tag "$TAG" --arg vd "$ROOT/verifier" --arg lock "$RUN/slot.lock" --argjson w "$2" --arg sock "$sock" \
-		'.allow_path_landing=true | .verifier_tag=$tag | .verifier_dir=$vd | .test_slot_lock=$lock | .verify_width=$w | .socket_path=$sock' \
+		'.allow_path_landing=true | .verifier_tag=$tag | .verifier_dir=$vd | .test_slot_lock=$lock | .verify_width=$w | .socket_path=$sock | .lease_mode="exclusive"' \
 		"$D/config.json" >"$RUN/out/cfg.json"
 	cp "$RUN/out/cfg.json" "$D/config.json"
 	mkdir -p "$D/cache"
@@ -402,7 +404,9 @@ part_scale() {
 	mkdir -p "$WORKROOT" "$O"
 	python3 bench/scale/driver.py prepare --work "$W" --compression 10 --verify-compression 1000 >/dev/null
 	local fdir=$W/seed/.fleet
-	jq '.verify_width=2' "$fdir/config.json" >"$W/cfg.json" && cp "$W/cfg.json" "$fdir/config.json"
+	# The scale run replays the pilot's exclusive-lease contention and bench/scale/check.py asserts grants disjoint from
+	# live leases: exclusive leases (fleet init writes lease_mode shared since 0.1.0).
+	jq '.verify_width=2 | .lease_mode="exclusive"' "$fdir/config.json" >"$W/cfg.json" && cp "$W/cfg.json" "$fdir/config.json"
 	(
 		while [ ! -f "$W/stop" ]; do
 			"$FLEETD" --dir "$fdir" >>"$W/fleetd.log" 2>&1 &

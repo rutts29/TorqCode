@@ -495,8 +495,9 @@ func TestRebaseConflict(t *testing.T) {
 	id1 := e.acquire("a1", "rich/a.py")
 	ws1, ws2 := e.workspace("ws1"), e.workspace("ws2")
 	writeFile(t, ws1, "rich/a.py", "class A:\n    def f(self):\n        return 'first'\n")
-	if j := e.settled(e.submit("a1", id1, ws1, commitAll(t, ws1, "first"))); j.State != queue.Landed {
-		t.Fatalf("got %+v", j)
+	first := e.settled(e.submit("a1", id1, ws1, commitAll(t, ws1, "first")))
+	if first.State != queue.Landed {
+		t.Fatalf("got %+v", first)
 	}
 	id2 := e.acquire("a2", "rich/a.py")
 	writeFile(t, ws2, "rich/a.py", "class A:\n    def f(self):\n        return 'second'\n")
@@ -504,6 +505,11 @@ func TestRebaseConflict(t *testing.T) {
 	j := e.settled(e.submit("a2", id2, ws2, commitAll(t, ws2, "second")))
 	if j.State != queue.Rejected || j.Rejection.Reason != queue.RebaseConflict || !reflect.DeepEqual(j.Rejection.Paths, []string{"rich/a.py"}) {
 		t.Fatalf("got %+v", j)
+	}
+	// The rejection names what landed on the file since a2's base: a1's job, its agent and goal.
+	want := []queue.Overlap{{Path: "rich/a.py", SHA: first.New, Job: first.ID, Agent: "a1", Goal: "goal of a1"}}
+	if !reflect.DeepEqual(j.Rejection.Conflicts, want) {
+		t.Fatalf("conflicts %+v, want %+v", j.Rejection.Conflicts, want)
 	}
 	if e.tip() != tip {
 		t.Fatal("a conflict moved trunk")

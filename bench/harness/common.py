@@ -57,6 +57,7 @@ class Config:
     label: str | None = None       # e.g. development-rerun (A7): stamped in run.json and the summary header
     test_slots: int = 1            # full-suite runs that may execute at once, in every setup (run.py --test-slots)
     verify_width: int | None = None  # S3: fleetd's verify_width; None means test_slots (run.py --verify-width)
+    lease_mode: str | None = None    # S3: fleetd's lease_mode; None leaves what fleet init writes (shared) (run.py --lease-mode)
     order_resolved: list[str] = dataclasses.field(default_factory=list)
     setup_position: str = ""
     workload: object = None  # a workload.Workload; common.py stays below it in the import order

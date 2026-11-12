@@ -2,6 +2,7 @@ package lease
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -92,8 +93,16 @@ var (
 )
 
 // TestLeaseInvariants drives random command sequences against a fake clock
-// (which may step backwards) and checks every invariant after every step.
-func TestLeaseInvariants(t *testing.T) {
+// (which may step backwards) and checks every invariant after every step. Every
+// request is exclusive, as before shared leases: the old no-overlap property.
+func TestLeaseInvariants(t *testing.T) { leaseInvariants(t, false) }
+
+// TestLeaseInvariantsMixed draws shared and exclusive requests (acquire and extend,
+// either flag, through tickets and Serve): two live leases of different agents overlap
+// only when both are shared, and the wait-for graph is never left with a cycle.
+func TestLeaseInvariantsMixed(t *testing.T) { leaseInvariants(t, true) }
+
+func leaseInvariants(t *testing.T, mixed bool) {
 	rapid.Check(t, func(t *rapid.T) {
 		s := NewState(testPolicy)
 		now := t0
@@ -113,7 +122,7 @@ func TestLeaseInvariants(t *testing.T) {
 				dt = 11 * time.Minute
 			}
 			now = now.Add(dt)
-			cmd := genCommand(t, s)
+			cmd := genCommand(t, s, mixed)
 			evs, err := s.Decide(cmd, now)
 			if err != nil {
 				continue // malformed requests are errors and change nothing
@@ -126,6 +135,9 @@ func TestLeaseInvariants(t *testing.T) {
 			}
 			serveAll(t, s, now) // the engine serves after every batch that frees paths
 			checkState(t, s, now, !skew)
+			if !mixed && slices.ContainsFunc(slices.Collect(maps.Values(s.Leases)), func(l Lease) bool { return l.Shared }) {
+				t.Fatal("a shared lease from exclusive requests only")
+			}
 			checkIndexes(t, s, now)
 			checkQueue(t, s, now)
 		}
@@ -158,18 +170,28 @@ func serveAll(t *rapid.T, s *State, now time.Time) {
 
 // checkQueue: after Serve, no live ticket is left waiting that could be granted:
 // tickets are granted in creation order whenever their paths allow.
+type claim struct {
+	pats   []string
+	shared bool
+}
+
 func checkQueue(t *rapid.T, s *State, now time.Time) {
-	var older [][]string
+	var older []claim
 	for _, tk := range s.tickets(func(w Wait) bool { return w.Live(now) && w.Request != nil }) {
 		w := s.Waits[tk.Agent]
-		free := len(s.blockersOf(tk.Agent, w.Patterns, now)) == 0
+		want := w.Patterns
+		if cur, ok := s.Leases[w.Request.ID]; ok && cur.Shared && !w.shared() {
+			want = union(cur.Patterns(), want)
+		}
+		shared := w.shared() && (w.Request.ID == "" || s.Leases[w.Request.ID].Shared)
+		free := len(s.blockersOf(tk.Agent, want, shared, now)) == 0
 		for _, o := range older {
-			free = free && !anyOverlap(o, w.Patterns)
+			free = free && !(blocks(shared, o.shared) && anyOverlap(o.pats, want))
 		}
 		if free {
 			t.Fatalf("ticket %d of %s is free to grant and still waiting: %v", tk.Ticket, tk.Agent, w.Patterns)
 		}
-		older = append(older, w.Patterns)
+		older = append(older, claim{want, shared})
 	}
 }
 
@@ -220,7 +242,7 @@ func mustApply(t *rapid.T, s *State, cmd Command, now time.Time) {
 	}
 }
 
-func genCommand(t *rapid.T, s *State) Command {
+func genCommand(t *rapid.T, s *State, mixed bool) Command {
 	agent := rapid.SampledFrom(agents).Draw(t, "agent")
 	pats := func(label string, min int) []string {
 		return rapid.SliceOfN(rapid.SampledFrom(leasePats), min, 3).Draw(t, label)
@@ -231,11 +253,12 @@ func genCommand(t *rapid.T, s *State) Command {
 	}
 	wait := WaitMode(rapid.IntRange(0, 1).Draw(t, "wait"))
 	human := rapid.IntRange(0, 9).Draw(t, "human") == 0
+	shared := mixed && rapid.IntRange(0, 2).Draw(t, "shared") > 0
 	switch rapid.IntRange(0, 11).Draw(t, "kind") {
 	case 0, 1, 2:
-		return Acquire{Agent: agent, Goal: "g", Paths: pats("paths", 1), NewPaths: pats("new", 0), HumanApproved: human, Wait: wait}
+		return Acquire{Agent: agent, Goal: "g", Paths: pats("paths", 1), NewPaths: pats("new", 0), HumanApproved: human, Wait: wait, Shared: shared}
 	case 3:
-		return Extend{Agent: agent, LeaseID: leaseID, Paths: pats("paths", 1), HumanApproved: human, Wait: wait}
+		return Extend{Agent: agent, LeaseID: leaseID, Paths: pats("paths", 1), HumanApproved: human, Wait: wait, Shared: shared}
 	case 4:
 		return Release{Agent: agent, LeaseID: leaseID}
 	case 5:
@@ -276,21 +299,27 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 				t.Fatalf("epoch did not increase: %d after %d", ev.Lease.Epoch, epoch)
 			}
 			epoch = ev.Lease.Epoch
+			if old, ok := s.Leases[ev.Lease.ID]; ok && !old.Shared && ev.Lease.Shared {
+				t.Fatalf("exclusive lease %s weakened to shared by %T", old.ID, cmd)
+			}
 			if _, served := cmd.(Serve); served {
 				if w := s.Waits[ev.Lease.Agent]; ev.Ticket == 0 || w.Ticket != ev.Ticket {
 					t.Fatalf("Serve granted %s to %s without its ticket", ev.Lease.ID, ev.Lease.Agent)
 				}
 			} else if ev.Lease.Agent != cmd.Actor() {
 				t.Fatalf("%s for %s decided on behalf of %s", ev.Type, ev.Lease.Agent, cmd.Actor())
-			} else { // a request with no ticket is behind every live ticket on what it adds, except what its agent already holds
+			} else { // a request with no ticket is behind every live ticket that blocks what it adds, except what its agent already holds as strongly
 				added := minus(ev.Lease.Patterns(), s.Leases[ev.Lease.ID].Patterns())
+				if old, ok := s.Leases[ev.Lease.ID]; ok && old.Shared && !ev.Lease.Shared {
+					added = ev.Lease.Patterns() // made exclusive: all of it is new to others
+				}
 				for _, o := range s.Leases {
-					if _, ext := cmd.(Extend); ext && o.Agent == ev.Lease.Agent && o.ID != ev.Lease.ID && o.Status == Active && o.Live(now) {
+					if _, ext := cmd.(Extend); ext && o.Agent == ev.Lease.Agent && o.ID != ev.Lease.ID && o.Status == Active && o.Live(now) && (ev.Lease.Shared || !o.Shared) {
 						added = slices.DeleteFunc(added, func(p string) bool { return within(o.Patterns(), p) })
 					}
 				}
 				for a, w := range s.Waits {
-					if a != ev.Lease.Agent && w.Live(now) && anyOverlap(w.Patterns, added) {
+					if a != ev.Lease.Agent && w.Live(now) && blocks(ev.Lease.Shared, w.shared()) && anyOverlap(w.Patterns, added) {
 						t.Fatalf("%s granted %v past %s's ticket %d on %v", ev.Lease.Agent, added, a, w.Ticket, w.Patterns)
 					}
 				}
@@ -395,8 +424,11 @@ func checkState(t *rapid.T, s *State, now time.Time, monotonic bool) {
 			if a.Agent == b.Agent {
 				continue
 			}
+			if a.Shared && b.Shared {
+				continue // the one way two agents may share a path
+			}
 			if anyOverlap(a.Patterns(), b.Patterns()) {
-				t.Fatalf("live leases overlap: %s(%s) %v and %s(%s) %v", a.ID, a.Agent, a.Patterns(), b.ID, b.Agent, b.Patterns())
+				t.Fatalf("live leases overlap with one exclusive: %s(%s, shared=%v) %v and %s(%s, shared=%v) %v", a.ID, a.Agent, a.Shared, a.Patterns(), b.ID, b.Agent, b.Shared, b.Patterns())
 			}
 			for _, x := range probePaths {
 				if a.Covers(x) && b.Covers(x) {
@@ -412,7 +444,7 @@ func checkState(t *rapid.T, s *State, now time.Time, monotonic bool) {
 			if w.Victim || !w.Live(now) { // a lapsed ticket holds no place and has no edges
 				continue
 			}
-			if c := s.cycle(a, w.Patterns, nil, now); c != nil {
+			if c := s.cycle(a, w.Patterns, w.shared(), nil, now); c != nil {
 				t.Fatalf("wait-for cycle without a victim: %v", c)
 			}
 		}

@@ -42,14 +42,15 @@ const (
 // retried request gets the same answer from the log. A queued request's answer
 // is its ticket's: queued with its place, granted, or ended, as it stands now.
 type Result struct {
-	Agent    string        `json:"agent,omitempty"`
-	Lease    *lease.Lease  `json:"lease,omitempty"`
-	Denial   *lease.Denial `json:"denial,omitempty"`
-	Dropped  []string      `json:"dropped,omitempty"`
-	Edit     *lease.Edit   `json:"edit,omitempty"`
-	Job      *queue.Job    `json:"job,omitempty"`
-	EventIDs []int64       `json:"event_ids,omitempty"`
-	Replayed bool          `json:"replayed,omitempty"` // the key was seen before; nothing was appended
+	Agent    string          `json:"agent,omitempty"`
+	Lease    *lease.Lease    `json:"lease,omitempty"`
+	Denial   *lease.Denial   `json:"denial,omitempty"`
+	Dropped  []string        `json:"dropped,omitempty"`
+	Edit     *lease.Edit     `json:"edit,omitempty"`
+	Others   []lease.Blocker `json:"others,omitempty"` // a grant: other agents' live leases on its files (filled by the API)
+	Job      *queue.Job      `json:"job,omitempty"`
+	EventIDs []int64         `json:"event_ids,omitempty"`
+	Replayed bool            `json:"replayed,omitempty"` // the key was seen before; nothing was appended
 }
 
 var (

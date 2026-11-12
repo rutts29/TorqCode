@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,7 +63,8 @@ type toolDef struct {
 const (
 	schemaPaths = `"paths":{"type":"array","items":{"type":"string"},"description":"Existing files, dirs or globs, repo-relative"},` +
 		`"new_paths":{"type":"array","items":{"type":"string"},"description":"Files you will create"},` +
-		`"wait_seconds":{"type":"integer","description":"Wait this long if held. Omit: the configured wait (1 min by default). 0: no wait. Longer than the configured wait is capped to it"}`
+		`"wait_seconds":{"type":"integer","description":"Seconds to wait if held. Omit: the configured wait (1 min). 0: none. Capped to it"},` +
+		`"exclusive":{"type":"boolean"}`
 	schemaLeaseID = `"lease_id":{"type":"string"}`
 )
 
@@ -78,11 +80,11 @@ func schema(props string, required ...string) json.RawMessage {
 }
 
 var toolDefs = []toolDef{
-	{"lease_acquire", "Reserve paths before editing them. A grant also returns the board and what landed since your last call. If a path is held it waits briefly, then gives you a ticket and says who holds it.", schema(
+	{"lease_acquire", "Declare paths before editing; landing takes only changes inside them. Shared: granted at once, naming others there. exclusive (rename, reformat, migrate) or held so: waits a bit, then a ticket. Returns the board and what landed lately.", schema(
 		`"goal":{"type":"string","description":"What you are changing; other agents see it"},`+schemaPaths+
 			`,"checks":{"type":"array","description":"Tests landing must honour. keep: must stay passing; establish: must fail on trunk and pass with your change","items":{"type":"object","properties":{"node":{"type":"string","description":"pytest node id"},"mode":{"enum":["keep","establish"]}},"required":["node","mode"]}}`,
 		"goal")},
-	{"lease_extend", "Add paths to a lease you hold. Waits briefly if held, like lease_acquire.", schema(schemaLeaseID+","+schemaPaths, "lease_id")},
+	{"lease_extend", "Add paths to your lease; granted as in lease_acquire.", schema(schemaLeaseID+","+schemaPaths, "lease_id")},
 	{"lease_wait", "Wait on the ticket a denied lease_acquire gave you: one call returns the grant when it comes, or where you stand.", schema(
 		`"ticket":{"type":"integer","description":"The ticket from the denial"},"wait_seconds":{"type":"integer","description":"Omit: the ticket wait (10 min by default). 0: just look. Longer is capped"}`, "ticket")},
 	{"lease_drop", "Give up your place in the queue when you no longer need those paths.", schema(`"ticket":{"type":"integer"}`, "ticket")},
@@ -94,7 +96,7 @@ var toolDefs = []toolDef{
 		schemaLeaseID+`,"commit":{"type":"string","description":"Default HEAD"},"wait":{"type":"boolean","description":"Default true; false returns the job at once"}`, "lease_id")},
 	{"land_wait", "Resume waiting on a job whose land_submit wait ran out; it blocks again. Never poll any other way.", schema(
 		`"job":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default and maximum 900"}`, "job")},
-	{"workspace_sync", "Fetch trunk and rebase your branch onto it; conflicts come back as data.", schema("")},
+	{"workspace_sync", "Rebase onto trunk. On a conflict: fix the marked files, git add, call again to finish.", schema("")},
 }
 
 // toolResult is the MCP tools/call result. Claude Code 2.1.319 shows the model
@@ -232,11 +234,12 @@ func (s *Server) waitArg(ctx context.Context, sec *int) (string, *capped) {
 
 func (s *Server) leaseAcquire(ctx context.Context, raw json.RawMessage) (answer, error) {
 	var a struct {
-		Goal     string        `json:"goal"`
-		Paths    []string      `json:"paths"`
-		NewPaths []string      `json:"new_paths"`
-		Checks   []lease.Check `json:"checks"`
-		Wait     *int          `json:"wait_seconds"`
+		Goal      string        `json:"goal"`
+		Paths     []string      `json:"paths"`
+		NewPaths  []string      `json:"new_paths"`
+		Checks    []lease.Check `json:"checks"`
+		Wait      *int          `json:"wait_seconds"`
+		Exclusive bool          `json:"exclusive"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return answer{}, err
@@ -250,15 +253,16 @@ func (s *Server) leaseAcquire(ctx context.Context, raw json.RawMessage) (answer,
 		}
 	}
 	wait, cut := s.waitArg(ctx, a.Wait)
-	return s.leaseCall(ctx, "/v1/leases", api.LeaseRequest{Goal: a.Goal, Paths: a.Paths, NewPaths: a.NewPaths, Checks: a.Checks, Wait: wait}, "lease_acquire", cut)
+	return s.leaseCall(ctx, "/v1/leases", api.LeaseRequest{Goal: a.Goal, Paths: a.Paths, NewPaths: a.NewPaths, Checks: a.Checks, Wait: wait, Exclusive: a.Exclusive}, "lease_acquire", cut)
 }
 
 func (s *Server) leaseExtend(ctx context.Context, raw json.RawMessage) (answer, error) {
 	var a struct {
-		LeaseID  string   `json:"lease_id"`
-		Paths    []string `json:"paths"`
-		NewPaths []string `json:"new_paths"`
-		Wait     *int     `json:"wait_seconds"`
+		LeaseID   string   `json:"lease_id"`
+		Paths     []string `json:"paths"`
+		NewPaths  []string `json:"new_paths"`
+		Wait      *int     `json:"wait_seconds"`
+		Exclusive bool     `json:"exclusive"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return answer{}, err
@@ -268,7 +272,7 @@ func (s *Server) leaseExtend(ctx context.Context, raw json.RawMessage) (answer, 
 	}
 	path := "/v1/leases/" + url.PathEscape(a.LeaseID) + "/extend"
 	wait, cut := s.waitArg(ctx, a.Wait)
-	return s.leaseCall(ctx, path, api.LeaseRequest{Paths: a.Paths, NewPaths: a.NewPaths, Wait: wait}, "lease_extend", cut)
+	return s.leaseCall(ctx, path, api.LeaseRequest{Paths: a.Paths, NewPaths: a.NewPaths, Wait: wait, Exclusive: a.Exclusive}, "lease_extend", cut)
 }
 
 func (s *Server) leaseCall(ctx context.Context, path string, req api.LeaseRequest, tool string, cut *capped) (answer, error) {
@@ -303,11 +307,22 @@ func (s *Server) granted(ctx context.Context, res engine.Result, first bool, cut
 	if len(res.Dropped) > 0 {
 		next += fmt.Sprintf(" %s needs no lease: fleet merges it by rule at landing.", strings.Join(res.Dropped, ", "))
 	}
-	data := map[string]any{"lease_id": l.ID, "paths": l.Patterns(), "expires_at": l.ExpiresAt}
+	data := map[string]any{"lease_id": l.ID, "paths": l.Patterns(), "expires_at": l.ExpiresAt, "shared": l.Shared}
 	if len(res.Dropped) > 0 {
 		data["not_leased"] = res.Dropped
 	}
 	var agentText bool
+	alsoHere := ""
+	if len(res.Others) > 0 {
+		// Nobody waits: the overlap is told now, and a real conflict is found at landing,
+		// where the later author resolves it against the change that landed first.
+		others, left := fit(quoteBlockers(res.Others, nil, time.Now()), sectionBudget)
+		data["others"], agentText = others, true
+		if left > 0 {
+			data["others_left_out"] = left
+		}
+		alsoHere = fmt.Sprintf(" Also working in these files: %s (their goals are in others). Edit what your task needs; if your edits meet theirs, the one who lands second gets the conflict at landing and resolves it.", holders(res.Others))
+	}
 	leftOut := ""
 	if first {
 		// Both are advice: the lease is already granted, so a failure to read them
@@ -336,7 +351,7 @@ func (s *Server) granted(ctx context.Context, res engine.Result, first bool, cut
 			next = fmt.Sprintf("Lease %s held. Trunk has moved past your workspace: call workspace_sync before you edit, then edit inside the lease, commit and land_submit.", l.ID)
 		}
 	}
-	next += leftOut
+	next += alsoHere + leftOut
 	if agentText {
 		next += " " + quotedNote
 	}
@@ -532,6 +547,13 @@ func denied(d lease.Denial, tool string, jobs map[string]string, now time.Time) 
 	if len(d.Blockers) > 0 {
 		data["blockers"] = quoteBlockers(d.Blockers, jobs, now)
 	}
+	if len(d.Ahead) > 0 { // an exclusive ticket (or one this request would block) is served first
+		var ahead []string
+		for _, t := range d.Ahead {
+			ahead = append(ahead, t.Agent)
+		}
+		data["queued_ahead"] = slices.Compact(ahead)
+	}
 	if d.Ticket != 0 { // queued: fleetd keeps the place and grants it when the paths free
 		data["ticket"], data["position"] = d.Ticket, d.Position
 	}
@@ -540,7 +562,11 @@ func denied(d lease.Denial, tool string, jobs map[string]string, now time.Time) 
 	case lease.Queued:
 		next = fmt.Sprintf("You hold ticket %d at position %d behind %s.%s Either call lease_wait with that ticket (it blocks, costs nothing, and returns the grant) or work on another part of your task and call lease_wait later; call lease_drop if you no longer need these paths.", d.Ticket, max(d.Position, 1), behind(d), freeHint(d.Blockers, jobs, now))
 	case lease.Conflict, lease.Timeout:
-		next = fmt.Sprintf("Those paths are held by %s.%s Do not wait for them and do not call %s again in a loop: work on another part of your task that does not need those paths, then call %s once more later.", holders(d.Blockers), freeHint(d.Blockers, jobs, now), tool, tool)
+		who := "Those paths are held by " + holders(d.Blockers) + "."
+		if len(d.Blockers) == 0 { // only a ticket ahead: an exclusive request waiting for those files goes first
+			who = "Another agent's request is ahead of yours on those paths (" + behind(d) + ")."
+		}
+		next = fmt.Sprintf("%s%s Do not wait for them and do not call %s again in a loop: work on another part of your task that does not need those paths, then call %s once more later.", who, freeHint(d.Blockers, jobs, now), tool, tool)
 	case lease.Deadlock:
 		next = fmt.Sprintf("Waiting would deadlock with %s. Land or release what you hold (land_submit or lease_release), then call %s again.", holders(d.Blockers), tool)
 	case lease.NotHolder:
@@ -564,6 +590,30 @@ func denied(d lease.Denial, tool string, jobs map[string]string, now time.Time) 
 	return answer{next: next, data: data, bad: true}
 }
 
+// overlapNote is a landing on a file a rejected change conflicts on. Its goal is the
+// landing agent's words, so the entry is marked as a whole.
+type overlapNote struct {
+	AgentWritten bool            `json:"agent_written"`
+	Path         string          `json:"path"`
+	SHA          string          `json:"sha,omitempty"`
+	Job          string          `json:"job,omitempty"`
+	Agent        string          `json:"agent,omitempty"`
+	Goal         queue.AgentText `json:"goal,omitzero"`
+	NotFleet     bool            `json:"not_landed_by_fleet,omitempty"` // a commit without fleet's trailers: read it with git show
+}
+
+func quoteOverlaps(os []queue.Overlap) []overlapNote {
+	out := make([]overlapNote, 0, len(os))
+	for _, o := range os {
+		n := overlapNote{AgentWritten: true, Path: clipString(o.Path, maxStringLen), SHA: short(o.SHA), Job: o.Job, Agent: o.Agent, NotFleet: o.SHA != "" && o.Job == ""}
+		if o.Goal != "" {
+			n.Goal = quote(o.Goal)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 // quotedBlocker carries another agent's goal as marked data (review B6), and what an
 // agent needs to decide what to do instead of waiting: whether the holder's change is
 // frozen in landing, which job, and when the paths are expected to free.
@@ -574,6 +624,7 @@ type quotedBlocker struct {
 	Goal         queue.AgentText `json:"goal"`
 	Paths        []string        `json:"paths"`
 	Status       lease.Status    `json:"status"`
+	Shared       bool            `json:"shared,omitempty"` // others may hold the same paths at once
 	Frozen       bool            `json:"frozen_in_landing"`
 	Job          string          `json:"job,omitempty"`              // the landing job, when frozen and known
 	TTLLeft      *int            `json:"ttl_left_seconds,omitempty"` // an active lease's expiry, renewed while its holder works
@@ -583,7 +634,7 @@ type quotedBlocker struct {
 func quoteBlockers(bs []lease.Blocker, jobs map[string]string, now time.Time) []quotedBlocker {
 	out := make([]quotedBlocker, 0, len(bs))
 	for _, b := range bs {
-		q := quotedBlocker{AgentWritten: true, LeaseID: b.LeaseID, Agent: b.Agent, Goal: quote(b.Goal), Paths: clipList(b.Paths), Status: b.Status, Frozen: b.Status == lease.Frozen}
+		q := quotedBlocker{AgentWritten: true, LeaseID: b.LeaseID, Agent: b.Agent, Goal: quote(b.Goal), Paths: clipList(b.Paths), Status: b.Status, Shared: b.Shared, Frozen: b.Status == lease.Frozen}
 		switch {
 		case q.Frozen && jobs[b.LeaseID] != "":
 			q.Job = jobs[b.LeaseID]
@@ -666,6 +717,7 @@ type intent struct {
 	Goal         queue.AgentText `json:"goal"`
 	Paths        []string        `json:"paths"`
 	Status       lease.Status    `json:"status"`
+	Shared       bool            `json:"shared,omitempty"`
 }
 
 type waiter struct {
@@ -773,7 +825,7 @@ func (s *Server) board(ctx context.Context) (map[string]any, error) {
 	}
 	intents, waits := make([]intent, 0, len(b.Leases)), make([]waiter, 0, len(b.Waits))
 	for _, l := range b.Leases {
-		intents = append(intents, intent{true, l.ID, l.Agent, quote(l.Goal), clipList(l.Patterns()), l.Status})
+		intents = append(intents, intent{true, l.ID, l.Agent, quote(l.Goal), clipList(l.Patterns()), l.Status, l.Shared})
 	}
 	for _, w := range b.Waits {
 		waits = append(waits, waiter{true, w.Agent, clipList(w.Patterns)})
@@ -905,6 +957,13 @@ func (s *Server) landSubmit(ctx context.Context, raw json.RawMessage) (answer, e
 	if err != nil {
 		return answer{}, fmt.Errorf("%s is not a git checkout: %w", s.cwd, err)
 	}
+	for _, d := range []string{"rebase-merge", "rebase-apply"} {
+		if p, err := gitx.Run(ctx, top, "rev-parse", "--path-format=absolute", "--git-path", d); err == nil {
+			if _, err := os.Stat(p); err == nil {
+				return answer{}, errors.New("a rebase is in progress in this workspace (from workspace_sync), so nothing was queued. Resolve the conflict markers in the files workspace_sync named, git add them, call workspace_sync to finish the rebase, rerun your tests, then call land_submit again")
+			}
+		}
+	}
 	// Untracked files count: a forgotten `git add` of a new test file is the
 	// mistake this is here to catch, before a verification is spent on it.
 	dirty, err := gitx.Run(ctx, top, "status", "--porcelain")
@@ -1018,7 +1077,14 @@ func settled(res api.WaitResponse) answer {
 		r := j.Rejection
 		data["reason"], data["message"] = r.Reason, r.Message
 		if len(r.Paths) > 0 {
-			data["paths"] = r.Paths
+			data["paths"] = clipList(r.Paths)
+		}
+		if len(r.Conflicts) > 0 {
+			cs, left := fit(quoteOverlaps(r.Conflicts), sectionBudget)
+			data["conflicts"] = cs
+			if left > 0 {
+				data["conflicts_left_out"] = left
+			}
 		}
 		if len(r.Tests) > 0 {
 			tests := r.Tests
@@ -1044,7 +1110,7 @@ func nextAfterRejection(j queue.Job, r *queue.Rejection) string {
 	case queue.OutOfLease:
 		return fmt.Sprintf("Rejected: your commit touches files outside lease %s. Call lease_extend for exactly these paths, then land_submit again; the commit does not need to change.", j.LeaseID)
 	case queue.RebaseConflict:
-		return "Rejected: your commit conflicts with what landed. Call workspace_sync, fix these conflicts, finish the rebase (git add, git rebase --continue), then land_submit again."
+		return fmt.Sprintf("Rejected: your commit conflicts with what landed on %s since your base (conflicts names each landing, its agent and goal). Call workspace_sync: it rebases you onto trunk and leaves conflict markers in those files. Edit each so both changes hold, git add them, call workspace_sync again to finish the rebase, rerun your tests, then land_submit again with lease %s. %s", strings.Join(clipList(r.Paths), ", "), j.LeaseID, quotedNote)
 	case queue.VerificationFailed:
 		return fmt.Sprintf("Rejected: the verifier failed on your commit rebased onto trunk. Fix what message and tests describe (call workspace_sync first if the failure may come from what landed), commit, then land_submit again with lease %s.%s", j.LeaseID, codeHints(j))
 	case queue.EmptyDiff:
@@ -1129,6 +1195,52 @@ func short(sha string) string {
 
 // ---- the workspace --------------------------------------------------------
 
+// landedOn finds, in the workspace, what trunk took on each conflicting file since the
+// branch's base: the rebase in progress knows where it started (orig-head) and what it
+// replays onto (onto). The job and goal come from fleet's trailers, the agent from fleetd.
+// Advice: anything it cannot read is left out, never an error.
+func (s *Server) landedOn(ctx context.Context, files []string) []queue.Overlap {
+	read := func(name string) string {
+		p, err := gitx.Run(ctx, s.cwd, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge/"+name)
+		if err != nil {
+			return ""
+		}
+		b, _ := os.ReadFile(p)
+		return strings.TrimSpace(string(b))
+	}
+	onto, orig := read("onto"), read("orig-head")
+	base, err := gitx.Run(ctx, s.cwd, "merge-base", orig, onto)
+	if onto == "" || orig == "" || err != nil {
+		return nil
+	}
+	agents := map[string]string{}
+	var out []queue.Overlap
+	for _, f := range files[:min(len(files), 10)] {
+		log, err := gitx.Run(ctx, s.cwd, "log", "-3", "--format=%H%x00%(trailers:key=Fleet-Job,valueonly,separator=)%x00%(trailers:key=Fleet-Goal,valueonly,separator=)", base+".."+onto, "--", f)
+		if err != nil || log == "" {
+			continue
+		}
+		for line := range strings.SplitSeq(log, "\n") {
+			p := strings.SplitN(line, "\x00", 3)
+			o := queue.Overlap{Path: f, SHA: p[0]}
+			if len(p) == 3 && p[1] != "" {
+				o.Job, o.Goal = strings.TrimSpace(p[1]), strings.TrimSpace(p[2])
+				if _, ok := agents[o.Job]; !ok {
+					var j api.JobResponse
+					if _, err := s.client.Call(ctx, "GET", "/v1/land/"+url.PathEscape(o.Job), "", nil, &j); err == nil && j.Job.New == o.SHA {
+						agents[o.Job] = j.Job.Agent
+					}
+				}
+				if o.Agent = agents[o.Job]; o.Agent == "" { // not a landing fleetd knows on this commit
+					o.Job, o.Goal = "", ""
+				}
+			}
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 func (s *Server) workspaceSync(ctx context.Context, _ json.RawMessage) (answer, error) {
 	// The sync itself happens here, outside fleetd, but it is still activity.
 	if _, err := s.client.Call(ctx, "POST", "/v1/activity", "", nil, nil); err != nil {
@@ -1150,11 +1262,16 @@ func (s *Server) workspaceSync(ctx context.Context, _ json.RawMessage) (answer, 
 	case workspace.Rebased:
 		next = "Your commits are rebased onto trunk's tip. Rerun your tests before land_submit."
 	case workspace.Conflict:
-		next = "The rebase stopped on these files. Fix each one (your lease must cover it), git add them, git rebase --continue, then call workspace_sync again."
+		next = "The rebase stopped with conflict markers in these files (landed names what trunk got on each meanwhile). Edit each so both changes hold (your lease must cover it), git add them, then call workspace_sync again: it finishes the rebase, or stops at the next conflict. Do not run git rebase --continue yourself: it needs an editor. Then rerun your tests and land_submit. " + quotedNote
 	}
 	data := map[string]any{"status": res.Status, "base": res.Base}
 	if len(res.Conflicts) > 0 {
-		data["conflicts"] = res.Conflicts
+		data["conflicts"] = clipList(res.Conflicts)
+		landed, left := fit(quoteOverlaps(s.landedOn(ctx, res.Conflicts)), sectionBudget)
+		data["landed"] = landed
+		if left > 0 {
+			data["landed_left_out"] = left
+		}
 	}
 	return answer{next: next, data: data, bad: res.Status == workspace.Conflict}, nil
 }

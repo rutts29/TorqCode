@@ -33,6 +33,8 @@ section "2. a Rich checkout, and fleet set up on it"
 run 'bench/tasks/build_trunk.sh .work/rich-upstream $DEMO/rich'
 run 'fleet init --repo $DEMO/rich'
 run 'export FLEET_DIR=$PWD/$DEMO/rich/.fleet'
+# The recording shows a visible lease wait, so the demo runs with exclusive leases (fleet init writes shared since 0.1.0).
+jq '.lease_mode="exclusive"' "$DEMO/rich/.fleet/config.json" >"$DEMO/config.json.new" && mv "$DEMO/config.json.new" "$DEMO/rich/.fleet/config.json"
 
 section "3. start fleetd"
 run 'fleetd --dir $FLEET_DIR 2>$DEMO/fleetd.log &'

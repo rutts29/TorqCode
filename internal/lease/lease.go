@@ -57,13 +57,16 @@ type Check struct {
 
 // Lease is a write intent on a set of path patterns.
 type Lease struct {
-	ID        string    `json:"id"`
-	Agent     string    `json:"agent"`
-	Goal      string    `json:"goal"`
-	Paths     []string  `json:"paths,omitempty"`
-	NewPaths  []string  `json:"new_paths,omitempty"` // files the agent will create; they overlap like Paths (review A7)
-	Checks    []Check   `json:"checks,omitempty"`
-	Epoch     uint64    `json:"epoch"` // fencing token: bumped on grant and on every extension
+	ID       string   `json:"id"`
+	Agent    string   `json:"agent"`
+	Goal     string   `json:"goal"`
+	Paths    []string `json:"paths,omitempty"`
+	NewPaths []string `json:"new_paths,omitempty"` // files the agent will create; they overlap like Paths (review A7)
+	Checks   []Check  `json:"checks,omitempty"`
+	Epoch    uint64   `json:"epoch"` // fencing token: bumped on grant and on every extension
+	// Shared leases may overlap other shared leases; an exclusive one overlaps no other agent's
+	// live lease. A lease logged before the field is exclusive, so old logs replay as they did.
+	Shared    bool      `json:"shared,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 	Status    Status    `json:"status"`
 	Evicted   *Eviction `json:"evicted,omitempty"` // evicted: by whom, why, when
@@ -173,6 +176,13 @@ type Wait struct {
 	Dropped  []string  `json:"dropped,omitempty"` // hot files left out of the request
 	Since    time.Time `json:"since,omitzero"`    // when the ticket was taken (zero in logs from before 0.1.0)
 }
+
+// shared is the mode the ticket asks for; a wait logged before modes is exclusive.
+func (w Wait) shared() bool { return w.Request != nil && w.Request.Shared }
+
+// blocks is the one rule for who stands in whose way: two overlapping claims of different
+// agents (leases or tickets) block each other unless both are shared.
+func blocks(shared, other bool) bool { return !shared || !other }
 
 // Live says whether the ticket still holds its place. A wait from before tickets had
 // an expiry lives until it ends or the daemon restarts, as waits always did.

@@ -496,8 +496,12 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 		return unusable(err)
 	}
 	if len(conflicts) > 0 {
-		msg := fmt.Sprintf("candidate %s does not apply on trunk %s; fetch trunk, rebase and resubmit", j.Candidate, tip)
-		return reject(queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts})
+		msg := fmt.Sprintf("candidate %s does not apply on trunk %s; sync, resolve and resubmit", j.Candidate, tip)
+		r := queue.Rejection{Reason: queue.RebaseConflict, Message: msg, Paths: conflicts}
+		if ahead == "" { // behind the head it is decided again later, so nobody reads this
+			r.Conflicts = l.overlaps(ctx, j.MergeBase, tip, conflicts)
+		}
+		return reject(r)
 	}
 	tipTree, err := scratch.Run(ctx, "rev-parse", tip+"^{tree}")
 	if err != nil {
@@ -532,6 +536,38 @@ func (l *Lander) rebase(ctx context.Context, j queue.Job, moved bool) error {
 		return err
 	}
 	return l.do(ctx, queue.RebaseDone{Job: j.ID, Base: tip, Rebased: cur, Commits: len(list), Moved: moved, Paths: paths, Width: l.width()})
+}
+
+// Bounds on what a conflict rejection names: it is in the log and in the agent's answer.
+const (
+	maxConflictFiles   = 10
+	maxOverlapsPerFile = 3
+)
+
+// overlaps finds, for each conflicting file, the newest landings on trunk since the
+// candidate's base that touched it: the job, its agent and goal from the trailers fleet
+// writes on every landing commit. A commit without them (the seed, a move a human
+// accepted) is named by its SHA alone. Advice: a git failure leaves the file with no landing.
+func (l *Lander) overlaps(ctx context.Context, base, tip string, files []string) []queue.Overlap {
+	var out []queue.Overlap
+	for _, f := range files[:min(len(files), maxConflictFiles)] {
+		log, err := l.trunk.Run(ctx, "log", fmt.Sprintf("-%d", maxOverlapsPerFile), "--format=%H%x00%(trailers:key=Fleet-Job,valueonly,separator=)", base+".."+tip, "--", f)
+		if err != nil || log == "" {
+			out = append(out, queue.Overlap{Path: f})
+			continue
+		}
+		for line := range strings.SplitSeq(log, "\n") {
+			sha, job, _ := strings.Cut(line, "\x00")
+			o := queue.Overlap{Path: f, SHA: sha}
+			l.eng.View(func(s *engine.State, _ time.Time, _ int64) {
+				if lj, ok := s.Queue.Jobs[strings.TrimSpace(job)]; ok && lj.New == sha { // a trailer counts only on the commit that job landed
+					o.Job, o.Agent, o.Goal = lj.ID, lj.Agent, s.Lease.Leases[lj.LeaseID].Goal
+				}
+			})
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // freshScratch makes an empty bare repo that borrows trunk's objects.

@@ -60,7 +60,19 @@ func eventCount(t testing.TB, e *Engine) int64 {
 // TestReplayRebuildsIdenticalState: after any random command sequence
 // through the real engine and a real SQLite file, a fresh replay of that
 // file is deeply equal to the live state.
-func TestReplayRebuildsIdenticalState(t *testing.T) {
+func TestReplayRebuildsIdenticalState(t *testing.T) { replayIdentical(t, false) }
+
+// TestReplayRebuildsIdenticalStateMixed: the same with shared and exclusive requests
+// mixed (acquire and extend, waits, serves): replay equals live, Shared included.
+func TestReplayRebuildsIdenticalStateMixed(t *testing.T) { replayIdentical(t, true) }
+
+func replayIdentical(t *testing.T, mixed bool) {
+	sharedSeen := 0
+	defer func() {
+		if mixed && sharedSeen == 0 {
+			t.Error("no shared lease in any mixed run: the test proved nothing about them")
+		}
+	}()
 	pats := []string{"rich/table.py", "rich", "rich/exp*.py", "tests/**", "CHANGELOG.md", "rich/console.py", "**"}
 	agents := []string{"a1", "a2", "a3"}
 	dir := t.TempDir()
@@ -78,12 +90,17 @@ func TestReplayRebuildsIdenticalState(t *testing.T) {
 			agent := rapid.SampledFrom(agents).Draw(rt, "agent")
 			id := fmt.Sprintf("L%d", rapid.IntRange(1, 8).Draw(rt, "lease"))
 			paths := rapid.SliceOfN(rapid.SampledFrom(pats), 1, 3).Draw(rt, "paths")
+			shared := mixed && rapid.Bool().Draw(rt, "shared")
 			var cmd lease.Command
 			switch rapid.IntRange(0, 7).Draw(rt, "kind") {
 			case 0, 1:
-				cmd = lease.Acquire{Agent: agent, Goal: "g", Paths: paths, Wait: lease.WaitMode(rapid.IntRange(0, 1).Draw(rt, "wait"))}
+				cmd = lease.Acquire{Agent: agent, Goal: "g", Paths: paths, Wait: lease.WaitMode(rapid.IntRange(0, 1).Draw(rt, "wait")), Shared: shared}
 			case 2:
-				cmd = lease.Extend{Agent: agent, LeaseID: id, Paths: paths}
+				ext := lease.Extend{Agent: agent, LeaseID: id, Paths: paths, Shared: shared}
+				if mixed { // extends that queue, too: an upgrade to exclusive waits on its sharers
+					ext.Wait = lease.WaitMode(rapid.IntRange(0, 1).Draw(rt, "ewait"))
+				}
+				cmd = ext
 			case 3:
 				cmd = lease.Release{Agent: agent, LeaseID: id}
 			case 4:
@@ -107,6 +124,11 @@ func TestReplayRebuildsIdenticalState(t *testing.T) {
 		e.View(func(live *State, _ time.Time, _ int64) {
 			if !reflect.DeepEqual(live, replayed) {
 				rt.Fatalf("replayed state differs:\nlive   %+v\nreplay %+v", live, replayed)
+			}
+			for _, l := range live.Lease.Leases {
+				if l.Shared {
+					sharedSeen++
+				}
 			}
 		})
 	})

@@ -62,6 +62,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--test-slots", type=int, default=1, help="how many full-suite runs may execute at once across a setup, in every setup: "
                    "the agents' own suites, the landing lane's suite (S0/S2/S4), fleet's verifier (S3) and the scorer; recorded in run.json")
     p.add_argument("--verify-width", type=int, default=None, help="S3: fleetd's verify_width (verifications at once); default --test-slots; at most --test-slots")
+    p.add_argument("--lease-mode", choices=["shared", "exclusive"], default=None, help="S3: fleetd's lease_mode; default what fleet init writes (shared). "
+                   "exclusive: every lease is, as before 0.1.0 (the Rich S3 proofs assert turns taken on a held file)")
     p.add_argument("--max-fix-rounds", type=int, default=5, help="resumes per task after a rejection, in every setup")
     p.add_argument("--union-changelog", action="store_true", help="merge CHANGELOG.md with git's union driver")
     p.add_argument("--out", required=True, type=Path)
@@ -110,7 +112,7 @@ def main(argv: list[str]) -> int:
             max_fix_rounds=a.max_fix_rounds, out=a.out / setup if len(setups) > 1 else a.out, fake=a.fake, seed=a.seed, fake_plan=a.fake_plan,
             fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
             probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=order, order_seed=order_seed,
-            allow_dirty=a.allow_dirty, label=a.label, test_slots=a.test_slots, verify_width=a.verify_width,
+            allow_dirty=a.allow_dirty, label=a.label, test_slots=a.test_slots, verify_width=a.verify_width, lease_mode=a.lease_mode,
             setup_position=f"{position}/{len(setups)}: {','.join(setups)}",
         )
     from driver import Runner  # after the argument parse, so `report` needs nothing else

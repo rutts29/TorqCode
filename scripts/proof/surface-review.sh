@@ -147,7 +147,8 @@ EOF
 import json, sys
 p, stub, vdir, wsroot, sock, extra = sys.argv[1:]
 c = json.load(open(p))
-c.update({"verifier_command": [stub], "verify_timeout": "5m", "verifier_dir": vdir, "lease_wait": "3s", "daemon_retry": "3s", "workspace_root": wsroot, "socket_path": sock})
+c.update({"verifier_command": [stub], "verify_timeout": "5m", "verifier_dir": vdir, "lease_wait": "3s", "daemon_retry": "3s", "workspace_root": wsroot, "socket_path": sock,
+          "lease_mode": "exclusive"})  # it proves a denied lease_acquire: exclusive leases (init writes shared since 0.1.0)
 c.update(json.loads(extra or "{}"))
 json.dump(c, open(p, "w"), indent=1)
 PY

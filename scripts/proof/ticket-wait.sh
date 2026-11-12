@@ -59,7 +59,8 @@ printf '#!/bin/sh\necho %s\n' "'{\"verdict\":\"pass\",\"reasons\":[]}'" >"$W/stu
 chmod +x "$W/stub.sh"
 # a short socket path: a worktree's .fleet can be past the 107 bytes a unix socket path may have
 SOCK=/tmp/fleet-ticket-wait-$(id -u).sock
-jq --arg s "$W/stub.sh" --arg v "$ROOT/verifier" --arg k "$SOCK" '.verifier_command=[$s] | .verifier_dir=$v | .verify_timeout="30s" | .socket_path=$k' "$D/config.json" >"$W/cfg.json"
+# It proves denials and waits on overlapping leases, so it runs with exclusive leases (fleet init writes shared since 0.1.0).
+jq --arg s "$W/stub.sh" --arg v "$ROOT/verifier" --arg k "$SOCK" '.verifier_command=[$s] | .verifier_dir=$v | .verify_timeout="30s" | .socket_path=$k | .lease_mode="exclusive"' "$D/config.json" >"$W/cfg.json"
 cp "$W/cfg.json" "$D/config.json"
 export FLEET_DIR=$D
 # Workspaces and agents need fleetd: start it for setup, the driver starts its own with the proof's waits.

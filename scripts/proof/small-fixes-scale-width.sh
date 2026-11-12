@@ -8,7 +8,9 @@ W=${XDG_RUNTIME_DIR:-/tmp}/fleet-small-scale-w$WIDTH; O=$ROOT/.work/proof-small/
 rm -rf "$W" "$O"; mkdir -p "$O"
 python3 bench/scale/driver.py prepare --work "$W" --compression 10 --verify-compression 1000 >/dev/null
 fdir=$W/seed/.fleet
-jq --argjson w "$WIDTH" 'if $w > 1 then .verify_width=$w else . end' "$fdir/config.json" >"$W/cfg.json" && cp "$W/cfg.json" "$fdir/config.json"
+# The scale run replays the pilot's exclusive-lease contention and bench/scale/check.py asserts grants disjoint from
+# live leases: exclusive leases (fleet init writes lease_mode shared since 0.1.0).
+jq --argjson w "$WIDTH" '.lease_mode="exclusive" | if $w > 1 then .verify_width=$w else . end' "$fdir/config.json" >"$W/cfg.json" && cp "$W/cfg.json" "$fdir/config.json"
 (
 	while [ ! -f "$W/stop" ]; do
 		"$ROOT/bin/fleetd" --dir "$fdir" >>"$W/fleetd.log" 2>&1 &

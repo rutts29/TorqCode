@@ -435,6 +435,44 @@ func TestSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a resolved conflict is finished by sync, with no editor", func(t *testing.T) {
+		r := newRepo(t)
+		l := r.local(t)
+		info, _ := l.Create(ctx, Spec{Name: "w"})
+		commit(t, info.Path, "a.txt", "one\nMINE\nthree\n")
+		commit(t, info.Path, "pkg/c.txt", "mine\n")
+		r.advance(t, "a.txt", "one\nTHEIRS\nthree\n")
+		tip := r.advance(t, "pkg/c.txt", "theirs\n")
+		t.Setenv("GIT_EDITOR", "")
+		t.Setenv("EDITOR", "")
+		t.Setenv("VISUAL", "")
+		if res, err := l.Sync(ctx, "w"); err != nil || res.Status != Conflict {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(info.Path, "a.txt")); !strings.Contains(string(b), "<<<<<<<") {
+			t.Fatalf("no conflict markers left to resolve: %q", b)
+		}
+		write(t, filepath.Join(info.Path, "a.txt"), "one\nBOTH\nthree\n")
+		git(t, info.Path, "add", "a.txt")
+		// Sync continues the rebase itself and stops on the next commit's conflict.
+		res, err := l.Sync(ctx, "w")
+		if err != nil || res.Status != Conflict || len(res.Conflicts) != 1 || res.Conflicts[0] != "pkg/c.txt" {
+			t.Fatalf("after the first resolution: %+v %v", res, err)
+		}
+		write(t, filepath.Join(info.Path, "pkg", "c.txt"), "both\n")
+		git(t, info.Path, "add", "pkg/c.txt")
+		res, err = l.Sync(ctx, "w")
+		if err != nil || res.Status != Rebased || res.Base != tip || inRebase(ctx, info.Path) {
+			t.Fatalf("after resolving both: %+v %v", res, err)
+		}
+		if got, _ := l.Get(ctx, "w"); got.Base != tip {
+			t.Fatalf("base %s, want %s", got.Base, tip)
+		}
+		if git(t, info.Path, "log", "--format=%s", tip+"..HEAD") != "edit pkg/c.txt\nedit a.txt" {
+			t.Fatal("both own commits must be on top of trunk")
+		}
+	})
+
 	t.Run("dirty tree is refused", func(t *testing.T) {
 		r := newRepo(t)
 		l := r.local(t)

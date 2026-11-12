@@ -1,0 +1,20 @@
+== sl-agno (fake agents, S3, agno 8 tasks, 4 agents, 1 test slot, order fixed; lease_mode shared from fleet init)
+command: tools/capped.sh -m 3G uv run bench/harness/run.py --workload bench/workloads/agno --setup S3 --fake-agent --tasks all --agents 4 --test-slots 1 --order fixed --out /mnt/bench/fleet-bench/sl-agno
+fleetd_sha256 (run.json) 579f7d26855d007a3a34a8b1950c135b47102f50c2406d00202d82a3b0183666
+built from this tree with CGO_ENABLED=0 (as the harness builds): 579f7d26855d007a3a34a8b1950c135b47102f50c2406d00202d82a3b0183666
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 2480.3 s until every agent stopped; 2480.2 s to the last landing (protocol §3); reported throttle waits 0.0 s; load 2.42 at start, 2.32 at end
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 0.0 s (configured wait 60.0 s), 0 s blocked in lease calls, 8134.32 s blocked in landing calls (longest 900.11 s); ticket queue, informational: longest 0.0 s, 0 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 0; naming a test 0, naming files only 0, naming nothing 0; verification attempts per landing 1.0, full-suite runs per attempt 1.125, per landing 1.125 (9 runs, 1 of them baselines); protocol turns per task 6.75 (max 7); conflicts 0, broken-trunk events 0, regressions 0
+
+== the same set before the change: fkd-agno-s3 (docs/proof/freeze-checks/fake-agent-runs.txt, exclusive leases)
+- Wall-clock: 2413.4 s until every agent stopped; 2413.4 s to the last landing (protocol §3); reported throttle waits 0.0 s; load 1.34 at start, 2.23 at end
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 600.23 s (configured wait 60.0 s), 4246.45 s blocked in lease calls, 3690.38 s blocked in landing calls (longest 734.93 s); ticket queue, informational: longest 1107.02 s, 4244.19 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 0; naming a test 0, naming files only 0, naming nothing 0; verification attempts per landing 1.0, full-suite runs per attempt 1.125, per landing 1.125 (9 runs, 1 of them baselines); protocol turns per task 7.75 (max 9); conflicts 0, broken-trunk events 0, regressions 0
+
+== evidence it ran shared (from /mnt/bench/fleet-bench/sl-agno/fleet-events.json and fleet-repo/.fleet/config.json)
+lease_mode in config.json: shared
+grants: 8, of them shared: 8
+wait_started events: 0 ; lease_denied: 0 ; job_rejected: 0 (rebase_conflict among them: 0)
+files held by several agents at once (peak holders): {'libs/agno/agno/agent/agent.py': 4, 'libs/agno/agno/agent/_run.py': 3, 'libs/agno/agno/team/_run.py': 2, 'libs/agno/agno/team/_response.py': 2, 'libs/agno/agno/team/team.py': 2, 'libs/agno/agno/agent/_response.py': 2, 'libs/agno/agno/exceptions.py': 2, 'libs/agno/agno/team/_init.py': 2}

@@ -122,6 +122,7 @@ type Blocker struct {
 	Paths   []string  `json:"paths"`
 	Status  Status    `json:"status"`
 	FreeAt  time.Time `json:"free_at,omitzero"`
+	Shared  bool      `json:"shared,omitempty"`
 }
 
 // WaitMode tells Decide what to do when a request conflicts.
@@ -184,12 +185,14 @@ type (
 		Checks          []Check
 		HumanApproved   bool // lets a root glob through; only the CLI sets it
 		Wait            WaitMode
+		Shared          bool // may overlap other shared leases; false (and every old command): exclusive
 	}
 	Extend struct {
 		Agent, LeaseID  string
 		Paths, NewPaths []string
 		HumanApproved   bool
 		Wait            WaitMode
+		Shared          bool // false makes a shared lease exclusive (all of it); true never weakens an exclusive one
 	}
 	Release struct{ Agent, LeaseID string }
 	Freeze  struct{ Agent, LeaseID string } // the agent's land_submit: live, no TTL, until the landing resolves
@@ -351,7 +354,7 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 }
 
 func (s *State) acquire(c Acquire, now time.Time) ([]Event, error) {
-	l := Lease{ID: fmt.Sprintf("L%d", s.Epoch+1), Agent: c.Agent, Goal: c.Goal, Checks: nilIfEmpty(c.Checks)}
+	l := Lease{ID: fmt.Sprintf("L%d", s.Epoch+1), Agent: c.Agent, Goal: c.Goal, Checks: nilIfEmpty(c.Checks), Shared: c.Shared}
 	return s.grow(c.Agent, l, LeaseGranted, c.Paths, c.NewPaths, c.HumanApproved, c.Wait, now)
 }
 
@@ -359,6 +362,12 @@ func (s *State) extend(c Extend, now time.Time) ([]Event, error) {
 	l, ok := s.Leases[c.LeaseID]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrUnknownLease, c.LeaseID)
+	}
+	upgrade := l.Shared && !c.Shared && l.Agent == c.Agent // another agent's extend is denied not_holder, naming only its own paths
+	l.Shared = l.Shared && c.Shared
+	if upgrade { // becoming exclusive: every path it holds must be free of others, not only the new ones
+		c.Paths = union(l.Paths, c.Paths)
+		c.NewPaths = union(l.NewPaths, c.NewPaths)
 	}
 	return s.grow(c.Agent, l, LeaseExtended, c.Paths, c.NewPaths, c.HumanApproved, c.Wait, now)
 }
@@ -398,22 +407,26 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	// own is a merge: those paths are behind nobody's ticket. When nothing else it asks
 	// for is contested it is granted now. Before, it queued behind tickets that were
 	// waiting on the agent itself and was refused as a deadlock: an agent with two leases
-	// could not land a commit across both. Safe because no other agent's live lease can
-	// overlap a path this agent holds, so the grant overlaps none; a ticket on that path
-	// waits on the same agent as before.
+	// could not land a commit across both. Safe because another agent's live lease overlaps
+	// a path this agent holds only when both leases are shared: so the own lease is used
+	// only when it is at least as strong as the result (an exclusive one for an exclusive
+	// result), and the grant then blocks nobody the own lease did not; a ticket on that
+	// path waits on the same agent as before.
 	var own []Lease
 	want := add
 	if typ == LeaseExtended {
-		own = s.overlapping(add, func(o Lease) bool { return o.Agent == agent && o.ID != l.ID && o.Status == Active && o.Live(now) })
+		own = s.overlapping(add, func(o Lease) bool {
+			return o.Agent == agent && o.ID != l.ID && o.Status == Active && o.Live(now) && (l.Shared || !o.Shared)
+		})
 		rest := slices.DeleteFunc(slices.Clone(add), func(p string) bool {
 			return slices.ContainsFunc(own, func(o Lease) bool { return within(o.Patterns(), p) })
 		})
-		if len(rest) < len(add) && len(s.blockersOf(agent, rest, now)) == 0 && len(s.ahead(agent, rest, 0, now)) == 0 {
+		if len(rest) < len(add) && len(s.blockersOf(agent, rest, l.Shared, now)) == 0 && len(s.ahead(agent, rest, l.Shared, 0, now)) == 0 {
 			want = rest
 		}
 	}
-	d.Blockers, evs = s.conflicts(agent, want, now, evs)
-	d.Ahead = s.ahead(agent, want, 0, now) // a new request is behind every live ticket
+	d.Blockers, evs = s.conflicts(agent, want, l.Shared, now, evs)
+	d.Ahead = s.ahead(agent, want, l.Shared, 0, now) // a new request is behind every live ticket it would block or be blocked by
 	if len(d.Blockers) > 0 || len(d.Ahead) > 0 {
 		d.Position = len(d.Ahead) + 1
 		if wait == NoWait {
@@ -425,7 +438,7 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 		} else if ok { // its lapsed ticket ends on record before the new one replaces it
 			evs = append(evs, Event{Type: WaitEnded, Agent: agent, Reason: string(Lapsed)})
 		}
-		req := Lease{Agent: agent, Goal: l.Goal, Paths: paths, NewPaths: nilIfEmpty(newPaths), Checks: l.Checks}
+		req := Lease{Agent: agent, Goal: l.Goal, Paths: paths, NewPaths: nilIfEmpty(newPaths), Checks: l.Checks, Shared: l.Shared}
 		if typ == LeaseExtended {
 			req.ID = l.ID
 		}
@@ -433,8 +446,8 @@ func (s *State) grow(agent string, l Lease, typ EventType, paths, newPaths []str
 	}
 	l.Paths, l.NewPaths, l.Status = merged, mergedNew, Active
 	l.Epoch, l.ExpiresAt = s.Epoch+1, stamp(now.Add(s.Policy.TTL))
-	for _, o := range own { // a lease of the agent's whose every path this one now holds is absorbed: released first, so the batch ends on the grant
-		if !slices.ContainsFunc(o.Patterns(), func(p string) bool { return !within(l.Patterns(), p) }) {
+	for _, o := range own { // a lease of the agent's whose every path this one now holds, as strongly, is absorbed: released first, so the batch ends on the grant
+		if o.Shared == l.Shared && !slices.ContainsFunc(o.Patterns(), func(p string) bool { return !within(l.Patterns(), p) }) {
 			evs = append(evs, Event{Type: LeaseReleased, Agent: agent, LeaseID: o.ID})
 		}
 	}
@@ -450,6 +463,8 @@ func within(pats []string, p string) bool {
 // checkEdit answers the edit hook from state alone. Holders are found with
 // Covers, not Overlap: the question is about one concrete path, and the model
 // is told who holds it, so a glob that merely might overlap must not be named.
+// A path can have several holders now: it is "held" only if one of them is
+// exclusive; shared holders alone leave it no_lease (a shared acquire is granted).
 func (s *State) checkEdit(c EditCheck, now time.Time) *Edit {
 	e := &Edit{Path: c.Path}
 	if s.Policy.IsHot(c.Path) {
@@ -475,7 +490,7 @@ func (s *State) checkEdit(c EditCheck, now time.Time) *Edit {
 	}
 	switch {
 	case e.Why == EditFrozen:
-	case len(e.Blockers) > 0:
+	case slices.ContainsFunc(e.Blockers, func(b Blocker) bool { return !b.Shared }):
 		e.Why = EditHeld
 	default:
 		e.Why = EditNoLease
@@ -581,7 +596,7 @@ func (s *State) enqueue(req Lease, dropped []string, d Denial, now time.Time) []
 	agent, want := req.Agent, req.Patterns()
 	var victims []string
 	for {
-		cycle := s.cycle(agent, want, victims, now)
+		cycle := s.cycle(agent, want, req.Shared, victims, now)
 		if cycle == nil {
 			break
 		}
@@ -607,7 +622,10 @@ func (s *State) enqueue(req Lease, dropped []string, d Denial, now time.Time) []
 // ticket lives for a short grace (two renew steps) until its agent's next call
 // renews it to a full TTL: a waiter that went away holds the paths for minutes.
 func (s *State) serve(now time.Time) []Event {
-	type held struct{ pats []string }
+	type held struct {
+		pats   []string
+		shared bool
+	}
 	var before []held // tickets left waiting, and leases granted, earlier in this pass
 	var evs []Event
 	epoch, expired := s.Epoch, map[string]bool{}
@@ -616,17 +634,10 @@ func (s *State) serve(now time.Time) []Event {
 			continue // a ticket of an agent whose token ended is never served; the reaper ends it
 		}
 		w := s.Waits[t.Agent]
-		if slices.ContainsFunc(before, func(h held) bool { return anyOverlap(h.pats, w.Patterns) }) || len(s.blockersOf(t.Agent, w.Patterns, now)) > 0 {
-			before = append(before, held{w.Patterns})
-			continue
-		}
-		l, typ := *w.Request, LeaseGranted
-		exp := stamp(now.Add(min(s.Policy.TTL, 2*s.Policy.RenewStep)))
-		if l.ID == "" {
-			l.ID = fmt.Sprintf("L%d", epoch+1)
-		} else { // an extend: grow the lease as it is now
-			cur := s.Leases[l.ID]
-			typ, l.Goal, l.Checks = LeaseExtended, cur.Goal, cur.Checks
+		l, typ, want := *w.Request, LeaseGranted, w.Patterns
+		cur, isExtend := s.Leases[l.ID]
+		if isExtend { // an extend: grow the lease as it is now, in its mode (never weakened)
+			typ, l.Goal, l.Checks, l.Shared = LeaseExtended, cur.Goal, cur.Checks, cur.Shared && l.Shared
 			l.Paths = union(cur.Paths, l.Paths)
 			l.NewPaths = nilIfEmpty(minus(union(cur.NewPaths, l.NewPaths), l.Paths))
 			var end Reason
@@ -636,15 +647,25 @@ func (s *State) serve(now time.Time) []Event {
 			case len(l.Paths)+len(l.NewPaths) > s.Policy.MaxPatterns:
 				end = TooManyPatterns
 			}
-			if end != "" {
+			if end != "" { // decided before the paths: a ticket that can never be granted stands ahead of nobody
 				evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(end)})
 				continue
 			}
-			if cur.ExpiresAt.After(exp) {
-				exp = cur.ExpiresAt
+			if cur.Shared && !l.Shared { // becoming exclusive: all of it must be free
+				want = union(cur.Patterns(), want)
 			}
 		}
-		for _, x := range s.overlapping(w.Patterns, func(x Lease) bool { return x.Agent != t.Agent && x.Status == Active && !x.Live(now) }) {
+		if slices.ContainsFunc(before, func(h held) bool { return blocks(l.Shared, h.shared) && anyOverlap(h.pats, want) }) || len(s.blockersOf(t.Agent, want, l.Shared, now)) > 0 {
+			before = append(before, held{want, l.Shared})
+			continue
+		}
+		exp := stamp(now.Add(min(s.Policy.TTL, 2*s.Policy.RenewStep)))
+		if l.ID == "" {
+			l.ID = fmt.Sprintf("L%d", epoch+1)
+		} else if cur.ExpiresAt.After(exp) {
+			exp = cur.ExpiresAt
+		}
+		for _, x := range s.overlapping(want, func(x Lease) bool { return x.Agent != t.Agent && x.Status == Active && !x.Live(now) }) {
 			if !expired[x.ID] {
 				expired[x.ID] = true
 				evs = append(evs, Event{Type: LeaseExpired, LeaseID: x.ID})
@@ -654,7 +675,7 @@ func (s *State) serve(now time.Time) []Event {
 		l.Agent, l.Status, l.Epoch, l.ExpiresAt = t.Agent, Active, epoch, exp
 		evs = append(evs, Event{Type: WaitEnded, Agent: t.Agent, Reason: string(Granted)},
 			Event{Type: typ, Agent: t.Agent, Lease: &l, Dropped: w.Dropped, Ticket: t.Ticket})
-		before = append(before, held{l.Patterns()})
+		before = append(before, held{l.Patterns(), l.Shared})
 	}
 	return evs
 }
@@ -684,7 +705,7 @@ func (s *State) TicketStatus(ticket uint64, now time.Time) (*Lease, *Denial) {
 			d.LeaseID = w.Request.ID
 		}
 		if w.Live(now) {
-			d.Blockers, d.Ahead = s.blockersOf(a, w.Patterns, now), s.ahead(a, w.Patterns, ticket, now)
+			d.Blockers, d.Ahead = s.blockersOf(a, w.Patterns, w.shared(), now), s.ahead(a, w.Patterns, w.shared(), ticket, now)
 			d.Position = len(d.Ahead) + 1
 		} else {
 			d.Reason = Lapsed
@@ -712,11 +733,13 @@ func Frees(ev Event) bool {
 }
 
 // cycle returns a wait-for cycle through agent if it waited for want, or nil.
-// An edge runs from a waiter to each holder of a live lease overlapping what
-// it wants, and to each agent with an older live ticket on it (served first).
-// Ticket edges only point to older tickets, so tickets alone never close a
-// cycle. Victims' edges no longer count: they are about to be denied.
-func (s *State) cycle(agent string, want []string, victims []string, now time.Time) []string {
+// An edge runs from a waiter to each holder of a live lease that blocks what it
+// wants, and to each agent with an older live ticket that blocks it (served first):
+// "blocks" is the one rule, overlap with either side exclusive, so shared requests
+// on shared leases have no edges and can never deadlock. Ticket edges only point to
+// older tickets, so tickets alone never close a cycle. Victims' edges no longer
+// count: they are about to be denied.
+func (s *State) cycle(agent string, want []string, shared bool, victims []string, now time.Time) []string {
 	seen := map[string]bool{}
 	var walk func(n string, path []string) []string
 	walk = func(n string, path []string) []string {
@@ -728,7 +751,7 @@ func (s *State) cycle(agent string, want []string, victims []string, now time.Ti
 			return nil
 		}
 		seen[n] = true
-		for _, next := range s.waitsFor(n, w.Patterns, w.Ticket, now) {
+		for _, next := range s.waitsFor(n, w.Patterns, w.shared(), w.Ticket, now) {
 			if c := walk(next, append(slices.Clone(path), n)); c != nil {
 				return c
 			}
@@ -739,7 +762,7 @@ func (s *State) cycle(agent string, want []string, victims []string, now time.Ti
 	if w, ok := s.Waits[agent]; ok && w.Live(now) {
 		mine = w.Ticket
 	}
-	for _, next := range s.waitsFor(agent, want, mine, now) {
+	for _, next := range s.waitsFor(agent, want, shared, mine, now) {
 		if c := walk(next, []string{agent}); c != nil {
 			return c
 		}
@@ -748,26 +771,27 @@ func (s *State) cycle(agent string, want []string, victims []string, now time.Ti
 }
 
 // waitsFor is who a request for want waits on: holders, then tickets ahead.
-func (s *State) waitsFor(agent string, want []string, ticket uint64, now time.Time) []string {
+func (s *State) waitsFor(agent string, want []string, shared bool, ticket uint64, now time.Time) []string {
 	var out []string
-	for _, b := range s.blockersOf(agent, want, now) {
+	for _, b := range s.blockersOf(agent, want, shared, now) {
 		out = append(out, b.Agent)
 	}
-	for _, t := range s.ahead(agent, want, ticket, now) {
+	for _, t := range s.ahead(agent, want, shared, ticket, now) {
 		out = append(out, t.Agent)
 	}
 	return out
 }
 
-// ahead lists the live tickets on paths overlapping want that are older than
-// ticket, oldest first. A request with no ticket (ticket 0) is behind every one,
+// ahead lists the live tickets that block want (overlap, either side exclusive) and
+// are older than ticket, oldest first. A shared request never queues behind a shared
+// ticket, and an exclusive ticket keeps its place ahead of later shared requests. A request with no ticket (ticket 0) is behind every one,
 // its own agent's included: an agent queued for a path waits on that ticket and
 // cannot take the path past it with a second request. The one exception is
 // grow's merge: an extend over paths the agent already holds in another lease.
-func (s *State) ahead(agent string, want []string, ticket uint64, now time.Time) []Ticket {
+func (s *State) ahead(agent string, want []string, shared bool, ticket uint64, now time.Time) []Ticket {
 	var out []Ticket
 	for a, w := range s.Waits {
-		if (a != agent || ticket == 0) && w.Live(now) && !w.Victim && (ticket == 0 || w.Ticket < ticket) && anyOverlap(w.Patterns, want) {
+		if (a != agent || ticket == 0) && w.Live(now) && !w.Victim && (ticket == 0 || w.Ticket < ticket) && blocks(shared, w.shared()) && anyOverlap(w.Patterns, want) {
 			out = append(out, Ticket{Agent: a, Ticket: w.Ticket, Paths: w.Patterns})
 		}
 	}
@@ -781,7 +805,7 @@ func (s *State) Ahead(agent string, now time.Time) []Ticket {
 	if !ok {
 		return nil
 	}
-	return s.ahead(agent, w.Patterns, w.Ticket, now)
+	return s.ahead(agent, w.Patterns, w.shared(), w.Ticket, now)
 }
 
 // youngest is the cycle member holding the highest-epoch live lease.
@@ -804,19 +828,31 @@ func (s *State) Blockers(agent string, now time.Time) []Blocker {
 	if !ok {
 		return nil
 	}
-	return s.blockersOf(agent, w.Patterns, now)
+	return s.blockersOf(agent, w.Patterns, w.shared(), now)
 }
 
-func (s *State) blockersOf(agent string, want []string, now time.Time) []Blocker {
+// blockersOf lists the live leases of other agents that block a request for want in
+// this mode: overlapping, and either side exclusive.
+func (s *State) blockersOf(agent string, want []string, shared bool, now time.Time) []Blocker {
+	return s.holders(agent, want, func(l Lease) bool { return blocks(shared, l.Shared) }, now)
+}
+
+// Others lists every live lease of another agent overlapping want, whatever its mode:
+// who else is in these files, for the answer to a shared grant.
+func (s *State) Others(agent string, want []string, now time.Time) []Blocker {
+	return s.holders(agent, want, func(Lease) bool { return true }, now)
+}
+
+func (s *State) holders(agent string, want []string, keep func(Lease) bool, now time.Time) []Blocker {
 	var out []Blocker
-	for _, l := range s.overlapping(want, func(l Lease) bool { return l.Agent != agent && l.Live(now) }) {
+	for _, l := range s.overlapping(want, func(l Lease) bool { return l.Agent != agent && l.Live(now) && keep(l) }) {
 		out = append(out, blockerOf(l))
 	}
 	return out
 }
 
 func blockerOf(l Lease) Blocker {
-	b := Blocker{LeaseID: l.ID, Agent: l.Agent, Goal: l.Goal, Paths: l.Patterns(), Status: l.Status}
+	b := Blocker{LeaseID: l.ID, Agent: l.Agent, Goal: l.Goal, Paths: l.Patterns(), Status: l.Status, Shared: l.Shared}
 	if l.Status == Active {
 		b.FreeAt = l.ExpiresAt
 	}
@@ -827,11 +863,11 @@ func blockerOf(l Lease) Blocker {
 // active leases of others that overlap but have lapsed. Expiring them in the
 // same batch as the grant makes the lapse permanent: a clock that steps back
 // can never revive them over the new holder.
-func (s *State) conflicts(agent string, want []string, now time.Time, evs []Event) ([]Blocker, []Event) {
+func (s *State) conflicts(agent string, want []string, shared bool, now time.Time, evs []Event) ([]Blocker, []Event) {
 	for _, l := range s.overlapping(want, func(l Lease) bool { return l.Agent != agent && l.Status == Active && !l.Live(now) }) {
 		evs = append(evs, Event{Type: LeaseExpired, LeaseID: l.ID})
 	}
-	return s.blockersOf(agent, want, now), evs
+	return s.blockersOf(agent, want, shared, now), evs
 }
 
 // renewals pushes the agent's live active leases, and its live ticket, to

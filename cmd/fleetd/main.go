@@ -65,6 +65,9 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	if err != nil {
 		return err
 	}
+	if _, err := cfg.Mode(); err != nil {
+		return err
+	}
 	level.Set(lv)
 	live := &liveConfig{dir: *dir, ttl: *ttl, cfg: cfg, eng: nil, level: level, log: log}
 	if live.retry, err = cfg.Retry(); err != nil {
@@ -140,7 +143,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	}
 	live.eng = eng
 	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human,
-		Reload: live.reload, DaemonRetry: live.daemonRetry, MaxLeasesPerAgent: live.maxLeases}
+		Reload: live.reload, DaemonRetry: live.daemonRetry, MaxLeasesPerAgent: live.maxLeases, LeaseMode: live.leaseMode}
 	if runner != nil {
 		opts.Baselines = runner
 	}
@@ -254,6 +257,14 @@ func (l *liveConfig) maxLeases() int {
 	return l.cfg.MaxLeasesPerAgent
 }
 
+// leaseMode is lease_mode as it stands now (checked at start and on every reload).
+func (l *liveConfig) leaseMode() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m, _ := l.cfg.Mode()
+	return m
+}
+
 func (l *liveConfig) daemonRetry() time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -261,7 +272,8 @@ func (l *liveConfig) daemonRetry() time.Duration {
 }
 
 // reload applies lease_ttl, lease_wait, ticket_wait, max_patterns (the lease policy: Apply never reads
-// it, so the log replays the same whatever was in force), daemon_retry, log_level,
+// it, so the log replays the same whatever was in force), lease_mode (read per request in the API
+// layer; each lease carries its own mode in the log), daemon_retry, log_level,
 // verify_width and verify_timeout (taken by each verification as it starts: one running
 // keeps what it started with). Everything else is reported as needing a restart and left
 // as it was started: paths fleetd has open, the hot files (the lander holds its own copy
@@ -293,6 +305,9 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	if _, err := next.Hot(); err != nil { // the restart a reload asks for must not then fail on it
 		return rep, err
 	}
+	if _, err := next.Mode(); err != nil {
+		return rep, err
+	}
 	old := l.cfg
 	note := func(list *[]string, name string, from, to any) {
 		if fmt.Sprint(from) != fmt.Sprint(to) {
@@ -308,6 +323,9 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	note(&rep.Changed, "ticket_wait", cmp.Or(old.TicketWait, "unset"), cmp.Or(next.TicketWait, "unset"))
 	note(&rep.Changed, "max_patterns", old.MaxPatterns, next.MaxPatterns)
 	note(&rep.Changed, "max_leases_per_agent", old.MaxLeasesPerAgent, next.MaxLeasesPerAgent)
+	om, _ := old.Mode()
+	nm, _ := next.Mode()
+	note(&rep.Changed, "lease_mode (new requests; held leases keep theirs)", om, nm)
 	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
 	note(&rep.Changed, "log_level", old.LogLevel, next.LogLevel)
 	note(&rep.Changed, "verify_width", old.VerifyWidth, next.VerifyWidth)
@@ -333,7 +351,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	// What needs a restart keeps its started value, also in the policy: the hot files.
 	cur := l.cfg
 	cur.LeaseTTL, cur.LeaseWait, cur.TicketWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.TicketWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
-	cur.MaxLeasesPerAgent = next.MaxLeasesPerAgent
+	cur.MaxLeasesPerAgent, cur.LeaseMode = next.MaxLeasesPerAgent, next.LeaseMode
 	cur.VerifyWidth = next.VerifyWidth
 	if l.land != nil {
 		l.land.SetWidth(next.Width())

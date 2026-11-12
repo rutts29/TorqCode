@@ -143,7 +143,8 @@ EOF
 import json, sys
 p, stub, vdir = sys.argv[1:]
 c = json.load(open(p))
-c.update({"verifier_command": [stub], "allow_path_landing": True, "verify_timeout": "30s", "verifier_dir": vdir, "lease_wait": "5m"})
+# exclusive leases: the findings closed here are about denials and waits on overlap (fleet init writes shared since 0.1.0)
+c.update({"verifier_command": [stub], "allow_path_landing": True, "verify_timeout": "30s", "verifier_dir": vdir, "lease_wait": "5m", "lease_mode": "exclusive"})
 json.dump(c, open(p, "w"), indent=1)
 PY
 	export FLEET_DIR=$D

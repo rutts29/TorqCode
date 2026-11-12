@@ -84,7 +84,8 @@ ok "built .work/core-review/run/bin (this tree: $(git -C "$ROOT" rev-parse --sho
 (cd "$W/seed" && git init -q -b main . && echo 'a = 1' >a.py && git add -A && git -c user.name=t -c user.email=t@fleet.invalid commit -qm seed)
 "$W/bin/fleet" init --repo "$W/seed" >/dev/null
 # This proof takes one lease per cut request for a single agent, far past the default cap of 16 live leases per agent (surface review F1b).
-jq '.max_leases_per_agent = 100000' "$W/seed/.fleet/config.json" >"$W/seed/.fleet/config.json.new" && mv "$W/seed/.fleet/config.json.new" "$W/seed/.fleet/config.json"
+# It proves a denial and a queue on one file, so it runs with exclusive leases (fleet init writes shared since 0.1.0).
+jq '.max_leases_per_agent = 100000 | .lease_mode = "exclusive"' "$W/seed/.fleet/config.json" >"$W/seed/.fleet/config.json.new" && mv "$W/seed/.fleet/config.json.new" "$W/seed/.fleet/config.json"
 start "$W/bin"
 H=$(cat "$D/human.token")
 T1=$(call POST "$H" /v1/agents -H 'Content-Type: application/json' -d '{"Name":"a1"}' | jq -r .token)

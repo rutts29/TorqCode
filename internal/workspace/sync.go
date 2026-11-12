@@ -64,8 +64,12 @@ func SyncDir(ctx context.Context, dir, branch, base string) (SyncResult, error) 
 	if base == "" {
 		base, _ = gitx.Run(ctx, dir, "rev-parse", "--verify", "--quiet", track)
 	}
+	finished := false
 	if inRebase(ctx, dir) {
-		return conflictOrContinue(ctx, dir, base)
+		if res, err := conflictOrContinue(ctx, dir, base); err != nil || res.Status == Conflict {
+			return res, err
+		}
+		finished = true // trunk may have moved again meanwhile, so sync on from here
 	}
 	if out, err := gitx.Run(ctx, dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
 		return SyncResult{}, err
@@ -81,6 +85,8 @@ func SyncDir(ctx context.Context, dir, branch, base string) (SyncResult, error) 
 	}
 	res := SyncResult{Base: tip}
 	switch {
+	case isAncestor(ctx, dir, tip, "HEAD") && finished: // what changed is the rebase just finished: its tests are to be rerun
+		res.Status = Rebased
 	case isAncestor(ctx, dir, tip, "HEAD"):
 		res.Status = UpToDate
 	default:
@@ -130,17 +136,29 @@ func alreadyLanded(ctx context.Context, dir, tip string) string {
 	return ""
 }
 
-// conflictOrContinue reports the unmerged paths of a rebase that is in
-// progress. If there are none, the agent has resolved them but not continued.
+// conflictOrContinue reports the unmerged paths of a rebase that is in progress.
+// If there are none, the agent has resolved and staged them, and the rebase is
+// continued here: `git rebase --continue` opens an editor for the message, which an
+// agent's shell has none of ("Terminal is dumb, but EDITOR unset"), so the agent could
+// not finish it. It goes on until the rebase ends (Rebased) or stops on the next
+// commit's conflict.
 func conflictOrContinue(ctx context.Context, dir, base string) (SyncResult, error) {
-	out, err := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
-	if err != nil {
-		return SyncResult{}, err
+	for {
+		out, err := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+		switch {
+		case err != nil:
+			return SyncResult{}, err
+		case out != "":
+			return SyncResult{Status: Conflict, Base: base, Conflicts: strings.Split(out, "\n")}, nil
+		case !inRebase(ctx, dir):
+			return SyncResult{Status: Rebased, Base: base}, nil
+		}
+		if _, err := (gitx.Repo{Dir: dir, Env: []string{"GIT_EDITOR=true"}}).Run(ctx, "rebase", "--continue"); err != nil && inRebase(ctx, dir) {
+			if u, _ := gitx.Run(ctx, dir, "diff", "--name-only", "--diff-filter=U"); u == "" { // stopped, and not on a conflict
+				return SyncResult{}, fmt.Errorf("the rebase is in progress and git would not continue it (fix what it says, or git rebase --abort), then sync again: %w", err)
+			}
+		}
 	}
-	if out == "" {
-		return SyncResult{}, fmt.Errorf("a rebase is in progress with nothing left to resolve: run `git rebase --continue` (or --abort), then sync again")
-	}
-	return SyncResult{Status: Conflict, Base: base, Conflicts: strings.Split(out, "\n")}, nil
 }
 
 func inRebase(ctx context.Context, dir string) bool {

@@ -82,11 +82,23 @@ const (
 
 // Rejection is the structured reason an agent can act on.
 type Rejection struct {
-	Reason  RejectReason  `json:"reason"`
-	Message string        `json:"message,omitempty"`
-	Paths   []string      `json:"paths,omitempty"` // out_of_lease, rebase_conflict
-	Tests   []FailingTest `json:"tests,omitempty"` // verification_failed
-	Retry   RetryPath     `json:"retry,omitempty"` // verification_failed: which way the rule went
+	Reason    RejectReason  `json:"reason"`
+	Message   string        `json:"message,omitempty"`
+	Paths     []string      `json:"paths,omitempty"`     // out_of_lease, rebase_conflict
+	Tests     []FailingTest `json:"tests,omitempty"`     // verification_failed
+	Retry     RetryPath     `json:"retry,omitempty"`     // verification_failed: which way the rule went
+	Conflicts []Overlap     `json:"conflicts,omitempty"` // rebase_conflict: what landed on each file meanwhile
+}
+
+// Overlap is one landing on trunk, since a candidate's base, that touched a file the
+// candidate does not merge on. Job, Agent and Goal (the agent's words) are empty for a
+// commit fleet did not land; Path and SHA alone when nothing landed on the file.
+type Overlap struct {
+	Path  string `json:"path"`
+	SHA   string `json:"sha,omitempty"`
+	Job   string `json:"job,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	Goal  string `json:"goal,omitempty"`
 }
 
 // RetryPath says how a failed verification reached its rejection.

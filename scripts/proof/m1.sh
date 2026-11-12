@@ -77,7 +77,8 @@ step "1. fleet init: bare trunk.git seeded from HEAD, fleet remote, .fleet/ excl
 expect 0 "$OUT/init.json" "$FLEET" init --repo "$RICH" --json
 cat "$OUT/init.json"
 # This proof lands from plain clones, not registered workspaces, so it needs the path form.
-jq '.allow_path_landing=true' "$D/config.json" >"$OUT/cfg.json" && cp "$OUT/cfg.json" "$D/config.json"
+# It proves denials and waits on overlapping leases, so it runs with exclusive leases (fleet init writes shared since 0.1.0).
+jq '.allow_path_landing=true | .lease_mode="exclusive"' "$D/config.json" >"$OUT/cfg.json" && cp "$OUT/cfg.json" "$D/config.json"
 eq "trunk.git is bare" "$(git --git-dir "$D/trunk.git" rev-parse --is-bare-repository)" true
 eq "trunk main == checkout HEAD" "$(git --git-dir "$D/trunk.git" rev-parse refs/heads/main)" "$HEAD"
 eq "remote fleet points at trunk.git" "$(git -C "$RICH" remote get-url fleet)" "$D/trunk.git"
