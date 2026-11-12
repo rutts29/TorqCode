@@ -39,7 +39,7 @@ Two things learned from running it against the real CLI (they are in the proof, 
 - When a tool returns `structuredContent`, the model is shown that and not the text `content`. So the "what to do next" sentence lives in a `next` field inside the structured data.
 - A schema containing `"required": null` makes Claude Code silently drop every tool from the server while still reporting it as connected. The proof asserts the tools are actually present.
 
-The tools themselves (`tools.go`) are thin: validate arguments, call fleetd over the socket, shape the result. All eight tool definitions together are about 693 tokens, paid on every request by every agent, which is why descriptions are short.
+The tools themselves (`tools.go`) are thin: validate arguments, call fleetd over the socket, shape the result. At this milestone the eight tool definitions together were about 693 tokens (there are ten since 0.0.2, not remeasured), paid on every request by every agent, which is why descriptions are short.
 
 ---
 
@@ -56,7 +56,7 @@ Claude Code runs this before every tool call (`PreToolUse`), passing JSON on std
 **Lines 96–134, `RunHook`.** One socket round trip, no git calls:
 - Not an edit → `POST /v1/activity`. Every tool call is a heartbeat that renews the agent's leases.
 - An edit → `POST /v1/edits/check`. Allowed → exit quietly. Denied → print `permissionDecision: "deny"` with the reason. That form is what makes the reason reach the model; a hook that exits 0 with plain text is shown only to a human.
-- Any error returns an error, and the caller exits non-zero with the settings marked `onFailure: block`. **The hook fails closed**: if fleetd is down, edits are blocked, never silently allowed.
+- Any error returns an error, and the caller exits non-zero with the settings marked `onFailure: block`. **The hook fails closed**: if fleetd stays down, edits are blocked, never silently allowed. Since 0.0.3 it first retries for `daemon_retry` (30 s by default), so a fleetd restart does not stop a session (section 6 of the 0.1.0 walkthrough).
 
 Measured latency: 13–19.5 ms median per call on a loaded 4-core machine, dominated by process start.
 
@@ -90,11 +90,11 @@ Added with the 2026-11-06 product decision: the guarantee is isolation plus the 
 
 ## 4. Agent setup (`cmd/fleet/agent.go`, `internal/mcp/setup.go`)
 
-`fleet agent setup NAME` registers the agent and writes, under the workspace's `.git/fleet/` (never in the tracked tree, so it cannot be committed): the MCP config with `${FLEET_TOKEN}` as a placeholder, the hook settings, and a short protocol in `CLAUDE.local.md`. `fleet agent command NAME` prints the environment, the MCP server entry and the optional hook entry, and forces no permission mode or tool list (`--headless-example` adds a labelled `claude -p` line). Since 0.1.0 setup writes the token to a mode-600 file in the config directory and the MCP config names that file (`--print-token` keeps the placeholder form above). Choices and why:
+`fleet agent setup NAME` registers the agent and writes, under the workspace's `.git/fleet/` (never in the tracked tree, so it cannot be committed): the MCP config with `${FLEET_TOKEN}` as a placeholder, the hook settings, and a short protocol in `CLAUDE.local.md`. `fleet agent command NAME` prints the environment, the MCP server entry and the optional hook entry, and forces no permission mode or tool list (`--headless-example` adds a labelled `claude -p` line). Since 0.1.0 setup writes the token to a mode-600 file in the config directory and the MCP config names that file (`--print-token` keeps the placeholder form above). The choices below are the ones the demo's and the benchmark's headless command line makes; fleet itself forces none of them.
 
 - `--permission-mode dontAsk` with an explicit `--allowedTools` list: no prompts, and the file tools cannot rewrite `.git/` or `.claude/`, which `bypassPermissions` would allow.
 - `--mcp-config ... --strict-mcp-config`: only fleet's server, no project or user servers leaking in.
-- The token is passed by environment only and is on no disk.
+- By default the token is in a mode-600 file that the MCP config names; `--print-token` passes it by environment only and writes it nowhere.
 
 `fleet uninstall` removes `.fleet/`, the `fleet` remote and the exclude line, and refuses while the daemon runs or landed commits exist only on trunk.
 
@@ -123,7 +123,7 @@ This section is an overview with pointers, not line by line.
 - **Sync** (`sync.go`): fetch trunk, rebase the workspace branch, return conflicting paths as data.
 - **Shared dependency cache** (`venv.go`): a per-workspace venv built by `uv` from the trunk lockfile, hardlinked from one cache, so an extra venv costs about 0.5 MB instead of 7.4 MB.
 - **The overlay provider** (`overlay.go`, `overlay_mount.go`, `overlay_open.go`; chosen by `workspace_provider: "overlay"` in `.fleet/config.json`, read by `workspace.Open`): one read-only base checkout per trunk SHA under `<root>/base/<sha>/`, and each workspace is a fuse-overlayfs mount of that base with its own upper layer. The base is immutable while mounted (the kernel's overlay rule), reference-counted from the workspace index and removed only when no workspace uses it; `.git` is a file in the upper layer pointing at the workspace's own git dir, with alternates to `trunk.git` outside any overlay, so trunk's objects are never under a mount. Measured on `torvalds/linux --depth 1` (`docs/proof/m4-overlay-bench.md`): 1,000 workspaces in 1,977 MB, 124 KB per extra workspace, 70 ms to create, against 1,856 MB and 27–35 s per full copy. The cost is cold reads through FUSE (the first `git status` in a fresh Linux workspace is 10–15 s; warm operations are 1–1.7× a clone) and one helper process per mount that grows to about 50 MB once the tree is walked. It refuses `--standalone` and `--with-venv` for now, so the sandboxed benchmark still uses the clone provider.
-- **Measured** (`docs/proof/m4-workspace-bench.md`): disk and create time scale with the checkout, not the history (20 MB and about 230 ms per Rich workspace). Both this provider and plain worktrees hit the disk floor at about 740 Rich workspaces and at 10 workspaces of a 1.25 GB tree. That is the measured case for the copy-on-write provider planned after v0.
+- **Measured** (`docs/proof/m4-workspace-bench.md`): disk and create time scale with the checkout, not the history (20 MB and about 230 ms per Rich workspace). Both this provider and plain worktrees hit the disk floor at about 740 Rich workspaces and at 10 workspaces of a 1.25 GB tree. That is the measured case for the copy-on-write provider added after v0 (the overlay bullet above).
 
 ---
 

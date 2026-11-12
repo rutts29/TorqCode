@@ -26,6 +26,8 @@ asciinema play docs/demo/fleet-v0.cast
 
 The timings come from the cast's own event times (`run.json`, `sections`).
 
+The recording is of v0.0.1's protocol, before lease tickets. Alice's one `lease_acquire` call waited 49 s for the grant. Today a `lease_acquire` waits up to 60 s and then returns the holder and a ticket, and one `lease_wait` call on that ticket blocks up to ten minutes and returns the moment the lease is granted. Leases are exclusive in the recording and still are; shared leases are planned, not built.
+
 ## The run
 
 | | |

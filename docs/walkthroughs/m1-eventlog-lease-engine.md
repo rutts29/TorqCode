@@ -53,7 +53,7 @@ Questions:
 | frozen | active, released |
 | released, expired | nothing (terminal) |
 
-Terminal states are what make expiry safe: once a lease is `expired` it can never be renewed or revived over a lease granted after it. The `exhaustive` linter fails the build if a new status is added and a switch does not handle it.
+(Since 0.0.3 there is a fifth status, `evicted`, also terminal: the human took the lease back with `fleet lease evict`, section 6 of the 0.1.0 walkthrough.) Terminal states are what make expiry safe: once a lease is `expired` it can never be renewed or revived over a lease granted after it. The `exhaustive` linter fails the build if a new status is added and a switch does not handle it.
 
 **Lines 41–53, `Check`.** A pytest node id plus `keep` or `establish`. Stored on the lease now, enforced by the verifier in milestone 2.
 
@@ -70,7 +70,7 @@ Terminal states are what make expiry safe: once a lease is `expired` it can neve
 **Lines 132–190, `Apply`.** A switch over event types that mutates the state. Three things to notice:
 1. It never reads the clock. Expiry times come out of the events. So replaying the log gives the same state on any machine at any time.
 2. It validates. A grant whose epoch is not higher than the current one, a renewal of a lease that is not active, a move the table forbids: each returns `ErrCorrupt`. A log that does not replay cleanly stops the daemon instead of silently diverging.
-3. `daemon_started` clears `Waits`. A blocked request is a held connection; it does not survive a restart, so the record of it must not either.
+3. `daemon_started` clears `Waits` that were logged before tickets. At this commit a blocked request was a held connection and did not survive a restart; since 0.0.2 a ticket outlives the call and keeps its place across a restart (section 3b).
 
 **Lines 192–203, `move`.** The one place a status changes, guarded by `canMove`.
 
@@ -147,14 +147,14 @@ Questions:
 
 The pilot showed what a blocked `lease_acquire` was: a wait with no place in line, where every waiter woke on release and the first request to reach the engine won. One fastmcp agent asked for `server.py` eleven minutes after another and got it first; the earlier one never landed. 0.0.2 replaces the wait with a ticket.
 
-- **`enqueue` (decide.go:482).** A blocked request that asked to wait takes a ticket: the existing `wait_started` event now carries `Ticket` (a counter in state, `s.Tickets + 1`), the full request (`Lease`) and an expiry one TTL out. Before taking the place it runs the deadlock check (`cycle`, `youngest`): tickets add wait-for edges, every cycle goes through the requester, and the youngest member (highest held epoch) is the victim, dropped in the same batch; if that is the requester, the denial says `Deadlock`.
-- **Order.** Tickets are ordered by their number, which is the order of their events. A new request with no ticket sits behind every live ticket that overlaps its paths, so a newcomer cannot jump the queue. A denial carries `ticket`, `position`, the holders, and the tickets ahead (`Ahead`, decide.go:674).
-- **`serve` (decide.go:511).** After any batch that frees paths, the engine runs one pure `Serve` command in the same lock. It walks live tickets oldest first and grants each one that no live lease of another agent overlaps and no older ticket still waiting overlaps either (`before` holds both). That second clause is strict first-come-first-served: a younger ticket whose paths are free still waits if an older ticket wants any of them. It removes starvation and costs throughput on a contended hub (hub grants at N=100 fell from 51–68 to 34 while landings held; the S3 rerun measures it on real agents). A grant from a ticket lives for `min(TTL, 2 × RenewStep)` until the agent's next call renews it, so a waiter that went away holds the paths for minutes, not thirty.
+- **`enqueue` (decide.go:580).** A blocked request that asked to wait takes a ticket: the existing `wait_started` event now carries `Ticket` (a counter in state, `s.Tickets + 1`), the full request (`Lease`) and an expiry one TTL out. Before taking the place it runs the deadlock check (`cycle`, `youngest`): tickets add wait-for edges, every cycle goes through the requester, and the youngest member (highest held epoch) is the victim, dropped in the same batch; if that is the requester, the denial says `Deadlock`.
+- **Order.** Tickets are ordered by their number, which is the order of their events. A new request with no ticket sits behind every live ticket that overlaps its paths, so a newcomer cannot jump the queue. A denial carries `ticket`, `position`, the holders, and the tickets ahead (`Ahead`, decide.go:779).
+- **`serve` (decide.go:609).** After any batch that frees paths, the engine runs one pure `Serve` command in the same lock. It walks live tickets oldest first and grants each one that no live lease of another agent overlaps and no older ticket still waiting overlaps either (`before` holds both). That second clause is strict first-come-first-served: a younger ticket whose paths are free still waits if an older ticket wants any of them. It removes starvation and costs throughput on a contended hub (hub grants at N=100 fell from 51–68 to 34 while landings held; the S3 rerun measures it on real agents). A grant from a ticket lives for `min(TTL, 2 × RenewStep)` until the agent's next call renews it, so a waiter that went away holds the paths for minutes, not thirty.
 - **Life of a ticket.** One TTL from the agent's last call, renewed like its leases (`renewals`); it ends when granted, dropped (`POST /v1/leases/tickets/{id}/drop`), chosen as a deadlock victim, or when its TTL passes.
-- **`TicketStatus` (decide.go:576)** answers the blocking route `GET /v1/leases/tickets/{id}/wait`: granted (the lease as it is now), ended (a denial naming why), or queued (its place, the holders, the tickets ahead). The route blocks server-side and renews the ticket each renew step, so an agent can wait for free: one call, no polling.
+- **`TicketStatus` (decide.go:677)** answers the blocking route `GET /v1/leases/tickets/{id}/wait`: granted (the lease as it is now), ended (a denial naming why), or queued (its place, the holders, the tickets ahead). The route blocks server-side and renews the ticket each renew step, so an agent can wait for free: one call, no polling.
 - **Purity kept.** `enqueue` and `serve` take `now`; `Apply` still never reads the clock; the rapid property test checks after every step that grants come in ticket order, no grant passes an older overlapping ticket, no servable ticket is left waiting, and no two live leases overlap.
 
-Also in 0.0.2, same package: the open-lease set and pattern index (per agent) that `blockersOf`, `renewals`, `conflicts`, `checkEdit` and `Reap` use instead of scanning every lease ever granted; `Leases` and `Jobs` stay as by-id maps and are never scanned per command (`BenchmarkCommandsAtHistory`: 583 µs at 10k events, 560 µs at 50k). Lease ids compare numerically (lease.go:413).
+Also in 0.0.2, same package: the open-lease set and pattern index (per agent) that `blockersOf`, `renewals`, `conflicts`, `checkEdit` and `Reap` use instead of scanning every lease ever granted; `Leases` and `Jobs` stay as by-id maps and are never scanned per command (`BenchmarkCommandsAtHistory`: 583 µs at 10k events, 560 µs at 50k). Lease ids compare numerically (lease.go:482).
 
 ## 4. `internal/engine/engine.go` (312 lines): the one write path
 
