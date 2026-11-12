@@ -1,0 +1,98 @@
+{
+ "schema_version": 1,
+ "mode": "check",
+ "nonce": "048c2eb6baa2bacb87d0a9761247828e",
+ "job": "J1",
+ "attempt": 1,
+ "verdict": "fail",
+ "reasons": [
+  {
+   "code": "pass_to_pass_failed",
+   "message": "1 test(s) that passed on trunk do not pass on the candidate (the check stopped 72.13 s into the suite, once the verdict could only be fail: 1528 of trunk's 3746 passing tests did not run, so at least these fail and others may too)",
+   "tests": [
+    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered"
+   ]
+  }
+ ],
+ "flags": [
+  {
+   "rule": "weak_assertion",
+   "level": "info",
+   "file": "tests/harness/approval_reviewer/test_approval_reviewer.py",
+   "line": 193,
+   "detail": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_loads_from_agent_spec: only a weak check (is_not_none)"
+  }
+ ],
+ "evidence": {
+  "pass_to_pass": {
+   "baseline_passed": 2218,
+   "executed": 2269,
+   "counts": {
+    "passed": 2251,
+    "skipped": 13,
+    "failed": 3,
+    "incomplete": 2
+   },
+   "failed": [
+    {
+     "id": "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered",
+     "baseline": "passed",
+     "candidate": "failed",
+     "message": "AssertionError: add ['approval-reviewer.md'] to _CAPABILITY_PAGE_META (source module + expected heading)\nassert not ['approval-reviewer.md']\n---\ndef test_capability_doc_pages_discovered() -> None:\n        # Guard against a moved docs root making every check below vacuously pass.\n        assert len(_CAPABILITY_DOC_PAGES) >= 12\n        # A new capability page must declare its module + expected heading here, so\n        # the source-link and heading checks below stay page-specific.\n        unmapped = sorted(p.name for p in _CAPABILITY_DOC_PAGES if p.name not in _CAPABILITY_PAGE_META)\n>       asser"
+    }
+   ],
+   "failed_total": 1,
+   "collect_errors": {}
+  },
+  "fail_to_pass": [],
+  "anti_vacuity": [],
+  "declared_checks": [],
+  "passes_on_trunk": [],
+  "baseline_removed": [],
+  "baseline_lost": [],
+  "test_module_shadowed": [],
+  "runs": [
+   {
+    "run": "A",
+    "tree": "candidate",
+    "targets": [
+     "tests"
+    ],
+    "full": true,
+    "seconds": 77.37,
+    "stopped_early": true
+   }
+  ],
+  "run_plan": {
+   "single_run": true,
+   "why": ""
+  },
+  "not_tests": [],
+  "stopped_early": {
+   "hits": {
+    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered": "failed"
+   },
+   "after_seconds": 72.13,
+   "seconds": 77.38,
+   "tests_ran": 2267,
+   "baseline_passed": 3746,
+   "baseline_passed_not_run": 1528,
+   "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks and the lost-test comparison"
+  }
+ },
+ "timings": {
+  "static_seconds": 7.39,
+  "plan_seconds": 12.23,
+  "tree_a_seconds": 77.37,
+  "trees_seconds": 0.94,
+  "runner_setup_seconds": 13.25,
+  "compare_seconds": 0.0,
+  "total_seconds": 111.32
+ },
+ "versions": {
+  "python": "3.13.16",
+  "pytest": "9.1.1"
+ },
+ "next_baseline": null,
+ "next_baseline_skipped": "the check stopped early: a stopped run is never a full result"
+}

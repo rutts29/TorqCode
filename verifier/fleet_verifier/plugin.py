@@ -54,6 +54,12 @@ class Reporter:
     def pytest_collection_modifyitems(self, config, items):
         self.emit({"t": "collected", "ids": [i.nodeid for i in items]})
 
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        """Under xdist the controller collects nothing itself: each worker's collection (after deselection) arrives here
+        before any test is scheduled. Evidence only (the reporter's early stop); a worker's list is not the run's."""
+        self.emit({"t": "worker_collected", "ids": list(ids)})
+
     def pytest_runtest_logstart(self, nodeid, location):
         self.emit({"t": "start", "id": nodeid})
 

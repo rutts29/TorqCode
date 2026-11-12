@@ -47,6 +47,29 @@ class Run:
     hard_stopped: bool = False  # the plugin reported a test it could not interrupt (then exits WATCHDOG_EXIT)
     forged: str = ""  # a canary reported what it cannot have done: the outcomes were rewritten in the runner
     broken: str = ""  # why this run's output cannot be trusted (died, killed, bad event stream, a process survived)
+    collected: list = field(default_factory=list)  # what pytest collected to run (with xdist: every worker's), before any test ran
+    stopped_early: dict = field(default_factory=dict)  # the reporter ended the run on a certain failure (FailFast): never a baseline
+
+
+@dataclass
+class FailFast:
+    """When the reporter may end a run before the suite is through: a test in `fail_ids` (passed in trunk's baseline)
+    ends with a final failed or error outcome, or a test of a static key in `seen_keys` (a vacuous new test) is collected,
+    which pytest reports before the first test runs (plugin: `collected`, or `worker_collected` under xdist). Either one fixes this check's verdict as fail. The run goes on for `grace` seconds or until `max_hits`
+    tests have hit, so the rejection names more than one failure when they come together, and then the runner is killed.
+    A failed try that a project's retry plugin tries again reports `rerun`/`retried`, never `failed`: it cannot hit."""
+    fail_ids: set
+    seen_keys: tuple = ()
+    max_hits: int = 10
+    grace: float = 5.0
+
+    def hit(self, nid, result):
+        if nid in self.fail_ids and result in ("failed", "error"):
+            return "failed"
+        return None
+
+    def collected(self, ids):
+        return [i for i in ids if any(i == k or i.startswith(k + "[") for k in self.seen_keys)]
 
 
 class RunnerBroken(Exception):
@@ -95,6 +118,7 @@ _STR, _LIST, _BOOL, _NUM, _INT = str, list, bool, (int, float), int
 SHAPES = {  # every line the plugin writes, and nothing else: anything off this list is tampering or a bug
     "session": {"python": _STR, "pytest": _STR},
     "collected": {"ids": _LIST},
+    "worker_collected": {"ids": _LIST},
     "collect_error": {"id": _STR, "msg": _STR},
     "report": {"id": _STR, "when": _STR, "outcome": _STR, "wasxfail": _BOOL, "msg": _STR},
     "start": {"id": _STR},
@@ -122,7 +146,7 @@ def _event(line):
     shape = SHAPES.get(r.get("t")) if isinstance(r, dict) else None
     if shape is None or set(r) != {"t", *shape} or not all(isinstance(r[k], t) for k, t in shape.items()):
         return None
-    if r["t"] == "collected" and not all(isinstance(i, str) for i in r["ids"]):
+    if r["t"] in ("collected", "worker_collected") and not all(isinstance(i, str) for i in r["ids"]):
         return None
     if r["t"] == "report":
         if r["when"] == CRASH:
@@ -147,6 +171,9 @@ def _parse(lines):
             run.python, run.pytest = r["python"], r["pytest"]
         elif kind == "collected":
             collected = r["ids"]
+            run.collected = list(dict.fromkeys([*run.collected, *r["ids"]]))
+        elif kind == "worker_collected":  # evidence of what will run; outcomes stay what the controller reports
+            run.collected = list(dict.fromkeys([*run.collected, *r["ids"]]))
         elif kind == "collect_error":
             run.collect_errors[r["id"]] = r["msg"]
         elif kind == "report" and r["outcome"] in RETRY:
@@ -291,6 +318,7 @@ def _from_workdir(run, workdir):
     """Report ids from the repo root, as test_paths and the test diff name them."""
     if workdir != ".":
         run.running = [f"{workdir}/{k}" for k in run.running]
+        run.collected = [f"{workdir}/{k}" for k in run.collected]
         run.last_started = run.last_started and f"{workdir}/{run.last_started}"
         for d in (run.outcomes, run.messages, run.collect_errors, run.retried):
             for k in list(d):
@@ -306,7 +334,7 @@ def _describe(code):
     return f"exit code {code}"
 
 
-def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=None):
+def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=None, fail_fast=None):
     """Run pytest over `targets` inside `tree` as the runner's uid. Raises CheckTimeout when `deadline` (monotonic)
     passes, naming the tests that were running. Every test also has its own limit, `per_test_timeout_seconds`
     (default 120, 0 = none), enforced by the plugin: a test that blocks fails by name and the run goes on. If the
@@ -317,7 +345,10 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     stdout and stderr go to a file in `private` (the reporter's 0700 directory), never to the container's.
 
     Optional spec keys for a project with its own setup (verifier/README.md): `workdir` (the directory pytest runs in
-    and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`."""
+    and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`.
+
+    fail_fast (a FailFast, ids from the repo root): end the run once its verdict can only be fail. Such a run is not
+    finished and says why in `run.stopped_early`; what it reports is only what ran."""
     iso = iso or Isolation(False)
     private = private or scratch_root
     entered = time.monotonic()
@@ -344,6 +375,11 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     limit, hard = _hard_limit(spec)
     survived = flooded = garbage = False
     size = 0
+    ff = None
+    if fail_fast:  # the plugin's ids are workdir-relative
+        ff = FailFast({_in_workdir(i, workdir) for i in fail_fast.fail_ids}, tuple(_in_workdir(k, workdir) for k in fail_fast.seen_keys),
+                      fail_fast.max_hits, fail_fast.grace)
+    phases, hits, first_hit, early = {}, {}, None, False  # per-test reports of the current try, as _parse folds them
     try:
         if spec.get("git_trees"):
             _commit_tree(tree, env, iso, log_fd)
@@ -375,7 +411,11 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                 if now - t0 > hard:
                     stopped = nid
                     break
-            if sel.select(0 if proc.poll() is not None else min(deadline - now, 0.5)):
+            if first_hit is not None and (now - first_hit >= ff.grace or len(hits) >= ff.max_hits):
+                early = True
+                break
+            wait = min(deadline - now, 0.5) if first_hit is None else max(0.0, min(deadline - now, 0.5, first_hit + ff.grace - now))
+            if sel.select(0 if proc.poll() is not None else wait):
                 chunk = os.read(r, 1 << 16)
                 if not chunk:
                     break
@@ -391,12 +431,27 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                     if ev is None and line.strip():
                         garbage = True  # the run is broken already (_parse); keeping more lines only costs memory
                         break
+                    result = None  # a test's final result, once its try ends
                     if ev and ev["t"] == "start":
                         started[ev["id"]] = time.monotonic()
+                        phases.pop(ev["id"], None)  # a new try: what an earlier one reported is not its result (_parse)
                     elif ev and ev["t"] == "end":  # not on "timeout": a plugin that said so and did not exit is still stopped
                         started.pop(ev["id"], None)
+                        result = outcome(phases.pop(ev["id"], {}))
                     elif ev and ev["t"] == "report" and ev["when"] == CRASH:  # its xdist worker is gone; no end follows
                         started.pop(ev["id"], None)
+                        result = "failed" if ev["outcome"] == "failed" else None
+                    elif ev and ev["t"] == "report" and ev["outcome"] not in RETRY:
+                        phases.setdefault(ev["id"], {})[ev["when"]] = (ev["outcome"], ev["wasxfail"])
+                    found = []
+                    if ff and result:
+                        found = [(ev["id"], ff.hit(ev["id"], result))]
+                    elif ff and ev and ev["t"] in ("collected", "worker_collected"):
+                        found = [(i, "collected") for i in ff.collected(ev["ids"])]
+                    for nid, why in found:
+                        if why and nid not in hits:
+                            hits[nid] = why
+                            first_hit = time.monotonic() if first_hit is None else first_hit
                 if garbage:
                     break
             elif proc.poll() is not None:
@@ -426,7 +481,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
         _forward_tail(log_path)
         iso.rm(scratch, _rmtree)
         _rmtree(os.path.dirname(can.paths[0]))
-    killed = timed_out or stopped or flooded
+    killed = timed_out or stopped or flooded or early
     if rest and not killed:
         lines.append(rest.decode("utf-8", "replace"))  # an unterminated line is not the plugin's: _parse flags it
     if stopped:
@@ -447,7 +502,15 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     if not timed_out:
         complete = not run.broken and not killed and (code in NORMAL_EXIT and run.finished)
         _take_canaries(run, can, code, complete and code in (0, 1))
+    if early and not run.broken:
+        run.finished = False  # never a full result, whatever the stream said last
+        # only what _parse folds the same way: the verdict is computed from run.outcomes, and a stop it does not back
+        # gives no reason, so the caller runs the suite in full (__main__.stopped)
+        agreed = {k: why for k, why in hits.items() if (why == "collected" and k in run.collected) or run.outcomes.get(k) in ("failed", "error")}
+        run.stopped_early = {"hits": agreed, "after_seconds": round(first_hit - start, 2), "seconds": round(time.monotonic() - start, 2)}
     _from_workdir(run, workdir)
+    if run.stopped_early:
+        run.stopped_early["hits"] = {(f"{workdir}/{k}" if workdir != "." else k): v for k, v in run.stopped_early["hits"].items()}
     if timed_out:
         raise CheckTimeout(run.running)
     return run

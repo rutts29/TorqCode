@@ -18,7 +18,7 @@ import traceback
 
 from . import testdiff, trees, verdict
 from .isolation import Isolation, IsolationError
-from .runner import PASS, CheckTimeout, RunnerBroken, run_pytest
+from .runner import PASS, CheckTimeout, FailFast, RunnerBroken, run_pytest
 
 SCHEMA = 1
 PYTHON_FILES = ["test_*.py", "*_test.py"]  # pytest's default python_files
@@ -205,19 +205,20 @@ def check(a, spec, deadline, work, out):
                                                spec.get("pythonpath", ["."]))
     base, handoff = spec.get("baseline"), spec.get("baseline_file")
 
-    def run(name, tree, build, targets):
+    def run(name, tree, build, targets, fail_fast=None):
         """One pytest run on a fresh tree; afterwards the tree goes and so does whatever the runner left elsewhere."""
         dst, built = timed(build, os.path.join(work, name))
         side["trees_seconds"] += built
         try:
-            r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private))
+            r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private, fail_fast))
         finally:
             t = time.monotonic()
             a.iso.rm(dst, trees.rm)
             a.iso.sweep()
             side["trees_seconds"] += time.monotonic() - t
         side["runner_setup_seconds"] += r.setup_seconds
-        runs.append({"run": name, "tree": tree, "targets": list(targets), "full": list(targets) == list(tp), "seconds": r.seconds})
+        runs.append({"run": name, "tree": tree, "targets": list(targets), "full": list(targets) == list(tp), "seconds": r.seconds,
+                     **({"stopped_early": True} if r.stopped_early else {})})
         retried.extend({"run": name, "id": k, **v} for k, v in retried_rows(r).items())
         return r
 
@@ -235,17 +236,27 @@ def check(a, spec, deadline, work, out):
     single, plan = testdiff.additive(a.trunk, a.cand, tp, analysis, differing, spec.get("harness_patterns"))
     timings["plan_seconds"] = round(time.monotonic() - t, 2)
     a_run = None
+    ff = fail_fast(spec, base, analysis, single)
     if single:
         # Finding 3: trunk's tests are all in the candidate's tree, unchanged, so one run of that tree answers
         # PASS_TO_PASS, runs the new tests beside the old ones, and is the next baseline as it is.
         log("tree A: the candidate's own tree, once (its test change only adds)")
-        a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp)
+        a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp, ff)
+        if a_run.stopped_early and stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+            return
+        if a_run.stopped_early:  # nothing certain came of the stop after all: the run it replaces, in full
+            a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp)
         if not a_run.finished:  # a hard stop left later tests missing: they did not fail, they did not run
             log("the candidate's own run did not finish: trunk's tests and the changed files run apart")
             single, plan = False, "the candidate's own run did not finish"
     if not single:
         log(f"tree A: candidate source + trunk tests ({plan})")
-        a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp)
+        ff = ff and FailFast(ff.fail_ids, (), ff.max_hits, ff.grace)  # tree A holds trunk's tests: no new test runs in it
+        a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp, ff)
+        if a_run.stopped_early and stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+            return
+        if a_run.stopped_early:
+            a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp)
     timings["tree_a_seconds"] = round(sum(r["seconds"] for r in runs if r["run"] == "A"), 2)
     versions = versions or {"python": a_run.python, "pytest": a_run.pytest}
 
@@ -316,6 +327,60 @@ def check(a, spec, deadline, work, out):
     out["next_baseline"] = nxt
     if why:
         out["next_baseline_skipped"] = why
+
+
+def fail_fast(spec, base, analysis, single):
+    """When tree A may stop before the suite is through (FailFast): a test that passed in trunk's baseline fails, or a
+    new test the static pass found vacuous turns out to be collected. Either fixes the verdict as fail. Not without a
+    baseline at the start (a speculative check gets it only after its runs, from the job ahead), and not when the spec
+    switches it off (`fail_fast: false`)."""
+    if not spec.get("fail_fast", True) or base is None or not base.get("outcomes") or not base.get("finished", True):
+        return None
+    keys = tuple(v["test"] for v in analysis["vacuous"]) if single else ()
+    return FailFast({k for k, v in base["outcomes"].items() if v in PASS}, keys,
+                    int(spec.get("fail_fast_max_failures", 10)), float(spec.get("fail_fast_grace_seconds", 5)))
+
+
+def stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+    """The verdict of a check whose tree A stopped early (FailFast), from the tests that ran: fail, with the reasons
+    today's checker gives for them and a message that says the rest did not run. Returns False when the run gives no
+    fail-level reason after all, and the caller runs tree A in full. No next baseline: a stopped run is never one."""
+    ignored = selection_ignores(spec)
+    ran = {k: v for k, v in a_run.outcomes.items() if v != "incomplete"}  # a test the kill cut short decides nothing
+    p2p = verdict.pass_to_pass({k: v for k, v in base["outcomes"].items() if k in ran}, a_run)
+    vacuous = []
+    if single:  # a vacuous key pytest collected to run: a full run would report it, so collected_keys would keep it
+        will_run = {i: "collected" for i in a_run.collected if not ignored(i.split("::")[0])}
+        vacuous = [v for v in analysis["vacuous"] if verdict.ids_for(v["test"], {**will_run, **ran})]
+    flags = analysis["flags"]  # a key that did not run is not known to be dropped (not_tests): its flags stay
+    v, reasons = verdict.decide(flags, vacuous, p2p, [], [], True, (), base.get("carried"), analysis["shadowed"])
+    fails = [r for r in reasons if r["code"] in ("pass_to_pass_failed", "trunk_regression", "vacuous_test")]
+    if v != "fail" or not fails:
+        log("the early stop gave no failure that rejects; running tree A in full")
+        return False
+    st = a_run.stopped_early
+    total = sum(o in PASS for o in base["outcomes"].values())
+    unrun = total - sum(o in PASS for k, o in base["outcomes"].items() if k in ran)
+    note = (f" (the check stopped {st['after_seconds']:g} s into the suite, once the verdict could only be fail: {unrun} of "
+            f"trunk's {total} passing tests did not run, so at least these fail and others may too)")
+    for r in fails:
+        r["message"] += note
+    log(f"tree A stopped early after {st['after_seconds']} s: {', '.join(sorted(st['hits'])[:5])}")
+    out["verdict"], out["reasons"], out["flags"] = v, reasons, flags
+    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": [], "anti_vacuity": vacuous, "declared_checks": [],
+                       "passes_on_trunk": [], "baseline_removed": [], "baseline_lost": [], "test_module_shadowed": analysis["shadowed"],
+                       "runs": runs, "run_plan": {"single_run": single, "why": plan}, "not_tests": [],
+                       "stopped_early": {**st, "tests_ran": len(ran), "baseline_passed": total, "baseline_passed_not_run": unrun,
+                                         "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks "
+                                                    "and the lost-test comparison"}}
+    timings["tree_a_seconds"] = a_run.seconds
+    timings.update({k: round(x, 2) for k, x in side.items()})
+    timings["compare_seconds"] = 0.0
+    out["timings"] = timings
+    out["versions"] = versions or {"python": a_run.python, "pytest": a_run.pytest}
+    out["next_baseline"] = None
+    out["next_baseline_skipped"] = "the check stopped early: a stopped run is never a full result"
+    return True
 
 
 def baseline(a, spec, deadline, work, out):

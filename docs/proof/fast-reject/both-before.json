@@ -1,0 +1,446 @@
+{
+ "schema_version": 1,
+ "mode": "check",
+ "nonce": "d7b67345c77b7d8d39f8514eb5d8e1b4",
+ "job": "J6",
+ "attempt": 1,
+ "verdict": "fail",
+ "reasons": [
+  {
+   "code": "pass_to_pass_failed",
+   "message": "1 test(s) that passed on trunk do not pass on the candidate",
+   "tests": [
+    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered"
+   ]
+  },
+  {
+   "code": "vacuous_test",
+   "message": "new test only checks existence or asserts nothing",
+   "tests": [
+    "tests/harness/detect_loops/test_detect_loops.py:123 tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_off_and_text_threshold_skip_window_check (no_assertion)"
+   ]
+  }
+ ],
+ "flags": [],
+ "evidence": {
+  "pass_to_pass": {
+   "baseline_passed": 3879,
+   "executed": 3970,
+   "counts": {
+    "passed": 3916,
+    "skipped": 48,
+    "failed": 3,
+    "xfailed": 3
+   },
+   "failed": [
+    {
+     "id": "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered",
+     "baseline": "passed",
+     "candidate": "failed",
+     "message": "AssertionError: add ['detect-loops.md'] to _CAPABILITY_PAGE_META (source module + expected heading)\nassert not ['detect-loops.md']\n---\ndef test_capability_doc_pages_discovered() -> None:\n        # Guard against a moved docs root making every check below vacuously pass.\n        assert len(_CAPABILITY_DOC_PAGES) >= 12\n        # A new capability page must declare its module + expected heading here, so\n        # the source-link and heading checks below stay page-specific.\n        unmapped = sorted(p.name for p in _CAPABILITY_DOC_PAGES if p.name not in _CAPABILITY_PAGE_META)\n>       assert not unma"
+    }
+   ],
+   "failed_total": 1,
+   "collect_errors": {}
+  },
+  "fail_to_pass": [
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_window",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_window": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_threshold_minimum",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_threshold_minimum[repeated_call_threshold]": "passed",
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_threshold_minimum[repeated_result_threshold]": "passed",
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_threshold_minimum[alternating_calls_threshold]": "passed",
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_threshold_minimum[repeated_text_threshold]": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_call_threshold_must_fit_window",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_call_threshold_must_fit_window": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_off_and_text_threshold_skip_window_check",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_off_and_text_threshold_skip_window_check": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_result_reported_every_three_calls",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_result_reported_every_three_calls": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_canonical_arguments",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_canonical_arguments": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_different_result_breaks_streak",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_different_result_breaks_streak": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_call_with_changing_results",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_call_with_changing_results": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_alternating_same_tool",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_alternating_same_tool": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_alternating_different_tools_in_one_response",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_alternating_different_tools_in_one_response": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_retry_message_is_the_result",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_retry_message_is_the_result": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_binary_files_and_structured_content_distinguish_results",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_binary_files_and_structured_content_distinguish_results": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_text_with_output_validation_retries",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_repeated_text_with_output_validation_retries": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_invalid_json_arguments_and_unrelated_calls",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_invalid_json_arguments_and_unrelated_calls": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_different_texts_are_not_a_loop",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_different_texts_are_not_a_loop": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_none_disables_checks",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_none_disables_checks": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_results_match_only_the_previous_response",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestPatterns::test_results_match_only_the_previous_response": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_state_is_fresh_per_run",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_state_is_fresh_per_run": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_message_history_is_not_counted",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_message_history_is_not_counted": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_compaction_does_not_change_recording",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_compaction_does_not_change_recording": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_skipped_requests_are_not_recorded",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestRuns::test_skipped_requests_are_not_recorded": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_nudge_enqueues_system_prompt_without_rewriting_prefix",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_nudge_enqueues_system_prompt_without_rewriting_prefix": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_error_ends_run",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_error_ends_run": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_async_handler_awaited_and_may_raise",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_async_handler_awaited_and_may_raise": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_loop_detected_error_pickles",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_loop_detected_error_pickles": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_history_round_trips",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestActions::test_history_round_trips": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestTelemetry::test_span",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestTelemetry::test_span[False]": "passed",
+     "tests/harness/detect_loops/test_detect_loops.py::TestTelemetry::test_span[True]": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestTelemetry::test_handler_action_attribute",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/detect_loops/test_detect_loops.py::TestTelemetry::test_handler_action_attribute": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   }
+  ],
+  "anti_vacuity": [
+   {
+    "test": "tests/harness/detect_loops/test_detect_loops.py::TestValidation::test_off_and_text_threshold_skip_window_check",
+    "file": "tests/harness/detect_loops/test_detect_loops.py",
+    "line": 123,
+    "rule": "no_assertion"
+   }
+  ],
+  "declared_checks": [],
+  "passes_on_trunk": [],
+  "baseline_removed": [],
+  "baseline_lost": [],
+  "test_module_shadowed": [],
+  "runs": [
+   {
+    "run": "A",
+    "tree": "candidate",
+    "targets": [
+     "tests"
+    ],
+    "full": true,
+    "seconds": 121.84
+   },
+   {
+    "run": "B",
+    "tree": "trunk_source",
+    "targets": [
+     "tests/harness/detect_loops/test_detect_loops.py"
+    ],
+    "full": false,
+    "seconds": 19.0
+   }
+  ],
+  "run_plan": {
+   "single_run": true,
+   "why": ""
+  },
+  "not_tests": []
+ },
+ "timings": {
+  "static_seconds": 7.38,
+  "plan_seconds": 13.13,
+  "tree_a_seconds": 121.84,
+  "fail_to_pass_trunk_seconds": 19.0,
+  "trees_seconds": 4.37,
+  "runner_setup_seconds": 28.15,
+  "compare_seconds": 0.04,
+  "total_seconds": 194.06
+ },
+ "versions": {
+  "python": "3.13.16",
+  "pytest": "9.1.1"
+ },
+ "next_baseline": {
+  "finished": true,
+  "outcomes": 3970,
+  "dropped": "outcomes count only"
+ }
+}

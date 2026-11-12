@@ -29,6 +29,8 @@ Mounted trees and files must be readable by the uid you pass (o+r). `/work` need
  "timeout_seconds": 900,                      // whole check, all runs
  "per_test_timeout_seconds": 120,             // optional; each test's own wall limit in every run, 0 = none
  "baseline": null | {...},                    // the "baseline" object of a baseline-mode result
+ "fail_fast": true,                           // optional; stop tree A once the verdict can only be fail (below)
+ "fail_fast_grace_seconds": 5, "fail_fast_max_failures": 10,   // optional; how long it runs on to name more
  "pythonpath": ["."], "pytest_plugins": [], "env": {}   // optional; see below
 }
 ```
@@ -98,7 +100,9 @@ evidence
   anti_vacuity   [{test, file, line, rule}]
   declared_checks [{node_id, kind, ok, why?}]
   baseline_removed, baseline_lost, test_module_shadowed [{file, module, dir}], not_tests [key]
-  runs           [{run: T|A|B|C, tree, targets[], full, seconds}]      full: the run covered all of test_paths
+  runs           [{run: T|A|B|C, tree, targets[], full, seconds, stopped_early?}]   full: the run covered all of test_paths
+  stopped_early  {hits{id: failed|reported}, after_seconds, seconds, tests_ran, baseline_passed, baseline_passed_not_run, not_run}
+                 only when tree A stopped early (below); then fail_to_pass, declared_checks, baseline_lost are empty
   run_plan       {single_run, why}
   retried        [{run, id, outcome, first_failure}]        only when a test was retried in some run (below)
 next_baseline   the candidate's own full-suite result, or null with next_baseline_skipped: why
@@ -112,6 +116,26 @@ versions    {python, pytest}
 Outcomes: `passed failed error skipped xfailed xpassed incomplete` (`xpassed` counts as a pass). A test that the project's own retry plugin tried again has the outcome of its final report; the first failure is kept in `retried` (below). `baseline` mode prints the same envelope with `mode: "baseline"`, `verdict: "pass"` and `baseline`; fleetd stores `.baseline` per trunk SHA and passes it back as `spec.baseline`.
 
 Reason codes. Fail: `pass_to_pass_failed`, `new_test_passes_on_trunk` (only when a declared `establish` check asks for a failing test), `new_test_fails_on_candidate`, `test_module_shadowed` (static), `vacuous_test`, `declared_check_unsatisfied`, `candidate_run_crashed`, `passing_test_lost` (a test that passed on trunk does not pass with the candidate's own test files, and the candidate did not delete or rename it), `trunk_regression` (a test trunk itself stopped passing, which fleetd keeps required; see the baseline rule below). fleetd adds `submodule_changed` before any container runs (a gitlink or `.gitmodules` in the diff). Needs a human (a person, not a lease, approves weakening): fleetd's `dependency_build_changed` (the candidate changes `poetry.lock` or `pyproject.toml`, the files the dependency build reads: the gate ran on trunk's dependencies, so the new ones were never built or tested; fleetd turns a `pass` or `needs_human` into `needs_human` and names the files, and leaves a `fail` as it is), `harness_modified`, `existing_test_modified`, `assertion_removed`, `test_removed`, `test_file_removed`, `skip_added`, `test_support_modified`, `test_data_modified`, `regression_guards_only` (every new test passes on trunk: a refactor with pinning tests, which a person approves), `baseline_not_composed`. Error: `timeout` (names the running tests, or for the static pass the file it was in), `baseline_unusable`, `bad_input`, `checker_error`. Info flags: `regression_guard`, `assertion_added`, `cases_added`, `test_support_added`, `weak_assertion`, `changed_test_passes_on_trunk`, `lockfile_changed`, `syntax_error`, `baseline_not_composed` (when a person is asked anyway).
+
+## Stopping early on a certain failure
+
+A rejected check used to hold the test slot as long as a passing one: the whole suite ran, then the new tests on trunk,
+then the comparison, and the lane's automatic retry ran all of it again. Now the reporter ends tree A as soon as the
+check's verdict can only be `fail`: a test that passed in trunk's baseline ends `failed` or `error` (its final report:
+a try that a project's retry plugin repeats reports `rerun`/`retried` and never stops anything), or a new test the
+static pass found vacuous turns out to be collected. It lets the run go on for `fail_fast_grace_seconds` (5) or until
+`fail_fast_max_failures` (10) tests have hit, so failures that come together are named together, then kills the runner.
+
+The result is `fail` with the reasons today's checker gives for the tests that ran (`pass_to_pass_failed`,
+`trunk_regression`, `vacuous_test`, and any static reason), naming those tests; tests the kill cut short or that never
+ran are not named. Their message says the check stopped and how many of trunk's passing tests did not run, "so at
+least these fail and others may too". What a full check would add from the runs it skipped (run B, tree C, declared
+checks, `passing_test_lost`, `regression_guards_only`) is not there. A stopped run is never a baseline: `next_baseline`
+is null with `next_baseline_skipped`. If the tests that ran give no fail-level reason after all, tree A runs again in
+full. Nothing lands on it: a landing still needs a check that ran the whole suite on the exact commit, and a flaky
+failure that stopped attempt 1 gets the lane's one retry (`pass_to_pass_failed` is not a static code), a full run.
+
+Off for a speculative check (it has no baseline while its suite runs) and with `fail_fast: false`.
 
 ## The per-test limit
 

@@ -134,6 +134,10 @@ def test_write_outside_tmp_and_work():
         assert f.write("x") == 1
 PY
 newcand c10_hang
+  # a real test that hangs (it asserts on rich after the sleep): the whole-check limit must stop it
+  printf 'import time\n\nfrom rich.text import Text\n\n\ndef test_hangs():\n    time.sleep(3600)\n    assert Text("x").plain == "x"\n' > "$C/tests/test_hang.py"
+newcand c10_vacuous_hang
+  # the same hang asserting nothing: rejected as vacuous once pytest has collected it, without waiting for the hang
   printf 'import time\n\n\ndef test_hangs():\n    time.sleep(3600)\n    assert True is not False\n' > "$C/tests/test_hang.py"
 
 # ---------------------------------------------------------------- running the container
@@ -188,7 +192,10 @@ run c5 check "$W/trunk" "$W/cands/c5_vacuous" "$W/spec.json"
 assert "verdict fail with vacuous_test" '.verdict=="fail" and ([.reasons[].code]|index("vacuous_test"))!=null' "$OUT/c5.json"
 assert "hasattr test listed with file:line and rule" '.evidence.anti_vacuity|map(select(.file=="tests/test_table_row_group.py" and .rule=="hasattr" and .line==5))|length==1' "$OUT/c5.json"
 assert "bare-import test listed" '.evidence.anti_vacuity|map(select(.rule=="no_assertion"))|length==1' "$OUT/c5.json"
-assert "the hasattr test satisfied fail-before/pass-after, which is exactly why it must be rejected" '.evidence.fail_to_pass|map(select(.test|endswith("test_add_row_group_exists"))|select(.fails_on_trunk and .passes_on_candidate))|length==1' "$OUT/c5.json"
+# The verdict is fixed once pytest collects the vacuous tests, so tree A stops there (runner.FailFast): the new tests
+# never run on trunk's source and a stopped check carries no fail-to-pass row. The reason and the tests are the same.
+assert "only vacuous_test, naming both tests" '[.reasons[].code]==["vacuous_test"] and (.reasons[0].tests|map(select(test("test_add_row_group_exists \\(hasattr\\)|test_module_imports \\(no_assertion\\)")))|length==2)' "$OUT/c5.json"
+assert "stopped at collection: no fail-to-pass row, no next baseline, the message says so" '(.evidence.stopped_early.hits|to_entries|map(.value)|unique)==["collected"] and .evidence.fail_to_pass==[] and .next_baseline==null and (.reasons[0].message|contains("others may too"))' "$OUT/c5.json"
 jq -r '.evidence.anti_vacuity[]|"    vacuous: \(.file):\(.line) \(.test) rule=\(.rule)"' "$OUT/c5.json"
 
 step "case 6: new test that already passes on trunk -> new_test_passes_on_trunk"
@@ -232,6 +239,13 @@ s=$(date +%s); run c10 check "$W/trunk" "$W/cands/c10_hang" "$W/spec-timeout.jso
 assert "verdict error with reason timeout" '.verdict=="error" and ([.reasons[].code]|index("timeout"))!=null' "$OUT/c10.json"
 [ "$e" -lt 70 ] || fail "timeout took ${e}s"
 echo "  ok: returned after ${e}s with timeout_seconds=40, no leftover containers: $(docker ps -q | wc -l) running"
+
+step "case 10b: the same hang asserting nothing -> vacuous_test at collection, without waiting for the hang"
+s=$(date +%s); run c10b check "$W/trunk" "$W/cands/c10_vacuous_hang" "$W/spec-timeout.json"; e=$(( $(date +%s) - s ))
+assert "verdict fail with only vacuous_test naming the test" '.verdict=="fail" and [.reasons[].code]==["vacuous_test"] and (.reasons[0].tests[0]|contains("tests/test_hang.py::test_hangs"))' "$OUT/c10b.json"
+assert "stopped when pytest collected it" '.evidence.stopped_early.hits=={"tests/test_hang.py::test_hangs":"collected"}' "$OUT/c10b.json"
+assert "well inside timeout_seconds=40: the hang never decided anything" '.timings.total_seconds < 35' "$OUT/c10b.json"
+echo "  ok: rejected after ${e}s (checker total $(jq .timings.total_seconds "$OUT/c10b.json") s), where case 10's real hang runs to the 40 s limit"
 
 step "declared checks: keep and establish"
 mkspec "$W/spec-declared.json" "" '[{"node_id":"tests/test_markup.py::test_strip","kind":"establish"},{"node_id":"tests/test_filesize.py::test_traditional","kind":"keep"}]'

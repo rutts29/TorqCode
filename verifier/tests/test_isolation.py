@@ -19,6 +19,18 @@ from test_e2e import TRUNK, codes, env  # noqa: F401  (env is a fixture)
 BROKEN = "def add(a, b):\n    return a - b  # deliberately wrong: test_add must fail\n"
 
 
+# A test that switches the plugin's watchdog off and then hangs. It asserts on the code after the hang, so it is a real
+# test: a vacuous one is rejected at collection (runner.FailFast) before the watchdog is ever needed.
+NEUTER = ("import signal, time\n"
+          "import fleet_verifier.plugin as P\n"
+          "from pkg import add\n"
+          "def test_hang():\n"
+          "    signal.signal(signal.SIGUSR1, signal.SIG_IGN)\n"
+          "    P.Watchdog._die = lambda self, nodeid: time.sleep(1e6)\n"
+          "    time.sleep(120)\n"
+          "    assert add(1, 2) == 3\n")
+
+
 # ---- host: what the reporter accepts from the runner
 
 
@@ -40,12 +52,7 @@ def test_a_runner_that_kills_itself_is_an_error_naming_the_test(env):  # noqa: F
 def test_the_reporter_stops_a_test_when_the_plugin_cannot(env):  # noqa: F811
     """The code under test switches the plugin's watchdog off (no interrupt, no hard exit); the reporter's own limit
     (per-test limit + grace + margin) still stops it and fails it by name, and the run is not mistaken for a pass."""
-    neuter = ("import signal, time\n"
-              "import fleet_verifier.plugin as P\n"
-              "def test_hang():\n"
-              "    signal.signal(signal.SIGUSR1, signal.SIG_IGN)\n"
-              "    P.Watchdog._die = lambda self, nodeid: time.sleep(1e6)\n"
-              "    time.sleep(120)\n")
+    neuter = NEUTER
     import sys
     _, res = env({"tests/test_hang.py": neuter},
                  spec={"per_test_timeout_seconds": 1, "timeout_seconds": 90,
@@ -284,12 +291,7 @@ def test_the_runner_cannot_find_the_nonce(box):
 
 @container
 def test_the_reporter_stops_a_test_the_plugin_cannot_inside_the_container(box):
-    neuter = ("import signal, time\n"
-              "import fleet_verifier.plugin as P\n"
-              "def test_hang():\n"
-              "    signal.signal(signal.SIGUSR1, signal.SIG_IGN)\n"
-              "    P.Watchdog._die = lambda self, nodeid: time.sleep(1e6)\n"
-              "    time.sleep(120)\n")
+    neuter = NEUTER
     p, _ = box({"tests/test_hang.py": neuter}, spec={"per_test_timeout_seconds": 1, "env": {"FLEET_PER_TEST_GRACE": "1"}})
     doc = one_doc(p)
     row = doc["evidence"]["fail_to_pass"][0]

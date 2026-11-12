@@ -99,8 +99,30 @@ ok "reporter: uid 10001, CapEff 0, CapPrm = KILL|SETGID|SETUID (0xe0); runner: u
 ok "uid 10002 cannot open /proc/1/fd/1, the reporter's fd 1, environ or mem, nor signal PID 1 or the reporter"
 
 step "3. the checker's tests, host and container (FLEET_VERIFIER_TEST_IMAGE=$IMG)"
-(cd "$ROOT/verifier" && FLEET_VERIFIER_TEST_IMAGE="$IMG" uv run --no-project --with pytest==7.4.4 python -m pytest -q -rs tests 2>&1 | tail -4) | tee "$OUT/pytest.txt"
-grep -qE "^[0-9]+ passed" "$OUT/pytest.txt" && ! grep -qE "failed|skipped|error" "$OUT/pytest.txt" || fail "checker tests: every test must run and pass"
+# Two interpreters, so that no test skips: the image's pytest 7.4.4 (with pytest-xdist importable, not loaded: the
+# early-stop tests start it in their own runs) for everything but the retry-plugin tests, and pytest 9.1.1 with
+# pytest-retry and pytest-rerunfailures (verifier/README.md's command) for test_retry.py and test_fail_fast.py. Every
+# test the suite collects must pass in at least one of them; a skip in either fails the step.
+PLAIN=(uv run --no-project --with pytest==7.4.4 --with pytest-xdist==3.6.1 python -m pytest -p no:cacheprovider -p no:xdist)
+PLUGS=(uv run --no-project --with pytest==9.1.1 --with pytest-retry==1.7.0 --with pytest-rerunfailures==16.7 --with pytest-xdist==3.6.1
+       python -m pytest -p no:cacheprovider -p no:rerunfailures -p no:pytest-retry -p no:xdist)
+(cd "$ROOT/verifier" && "${PLAIN[@]}" -q --collect-only tests 2>&1) | grep '::' | sort -u > "$OUT/pytest-collected.txt"
+(cd "$ROOT/verifier" && FLEET_VERIFIER_TEST_IMAGE="$IMG" "${PLAIN[@]}" -q -rA tests --ignore=tests/test_retry.py \
+  --deselect tests/test_fail_fast.py::test_a_try_the_projects_retry_plugin_repeats_does_not_stop_the_run 2>&1) > "$OUT/pytest-full.txt" || true
+(cd "$ROOT/verifier" && "${PLUGS[@]}" -q -rA tests/test_retry.py tests/test_fail_fast.py 2>&1) > "$OUT/pytest-plugins-full.txt" || true
+tail -1 "$OUT/pytest-full.txt" | tee "$OUT/pytest.txt"
+tail -1 "$OUT/pytest-plugins-full.txt" | tee "$OUT/pytest-plugins.txt"
+for f in pytest.txt pytest-plugins.txt; do
+  grep -qE "^[0-9]+ passed" "$OUT/$f" && ! grep -qE "failed|skipped|error" "$OUT/$f" || fail "checker tests ($f): every test must run and pass, none skipped"
+done
+python3 - "$OUT/pytest-collected.txt" "$OUT/pytest-full.txt" "$OUT/pytest-plugins-full.txt" <<'EOF' || fail "a collected test passed in neither interpreter"
+import sys
+collected = {l.strip() for l in open(sys.argv[1]) if l.strip()}  # node ids, whole lines: a parameter can hold a space
+passed = {l[len("PASSED "):].strip() for p in sys.argv[2:] for l in open(p) if l.startswith("PASSED ")}
+missing = sorted(collected - passed)
+assert collected and not missing, missing[:10]
+print(f"  every one of the {len(collected)} collected tests passed in at least one of the two interpreters")
+EOF
 
 step "4. the nonce, from outside: the old command line fails closed; one result, the nonce once; nothing uid 10002 can read holds it"
 mkdir -p "$W/c/trunk/pkg" "$W/c/trunk/tests"

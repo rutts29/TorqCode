@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/rutts29/fleet/internal/queue"
 )
 
 func TestSummaryKeepsFailuresNotFlags(t *testing.T) {
@@ -46,5 +48,58 @@ func TestSummaryNamesTheTestsRunningAtATimeout(t *testing.T) {
 	v := r.summary()
 	if len(v.Failing) != 1 || v.Failing[0].ID != "tests/x.py::test_y" || v.Summary != "timeout: tests/x.py::test_y still running at 900 s" {
 		t.Fatalf("failing %+v summary %q", v.Failing, v.Summary)
+	}
+}
+
+// A check whose suite stopped at the first certain failure (verifier/fleet_verifier runner.FailFast) gives the agent
+// the failing test and says the suite did not finish, and stays one the lane retries: a flaky failure that stopped
+// the first attempt is cleared by the second, full one (queue.MayBeFlaky, TestFlakyRetryThenPass).
+func TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried(t *testing.T) {
+	note := " (the check stopped 61.2 s into the suite, once the verdict could only be fail: 1890 of trunk's 3833 passing tests " +
+		"did not run, so at least these fail and others may too)"
+	raw := `{"verdict":"fail","reasons":[{"code":"pass_to_pass_failed","message":"1 test(s) that passed on trunk do not pass on the candidate` +
+		note + `","tests":["tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered"]}],
+	 "evidence":{"pass_to_pass":{"failed":[{"id":"tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered","message":"AssertionError: page missing"}]},
+	  "fail_to_pass":[],"stopped_early":{"after_seconds":61.2}},
+	 "next_baseline":null,"next_baseline_skipped":"the check stopped early: a stopped run is never a full result"}`
+	var r result
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	v := r.summary()
+	if len(v.Failing) != 1 || v.Failing[0].Message != "AssertionError: page missing" {
+		t.Fatalf("failing %+v", v.Failing)
+	}
+	if !strings.Contains(v.Summary, "others may too") {
+		t.Fatalf("the agent must read that the suite did not finish: %q", v.Summary)
+	}
+	if !queue.MayBeFlaky(v) {
+		t.Fatalf("a stopped check must keep the lane's retry: codes %v", v.Codes)
+	}
+}
+
+// A stop for a vacuous new test is deterministic: the lane must not retry it, alone or beside a broken existing test
+// (one static reason fails the rerun whatever the others do). Only a stop on a failed existing test alone is retried.
+func TestAStoppedCheckForAVacuousTestIsNotRetried(t *testing.T) {
+	for _, tc := range []struct {
+		reasons string
+		retry   bool
+	}{
+		{`[{"code":"vacuous_test","message":"new test only checks existence or asserts nothing (the check stopped 0.4 s into the suite)","tests":["tests/t.py:3 tests/t.py::test_x (no_assertion)"]}]`, false},
+		{`[{"code":"pass_to_pass_failed","message":"1 test(s) (the check stopped)","tests":["tests/a.py::x"]},` +
+			`{"code":"vacuous_test","message":"new test asserts nothing","tests":["tests/t.py:3 tests/t.py::test_x (no_assertion)"]}]`, false},
+		{`[{"code":"pass_to_pass_failed","message":"1 test(s) (the check stopped)","tests":["tests/a.py::x"]}]`, true},
+	} {
+		var r result
+		if err := json.Unmarshal([]byte(`{"verdict":"fail","reasons":`+tc.reasons+`,"evidence":{"stopped_early":{"after_seconds":0.4}}}`), &r); err != nil {
+			t.Fatal(err)
+		}
+		v := r.summary()
+		if got := queue.MayBeFlaky(v); got != tc.retry {
+			t.Fatalf("codes %v: retried %v, want %v", v.Codes, got, tc.retry)
+		}
+		if len(v.Failing) == 0 {
+			t.Fatalf("codes %v: a rejection naming nothing", v.Codes)
+		}
 	}
 }

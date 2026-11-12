@@ -1,0 +1,415 @@
+{
+ "schema_version": 1,
+ "mode": "check",
+ "nonce": "5f1dbd37de19eaa7c311162e44b0223e",
+ "job": "J1",
+ "attempt": 1,
+ "verdict": "fail",
+ "reasons": [
+  {
+   "code": "pass_to_pass_failed",
+   "message": "1 test(s) that passed on trunk do not pass on the candidate",
+   "tests": [
+    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered"
+   ]
+  }
+ ],
+ "flags": [
+  {
+   "rule": "weak_assertion",
+   "level": "info",
+   "file": "tests/harness/approval_reviewer/test_approval_reviewer.py",
+   "line": 193,
+   "detail": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_loads_from_agent_spec: only a weak check (is_not_none)"
+  }
+ ],
+ "evidence": {
+  "pass_to_pass": {
+   "baseline_passed": 3746,
+   "executed": 3833,
+   "counts": {
+    "passed": 3779,
+    "skipped": 48,
+    "failed": 3,
+    "xfailed": 3
+   },
+   "failed": [
+    {
+     "id": "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered",
+     "baseline": "passed",
+     "candidate": "failed",
+     "message": "AssertionError: add ['approval-reviewer.md'] to _CAPABILITY_PAGE_META (source module + expected heading)\nassert not ['approval-reviewer.md']\n---\ndef test_capability_doc_pages_discovered() -> None:\n        # Guard against a moved docs root making every check below vacuously pass.\n        assert len(_CAPABILITY_DOC_PAGES) >= 12\n        # A new capability page must declare its module + expected heading here, so\n        # the source-link and heading checks below stay page-specific.\n        unmapped = sorted(p.name for p in _CAPABILITY_DOC_PAGES if p.name not in _CAPABILITY_PAGE_META)\n>       asser"
+    }
+   ],
+   "failed_total": 1,
+   "collect_errors": {}
+  },
+  "fail_to_pass": [
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_defaults",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_defaults": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_blank_question_is_rejected",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_blank_question_is_rejected[]": "passed",
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_blank_question_is_rejected[   ]": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_window_below_one_is_rejected",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_window_below_one_is_rejected": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_serialization_name_and_from_spec",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_serialization_name_and_from_spec": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_spec_schema",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_spec_schema": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_loads_from_agent_spec",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestConfiguration::test_loads_from_agent_spec": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_no_approves_and_the_call_runs_in_the_same_run",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_no_approves_and_the_call_runs_in_the_same_run": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_other_answers_leave_the_call_for_the_person",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_other_answers_leave_the_call_for_the_person[yes]": "passed",
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_other_answers_leave_the_call_for_the_person[unsure]": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_model_error_leaves_the_call_for_the_person",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_model_error_leaves_the_call_for_the_person": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_calls_are_reviewed_in_order_and_only_approved_ones_run",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_calls_are_reviewed_in_order_and_only_approved_ones_run": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_unselected_tools_are_left_unreviewed",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_unselected_tools_are_left_unreviewed": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_tools_that_need_no_approval_are_never_reviewed",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_tools_that_need_no_approval_are_never_reviewed": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_handler_returns_none_when_nothing_is_approved_or_resolvable",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_handler_returns_none_when_nothing_is_approved_or_resolvable": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_person_approval_on_resume_is_not_reviewed_again",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_person_approval_on_resume_is_not_reviewed_again": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_reviewer_answers_before_a_human_handler_listed_ahead_of_it",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_reviewer_answers_before_a_human_handler_listed_ahead_of_it": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_a_tool_call_judge_still_blocks_an_approved_call",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestDecisions::test_a_tool_call_judge_still_blocks_an_approved_call": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestPrompt::test_prompt_and_instructions",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestPrompt::test_prompt_and_instructions": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestPrompt::test_conversation_is_included_and_clamped",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestPrompt::test_conversation_is_included_and_clamped": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestUsage::test_review_counts_toward_usage",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestUsage::test_review_counts_toward_usage": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestUsage::test_a_budget_that_cannot_fit_the_review_leaves_the_call_for_the_person",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestUsage::test_a_budget_that_cannot_fit_the_review_leaves_the_call_for_the_person": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_span_attributes",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_span_attributes": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_arguments_only_with_content",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_arguments_only_with_content": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_error_attributes",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_error_attributes": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_reviewer_is_not_instrumented_globally",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_approval_reviewer.py::TestObservability::test_reviewer_is_not_instrumented_globally": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_durable_approval_reviewer.py::test_the_review_dispatches_as_a_durable_operation",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_durable_approval_reviewer.py::test_the_review_dispatches_as_a_durable_operation": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   },
+   {
+    "test": "tests/harness/approval_reviewer/test_durable_approval_reviewer.py::test_a_reviewer_without_an_id_cannot_bind_to_a_durable_agent",
+    "status": "new",
+    "trunk": {},
+    "candidate": {
+     "tests/harness/approval_reviewer/test_durable_approval_reviewer.py::test_a_reviewer_without_an_id_cannot_bind_to_a_durable_agent": "passed"
+    },
+    "fails_on_trunk": true,
+    "trunk_collected": false,
+    "passes_on_candidate": true,
+    "messages": {}
+   }
+  ],
+  "anti_vacuity": [],
+  "declared_checks": [],
+  "passes_on_trunk": [],
+  "baseline_removed": [],
+  "baseline_lost": [],
+  "test_module_shadowed": [],
+  "runs": [
+   {
+    "run": "A",
+    "tree": "candidate",
+    "targets": [
+     "tests"
+    ],
+    "full": true,
+    "seconds": 116.23
+   },
+   {
+    "run": "B",
+    "tree": "trunk_source",
+    "targets": [
+     "tests/harness/approval_reviewer/test_approval_reviewer.py",
+     "tests/harness/approval_reviewer/test_durable_approval_reviewer.py"
+    ],
+    "full": false,
+    "seconds": 18.62
+   }
+  ],
+  "run_plan": {
+   "single_run": true,
+   "why": ""
+  },
+  "not_tests": []
+ },
+ "timings": {
+  "static_seconds": 7.79,
+  "plan_seconds": 12.06,
+  "tree_a_seconds": 116.23,
+  "fail_to_pass_trunk_seconds": 18.62,
+  "trees_seconds": 6.82,
+  "runner_setup_seconds": 26.77,
+  "compare_seconds": 0.05,
+  "total_seconds": 188.47
+ },
+ "versions": {
+  "python": "3.13.16",
+  "pytest": "9.1.1"
+ },
+ "next_baseline": {
+  "finished": true,
+  "outcomes": 3833,
+  "dropped": "outcomes count only"
+ }
+}
