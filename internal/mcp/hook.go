@@ -164,7 +164,7 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 	}
 	ctx, cancel := context.WithTimeout(ctx, hookTimeout+c.Retry())
 	defer cancel()
-	var sink api.WarningSink // an eviction notice, if the human took a lease back
+	sink := api.WarningSink{Overlaps: "hook"} // an eviction notice, and overlaps with other agents' work
 	ctx = api.WithWarningSink(ctx, &sink)
 	rel, isEdit := EditTarget(in, workspace)
 	if isEdit && inGitDir(rel) {
@@ -173,8 +173,10 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 		return deny(out, fmt.Sprintf("fleet: %s is inside the repository's .git directory, which holds this session's own settings and hooks. Files there are not edited with %s; git changes them.", rel, in.ToolName))
 	}
 	if !isEdit {
-		_, err := c.Call(ctx, "POST", "/v1/activity?hook=1", "", nil, nil) // hook=1: no look at the workspace on every tool call
-		return err
+		if _, err := c.Call(ctx, "POST", "/v1/activity?hook=1", "", nil, nil); err != nil { // hook=1: no look at the workspace on every tool call
+			return err
+		}
+		return addContext(out, OverlapContext(sink.Warning()))
 	}
 	var res engine.Result
 	if _, err := c.Call(ctx, "POST", "/v1/edits/check", engine.NewKey(), api.EditCheckRequest{Path: rel}, &res); err != nil {
@@ -184,13 +186,49 @@ func RunHook(ctx context.Context, stdin io.Reader, out io.Writer, c *api.Client,
 		return errors.New("fleetd returned no edit decision")
 	}
 	if res.Edit.Allowed {
-		return nil
+		return addContext(out, OverlapContext(sink.Warning()))
 	}
 	reason := DenyReason(*res.Edit)
 	if w := sink.Warning(); w != nil && len(w.Evicted) > 0 {
 		reason = EvictedLine(w.Evicted) + " " + reason
 	}
+	if more := OverlapContext(sink.Warning()); more != "" {
+		reason += " Also: " + more
+	}
 	return deny(out, reason)
+}
+
+// OverlapContext is the overlap warning as the hook hands it to the model: one line, then
+// the block as JSON, so agent_written stays on what another agent wrote. "" if none.
+func OverlapContext(w *api.Warning) string {
+	if w == nil || len(w.Overlaps) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(map[string]any{"overlaps": w.Overlaps, "overlaps_more": w.OverlapsMore})
+	if err != nil {
+		return ""
+	}
+	return "fleet: " + overlapsNote + " " + string(b)
+}
+
+// addContext passes text to the model beside the tool's result, with no permission
+// decision: the tool runs exactly as it would without the hook. Claude Code's PreToolUse
+// hookSpecificOutput.additionalContext, "String added to Claude's context alongside the
+// tool result" (https://code.claude.com/docs/en/hooks). Nothing to say writes nothing.
+func addContext(out io.Writer, text string) error {
+	if text == "" {
+		return nil
+	}
+	var o struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	o.HookSpecificOutput.HookEventName = "PreToolUse"
+	o.HookSpecificOutput.AdditionalContext = text
+	_ = json.NewEncoder(out).Encode(o) // advice: a failed write must never become the block (exit 2)
+	return nil
 }
 
 // deny writes the decision that stops the call, with the sentence the model reads.

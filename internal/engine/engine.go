@@ -29,6 +29,7 @@ import (
 //	   job_step_recovered (a retried landing step, once per run of failures); agent_revoked, lease_evicted,
 //	   queue_drain_started, queue_drain_ended, and the optional fields agent_registered.expires_at,
 //	   wait_started.at, lease.evicted (operations, review E1/E4); baseline_accepted (fleet baseline accept);
+//	   lease.shared (shared leases); overlap_warned (the early overlap warning);
 //	   version 1 payloads are unchanged
 //
 // A version that changes the meaning of an old payload adds its upgrade step in decode.
@@ -294,7 +295,7 @@ func (e *Engine) touches(ev Event) []string {
 	case lease.AgentRegistered, lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseReleased, lease.LeaseFrozen, lease.LeaseUnfrozen,
 		lease.LeaseExpired, lease.LeaseDenied, lease.WaitStarted, lease.DeadlockVictim, lease.EditChecked, lease.EditWarned,
 		lease.EditWarnCleared, lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.Exported, lease.AgentRevoked, lease.LeaseEvicted,
-		lease.BaselineAccepted:
+		lease.BaselineAccepted, lease.OverlapWarned:
 	}
 	return nil
 }
@@ -348,7 +349,7 @@ func (e *Engine) outcome(evs []Event, rows []eventlog.Event, replay bool) Result
 		case lease.EditChecked:
 			res.Edit = ev.Lease.Edit
 		case lease.DaemonStarted, lease.LeaseRenewed, lease.LeaseExpired, lease.WaitEnded, lease.DeadlockVictim,
-			lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.EditWarned, lease.EditWarnCleared, lease.Exported, lease.BaselineAccepted:
+			lease.WorkspaceCreated, lease.WorkspaceDestroyed, lease.EditWarned, lease.EditWarnCleared, lease.Exported, lease.BaselineAccepted, lease.OverlapWarned:
 		}
 	}
 	return res

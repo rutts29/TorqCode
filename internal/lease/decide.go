@@ -31,6 +31,8 @@ const (
 	// seen changed outside the agent's leases, and later no longer was.
 	EditWarned      EventType = "edit_warned"
 	EditWarnCleared EventType = "edit_warn_cleared"
+	// An agent was told its work and another's do not merge (the overlap warning).
+	OverlapWarned EventType = "overlap_warned"
 	// A workspace came or went. Nothing in the state depends on them: the log is
 	// the one ordered record, and the benchmark reads workspaces from it.
 	WorkspaceCreated   EventType = "workspace_created"
@@ -47,22 +49,23 @@ const (
 
 // Event is one fact. Type says which fields are set; the rest stay empty.
 type Event struct {
-	Type        EventType `json:"-"`
-	Agent       string    `json:"agent,omitempty"`
-	At          time.Time `json:"at,omitzero"`            // agent_revoked; wait_started: when the ticket was taken
-	TokenSHA256 string    `json:"token_sha256,omitempty"` // agent_registered: the token itself is never stored
-	Lease       *Lease    `json:"lease,omitempty"`        // granted, extended: the full lease after the change
-	Dropped     []string  `json:"dropped,omitempty"`      // granted, extended: hot files left to union-merge
-	LeaseID     string    `json:"lease_id,omitempty"`     // released, frozen, unfrozen, expired
-	LeaseIDs    []string  `json:"lease_ids,omitempty"`    // renewed
-	ExpiresAt   time.Time `json:"expires_at,omitzero"`    // renewed, unfrozen; wait_started: when the ticket lapses; agent_registered: when the token does
-	Ticket      uint64    `json:"ticket,omitempty"`       // wait_started: the request's place; granted, extended: served from it; renewed: renewed too
-	Denial      *Denial   `json:"denial,omitempty"`       // denied
-	Patterns    []string  `json:"patterns,omitempty"`     // wait_started
-	Reason      string    `json:"reason,omitempty"`       // wait_ended: granted, expired, dropped, deadlock, not_active, too_many_patterns
-	Edit        *Edit     `json:"edit,omitempty"`         // edit_checked
-	Warned      *Warned   `json:"warned,omitempty"`       // edit_warned, edit_warn_cleared
-	Evicted     *Eviction `json:"evicted,omitempty"`      // lease_evicted
+	Type        EventType    `json:"-"`
+	Agent       string       `json:"agent,omitempty"`
+	At          time.Time    `json:"at,omitzero"`            // agent_revoked; wait_started: when the ticket was taken
+	TokenSHA256 string       `json:"token_sha256,omitempty"` // agent_registered: the token itself is never stored
+	Lease       *Lease       `json:"lease,omitempty"`        // granted, extended: the full lease after the change
+	Dropped     []string     `json:"dropped,omitempty"`      // granted, extended: hot files left to union-merge
+	LeaseID     string       `json:"lease_id,omitempty"`     // released, frozen, unfrozen, expired
+	LeaseIDs    []string     `json:"lease_ids,omitempty"`    // renewed
+	ExpiresAt   time.Time    `json:"expires_at,omitzero"`    // renewed, unfrozen; wait_started: when the ticket lapses; agent_registered: when the token does
+	Ticket      uint64       `json:"ticket,omitempty"`       // wait_started: the request's place; granted, extended: served from it; renewed: renewed too
+	Denial      *Denial      `json:"denial,omitempty"`       // denied
+	Patterns    []string     `json:"patterns,omitempty"`     // wait_started
+	Reason      string       `json:"reason,omitempty"`       // wait_ended: granted, expired, dropped, deadlock, not_active, too_many_patterns
+	Edit        *Edit        `json:"edit,omitempty"`         // edit_checked
+	Warned      *Warned      `json:"warned,omitempty"`       // edit_warned, edit_warn_cleared
+	Overlap     *OverlapNote `json:"overlap,omitempty"`      // overlap_warned
+	Evicted     *Eviction    `json:"evicted,omitempty"`      // lease_evicted
 
 	Workspace *WorkspaceNote `json:"workspace,omitempty"` // workspace_created, workspace_destroyed
 
@@ -171,6 +174,17 @@ type Warned struct {
 	FirstSeen map[string]time.Time `json:"first_seen"`
 }
 
+// OverlapNote is one overlap warning as told to an agent: its work and Other's ("trunk" for
+// a landing fleet cannot name) do not merge in Files. Print is what makes it news.
+type OverlapNote struct {
+	Other  string   `json:"other"`
+	Files  []string `json:"files"`
+	Job    string   `json:"job,omitempty"` // the other side's job, in the lane or landed
+	Landed bool     `json:"landed,omitempty"`
+	Via    string   `json:"via"` // call or hook: which reply carried it
+	Print  string   `json:"print"`
+}
+
 // Command is a request to change state. Actor is who the log records.
 type Command interface{ Actor() string }
 
@@ -208,6 +222,10 @@ type (
 		Via   WarnVia
 		Paths []string
 	}
+	WarnOverlap struct { // tell Agent of an overlap unless it was told this one (same Print) before
+		Agent string
+		OverlapNote
+	}
 	Reap  struct{} // expire active leases past their TTL and drop lapsed tickets (audit; correctness never waits for it)
 	Serve struct{} // grant the tickets whose turn it is: run after anything that frees paths
 	Start struct{} // the daemon started
@@ -227,19 +245,20 @@ type RecordBaselineAccept struct {
 	Tests       []string
 }
 
-func (c Register) Actor() string  { return c.Agent }
-func (c Acquire) Actor() string   { return c.Agent }
-func (c Extend) Actor() string    { return c.Agent }
-func (c Release) Actor() string   { return c.Agent }
-func (c Freeze) Actor() string    { return c.Agent }
-func (Settle) Actor() string      { return "fleetd" }
-func (c Touch) Actor() string     { return c.Agent }
-func (c EndWait) Actor() string   { return c.Agent }
-func (c EditCheck) Actor() string { return c.Agent }
-func (c WarnEdits) Actor() string { return c.Agent }
-func (Reap) Actor() string        { return "fleetd" }
-func (Serve) Actor() string       { return "fleetd" }
-func (Start) Actor() string       { return "fleetd" }
+func (c Register) Actor() string    { return c.Agent }
+func (c Acquire) Actor() string     { return c.Agent }
+func (c Extend) Actor() string      { return c.Agent }
+func (c Release) Actor() string     { return c.Agent }
+func (c Freeze) Actor() string      { return c.Agent }
+func (Settle) Actor() string        { return "fleetd" }
+func (c Touch) Actor() string       { return c.Agent }
+func (c EndWait) Actor() string     { return c.Agent }
+func (c EditCheck) Actor() string   { return c.Agent }
+func (c WarnEdits) Actor() string   { return c.Agent }
+func (c WarnOverlap) Actor() string { return c.Agent }
+func (Reap) Actor() string          { return "fleetd" }
+func (Serve) Actor() string         { return "fleetd" }
+func (Start) Actor() string         { return "fleetd" }
 
 func (RecordWorkspace) Actor() string { return "fleetd" }
 func (RecordExport) Actor() string    { return "human" }
@@ -349,6 +368,11 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 		return append(s.renewals(c.Agent, now), Event{Type: EditChecked, Agent: c.Agent, Edit: s.checkEdit(c, now)}), nil
 	case WarnEdits:
 		return s.warnEdits(c, now), nil
+	case WarnOverlap:
+		if s.Overlaps[c.Agent][c.Other] == c.Print {
+			return nil, nil
+		}
+		return []Event{{Type: OverlapWarned, Agent: c.Agent, Overlap: &c.OverlapNote}}, nil
 	}
 	return nil, fmt.Errorf("unknown command %T", cmd)
 }

@@ -112,6 +112,9 @@ type Options struct {
 	// MaxLeasesPerAgent is config max_leases_per_agent as it stands now; nil or 0 means
 	// DefaultMaxLeasesPerAgent.
 	MaxLeasesPerAgent func() int
+	// Overlaps turns the overlap warning on (overlap.go): its background passes run under
+	// this context and end with it. nil: off.
+	Overlaps context.Context
 	// LeaseMode is config lease_mode as it stands now: LeaseShared makes a request shared
 	// unless it asks for exclusive. nil or anything else: every lease is exclusive.
 	LeaseMode func() string
@@ -125,8 +128,9 @@ type server struct {
 	e     *engine.Engine
 	log   *slog.Logger
 	opts  Options
-	check *wsChecker // nil: no early warning
-	human string     // hex SHA-256 of the human's token; "" if none
+	check *wsChecker  // nil: no early warning
+	ov    *overlapper // nil: no overlap warning
+	human string      // hex SHA-256 of the human's token; "" if none
 
 	capMu    sync.Mutex
 	inflight map[string]int // agent -> its acquires between admitAcquire and their reply
@@ -144,6 +148,9 @@ func Handler(e *engine.Engine, log *slog.Logger, opts Options) http.Handler {
 			log.Warn("no early warning: cannot set up the workspace check", "err", err)
 		} else {
 			s.check = check
+			if opts.Overlaps != nil && opts.WorkspacesOf != nil {
+				s.ov = newOverlapper(s, opts.Overlaps)
+			}
 		}
 	}
 	mux := http.NewServeMux()

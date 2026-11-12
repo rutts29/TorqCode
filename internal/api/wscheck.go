@@ -65,35 +65,72 @@ const (
 
 // Warning says what changed outside the agent's leases, and the one thing to do.
 type Warning struct {
-	OutOfLease []string `json:"out_of_lease"`
+	OutOfLease []string `json:"out_of_lease,omitempty"`
 	More       int      `json:"more,omitempty"` // how many more paths the cap left out
-	Next       string   `json:"next"`
+	Next       string   `json:"next,omitempty"`
 	// Evicted lists the caller's leases the human took back since its last grant (review E4).
 	Evicted []lease.Lease `json:"evicted,omitempty"`
+	// Overlaps are other agents' work that does not merge with the caller's (overlap.go),
+	// on a reply to a request that asked for them (OverlapsHeader); OverlapsMore come next time.
+	Overlaps     []OverlapWarning `json:"overlaps,omitempty"`
+	OverlapsMore int              `json:"overlaps_more,omitempty"`
+	// OverlapsUnchecked counts pairs with the caller the last pass did not merge (its cap).
+	OverlapsUnchecked int `json:"overlap_pairs_unchecked,omitempty"`
 }
+
+// Lease says whether the warning is about the caller's leases, not only overlaps.
+func (w *Warning) Lease() bool { return w != nil && (len(w.OutOfLease) > 0 || len(w.Evicted) > 0) }
 
 // WorkspaceCheck is the reply of POST /v1/workspace/check.
 type WorkspaceCheck struct {
 	Warning *Warning `json:"warning,omitempty"`
 }
 
-// WarningSink receives the warning of the last reply on a context.
+// WarningSink receives the warning of the last reply on a context, and every overlap
+// told on any reply under it: fleetd records an overlap as told when it sends it, so a
+// later reply without one must not drop it.
 type WarningSink struct {
-	mu sync.Mutex
-	w  *Warning
+	// Overlaps asks fleetd for overlap warnings ("call" or "hook"): set it only where
+	// they reach the model, since each overlap is told once.
+	Overlaps string
+
+	mu       sync.Mutex
+	w        *Warning
+	overlaps []OverlapWarning
+	more     int
 }
 
-// Warning returns what the last reply said; nil means it said nothing.
+// Warning returns what the last reply said, with every overlap told on any reply; nil
+// means nothing was said.
 func (s *WarningSink) Warning() *Warning {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.w
+	if len(s.overlaps) == 0 {
+		return s.w
+	}
+	w := Warning{}
+	if s.w != nil {
+		w = *s.w
+	}
+	w.Overlaps, w.OverlapsMore = s.overlaps, s.more
+	return &w
 }
 
 func (s *WarningSink) set(w *Warning) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.w = w
+	if w != nil {
+		s.overlaps = append(s.overlaps, w.Overlaps...)
+		s.more = max(s.more, w.OverlapsMore)
+	}
+}
+
+func overlapsAsked(ctx context.Context) string {
+	if s, ok := ctx.Value(sinkKey{}).(*WarningSink); ok {
+		return s.Overlaps
+	}
+	return ""
 }
 
 type sinkKey struct{}
@@ -481,6 +518,19 @@ func (s *server) warnOnReply(w http.ResponseWriter, r *http.Request) {
 			}
 			warning = ws
 		}
+	}
+	if via := r.Header.Get(OverlapsHeader); s.ov != nil && (via == "call" || via == "hook") {
+		if told, more := s.ov.overlapsFor(r.Context(), agent, via); len(told) > 0 {
+			if warning == nil {
+				warning = &Warning{}
+			}
+			warning.Overlaps, warning.OverlapsMore = told, more
+			s.ov.mu.Lock()
+			warning.OverlapsUnchecked = s.ov.skipped[agent]
+			s.ov.mu.Unlock()
+		}
+	} else if s.ov != nil {
+		s.ov.kick() // a caller that does not show overlaps still moves them along for the next that does
 	}
 	if warning == nil {
 		return

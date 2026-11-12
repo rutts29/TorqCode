@@ -276,8 +276,11 @@ func genCommand(t *rapid.T, s *State, mixed bool) Command {
 			return Start{}
 		case 2, 3:
 			return Serve{}
-		case 4, 5, 6:
+		case 4, 5:
 			return Evict{LeaseID: leaseID, Reason: "operator"} // the human's controls (review E4)
+		case 6: // the overlap warning: a few fingerprints, so repeats happen
+			other := rapid.SampledFrom([]string{"a1", "a2", "(trunk)"}).Draw(t, "other")
+			return WarnOverlap{Agent: agent, OverlapNote: OverlapNote{Other: other, Files: []string{"x.py"}, Via: "call", Print: rapid.SampledFrom([]string{"p1", "p2"}).Draw(t, "print")}}
 		case 7:
 			return Revoke{Agent: agent}
 		}
@@ -378,6 +381,11 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 		case AgentRevoked:
 			if _, ok := cmd.(Revoke); !ok {
 				t.Fatalf("%T revoked %s", cmd, ev.Agent)
+			}
+		case OverlapWarned: // told once: never the fingerprint the agent was last told about that side
+			c, ok := cmd.(WarnOverlap)
+			if !ok || ev.Agent != c.Agent || ev.Overlap == nil || s.Overlaps[c.Agent][c.Other] == c.Print {
+				t.Fatalf("%T told %s %+v again", cmd, ev.Agent, ev.Overlap)
 			}
 		case EditWarned, EditWarnCleared:
 			if ev.Agent != cmd.Actor() {

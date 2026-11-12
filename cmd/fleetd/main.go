@@ -143,7 +143,7 @@ func run(log *slog.Logger, level *slog.LevelVar) error {
 	}
 	live.eng = eng
 	opts := api.Options{TrunkTip: trunkTip, Workspace: index.Lookup, AllowPathLanding: cfg.AllowPathLanding, WorkspacesOf: index.PathsOf, FleetDir: *dir, HumanToken: human,
-		Reload: live.reload, DaemonRetry: live.daemonRetry, MaxLeasesPerAgent: live.maxLeases, LeaseMode: live.leaseMode}
+		Reload: live.reload, DaemonRetry: live.daemonRetry, MaxLeasesPerAgent: live.maxLeases, LeaseMode: live.leaseMode, Overlaps: ctx}
 	if runner != nil {
 		opts.Baselines = runner
 	}

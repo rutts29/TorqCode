@@ -123,6 +123,9 @@ func (c *Client) Call(ctx context.Context, method, path, key string, in, out any
 		if c.human != "" {
 			req.Header.Set(HumanHeader, c.human)
 		}
+		if via := overlapsAsked(ctx); via != "" {
+			req.Header.Set(OverlapsHeader, via)
+		}
 		resp, err = c.hc.Do(req)
 		if err == nil {
 			break

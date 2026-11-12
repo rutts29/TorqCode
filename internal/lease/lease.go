@@ -231,7 +231,9 @@ type State struct {
 	// Warned is what the early warning currently reports per agent, with when each
 	// path was first seen outside a lease. It is what makes "first detection" a fact.
 	Warned map[string]map[string]time.Time
-	Tokens map[string]Token // agent -> its token's expiry or revocation, for agents that have either
+	// Overlaps is, per agent and other side, the Print of the overlap it was last told.
+	Overlaps map[string]map[string]string
+	Tokens   map[string]Token // agent -> its token's expiry or revocation, for agents that have either
 	// Evicted is, per agent, its leases the human evicted since its last grant: what its calls are told.
 	Evicted map[string][]string
 
@@ -247,7 +249,7 @@ type litRef struct{ lit, id string }
 
 // NewState returns the empty state a replay starts from.
 func NewState(p Policy) *State {
-	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Ended: map[uint64]TicketEnd{}, Warned: map[string]map[string]time.Time{}, Tokens: map[string]Token{}, Evicted: map[string][]string{}, byToken: map[string]string{}, open: map[string]map[string]struct{}{}, lits: map[string]int{}}
+	return &State{Policy: p, Agents: map[string]string{}, Leases: map[string]Lease{}, Waits: map[string]Wait{}, Ended: map[uint64]TicketEnd{}, Warned: map[string]map[string]time.Time{}, Overlaps: map[string]map[string]string{}, Tokens: map[string]Token{}, Evicted: map[string][]string{}, byToken: map[string]string{}, open: map[string]map[string]struct{}{}, lits: map[string]int{}}
 }
 
 // ErrCorrupt means an event cannot follow the state it is applied to.
@@ -336,6 +338,14 @@ func (s *State) Apply(ev Event) error {
 			return fmt.Errorf("%w: %s without paths", ErrCorrupt, ev.Type)
 		}
 		s.applyWarned(ev)
+	case OverlapWarned:
+		if ev.Overlap == nil {
+			return fmt.Errorf("%w: %s without an overlap", ErrCorrupt, ev.Type)
+		}
+		if s.Overlaps[ev.Agent] == nil {
+			s.Overlaps[ev.Agent] = map[string]string{}
+		}
+		s.Overlaps[ev.Agent][ev.Overlap.Other] = ev.Overlap.Print
 	case WaitStarted:
 		t := ev.Ticket
 		if t == 0 { // logged before tickets: the next one, in log order

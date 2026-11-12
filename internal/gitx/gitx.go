@@ -56,6 +56,12 @@ func (r Repo) exec(ctx context.Context, stdin []byte, args ...string) (string, e
 	return stdout.String(), nil
 }
 
+// RunInput runs git with stdin and returns trimmed stdout.
+func (r Repo) RunInput(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	out, err := r.exec(ctx, stdin, args...)
+	return strings.TrimSpace(out), err
+}
+
 // Hermetic returns a repo handle for a fleetd-owned git directory.
 func Hermetic(gitDir string) Repo {
 	return Repo{Dir: gitDir, Env: []string{"GIT_DIR=" + gitDir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}}
@@ -74,8 +80,10 @@ func (r Repo) CommitTree(ctx context.Context, tree, parent, message string) (str
 }
 
 // MergeTree three-way merges theirs onto ours with base as the merge base,
-// writing no worktree and running no hooks. It returns the merged tree, or
-// the conflicting paths when the merge does not apply cleanly.
+// writing no worktree and running no hooks. It returns the merged tree and, when
+// the merge does not apply cleanly, the conflicting paths: the tree then holds
+// those files with conflict markers (ours above =======, theirs below). Any of the
+// three may be a tree instead of a commit.
 func (r Repo) MergeTree(ctx context.Context, base, ours, theirs string) (tree string, conflicts []string, err error) {
 	out, err := r.exec(ctx, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base="+base, ours, theirs)
 	var ee *exec.ExitError
@@ -84,9 +92,28 @@ func (r Repo) MergeTree(ctx context.Context, base, ours, theirs string) (tree st
 	}
 	parts := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
 	if err != nil {
-		return "", slices.Compact(parts[1:]), nil // exit 1 means conflicts; a path can list once per stage
+		return parts[0], slices.Compact(parts[1:]), nil // exit 1 means conflicts; a path can list once per stage
 	}
 	return parts[0], nil, nil
+}
+
+// Landing is a commit on trunk and the Fleet-Job trailer fleet wrote on it ("" for a
+// commit fleet did not land, such as the seed or a move a human accepted).
+type Landing struct{ SHA, Job string }
+
+// LandingsOn lists, newest first, at most n commits in base..tip that touched file.
+// A trailer is the commit's own claim: callers check it against the log's landed job.
+func (r Repo) LandingsOn(ctx context.Context, base, tip, file string, n int) ([]Landing, error) {
+	out, err := r.Run(ctx, "log", fmt.Sprintf("-%d", n), "--format=%H%x00%(trailers:key=Fleet-Job,valueonly,separator=)", base+".."+tip, "--", file)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	var ls []Landing
+	for line := range strings.SplitSeq(out, "\n") {
+		sha, job, _ := strings.Cut(line, "\x00")
+		ls = append(ls, Landing{SHA: sha, Job: strings.TrimSpace(job)})
+	}
+	return ls, nil
 }
 
 // Change is one file in a diff.

@@ -140,6 +140,7 @@
     board.waits.forEach((w) => names.add(w.agent));
     (queue.lane || []).forEach((j) => names.add(j.agent));
     const last = lastActivity();
+    const told = lastOverlap();
     const leaseById = new Map(board.leases.map((l) => [l.id, l]));
     const agents = [...names].sort().map((name) => {
       const leases = board.leases.filter((l) => l.agent === name);
@@ -150,7 +151,7 @@
       if (leases.length) state = 'working';
       if (inLane.length) state = 'lane';
       if (wait) state = 'waiting';
-      return { name, leases, wait, inLane, done, state, last: last.get(name) };
+      return { name, leases, wait, inLane, done, state, last: last.get(name), told: told.get(name) };
     });
     return { board, queue, jobs, status, agents, leaseById, needs: needs(s, queue, jobs) };
   }
@@ -168,6 +169,16 @@
       if (!a) continue;
       const cur = m.get(a);
       if (!cur || cur.id < e.id) m.set(a, e);
+    }
+    return m;
+  }
+  // The newest overlap warning each agent was told (overlap_warned), from the loaded log.
+  function lastOverlap() {
+    const m = new Map();
+    for (const e of S.events.values()) {
+      if (e.type !== 'overlap_warned' || !e.payload || !e.payload.overlap) continue;
+      const cur = m.get(e.actor);
+      if (!cur || cur.id < e.id) m.set(e.actor, e);
     }
     return m;
   }
@@ -281,6 +292,10 @@
     for (const g of goals) card.append(h('p', 'goal', h('span', 'k', 'Goal'), g));
     for (const l of a.leases) card.append(leaseBlock(l, m));
     if (a.wait) card.append(waitBlock(a.wait));
+    if (a.told) {
+      const o = a.told.payload.overlap;
+      card.append(h('div', 'kv', h('span', 'k', 'Told'), chip('warn', 'overlap'), h('span', '', 'its work and ' + o.other + (o.landed ? "'s landed change" : "'s") + ' do not merge in '), h('span', 'mono', (o.files || []).join(' ')), h('span', 'muted', ago(a.told.created_at) + ' ago, via ' + o.via)));
+    }
     for (const j of a.inLane) {
       card.append(h('div', 'kv', h('span', 'k', 'Lane'), h('span', 'mono', j.id), stateChip(j.state), h('span', 'muted', 'for ' + ago(j.times.submitted))));
     }
@@ -435,6 +450,7 @@
   function evClass(type) {
     if (type === 'job_landed' || type === 'lease_granted') return 'good';
     if (type === 'job_rejected' || type === 'lease_denied' || type === 'lease_evicted' || type === 'agent_revoked') return 'bad';
+    if (type === 'overlap_warned' || type === 'edit_warned') return 'warn';
     if (type.startsWith('job_')) return 'job';
     if (type.startsWith('lease_') || type.startsWith('wait_')) return 'lease';
     return '';
@@ -459,6 +475,10 @@
       case 'job_landed': return [p.job, ' landed', p.digest ? ' as ' + short(p.digest.sha) : ''];
       case 'job_rejected': return [p.job, ' ', p.rejection ? p.rejection.reason : ''];
       case 'edit_warned': return [p.warned ? 'outside its lease: ' + ((p.warned.paths || []).join(' ')) : 'outside its lease'];
+      case 'overlap_warned': {
+        const o = p.overlap || {};
+        return ['told its work and ', o.other || '?', o.landed ? "'s landed change (" + (o.job || '') + ')' : (o.job ? "'s (" + o.job + ' in the lane)' : "'s"), ' do not merge in ', (o.files || []).join(' '), ' (via ', o.via || '?', ')'];
+      }
       default: return [p.job || p.lease_id || ''];
     }
   }
