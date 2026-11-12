@@ -210,6 +210,19 @@ Fast-forward
 $ fleet uninstall --repo $DEMO/rich
 removed /home/dev/fleet/.work/demo/rich/.fleet, the fleet remote and the exclude line; /home/dev/fleet/.work/demo/rich is a normal repository
 $ git -C $DEMO/rich status --short --branch; git -C $DEMO/rich remote; git -C $DEMO/rich log --oneline -3
+### See your fleet: `fleet console`
+
+    fleet console            # http://127.0.0.1:7474/
+    fleet console --open     # and open the browser
+
+A live, read-only console for one fleet, served from the fleet binary itself: no install, nothing fetched from the network. It shows each agent's goal and files, who else is in the same files, the landing lane with every verdict and the reason for any rejection, the event log as a filterable timeline, and what waits for you, with the exact command to run. It never runs a command for you.
+
+It listens on 127.0.0.1 only and refuses requests from other sites. On a remote box, forward the port: `ssh -L 7474:127.0.0.1:7474 host`. Everything an agent wrote is shown as text, never as markup.
+
+    fleet console --replay path/to/run    # serve a recorded fleet from its event log
+
+Replay rebuilds the fleet from its event log with fleetd's own code, and a slider moves it to any moment in the run ([proof](docs/proof/console/README.md)).
+
 ## trunk
 origin
 7a506476 (HEAD -> trunk) Add TTY_INTERACTIVE env var to override interactive-mode detection

@@ -1,0 +1,59 @@
+
+== 0. build fleet and fleetd from this tree; a small repo; fleet init; the local verifier
+   ok: fleetd up on /tmp/fleet-console-proof-1000.sock; agents a, b, c registered, each with its own workspace
+
+== 1. scripted agents: shared leases on calc.py, two landings, two rejections, a parked job, a paused lane
+   ok: a holds L1 and b holds L2 on calc.py at once (shared)
+   ok: both land: J1 (a), J2 (b, rebased onto J1)
+fleet: J3 rejected
+   ok: J3 (c) rejected rebase_conflict, naming calc.py and the landing that touched it (J2 by b)
+fleet: J4 rejected
+   ok: J4 (c) rejected verification_failed, naming tests/test_calc.py::TestCalc::test_add
+fleet: J5 is waiting for a human: fleet land approve|reject J5
+   ok: J5 (a) parked needs_human under L5 while b holds L6 on the same file; lane paused
+
+== 2. fleet console: every view's data equals what the CLI prints
+   | fleet console for /home/dev/fleet/.work/proof-console/repo
+   |   http://127.0.0.1:40221/
+   |   read-only; Ctrl-C stops it
+   ok: board: the console's data equals `fleet board --json`
+   ok: status: the console's data equals `fleet status --json`
+   ok: queue: the console's data equals `fleet queue status --json`
+   ok: land: the console's data equals `fleet land status --json`
+   ok: timeline: 56 events, the same rows as `fleet events --json`
+   ok: agents and files views: L5 (a) and L6 (b) overlap on calc.py, listed first as contended
+   ok: lane view: J1, J2 landed; J3 rejected naming calc.py and J2 (b, add mul to calc); J4 rejected naming tests/test_calc.py::TestCalc::test_add; Needs you: J5 parked, lane paused
+   ok: the page and its three assets load
+
+== 3. read-only and same-origin only: nothing reaches fleetd's write routes
+   ok: POST, PUT, DELETE, PATCH on the console, fleetd's write paths included: 405
+   ok: GET of anything outside the console's own paths (fleetd's route names included): 404
+   ok: foreign Origin, null Origin, foreign Host, cross-site fetch: 403 with no data; the console's own origin and a forwarded port: 200
+   ok: fleetd's log stayed at event 56: no refused request reached it; J5 still parked, lane still paused
+
+== 4. agent text stays data; no secret leaves
+   ok: the hostile goal is \u003cimg... in the snapshot and the events, and decodes to exactly what agent a wrote
+   ok: strict CSP and nosniff on every reply; index.html static; app.js builds DOM from text nodes only (no innerHTML, eval)
+   ok: no agent token and no human token in the snapshot, the events, the page, the script or the console's output
+
+== 4b. fleetd stops and comes back: the console says so, then recovers by itself
+   ok: fleetd stopped: the console answers 200 with up false: fleetd is not running: nothing answers on /tmp/fleet-console-proof-1000.sock. Start it with `fleetd --dir <repo>/.fleet`.
+   ok: fleetd restarted: the same console reads it again, five jobs and the paused lane as before (replayed from the log)
+
+== 5. a non-loopback address needs --allow-remote
+   | fleet: --addr 0.0.0.0:0 is reachable from other machines, and the console shows every agent's goals and files with no login of its own; keep it on 127.0.0.1 (reach it over `ssh -L 7474:127.0.0.1:7474`), or pass --allow-remote if this network is yours
+   ok: --addr 0.0.0.0:0 refused, saying why
+
+== 6. --replay of the recorded agno S3-r2 run
+   | fleet console for replay of /mnt/bench/fleet-bench/m010b/agno/S3-r2
+   |   http://127.0.0.1:41103/
+   |   read-only; Ctrl-C stops it
+   ok: replayed to the end: 190 events; its 8 jobs equal the run's fleet-jobs.json field for field
+   ok: its timeline is the run's fleet-events.json, all 190 rows
+   ok: scrubbed to event 60: lease mode exclusive (that run's config), agent-3 waits on agent-1's frozen lease over agent.py, 60 events
+   ok: the replay console is GET-only
+
+== 7. no new dependency
+   ok: go.mod and go.sum unchanged (27 third-party modules)
+
+all assertions passed: 29

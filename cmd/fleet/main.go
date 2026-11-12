@@ -66,6 +66,8 @@ const usage = `usage: fleet <command> [flags]
   gc [--apply] [--keep N] [--deps-age D]  landing refs, baselines and dependency caches nothing in the lane uses (a human; dry run by default)
   baseline status                         tests trunk's baseline keeps as required although trunk fails them (a human)
   baseline accept TEST... | --all --reason R   stop requiring them: trunk changed on purpose (a human; recorded in the log)
+  console [--addr A] [--open] [--replay DIR] [--allow-remote]   a read-only web console of this fleet on 127.0.0.1:7474
+                                          (a human); --replay serves a recorded run's event log, scrubbable to any event
   health                                  liveness, last event id, lane and drain state (no token needed)
   export BRANCH [--remote R] [--force]    push trunk's main to refs/heads/BRANCH on your remote for a pull request (a human, on the host;
                                           never the remote's default branch: pushing to GitHub's main stays your decision, --force-default)
@@ -163,6 +165,8 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		err = c.baselineAccept(rest)
 	case "health":
 		err = c.health(rest)
+	case "console":
+		err = c.consoleCmd(rest)
 	case "workspace", "sync":
 		err = c.workspaceCmd(cmd, rest)
 	case "help", "-h", "--help":
