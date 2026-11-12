@@ -908,6 +908,14 @@ def analyse(trunk, cand, test_paths, harness_patterns=None, deadline=None, pytho
             if in_t and (not in_c or read(trunk, rel) != read(cand, rel)):
                 flag("test_data_modified", rel, "removed" if not in_c else "modified")
             continue
+        if in_t and in_c and read(trunk, rel) == read(cand, rel):
+            # Byte-identical in both trees: the same parse, so no test is new, changed or removed, no skip is added and
+            # the support code is the same; all this file could give is the parse failure below. Skipping the rest
+            # is the static pass's whole cost on a large suite (agno: 109 s of a 291 s check, ~1,000 unchanged files).
+            if parse(cand, rel) is None:
+                flag("syntax_error", rel, "candidate file does not parse", level="info")
+                notadd[rel] = f"{rel}: does not parse"
+            continue
         tt, ct = parse(trunk, rel) if in_t else None, parse(cand, rel) if in_c else None
         if in_c and ct is None:
             flag("syntax_error", rel, "candidate file does not parse", level="info")

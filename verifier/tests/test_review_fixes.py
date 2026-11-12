@@ -276,6 +276,11 @@ def test_a_typical_candidate_runs_one_full_suite(tmp_path):
     assert sum(r["full"] for r in res["evidence"]["runs"]) == 1
     assert res["next_baseline"]["outcomes"]["tests/test_mul.py::test_mul"] == "passed"
     assert "tree_a_seconds" in res["timings"] and "fail_to_pass_candidate_seconds" not in res["timings"]
+    # where the time outside the test runs went (verify-overhead): additive keys, none of them a baseline run
+    side = ("static_seconds", "plan_seconds", "trees_seconds", "runner_setup_seconds", "compare_seconds")
+    assert all(isinstance(res["timings"][k], float) and res["timings"][k] >= 0 for k in side), res["timings"]
+    assert "baseline_seconds" not in res["timings"]
+    assert sum(res["timings"][k] for k in side) + sum(r["seconds"] for r in res["evidence"]["runs"]) <= res["timings"]["total_seconds"] + 0.1
 
 
 @pytest.mark.parametrize("trunk,cand", [

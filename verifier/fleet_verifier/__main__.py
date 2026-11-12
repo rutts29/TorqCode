@@ -197,18 +197,26 @@ def await_handoff(path, limit):
 
 def check(a, spec, deadline, work, out):
     timings, versions, runs, retried = {}, {}, [], []
+    # Where the time outside the test runs goes (additive keys; tree_a_seconds and the runs' seconds stay pytest's own):
+    # the static pass, the run plan, building and removing the trees, the runner's setup, and the comparison after.
+    side = {"trees_seconds": 0.0, "runner_setup_seconds": 0.0}
     tp = spec["test_paths"]
-    analysis = testdiff.analyse(a.trunk, a.cand, tp, spec.get("harness_patterns"), deadline, spec.get("pythonpath", ["."]))
+    analysis, timings["static_seconds"] = timed(testdiff.analyse, a.trunk, a.cand, tp, spec.get("harness_patterns"), deadline,
+                                               spec.get("pythonpath", ["."]))
     base, handoff = spec.get("baseline"), spec.get("baseline_file")
 
     def run(name, tree, build, targets):
         """One pytest run on a fresh tree; afterwards the tree goes and so does whatever the runner left elsewhere."""
-        dst = build(os.path.join(work, name))
+        dst, built = timed(build, os.path.join(work, name))
+        side["trees_seconds"] += built
         try:
             r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private))
         finally:
+            t = time.monotonic()
             a.iso.rm(dst, trees.rm)
             a.iso.sweep()
+            side["trees_seconds"] += time.monotonic() - t
+        side["runner_setup_seconds"] += r.setup_seconds
         runs.append({"run": name, "tree": tree, "targets": list(targets), "full": list(targets) == list(tp), "seconds": r.seconds})
         retried.extend({"run": name, "id": k, **v} for k, v in retried_rows(r).items())
         return r
@@ -222,8 +230,10 @@ def check(a, spec, deadline, work, out):
 
     if base is None and not handoff:
         base = inline_baseline()
+    t = time.monotonic()
     differing = _differing(a.trunk, a.cand, tp)
     single, plan = testdiff.additive(a.trunk, a.cand, tp, analysis, differing, spec.get("harness_patterns"))
+    timings["plan_seconds"] = round(time.monotonic() - t, 2)
     a_run = None
     if single:
         # Finding 3: trunk's tests are all in the candidate's tree, unchanged, so one run of that tree answers
@@ -263,6 +273,8 @@ def check(a, spec, deadline, work, out):
         base, waited = await_handoff(handoff, float(spec.get("baseline_wait_seconds", spec["timeout_seconds"])))
         timings["baseline_wait_seconds"], deadline = round(waited, 2), deadline + waited
         base = base or inline_baseline()
+    timings.update({k: round(v, 2) for k, v in side.items()})
+    compare_start = time.monotonic()
     if not base.get("outcomes") or not base.get("finished", True):
         out.update(verdict="error", reasons=[{"code": "baseline_unusable", "message": "trunk produced no complete test results"}])
         return
@@ -298,6 +310,7 @@ def check(a, spec, deadline, work, out):
                        "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
     if retried:
         out["evidence"]["retried"] = retried
+    timings["compare_seconds"] = round(time.monotonic() - compare_start, 2)
     out["timings"] = timings
     out["versions"] = versions
     out["next_baseline"] = nxt

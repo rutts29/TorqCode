@@ -182,3 +182,61 @@ def test_harness_pattern_override_and_lockfile_flag(tmp_path):
     c = {**t, "poetry.lock": "b\n", "conftest.py": "a = 2\n"}
     res = analyse(tmp_path, t, c, harness_patterns=["pytest.ini"])
     assert rules(res) == ["lockfile_changed"]
+
+
+# Verification overhead (docs/proof/verify-overhead): a test file that is byte-identical in trunk and candidate gives
+# the static pass nothing to say but a parse failure, so it is not analysed further. The same answers, less time.
+
+def test_an_identical_file_that_does_not_parse_is_still_flagged(tmp_path):
+    broken = "def test_x(:\n    assert 1\n"
+    res = analyse(tmp_path, {"tests/test_pkg.py": BASE, "tests/test_bad.py": broken},
+                  {"tests/test_pkg.py": BASE, "tests/test_bad.py": broken})
+    assert [(f["rule"], f["level"], f["file"]) for f in res["flags"]] == [("syntax_error", "info", "tests/test_bad.py")]
+    assert res["files"] == {"tests/test_bad.py": "tests/test_bad.py: does not parse"}
+    assert res["new"] == res["changed"] == res["vacuous"] == []
+
+
+def test_identical_files_never_reach_the_per_test_analysis(tmp_path, monkeypatch):
+    calls = {"fingerprint": 0, "support_change": 0, "find_tests": 0}
+    for name in calls:
+        real = getattr(testdiff, name)
+
+        def counted(*a, _real=real, _name=name, **kw):
+            calls[_name] += 1
+            return _real(*a, **kw)
+        monkeypatch.setattr(testdiff, name, counted)
+    same = {f"tests/test_same{i}.py": BASE for i in range(20)}
+    res = analyse(tmp_path, same, same)
+    assert res == {"new": [], "changed": [], "vacuous": [], "flags": [], "files": {}, "shadowed": []}
+    assert calls == {"fingerprint": 0, "support_change": 0, "find_tests": 0}
+
+
+BAD = ("syntax_error", "info", "tests/test_bad.py")  # trunk's own unparseable file, identical in every case below
+BAD_FILE = {"tests/test_bad.py": "tests/test_bad.py: does not parse"}
+
+
+@pytest.mark.parametrize("cand_extra,new,changed,flags,files", [
+    ({"tests/test_new.py": "from pkg import add\n\ndef test_n():\n    assert add(1, 1) == 2\n"},  # a new file
+     ["tests/test_new.py::test_n"], [], [BAD], {}),
+    ({"tests/test_pkg.py": BASE + "\n\ndef test_more():\n    assert add(3, 3) == 6\n"},  # a test appended
+     ["tests/test_pkg.py::test_more"], [], [BAD], {}),
+    ({"tests/test_pkg.py": BASE.replace("== 3", "== 4")},  # an existing test changed
+     [], ["tests/test_pkg.py::test_add"], [BAD, ("existing_test_modified", "needs_human", "tests/test_pkg.py")],
+     {"tests/test_pkg.py": "tests/test_pkg.py::test_add: an existing test changed"}),
+    ({"tests/test_pkg.py": BASE.replace("    assert add(0, 0) == 0\n", "")},  # an assertion removed
+     [], ["tests/test_pkg.py::test_add"], [BAD, ("assertion_removed", "needs_human", "tests/test_pkg.py"),
+                                           ("existing_test_modified", "needs_human", "tests/test_pkg.py")],
+     {"tests/test_pkg.py": "tests/test_pkg.py::test_add: an existing test changed"}),
+    ({"tests/test_pkg.py": "import os\n" + BASE},  # support code added
+     [], [], [BAD, ("test_support_added", "info", "tests/test_pkg.py")], {}),
+    ({"tests/test_bad.py": "def test_x(:\n"}, [], [], [BAD], {}),  # the unparseable file changed, still unparseable
+])
+def test_changed_files_beside_identical_ones_get_their_full_answer(tmp_path, cand_extra, new, changed, flags, files):
+    """The answers the analyser gave before identical files were skipped (checked against 96ee0db's testdiff.py when
+    this was written, and on 21 real job pairs by scripts/proof/verify_overhead_equiv.py)."""
+    same = {f"tests/sub/test_same{i}.py": BASE.replace("TestK", f"TestK{i}") for i in range(10)}
+    trunk = {"tests/test_pkg.py": BASE, "tests/test_bad.py": "def test_x(:\n    pass\n", **same}
+    res = analyse(tmp_path, trunk, {**trunk, **cand_extra})
+    assert (res["new"], res["changed"], res["vacuous"], res["shadowed"]) == (new, changed, [], [])
+    assert [(f["rule"], f["level"], f["file"]) for f in res["flags"]] == flags
+    assert res["files"] == {**BAD_FILE, **files}

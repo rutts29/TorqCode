@@ -39,6 +39,7 @@ class Run:
     pytest: str = ""
     finished: bool = False  # the plugin saw sessionstart..sessionfinish
     seconds: float = 0.0
+    setup_seconds: float = 0.0  # before pytest started: the tree opened to the runner and, with git_trees, committed
     running: list = field(default_factory=list)  # started, not finished: what a kill leaves behind
     last_started: str = ""
     canary: str = ""  # the canary a forgery was seen on  # the last test the plugin said it started
@@ -319,6 +320,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     and its rootdir), `pytest_config` (replaces the image's pytest.ini), `pytest_args`, and `git_trees`."""
     iso = iso or Isolation(False)
     private = private or scratch_root
+    entered = time.monotonic()
     if iso.active and iso.survivors():
         raise RunnerBroken(Run(broken="a runner process from an earlier run is still alive"))
     scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root)
@@ -432,6 +434,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                                  "stack": "(stopped by the reporter: the plugin's own hard stop did not land)"}))
     run = _parse(lines)
     run.seconds = round(time.monotonic() - start, 2)
+    run.setup_seconds = round(start - entered, 2)
     code = proc.returncode
     if survived:
         run.broken = "a runner process survived the kill"
