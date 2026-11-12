@@ -312,12 +312,17 @@ def check(a, spec, deadline, work, out):
     failed_p2p = {f["id"] for f in p2p["failed"]}
     lost = [{"id": t, "candidate": nxt["outcomes"].get(t, "missing"), "message": on_cand.messages.get(t, "")[:verdict.MSG]}
             for t in lost if t not in failed_p2p]  # a p2p failure is already named as one
+    # the rule behind all of these: the full run of a change that lands holds no failure trunk did not already have
+    patterns = python_files(spec)
+    collects = lambda rel: any(fnmatch.fnmatch(os.path.basename(rel), p) for p in patterns) and not ignored(rel)  # noqa: E731
+    unknown = verdict.failures_not_on_trunk(base, verdict.full_result(single, a_run, on_cand, c_files, collects), a_run, f2p, lost)
     out["verdict"], out["reasons"] = verdict.decide(flags, vacuous, p2p, f2p, declared, a_run.finished, lost,
-                                                    base.get("carried"), analysis["shadowed"])
+                                                    base.get("carried"), analysis["shadowed"], unknown)
     out["flags"] = flags
     out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": vacuous, "declared_checks": declared,
                        "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost,
-                       "test_module_shadowed": analysis["shadowed"], "runs": runs,
+                       "test_module_shadowed": analysis["shadowed"], "failure_not_on_trunk": unknown[:verdict.CAP],
+                       "failure_not_on_trunk_total": len(unknown), "runs": runs,
                        "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
     if retried:
         out["evidence"]["retried"] = retried

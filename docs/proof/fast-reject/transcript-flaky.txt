@@ -1,23 +1,23 @@
-  2026-11-12T14:20:19Z; tree 6c39ffc + uncommitted (16 paths); 4 cores; 4496 MB available; load 5.88 4.12 2.86
+  2026-11-12T19:53:11Z; tree 378cf77 + uncommitted (19 paths); 4 cores; 4637 MB available; load 3.89 3.24 2.77
 
 === a toy project whose candidate source fails once, checked twice as the lane's retry does
 
-=== one check (flaky-attempt-1) with fleet-verifier:fastreject-default (be65062900f7)
-  container exit 0 after 6.4 s (docker run to exit)
-  checker: fleet-verifier: tree A stopped early after 0.6 s: tests/test_a.py::test_add
-  verdict fail; reasons ['pass_to_pass_failed']; runs [('A', 5.64, True)]
-  total 5.73 s; stopped early: {"hits": {"tests/test_a.py::test_add": "failed"}, "after_seconds": 0.6, "seconds": 5.64, "tests_ran": 11, "baseline_passed": 32, "baseline_passed_not_run": 21, "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks and the lost-test comparison"}
+=== one check (flaky-attempt-1) with fleet-verifier:fastreject-default (e9ed002e96e7)
+  container exit 0 after 6.8 s (docker run to exit)
+  checker: fleet-verifier: tree A stopped early after 0.64 s: tests/test_a.py::test_add
+  verdict fail; reasons ['pass_to_pass_failed']; runs [('A', 5.73, True)]
+  total 5.84 s; stopped early: {"hits": {"tests/test_a.py::test_add": "failed"}, "after_seconds": 0.64, "seconds": 5.73, "tests_ran": 11, "baseline_passed": 32, "baseline_passed_not_run": 21, "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks and the lost-test comparison"}
   ok: result kept as docs/proof/fast-reject/flaky-attempt-1.json (next_baseline reduced to its size)
 
-=== one check (flaky-attempt-2) with fleet-verifier:fastreject-default (be65062900f7)
-  container exit 0 after 16.3 s (docker run to exit)
-  verdict pass; reasons []; runs [('A', 15.58, False)]
-  total 15.66 s; stopped early: null
+=== one check (flaky-attempt-2) with fleet-verifier:fastreject-default (e9ed002e96e7)
+  container exit 0 after 16.4 s (docker run to exit)
+  verdict pass; reasons []; runs [('A', 15.64, False)]
+  total 15.76 s; stopped early: null
   ok: result kept as docs/proof/fast-reject/flaky-attempt-2.json (next_baseline reduced to its size)
-  attempt 1: fail, ['pass_to_pass_failed'] naming ['tests/test_a.py::test_add'], stopped 0.6 s in, no next baseline; total 5.73 s
+  attempt 1: fail, ['pass_to_pass_failed'] naming ['tests/test_a.py::test_add'], stopped 0.64 s in, no next baseline; total 5.84 s
   the lane retries it: pass_to_pass_failed is not a static code (internal/queue MayBeFlaky; TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried)
-  attempt 2: pass, full run (15.66 s), next baseline complete with 32 outcomes
+  attempt 2: pass, full run (15.76 s), next baseline complete with 32 outcomes
 ok  	github.com/rutts29/fleet/internal/verify	0.005s
-ok  	github.com/rutts29/fleet/internal/queue	0.015s
-ok  	github.com/rutts29/fleet/internal/lander	0.254s
+ok  	github.com/rutts29/fleet/internal/queue	0.010s
+ok  	github.com/rutts29/fleet/internal/lander	0.297s
   ok: a flaky failure that stopped attempt 1 is retried and lands on attempt 2's full run

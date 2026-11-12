@@ -71,9 +71,71 @@ def baseline_losses(base, nxt, gone, changed):
     return removed, lost
 
 
+NOT_OK = ("failed", "error", "incomplete")  # final outcomes that are not a result: xpassed strict is pytest's own "failed"
+
+
+def full_result(single, a_run, on_cand, c_files, collects):
+    """The candidate's whole suite as it ran: (outcomes, messages, collect_errors). One run: tree A is the candidate's
+    own tree. Two runs: tree A (trunk's test files on the candidate's source, which still collects a trunk test's new
+    parameter cases generated from the candidate's files) outside the files tree C re-ran with the candidate's versions,
+    and tree C inside them; also when composed() declines, since a failure in either run is the candidate's. Tree C names
+    its files to pytest, which bypasses python_files: only files the full suite collects (collects(rel)) count, so a
+    helper module's test_* factory is not judged as a test (finding 9)."""
+    if single:
+        return a_run.outcomes, a_run.messages, a_run.collect_errors
+    replaced = set(c_files)
+    keep = lambda d: {k: v for k, v in d.items() if k.split("::")[0] not in replaced}  # noqa: E731
+    mine = lambda d: {k: v for k, v in d.items() if collects(k.split("::")[0])}  # noqa: E731
+    return ({**keep(a_run.outcomes), **mine(on_cand.outcomes)}, {**keep(a_run.messages), **mine(on_cand.messages)},
+            {**keep(a_run.collect_errors), **mine(on_cand.collect_errors)})
+
+
+def failures_not_on_trunk(base, full, a_run, f2p, lost):
+    """Every test that ends failed, errored or unfinished in the candidate's full result, and every collection error,
+    that trunk's baseline does not already record the same way, and that no other rule has named: a new parameter case
+    of an existing test (generated from files the candidate added), a new case appended to a changed test, a test that
+    was skipped on trunk and now runs and fails, a test or file the static pass did not see as new. The rule is that
+    the full run of a change that lands holds no failure trunk did not already have; this is its residue after
+    pass_to_pass, trunk_regression, passing_test_lost and new_test_fails_on_candidate."""
+    outcomes, messages, errors = full
+    was = base.get("outcomes") or {}
+    # what pass_to_pass names, in full (its evidence list is cut at CAP), then the lost and the new tests
+    named = {nid for nid, w in was.items() if w in PASS and a_run.outcomes.get(nid) not in PASS} | {t["id"] for t in lost}
+    for r in f2p:
+        if r["status"] == "new" and not r["passes_on_candidate"]:
+            named |= set(r["candidate"]) | {r["test"]}
+    rows = [{"id": nid, "baseline": was.get(nid, "absent"), "candidate": o, "message": messages.get(nid, "")[:MSG]}
+            for nid, o in sorted(outcomes.items()) if o in NOT_OK and was.get(nid) not in NOT_OK and nid not in named]
+    old_errors, ids = base.get("collect_errors") or {}, named | {r["id"] for r in rows}
+    for k, msg in sorted(errors.items()):
+        covered = bool(ids) if k == "" else any(i == k or i.startswith(k + "::") or i.startswith(k.rstrip("/") + "/") for i in ids)
+        if k not in old_errors and not covered:
+            rows.append({"id": k or "(session)", "baseline": "collected", "candidate": "collection error", "message": msg[:MSG]})
+    return rows
+
+
 def passes_on_trunk(f2p):
     """New tests that already pass on trunk: regression guards. Reported always; they reject only when they are all there is."""
     return [r["test"] for r in f2p if r["status"] == "new" and not r["fails_on_trunk"]]
+
+
+def not_on_trunk_reason(rows):
+    """failure_not_on_trunk, its message saying which kind each named test is, so the agent knows where to look."""
+    absent = sum(r["baseline"] == "absent" for r in rows)
+    errors = sum(r["candidate"] == "collection error" for r in rows)
+    other = len(rows) - absent - errors
+    parts = []
+    if absent:
+        parts.append(f"{absent} test(s) did not exist on trunk and fail with your change: a new case of an existing test, usually "
+                     "generated from the files or data you added (a parametrisation over a directory or a registry), or a new "
+                     "case you appended to a test")
+    if other:
+        seen = sorted({r["baseline"] for r in rows if r["baseline"] not in ("absent", "collected")})
+        parts.append(f"{other} test(s) that trunk records as {' or '.join(seen)} fail with your change")
+    if errors:
+        parts.append(f"{errors} file(s) fail to collect with your change and collected on trunk")
+    return {"code": "failure_not_on_trunk", "tests": [r["id"] for r in rows][:CAP],
+            "message": "; ".join(parts) + ". Nothing lands with a failure trunk did not already have: make them pass"}
 
 
 def declared(checks, baseline, a_run, f2p):
@@ -95,11 +157,11 @@ def declared(checks, baseline, a_run, f2p):
     return out
 
 
-def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried=None, shadowed=()):
+def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried=None, shadowed=(), not_on_trunk=()):
     """Return (verdict, reasons). carried: tests trunk's baseline keeps as required although they fail on trunk itself
     (fleetd would not store a baseline without them, review A, F6); failing one of those is trunk_regression, not the
     candidate's pass_to_pass_failed. shadowed: modules the candidate adds where a test directory's own module is
-    looked up (testdiff.shadowed)."""
+    looked up (testdiff.shadowed). not_on_trunk: failures_not_on_trunk."""
     fail, human, carried = [], [], carried or {}
     if shadowed:
         fail.append({"code": "test_module_shadowed", "tests": [f"{s['file']} ({s['dir']}/{s['module']})" for s in shadowed][:CAP],
@@ -138,6 +200,8 @@ def decide(flags, vacuous, p2p, f2p, declared_rows, a_finished, lost=(), carried
         idle = sorted({o for r in f2p if r["test"] in bad_new for o in (r.get("candidate") or {}).values() if o in ("skipped", "xfailed")})
         note = f" ({' and '.join(idle)} here: a new test has to run and pass in this environment, so drop the skip or xfail condition or leave the test out)" if idle else ""
         fail.append({"code": "new_test_fails_on_candidate", "message": "new test does not pass on the candidate" + note, "tests": bad_new})
+    if not_on_trunk:
+        fail.append(not_on_trunk_reason(not_on_trunk))
     if vacuous:
         fail.append({"code": "vacuous_test", "message": "new test only checks existence or asserts nothing",
                      "tests": [f"{v['file']}:{v['line']} {v['test']} ({v['rule']})" for v in vacuous]})

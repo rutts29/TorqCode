@@ -103,3 +103,28 @@ func TestAStoppedCheckForAVacuousTestIsNotRetried(t *testing.T) {
 		}
 	}
 }
+
+// A failure the checker found outside pass-to-pass and fail-to-pass (failure_not_on_trunk: a new parameter case of an
+// unchanged test, generated from a file the candidate added; cs-pyd J4, 2026-11-12) names its test with its message,
+// and the lane retries it once like any failed test: a test failure is what the retry is for, so the code is not static.
+func TestFailureNotOnTrunkNamesTheTestAndIsRetried(t *testing.T) {
+	id := "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/approval_reviewer]"
+	raw := `{"verdict":"fail","reasons":[{"code":"failure_not_on_trunk","message":"1 test(s) did not exist on trunk and fail with your change",` +
+		`"tests":["` + id + `"]}],"evidence":{"pass_to_pass":{"failed":[]},"fail_to_pass":[],` +
+		`"failure_not_on_trunk":[{"id":"` + id + `","baseline":"absent","candidate":"failed","message":"AssertionError: README does not link its source"}]}}`
+	var r result
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	v := r.summary()
+	if len(v.Failing) != 1 || v.Failing[0].ID != id || v.Failing[0].Message != "AssertionError: README does not link its source" {
+		t.Fatalf("failing %+v", v.Failing)
+	}
+	if !queue.MayBeFlaky(v) {
+		t.Fatalf("a failed test keeps the lane's one retry: codes %v", v.Codes)
+	}
+	// beside a static reason it is not retried (one static reason fails the rerun whatever the others do)
+	if queue.MayBeFlaky(queue.Verdict{Verdict: queue.VerdictFail, Codes: []string{"failure_not_on_trunk", "vacuous_test"}}) {
+		t.Fatal("a static reason beside it must stop the retry")
+	}
+}

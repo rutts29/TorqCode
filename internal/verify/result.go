@@ -38,6 +38,10 @@ type result struct {
 			ID      string `json:"id"`
 			Message string `json:"message"`
 		} `json:"baseline_lost"`
+		FailureNotOnTrunk []struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		} `json:"failure_not_on_trunk"`
 	} `json:"evidence"`
 }
 
@@ -49,6 +53,9 @@ func (r result) summary() queue.Verdict {
 		msgs[f.ID] = f.Message
 	}
 	for _, f := range r.Evidence.BaselineLost {
+		msgs[f.ID] = f.Message
+	}
+	for _, f := range r.Evidence.FailureNotOnTrunk {
 		msgs[f.ID] = f.Message
 	}
 	for _, f := range r.Evidence.FailToPass {
@@ -85,8 +92,9 @@ func failLevel(code string) bool {
 	case "pass_to_pass_failed", "new_test_passes_on_trunk", "new_test_fails_on_candidate", "vacuous_test",
 		"declared_check_unsatisfied", "candidate_run_crashed",
 		"passing_test_lost", "trunk_regression", // review A, F6: a test leaving the baseline, a test trunk itself fails
-		"runner_died", // an error too (the runner died, or wrote what the plugin never writes): it names the test it was in
-		"timeout":     // an error, not a failure, but its tests are the ones that were running: what the agent must look at
+		"failure_not_on_trunk", // a failure in the candidate's full run that trunk did not have and no rule above named (cs-pyd J4)
+		"runner_died",          // an error too (the runner died, or wrote what the plugin never writes): it names the test it was in
+		"timeout":              // an error, not a failure, but its tests are the ones that were running: what the agent must look at
 		return true
 	}
 	return false
