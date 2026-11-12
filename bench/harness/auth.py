@@ -38,8 +38,9 @@ CLOUD_ENV = Path(os.environ.get("FLEET_CLOUD_ENV", str(Path.home() / ".config" /
 ENV_FILE_KEY = "FLEET_CLAUDE_OAUTH_TOKEN"
 OAUTH_PREFIX = "sk-ant-oat"   # an OAuth token (a login's access token, or setup-token's); an API key is sk-ant-api...
 # report.SECRET_PATTERN: the shape the run's secret scan finds a token by. A token the scan could not see is refused.
-SCAN_SHAPE = re.compile(r"sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{20,}")
-SOURCES = ("host", "env-file")
+SCAN_SHAPE = re.compile(r"sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]{20,}")
+SOURCES = ("host", "env-file", "api-key")
+API_KEY_VAR = "FLEET_REMOTE_CLAUDE_TOKEN"  # an API key, billed per token
 
 # Each invocation's need from the host token (driver.Runner.invoke): its active budget, as much time again blocked in
 # fleet calls (the factor the run-level check used for S3), and this margin. The safety stop is then brought inside the
@@ -82,7 +83,7 @@ def _host_token() -> Token:
     return Token(value, expires_ms / 1000, "host")
 
 
-def _env_file_token() -> Token:
+def _env_file_token(key: str = ENV_FILE_KEY, oauth_only: bool = True, source: str = "env-file") -> Token:
     """FLEET_CLAUDE_OAUTH_TOKEN from cloud.env. Refused, naming only the problem, when the file is readable by others, the
     key is missing, or the value is not shaped like an OAuth token. The value is never printed."""
     try:
@@ -94,19 +95,19 @@ def _env_file_token() -> Token:
         raise TokenRefused(f"{CLOUD_ENV} is readable by others (mode {stat.S_IMODE(mode):o}); chmod 600 it first")
     value = None
     for line in text.splitlines():
-        key, sep, rest = line.strip().removeprefix("export ").partition("=")
-        if sep and key.strip() == ENV_FILE_KEY:
+        k, sep, rest = line.strip().removeprefix("export ").partition("=")
+        if sep and k.strip() == key:
             value = rest.strip().strip("'\"")
     if not value:
-        raise TokenRefused(f"{ENV_FILE_KEY} is not in {CLOUD_ENV}: run `claude setup-token` once on the host and add its output "
-                           f"there as {ENV_FILE_KEY}=<token>")
-    if not value.startswith(OAUTH_PREFIX):
+        raise TokenRefused(f"{key} is not in {CLOUD_ENV}: run `claude setup-token` once on the host and add its output "
+                           f"there as {key}=<token>")
+    if oauth_only and not value.startswith(OAUTH_PREFIX):
         kind = "an API key, which bills API credits, not the account" if value.startswith("sk-ant-api") else "not an OAuth token"
-        raise TokenRefused(f"{ENV_FILE_KEY} in {CLOUD_ENV} is {kind}; put the output of `claude setup-token` there")
+        raise TokenRefused(f"{key} in {CLOUD_ENV} is {kind}; put the output of `claude setup-token` there")
     if not SCAN_SHAPE.fullmatch(value):
-        raise TokenRefused(f"{ENV_FILE_KEY} in {CLOUD_ENV} does not have the shape the run's secret scan looks for "
+        raise TokenRefused(f"{key} in {CLOUD_ENV} does not have the shape the run's secret scan looks for "
                            "(report.SECRET_PATTERN); a leak of it would go unseen, so it is not used")
-    return Token(value, math.inf, "env-file")
+    return Token(value, math.inf, source)
 
 
 def current(source: str = "host") -> Token:
@@ -115,6 +116,8 @@ def current(source: str = "host") -> Token:
         return _host_token()
     if source == "env-file":
         return _env_file_token()
+    if source == "api-key":  # development runs on an API key: same pipe, no expiry the harness can read
+        return _env_file_token(API_KEY_VAR, oauth_only=False, source="api-key")
     raise TokenRefused(f"unknown token source {source!r}; want one of {SOURCES}")
 
 

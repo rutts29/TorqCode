@@ -19,7 +19,7 @@ from stream import TOKEN_CLASSES, add_tokens, sub_tokens, tokens_total, zero_tok
 
 # The shape of a real key or login token, sk-ant-oat01-... A repo's docs and an agent's test fixtures may hold
 # placeholders like sk-ant-... or sk-ant-test, and those are not secrets (langchain's trunk has one).
-SECRET_PATTERN = r"sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{20,}"
+SECRET_PATTERN = r"sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]{20,}"
 SECRET = re.compile(SECRET_PATTERN.encode())
 
 

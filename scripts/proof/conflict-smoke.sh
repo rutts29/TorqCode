@@ -45,6 +45,7 @@ OUT=${2:-/mnt/bench/fleet-bench/cs$([ "${FAKE:-0}" = 1 ] && echo f || true)-$SHO
 
 ARGS=(--workload "bench/workloads/$SET" --setup S3 --tasks "$A,$B" --agents 2 --test-slots 1 --order fixed
       --lease-mode shared --forced-conflict "$FILE" --out "$OUT")
+[ -z "${TOKEN_SOURCE:-}" ] || ARGS+=(--token-source "$TOKEN_SOURCE")  # host (default), env-file, api-key: bench/harness/auth.py
 if [ "${FAKE:-0}" = 1 ]; then
   ARGS+=(--fake-agent --fake-plan "{\"$A\": \"conflict\", \"$B\": \"conflict\"}")
   echo "== conflict smoke on $SET, FAKE agents (zero tokens): $A x $B on $FILE"
