@@ -1,0 +1,59 @@
+== hs-agno: fake agents, S3, agno 8 tasks, 4 agents, 1 test slot, order fixed, lease_mode shared (fleet init's default)
+command: tools/capped.sh -m 3G uv run bench/harness/run.py --workload bench/workloads/agno --setup S3 --fake-agent --tasks all --agents 4 --test-slots 1 --order fixed --fake-plan '{"output-parse-error": "conflict", "refresh-tools": "conflict"}' --out /mnt/bench/fleet-bench/hs-agno
+(conflict kind: both tasks put a comment line at line 1 of libs/agno/agno/agent/_run.py, the workload's first hub file; the second to land must resolve it)
+run.py exit 0; harness code as in this diff except a later docstring edit to fake_agent.py and the round-closing rule of conflicts.py (re-read below with the final code)
+
+$ python3 bench/harness/analysis/run_gate.py /mnt/bench/fleet-bench/hs-agno
+/mnt/bench/fleet-bench/hs-agno: setup S3, lease_mode shared, fake_agent True, complete True
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (8 of 8 landed diffs read)
+  round: refresh-tools rejection (in_session) job=J6 resubmitted=True landed=True calls={'workspace_sync': 2, 'land_submit': 1} tokens=8 $0.0000 1.1s [the stream's per-message usage: input classes exact, output a lower bound]
+  PASS      no blocked lease_acquire or lease_extend call longer than the configured lease_wait: longest 0.0 s against 60.0 s (+10 s clock tolerance); 0 s blocked in all, 0 calls
+  PASS      no blocked lease_wait call longer than the configured ticket_wait: longest 0.0 s against 600.0 s (+10 s clock tolerance); 0 s blocked in all, 0 calls
+  PASS      zero sessions timed out after a lease wait: 0 (0 of them blocked on a lease call at the kill; 0 sessions timed out in all; tasks -)
+  PASS      zero rejections naming nothing: 0 of 1 (a test named 0, the conflicting landings named 1, files only 0)
+  PASS      full-suite runs per verification attempt <= 1.1: 1.125 (limit 1.225 with the one first baseline; 9 runs over 8 attempts; 1 baselines; 8 landings, 1.0 attempts per landing)
+  FAIL      protocol turns per task <= 4: mean 6.62 MCP calls over 8 tasks (max 10); by tool {'board_intents': 8, 'land_submit': 9, 'land_wait': 10, 'lease_acquire': 8, 'trunk_digest': 8, 'workspace_sync': 10}; of them in conflict rounds {'land_submit': 1, 'workspace_sync': 2}
+  PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+  PASS      no task ends on an unresolved conflict: 0
+  INFO      conflict rounds (reported, not judged): 1 conflict rejections, 0 found at workspace_sync first; 1 rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min (the stream's per-message usage: input classes exact, output a lower bound)
+  PASS      zero broken-trunk events: 0
+  PASS      zero regressions on final trunk (the guarantees hold): 0
+  PASS      nothing landed outside a lease: 42 of 42 changed files inside a lease; 0 out-of-lease attempts refused at the fence
+(exit 1: the one FAIL is protocol turns; the fake's script calls board_intents, trunk_digest and land_wait every time)
+
+== refresh-tools (agent-4): every fleet tool result in its session, in order
+  board_intents {}
+  trunk_digest {}
+  lease_acquire {}
+  workspace_sync {'status': 'up-to-date'}
+  land_submit {'job': 'J6', 'state': 'submitted'}
+  land_wait {'conflicts': [{'agent_written': True, 'path': 'libs/agno/agno/agent/_run.py', 'sha': '665c9641b088', 'job': 'J5', 'agent': 'agent-1', 'goal': {'agent_written': True, 'text': 'background-summary: fake work'}}, {'agent_written': True, 'path': 'libs/agno/agno/agent/_run.py', 'sha': 'a2d3d39978ce', 'job': 'J3', 'agent': 'agent-2', 'goal': {'agent_written': True, 'text': 'output-parse-error: fake work'}}], 'job': 'J6', 'reason': 'rebase_conflict', 'state': 'rejected'}
+  workspace_sync {'conflicts': ['libs/agno/agno/agent/_run.py'], 'status': 'conflict'}
+  workspace_sync {'status': 'rebased'}
+  land_submit {'job': 'J9', 'state': 'submitted'}
+  land_wait {'job': 'J9', 'state': 'landed'}
+
+== summary.md, run lines
+- Workload: agno at f9272ec2dfd7; suite: uv run --no-sync pytest tests/unit; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 4
+- Hidden tests: 8/8 tasks pass (100%); landed: 8/8
+- Wall-clock: 1611.5 s until every agent stopped; 1611.4 s to the last landing (protocol §3); reported throttle waits 1.0 s; load 1.02 at start, 2.35 at end
+- CPU-seconds: agents 12.9, landing suites 2791.1 (8 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 800, cache write 1.6k, cache read 8.0k, output 400, total 10.8k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.08; difference $-0.0800 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 16, 'mcp__fleet__workspace_sync': 10, 'mcp__fleet__land_wait': 10, 'Bash': 9, 'mcp__fleet__land_submit': 9, 'mcp__fleet__board_intents': 8, 'mcp__fleet__trunk_digest': 8, 'mcp__fleet__lease_acquire': 8, 'Edit': 8}; exploration before the first edit: 80 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 1; red suites at landing: 0; rejections: {'rebase_conflict': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 18 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 42, 'inside_lease': 42, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'rebase_conflict': 1}; 8 verification attempts, 0 flaky passes; on average 400.9 s in the queue, 200.1 s verifying
+- Fleet early warnings: none; cleared 0; out-of-lease rejections at the fence: 0
+- Fleet hook: 44 calls, 44 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 8, 'trunk_digest': 8, 'lease_acquire': 8, 'workspace_sync': 10, 'land_submit': 9, 'land_wait': 10}; board and digest returned 17161 bytes in all
+- Fleet lane: 0 landings verified behind the head; 0 invalidated verifications (0 s); baselines handed off 0, cached 7, computed 1; full suites per verification 1.125; at most 1 verifications at once {'0': 19.507, '1': 1582.842}
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 0.0 s (configured wait 60.0 s), 0 s blocked in lease calls, 5343.01 s blocked in landing calls (longest 900.1 s); ticket queue, informational: longest 0.0 s, 0 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 1; naming a test 0, naming the conflicting landings 1, naming files only 0, naming nothing 0; verification attempts per landing 1.0, full-suite runs per attempt 1.125, per landing 1.125 (9 runs, 1 of them baselines); protocol turns per task 6.62 (max 10); conflicts 1, broken-trunk events 0, regressions 0
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (8 of 8 landed diffs read)

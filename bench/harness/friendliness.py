@@ -24,6 +24,9 @@ is capped at its configured wait, and is what the gate's "no blocked call longer
 *ticket queue* is fleet's own record, from `wait_started` to `wait_ended`: with tickets an agent is queued for minutes
 while each of its calls is capped, so that figure is informational and not a gate line. Before tickets (the pilot) a lease
 call and its wait were one thing, and the lease-call and ticket-queue figures agree to within the stream's timestamp lag.
+With shared leases (fleet init's default since 0.1.0) a lease call is answered at once and nobody queues, unless a lease is
+asked for with `exclusive: true` or the fleet is set to exclusive mode: then these lines read near zero, and what an overlap
+costs shows up instead as conflict rounds at landing (conflicts.py), which the gate reports beside these counts.
 
 A setup without fleet (S0, S2, S4) has no lease calls, so its fleet fields read zero and `fleet` is false; it still has
 rejections, conflicts, verification runs and timed-out sessions. A field whose source is missing reads None, never 0:
@@ -165,17 +168,22 @@ def _timeouts(run: dict, run_dir: Path | None) -> dict:
 
 def _rejections(run: dict) -> dict:
     """What each rejection told the agent, from the task rows' `rejections` (the harness copies fleet's job_rejected
-    `tests`/`paths`, and for S2/S4 the failing tests and conflicting files): a test named, only files named, or nothing."""
-    named = files = nothing = 0
+    `tests`/`paths`/`conflicts`, and for S2/S4 the failing tests and conflicting files): a test named, the conflict's cause
+    named (fleet's rebase_conflict lists per file the landings that touched it since the agent's base, queue.Overlap, from
+    lander.overlaps), only files named, or nothing. A conflict rejection that names files and no landing counts as files only."""
+    named = cause = files = nothing = 0
     for t in run["tasks"]:
         for r in t.get("rejections") or []:
             if r.get("failed") or r.get("tests"):
                 named += 1
+            elif any(o.get("job") or o.get("sha") for o in r.get("conflicts") or []):
+                cause += 1
             elif r.get("files") or r.get("paths"):
                 files += 1
             else:
                 nothing += 1
-    return {"total": named + files + nothing, "naming_a_test": named, "naming_files_only": files, "naming_nothing": nothing}
+    return {"total": named + cause + files + nothing, "naming_a_test": named, "naming_conflict_cause": cause,
+            "naming_files_only": files, "naming_nothing": nothing}
 
 
 def _attempt_suite_runs(verify_dir: Path) -> dict[tuple[str, int], dict]:
@@ -330,7 +338,7 @@ def compute(run: dict, run_dir: Path | str | None = None) -> dict:
             "tasks": timeouts["tasks"], "timed_out_without_log": timeouts["without_log"],
             "source": "run.json task invocations (exit 124) and each session's log: lease calls blocked >= 1 s, or last fleet call a lease call that never returned",
         },
-        "rejections": {**_rejections(run), "source": "run.json task rejections: failed/tests (a test named), files/paths (files only), neither (nothing)"},
+        "rejections": {**_rejections(run), "source": "run.json task rejections: failed/tests (a test named), conflicts with a landing (the conflict's cause), files/paths (files only), neither (nothing)"},
         "verifications": _verifications(run, run_dir, fleet),
         "protocol_turns": {**_protocol_turns(run), "source": "run.json task tool_counts, mcp__* tools, over tasks that started a session"},
         "conflicts": run.get("merge_conflicts"),
@@ -344,7 +352,11 @@ def of(run: dict, run_dir: Path | str | None = None) -> dict:
     """The block as the run recorded it, or computed now from the run's directory when the run predates the block or recorded
     an older version of it (version 1 took the ticket queue for the lease call). The run's file is never rewritten."""
     recorded = run.get("agent_friendliness")
-    return recorded if recorded and recorded.get("version") == VERSION else compute(run, run_dir)
+    if not (recorded and recorded.get("version") == VERSION):
+        return compute(run, run_dir)
+    if "rejections" in recorded and "naming_conflict_cause" not in recorded["rejections"]:  # recorded before conflict rejections named their landings: from run.json alone
+        recorded = {**recorded, "rejections": {**recorded["rejections"], **_rejections(run)}}
+    return recorded
 
 
 def _n(v, fmt="{}"):
@@ -358,7 +370,7 @@ def summary_lines(b: dict) -> list[str]:
         f"- Agent-friendliness (0.1.0 gate counts): longest blocked lease call {_n(bl['longest_s'])} s (configured wait {_n(bl['configured_wait_s'])} s), {_n(bl['total_s'])} s blocked in lease calls, "
         f"{_n(ld['total_s'])} s blocked in landing calls (longest {_n(ld['longest_s'])} s); ticket queue, informational: longest {_n(tq['longest_s'])} s, {_n(tq['total_s'])} s in all; "
         f"sessions timed out {_n(to['sessions_timed_out'])}, of them after a lease wait {_n(to['after_lease_wait'])} (blocked on a lease call at the kill: {_n(to['blocked_at_timeout'])})",
-        f"- Rejections: {rj['total']}; naming a test {rj['naming_a_test']}, naming files only {rj['naming_files_only']}, naming nothing {rj['naming_nothing']}; "
+        f"- Rejections: {rj['total']}; naming a test {rj['naming_a_test']}, naming the conflicting landings {rj.get('naming_conflict_cause', 0)}, naming files only {rj['naming_files_only']}, naming nothing {rj['naming_nothing']}; "
         f"verification attempts per landing {_n(vf['attempts_per_landing'])}, full-suite runs per attempt {_n(vf['full_suite_runs_per_attempt'])}, per landing {_n(vf['full_suite_runs_per_landing'])} ({_n(vf['full_suite_runs'])} runs, {_n(vf['baseline_runs'])} of them baselines); "
         f"protocol turns per task {_n(pt['per_task_mean'])} (max {_n(pt['per_task_max'])}); conflicts {_n(b['conflicts'])}, broken-trunk events {_n(b['broken_trunk_events'])}, regressions {_n(b['regressions'])}",
     ]

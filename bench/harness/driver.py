@@ -97,7 +97,10 @@ class Runner:
         self.t0 = 0.0
         self.tree_status: list[str] = []
         self.tracked: set[str] | None = None
-        self.prompts = {t["id"]: (self.workload.task_dir(t["id"]) / "prompt.md").read_text() for t in self.tasks}
+        self.prompts = {t["id"]: (self.workload.task_dir(t["id"]) / "prompt.md").read_text() + forced_conflict_text(getattr(cfg, "forced_conflict", None), t["id"])
+                        for t in self.tasks}
+        self.token_waits: list[dict] = []  # each wait of an agent start for the login (auth.wait_for_token), seconds from t0
+        self.pre_run_token_wait_s = 0.0
 
     def abort(self, why: str) -> None:
         if not self.aborted:
@@ -116,8 +119,18 @@ class Runner:
                resume: bool, tag: str | None = None) -> dict:
         cfg = self.cfg
         timeout = setup.invocation_timeout()  # the agent's active-time budget (A7); the container's own limit is the safety stop
-        hard = int(timeout * budget.HARD_FACTOR)
-        token = b"fake-token" if cfg.fake else auth.read_token(timeout).value.encode()
+        hard, hard_lowered = int(timeout * budget.HARD_FACTOR), False
+        if cfg.fake:
+            token = b"fake-token"
+        else:
+            # Each start, not the run, is checked against the login (auth.py): a short host token is waited for here, outside
+            # the measured wall-clock (recorded in token_waits), and the safety stop is brought inside the token's life, so an
+            # expired token never fails a session mid-turn: the harness stops it first and records it as an instrument failure.
+            tok = self.token_for(agent, task)
+            stop, hard_lowered = auth.invocation_hard_s(hard, tok)
+            hard = int(stop)
+            token = tok.value.encode()
+            del tok
         logdir = self.run_dir / "agents" / agent.name
         logdir.mkdir(parents=True, exist_ok=True)
         stem = f"{task['id']}.{tag or attempt}"
@@ -128,6 +141,7 @@ class Runner:
                 "kinds": kinds, "seed": cfg.seed, "own_suite": cfg.fake_own_suite,
                 "advisory_leases": setup.name == "S4", "fleet": setup.name == "S3", "retry_event_task": "proxy-isatty",
                 "suite_command": self.workload.own_suite_command(), "test_dir": self.workload.fake_test_dir(),
+                "conflict_file": getattr(cfg, "forced_conflict", None) or getattr(self.workload, "fake_conflict_file", lambda: None)(),
             })
         argv = claude_args(cfg, prompt, session, resume, setup.claude_flags(agent))
         envs = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
@@ -151,13 +165,20 @@ class Runner:
             if spent["killed_by"]:
                 rc = 124  # what the container's own `timeout` reports for a limit: the budget ran out
         inv = stream.parse_stream(logdir / f"{stem}.jsonl", self.tracked)
-        inv.update(attempt=attempt, resume=resume, exit=rc, wall_s=round(time.monotonic() - t0, 2), **spent,
+        inv.update(attempt=attempt, resume=resume, exit=rc, wall_s=round(time.monotonic() - t0, 2), **spent, hard_lowered_by_token=hard_lowered,
+                   token_cut=bool(hard_lowered and spent["killed_by"] == "hard_stop"),
                    cpu_s=round(agent.cpu_s() - cpu0, 2), started_s=round(t0 - self.t0, 2), log=f"agents/{agent.name}/{stem}.jsonl")
-        if not inv["has_result"]:
+        if not inv["has_result"] or setup.name == "S3":
             # A killed session's stream holds only each message's opening usage snapshot: take the last usage the API returned
             # from the session transcript Claude Code keeps in the container, and say when the kill came mid-turn.
             found = agent.sh(f'f=$(find /root/.claude/projects -name "{session}.jsonl" 2>/dev/null | head -n 1); [ -n "$f" ] && cat "$f"; true', check=False)
-            stream.apply_transcript(inv, stream.transcript_messages(found.stdout or ""))
+            final = stream.transcript_messages(found.stdout or "")
+            stream.apply_transcript(inv, final)
+            if setup.name == "S3":
+                # Each message's final usage (ids, models and token counts only), so a conflict round resolved inside one session
+                # can be costed exactly from its messages (conflicts.py): the stream's own usage is a snapshot at the message's start.
+                ids = set(inv.get("message_priced") or {})
+                write_json(logdir / f"{stem}.usage.json", {k: v for k, v in final.items() if k in ids})
         inv["failed"] = rc != 0 or not inv["has_result"] or bool(inv["is_error"])
         if inv["failed"]:
             log(f"{agent.name} {task['id']}: invocation failed: exit={rc} subtype={inv['subtype']} "
@@ -166,6 +187,25 @@ class Runner:
         if inv["rate_limited"]:
             self.abort(f"account limit hit in {agent.name} on {task['id']}")
         return inv
+
+    def token_for(self, agent: Agent, task: dict) -> auth.Token:
+        """The login for one agent start, waiting for the host to renew it when it is too short. The wait is recorded and
+        left out of the run's wall-clock; the run is refused only when nobody renews the login for cfg.token_wait_max_s."""
+        need = auth.invocation_need_s(self.setup_timeout)
+        started = time.monotonic()
+        said = [0.0]
+
+        def waiting(remaining: float, waited: float) -> None:
+            if waited >= said[0]:
+                log(f"{agent.name} {task['id']}: waiting for the login: {remaining / 60:.0f} min left, this start needs {need / 60:.0f} min "
+                    f"(waited {waited / 60:.0f} min; renew it by using Claude Code on the host, or run with --token-source env-file)")
+                said[0] = waited + 600
+        tok, waited = auth.wait_for_token(need, self.cfg.token_source, max_wait_s=self.cfg.token_wait_max_s, on_wait=waiting)
+        if waited > 0:
+            self.token_waits.append({"agent": agent.name, "task": task["id"], "start_s": round(started - self.t0, 2),
+                                     "end_s": round(time.monotonic() - self.t0, 2), "waited_s": round(waited, 2)})
+            log(f"{agent.name} {task['id']}: login renewed after {waited / 60:.1f} min; starting")
+        return tok
 
     def run_task(self, agent: Agent, setup: Setup, task: dict) -> None:
         rec = self.records[task["id"]]
@@ -184,6 +224,8 @@ class Runner:
             if failed:
                 # The login's limit is the instrument failing, not the agent.
                 rec["status"] = "rate_limited" if inv.get("rate_limited") else "agent_failed"
+            if inv.get("token_cut"):
+                rec["token_cut"] = True  # the harness stopped it before its login expired: the instrument, not the agent
             outcome = setup.after_failure(agent, task) if failed else setup.accept(agent, task)
             if outcome is None:
                 break
@@ -206,6 +248,8 @@ class Runner:
                 break
             rec["fix_rounds"] += 1
             prompt, attempt = outcome.feedback, attempt + 1
+        if rec.get("token_cut") and rec["status"] != "landed":
+            rec["status"] = "token_cut"
         rec["ended_s"] = round(time.monotonic() - self.t0, 2)
         setup.end_task(agent, task)
         if self.cfg.probe_resume and rec["status"] == "landed":
@@ -252,6 +296,21 @@ class Runner:
         log(f"run {self.run_id}: setup={cfg.setup} tasks={[t['id'] for t in self.tasks]} agents={cfg.agents} "
             f"workload={self.workload.name} model={cfg.model} fake={cfg.fake} load={load_start[0]:.2f}")
 
+        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload, test_slots=cfg.test_slots)
+        setup = SETUPS[cfg.setup](cfg, sandbox, self.run_dir)
+        n_agents = 1 if setup.single_agent else cfg.agents
+        self.setup_timeout = setup.invocation_timeout()
+        if not cfg.fake:
+            # Until 2026-11-12 the whole run had to fit inside the host token's life (after two dspy runs were refused
+            # mid-run on 2026-11-08), which left the driver idle for hours twice a day. Now each agent start is checked
+            # (token_for) and the first is waited for here, before the run's clock starts. A later start that finds the
+            # token short waits for the host to renew it; that wait is recorded and left out of the wall-clock.
+            t = time.monotonic()
+            self.t0 = t
+            self.token_for(_Named("run-start"), {"id": "-"})
+            self.pre_run_token_wait_s = round(time.monotonic() - t, 2)
+            self.token_waits.clear()  # before t0: not part of the run
+        # The usage gate and the usage snapshot come after any wait for the login, so they describe the run that follows.
         usage_before = {"skipped": "fake agent"}
         if not cfg.fake:
             gate = usage_tool("--gate", str(cfg.usage_gate))
@@ -260,22 +319,6 @@ class Runner:
                 raise SystemExit(f"usage gate failed; not starting: {gate.stdout.strip()} {gate.stderr.strip()}")
             usage_before = usage_snapshot()
             log(f"usage before: {usage_before}")
-
-        sandbox = Sandbox(self.run_id, self.run_dir, cfg.fake, cfg.suite_timeout_s, workload=self.workload, test_slots=cfg.test_slots)
-        setup = SETUPS[cfg.setup](cfg, sandbox, self.run_dir)
-        n_agents = 1 if setup.single_agent else cfg.agents
-        if not cfg.fake:
-            # The whole run must fit inside the token's life, not just the first invocation: on 2026-11-08 two dspy
-            # runs started with enough life for one agent and were refused when a later task (or a rework round)
-            # began. Containers never refresh the login (auth.py), so the operator renews it first.
-            # Bound: each agent takes ceil(tasks/agents) tasks, each allowed its full invocation timeout once. Rework
-            # rounds are rare and short next to that, and the per-invocation check above still guards each start.
-            # (A factor of two for rework asked for 450 min on an eight-task S0 that takes 60–80 min and refused a
-            # 297 min token on 2026-11-09; this bound asks for 232 min there.)
-            rounds = -(-len(self.tasks) // n_agents)
-            blocked_allowance = 2 if setup.name == "S3" else 1  # the token must outlive time blocked in fleet calls too (an estimate; the budget itself is active time)
-            need = min(setup.invocation_timeout() * blocked_allowance * rounds, 450 * 60)  # a fresh login lasts 8 h; never ask for more than one can give
-            auth.read_token(need, what=f"this run may take ({rounds} invocations of {setup.invocation_timeout() * blocked_allowance // 60:.0f} min, capped at 450 min)")
         started_at = time.time()
         result: dict = {}
         inspect_hits = 0
@@ -325,7 +368,7 @@ class Runner:
                 scored=scored, agent_tests=agent_tests, egress=egress, sandbox=sandbox, run_s=run_s, scoring_s=scoring_s,
                 started_at=started_at, load_start=load_start, usage_before=usage_before, usage_after=usage_after,
                 errors=self.errors, aborted=self.aborted,
-                env=self.environment(cfg),
+                env=self.environment(cfg), token_waits=self.token_waits, pre_run_token_wait_s=self.pre_run_token_wait_s,
             )
         finally:
             setup.teardown()
@@ -360,6 +403,21 @@ class Runner:
         if not cfg.fake:
             env.update(claude_version=CLAUDE_VERSION, claude_sha256=claude_binary_sha256())
         return env
+
+
+def forced_conflict_text(path: str | None, task_id: str) -> str:
+    """The smoke's one extra requirement (run.py --forced-conflict): two tasks that both meet it collide at line 1 of `path`."""
+    if not path:
+        return ""
+    return (f"\n\nOne more requirement for this run: make `# conflict-smoke: {task_id}` the very first line of `{path}`, above "
+            "everything else in that file, and land it together with your change.\n")
+
+
+class _Named:
+    """Something with a name, for token_for's messages before any agent exists."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
 
 
 def _sha256(path: Path) -> str | None:

@@ -58,6 +58,9 @@ class Config:
     test_slots: int = 1            # full-suite runs that may execute at once, in every setup (run.py --test-slots)
     verify_width: int | None = None  # S3: fleetd's verify_width; None means test_slots (run.py --verify-width)
     lease_mode: str | None = None    # S3: fleetd's lease_mode; None leaves what fleet init writes (shared) (run.py --lease-mode)
+    token_source: str = "host"       # where agents' login comes from: host credentials or the setup-token in cloud.env (auth.py)
+    forced_conflict: str | None = None  # smoke runs only (scripts/proof/conflict-smoke.sh): every task also puts a line at the top of this file
+    token_wait_max_s: float = 36000.0  # how long an agent start may wait for the host to renew its login before the run is refused
     order_resolved: list[str] = dataclasses.field(default_factory=list)
     setup_position: str = ""
     workload: object = None  # a workload.Workload; common.py stays below it in the import order

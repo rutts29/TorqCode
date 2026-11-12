@@ -28,8 +28,9 @@ def task(tid: str, cost: float, passed: bool = True, landed: bool = True, ended_
 
 def write_run(d: Path, setup: str, tasks: list[dict], workload: str = "wa", label: str | None = None, test_slots: int | None = 1,
               verify_width: int | None = None, complete: bool = True, aborted: str | None = None, friendliness: dict | None = None,
-              lease: dict | None = None, run_s: float = 1000.0) -> Path:
-    """Write d/run.json. `test_slots`/`verify_width` None leave the key out (a run from before --test-slots)."""
+              lease: dict | None = None, run_s: float = 1000.0, markers: set[str] = frozenset()) -> Path:
+    """Write d/run.json, and d/landed-diffs/<task>.diff for each landed task (conflicts.py reads them; a task in `markers` gets a
+    conflict marker in its diff). `test_slots`/`verify_width` None leave the key out (a run from before --test-slots)."""
     d.mkdir(parents=True, exist_ok=True)
     cfg: dict = {}
     if test_slots is not None:
@@ -45,6 +46,11 @@ def write_run(d: Path, setup: str, tasks: list[dict], workload: str = "wa", labe
         changed = sum(bool(t["landed"]) for t in tasks) * 3
         run["lease_compliance"] = lease or {"changed_files": changed, "inside_lease": changed, "share": 1.0, "out_of_lease_rejections": 1, "file_tool_edit_denials": 0}
     (d / "run.json").write_text(json.dumps(run, indent=1))
+    (d / "landed-diffs").mkdir(exist_ok=True)
+    for t in tasks:
+        if t["landed"]:
+            body = "+<<<<<<< HEAD\n+x = 1\n+=======\n+x = 2\n+>>>>>>> theirs\n" if t["id"] in markers else "+x = 1\n"
+            (d / "landed-diffs" / f"{t['id']}.diff").write_text(f"diff --git a/{t['id']}.py b/{t['id']}.py\n+++ b/{t['id']}.py\n@@ -0,0 +1 @@\n{body}")
     return d / "run.json"
 
 

@@ -64,6 +64,14 @@ def main(argv: list[str]) -> int:
     p.add_argument("--verify-width", type=int, default=None, help="S3: fleetd's verify_width (verifications at once); default --test-slots; at most --test-slots")
     p.add_argument("--lease-mode", choices=["shared", "exclusive"], default=None, help="S3: fleetd's lease_mode; default what fleet init writes (shared). "
                    "exclusive: every lease is, as before 0.1.0 (the Rich S3 proofs assert turns taken on a held file)")
+    p.add_argument("--token-source", choices=["host", "env-file"], default="host", help="the agents' login: the host's own (default; "
+                   "each agent start waits, outside the measured wall-clock, until the host token outlives it) or env-file: the token "
+                   "`claude setup-token` printed, saved once as FLEET_CLAUDE_OAUTH_TOKEN in ~/.config/fleet/cloud.env (mode 600); no expiry checked")
+    p.add_argument("--token-wait-max", type=float, default=600.0, help="minutes an agent start may wait for the host to renew the login "
+                   "before the run is refused (host source)")
+    p.add_argument("--forced-conflict", default=None, metavar="FILE", help="smoke runs only: every task's prompt also asks for the line "
+                   "`# conflict-smoke: <task>` as the first line of FILE, so two tasks collide on it; fake agents put their conflict line in FILE. "
+                   "Recorded in run.json; refused with --label (a measured run never carries it)")
     p.add_argument("--max-fix-rounds", type=int, default=5, help="resumes per task after a rejection, in every setup")
     p.add_argument("--union-changelog", action="store_true", help="merge CHANGELOG.md with git's union driver")
     p.add_argument("--out", required=True, type=Path)
@@ -81,6 +89,8 @@ def main(argv: list[str]) -> int:
     if a.verify_width is not None and not 1 <= a.verify_width <= a.test_slots:
         p.error(f"--verify-width {a.verify_width}: want 1 to --test-slots ({a.test_slots}); fleetd's verifications take test slots, "
                 "so a width above the slots would let the verifier alone run more full suites at once than every other setup may")
+    if a.forced_conflict and a.label:
+        p.error("--forced-conflict changes every task's prompt: smoke runs only, never with --label")
     setups = a.setup.split(",")
     known = {"S0", "S1", "S2", "S3", "S4"}
     if set(setups) - known or len(set(setups)) != len(setups):
@@ -113,6 +123,7 @@ def main(argv: list[str]) -> int:
             fake_own_suite=[x for x in a.fake_own_suite.split(",") if x], union_changelog=a.union_changelog,
             probe_resume=a.probe_resume, usage_gate=a.usage_gate, order=order, order_seed=order_seed,
             allow_dirty=a.allow_dirty, label=a.label, test_slots=a.test_slots, verify_width=a.verify_width, lease_mode=a.lease_mode,
+            token_source=a.token_source, token_wait_max_s=a.token_wait_max * 60, forced_conflict=a.forced_conflict,
             setup_position=f"{position}/{len(setups)}: {','.join(setups)}",
         )
     from driver import Runner  # after the argument parse, so `report` needs nothing else

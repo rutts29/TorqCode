@@ -1,0 +1,23 @@
+# bench/harness/conflict_pairs.py on each measured set (git merge-tree of every pair of reference solutions on the set's trunk), 2026-11-12
+$ uv run bench/harness/conflict_pairs.py bench/workloads/agno
+$ uv run bench/harness/conflict_pairs.py bench/workloads/pydantic-ai-long
+$ uv run bench/harness/conflict_pairs.py bench/workloads/fastmcp-sec
+bench/workloads/agno: 28 pairs, 0 whose reference solutions conflict when merged
+  closest that merge cleanly (lines between their nearest hunks in one file, in trunk's numbering):
+  background-summary       x refresh-tools                0 lines apart in libs/agno/agno/agent/agent.py
+  output-parse-error       x refresh-tools                0 lines apart in libs/agno/agno/agent/_run.py
+  steer-run                x refresh-tools                0 lines apart in libs/agno/agno/models/base.py
+  output-parse-error       x trailing-context             8 lines apart in libs/agno/agno/agent/agent.py
+  steer-run                x output-parse-error           8 lines apart in libs/agno/agno/agent/_run.py
+bench/workloads/pydantic-ai-long: 10 pairs, 0 whose reference solutions conflict when merged
+  closest that merge cleanly (lines between their nearest hunks in one file, in trunk's numbering):
+  approval-reviewer        x artifact-scanner             0 lines apart in src/pydantic_ai_harness/README.md
+  approval-reviewer        x detect-loops                 0 lines apart in src/pydantic_ai_harness/README.md
+  detect-loops             x artifact-scanner             1 lines apart in src/pydantic_ai_harness/README.md
+  fallback-attempts        x run-timeout                  7 lines apart in pydantic_ai_slim/pydantic_ai/exceptions.py
+bench/workloads/fastmcp-sec: 28 pairs, 0 whose reference solutions conflict when merged
+  closest that merge cleanly (lines between their nearest hunks in one file, in trunk's numbering):
+  injected-tool-auth       x transform-auth-recheck       0 lines apart in fastmcp_slim/fastmcp/server/server.py
+  hashed-tool-visibility   x transform-auth-recheck       3 lines apart in fastmcp_slim/fastmcp/server/server.py
+  hashed-tool-visibility   x injected-tool-auth           6 lines apart in fastmcp_slim/fastmcp/server/server.py
+  component-manager-auth   x sse-host-origin             11 lines apart in fastmcp_slim/fastmcp/server/http.py

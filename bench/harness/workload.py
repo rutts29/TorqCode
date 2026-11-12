@@ -323,6 +323,12 @@ class Workload:
     def fake_test_dir(self) -> str:
         return self.test_path if self.workdir == "." else f"{self.workdir}/{self.test_path}"
 
+    def fake_conflict_file(self) -> str | None:
+        """The file the fake agent's `conflict` kind prepends a line to: Rich's console.py, else the workload's first hub file."""
+        if self.kind == "rich":
+            return "rich/console.py"
+        return (self.repo.get("hubs") or [None])[0]
+
     def fake_kinds(self) -> dict[str, str]:
         """The conflict and broken kinds edit Rich's own files, so the default plan exists only for bench/tasks."""
         if self.name == "tasks":

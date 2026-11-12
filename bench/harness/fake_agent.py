@@ -7,7 +7,8 @@ slot, the scorer, the accounting) is exercised for real. Token counts are synthe
 
 What it does on each task is set by BENCH_FAKE_PLAN (JSON: task id -> kind):
   good      first attempt: apply the task's solution.patch and a CHANGELOG entry, commit.
-  conflict  also edits line 1 of rich/console.py, and writes console.py back from a copy read before its
+  conflict  also adds a comment line at line 1 of the workload's conflict file (rich/console.py, or the first
+            hub file of a repo workload: Workload.fake_conflict_file), written back from a copy read before its
             delay. In a private clone that copy is current; the line-1 edit conflicts with any other
             conflict task. In a shared checkout the stale write overwrites what others just did.
   broken    first attempt also breaks an existing test; fixed when resumed with the failure.
@@ -23,8 +24,15 @@ redo the change cleanly.
 In S3 the same kinds go through fleet, and it works as an agent would: over MCP with the real `fleet mcp`
 named by --mcp-config, and through the real hook named by --settings, so the tools, the socket, the token
 file, leases, the queue and the verifier all run. It leases what it will change, syncs after any wait, and
-lands in its session; a lease denied as `queued` is waited for with lease_wait on its ticket until granted, as the
-denial tells a real agent to. There `conflict` takes turns on rich/console.py instead of conflicting, and `broken`
+lands in its session; a lease denied as `queued` (exclusive mode, or a lease asked for with exclusive: true) is
+waited for with lease_wait on its ticket until granted, as the denial tells a real agent to. With shared leases (the
+default since 0.1.0) two agents hold the same file at once, so two `conflict` tasks really conflict: the second
+finds it at its workspace_sync before submitting, or as a `rebase_conflict` rejection at landing, and resolves it in
+its session as the rejection says: workspace_sync (which leaves the markers), keep both sides of the conflict file
+(both changes are independent comment lines at line 1, so keeping both is the correct resolution, not a shortcut),
+git add, workspace_sync again to finish the rebase, land_submit again. A conflict in any other file is a real one
+the fake cannot resolve: it ends its turn and the task is left unresolved. With exclusive leases the second
+`conflict` task waits for the first's lease and edits after it lands, so there is nothing to resolve. `broken`
 is fixed in the session, when land_wait reports the failure, by amending its commit. Kinds only S3 has:
   recommit  like broken, but the fix is a new commit, as real agents often do: the landing is two commits.
   outlease  the Edit tool is denied outside the lease; it edits through the shell instead, is rejected at
@@ -36,8 +44,8 @@ Scoring's flaky retry, with the suite's run label (a fake-only variable) decidin
   flaky     also adds a test that fails in the first scoring run of its trunk commit and passes on a rerun.
   flakyhard also adds a test that fails in every scoring run of its trunk commit, so it stays a broken trunk.
   flakyland also adds a test that fails in its first landing run and passes in the lane's rerun.
-The kinds that edit rich/ paths (conflict, broken, hopeless, recommit, outlease, parked) exist for the Rich
-workloads. Any workload can use good, hang, flaky, flakyhard, flakyland and, in S3, nosubmit and diehold.
+The kinds that edit rich/ paths (broken, hopeless, recommit, outlease, parked) exist for the Rich workloads. Any
+workload can use good, conflict, hang, flaky, flakyhard, flakyland and, in S3, nosubmit and diehold.
 """
 from __future__ import annotations
 
@@ -235,7 +243,43 @@ def drop_a_test() -> str:
     return path
 
 
-def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
+CONFLICT_BLOCK = re.compile(r"^<<<<<<< [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n", re.S | re.M)
+
+
+SYNTHETIC = "# fake conflict marker: "
+
+
+def resolve_by_union(path: str) -> bool:
+    """Keep both sides of every conflict block in the file, but only when every line on both sides is a synthetic line-1
+    comment of `conflict`: keeping both is then the correct resolution. Any other block is a real conflict between two
+    solutions, which this fake cannot resolve honestly, so it refuses and leaves the file as it is."""
+    text = open(path).read()
+    blocks = list(CONFLICT_BLOCK.finditer(text))
+    if not blocks or not all(l.startswith(SYNTHETIC) for m in blocks for l in (m.group(1) + m.group(2)).splitlines()):
+        return False
+    merged = CONFLICT_BLOCK.sub(lambda m: m.group(1) + m.group(2), text)
+    if "<<<<<<< " in merged:
+        return False
+    open(path, "w").write(merged)
+    return True
+
+
+def sync_resolving(tools: FleetTools, plan: dict, rounds: int = 5) -> bool:
+    """workspace_sync, resolving the synthetic conflict as the tool's answer says: fix the marked files, git add, sync again.
+    False when it stopped on a file this fake cannot honestly resolve (it then leaves the rebase as it is)."""
+    for _ in range(rounds):
+        got, _ = tools.call("workspace_sync")
+        if got.get("status") != "conflict":
+            return True
+        files = list(got.get("conflicts") or [])
+        if not files or any(f != plan.get("conflict_file") for f in files) or not all(resolve_by_union(f) for f in files):
+            return False
+        tool(tools.session, "Bash", command=f"# keep both sides of {' '.join(files)} && git add {' '.join(files)}")
+        sh("git", "add", *files)
+    return False
+
+
+def land(tools: FleetTools, lease: str, task: str, kind: str, plan: dict | None = None) -> dict:
     """Submit and wait, and do what the result says for what this kind can fix in its session."""
     while True:
         job, bad = tools.call("land_submit", lease_id=lease, wait=False)  # the fake handles rejections itself, between submit and wait
@@ -250,6 +294,9 @@ def land(tools: FleetTools, lease: str, task: str, kind: str) -> dict:
         reason = done.get("reason")
         if done.get("state") == "rejected" and reason == "out_of_lease":
             tools.call("lease_extend", lease_id=lease, paths=done["paths"])
+        elif done.get("state") == "rejected" and reason == "rebase_conflict" and kind == "conflict":
+            if not sync_resolving(tools, plan or {}):
+                return done
         elif done.get("state") == "rejected" and reason == "verification_failed" and kind in ("broken", "recommit"):
             sh("git", "checkout", "-q", TRUNK_REF, "--", "rich/markup.py")
             tool(tools.session, "Bash", command="git checkout trunk/main -- rich/markup.py && git commit")
@@ -267,7 +314,8 @@ TICKET_ENDED = ("granted", "expired", "dropped")
 
 
 def acquire_lease(tools, goal: str, paths: list[str], new_paths: list[str], max_calls: int = 1000) -> dict:
-    """Get a lease as a patient agent does. A `queued` denial carries a ticket: call lease_wait on it, again while the reply is
+    """Get a lease as a patient agent does. A shared lease is granted at once (the default); an exclusive one that overlaps
+    another agent's lease is denied as `queued`. A `queued` denial carries a ticket: call lease_wait on it, again while the reply is
     still `queued` (each call blocks server-side up to the configured wait), until it is granted. A ticket that ended without a
     grant is asked for again with lease_acquire. Any other denial (a conflict or timeout with no ticket, too many patterns,
     not_active, deadlock) or an unknown ticket fails with what fleet said. Every call goes through tools.call, so the stream's
@@ -288,8 +336,10 @@ def acquire_lease(tools, goal: str, paths: list[str], new_paths: list[str], max_
     raise RuntimeError(f"lease_acquire: no grant after {max_calls} calls")
 
 
-def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str, rng: random.Random, delay: tuple[float, float]) -> str:
+def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str, rng: random.Random, delay: tuple[float, float],
+               plan: dict | None = None) -> str:
     """One invocation of an S3 task. Returns the text of its final result."""
+    plan = plan or {}
     state = json.load(open(state_path)) if os.path.exists(state_path) else {}
     tools = FleetTools(session)
     tools.call("board_intents")
@@ -298,8 +348,9 @@ def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str
         time.sleep(rng.uniform(*delay))
 
     paths, new_paths = patch_files(task)
+    conflict_file = plan.get("conflict_file") or "rich/console.py"
     if kind == "conflict":
-        paths.append("rich/console.py")
+        paths.append(conflict_file)
     if kind in ("broken", "recommit", "hopeless"):
         paths.append("rich/markup.py")
     if kind == "parked":
@@ -320,8 +371,8 @@ def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str
         sh("git", "fetch", "-q", "--no-tags", "trunk")
         sh("git", "reset", "-q", "--hard", TRUNK_REF, check=False)
     if kind == "conflict":
-        console = open("rich/console.py").read()
-        open("rich/console.py", "w").write(f"# fake conflict marker: {task}\n" + console)
+        console = open(conflict_file).read()
+        open(conflict_file, "w").write(f"{SYNTHETIC}{task}\n" + console)
     apply_solution(task)
     changelog(task)
     for path in [*paths, *new_paths]:  # the hook allows what the lease covers, or this fake is wrong
@@ -341,7 +392,7 @@ def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str
         tool(session, "Bash", command="echo '# fake out-of-lease edit' >> rich/markup.py")
         with open("rich/markup.py", "a") as f:
             f.write("# fake out-of-lease edit\n")
-    tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
+    tool(session, "Bash", command=f"cat {conflict_file} CHANGELOG.md && git apply {task}.patch")
     done = commit(task)
     if kind == "nosubmit" and attempt == 1:
         tools.close()
@@ -349,8 +400,10 @@ def fleet_task(task: str, kind: str, attempt: int, session: str, state_path: str
     if not done:
         tools.close()
         return "nothing to commit"
-    tools.call("workspace_sync")
-    outcome = land(tools, lease, task, kind)
+    if not sync_resolving(tools, plan):
+        tools.close()
+        return "workspace_sync stopped on a conflict I cannot resolve; ending my turn"
+    outcome = land(tools, lease, task, kind, plan)
     tools.close()
     return f"landing: {outcome.get('state')} {outcome.get('reason', '')}".strip()
 
@@ -384,19 +437,20 @@ def main() -> int:
 
     text = None
     if plan.get("fleet"):
-        text = fleet_task(task, kind, attempt, session, f"{state_path}.fleet", rng, (lo, hi))
+        text = fleet_task(task, kind, attempt, session, f"{state_path}.fleet", rng, (lo, hi), plan)
         if task in plan.get("own_suite", []) and attempt == 1:
             own_suite(session, plan)
     else:
-        stale = open("rich/console.py").read() if kind == "conflict" and attempt == 1 else None
+        conflict_file = plan.get("conflict_file") or "rich/console.py"
+        stale = open(conflict_file).read() if kind == "conflict" and attempt == 1 else None
         if stale is not None:
-            tool(session, "Read", file_path="/workspace/rich/console.py")
+            tool(session, "Read", file_path=f"/workspace/{conflict_file}")
         time.sleep(rng.uniform(lo, hi))
 
         if attempt > 1:
             sh("git", "reset", "-q", "--hard", "refs/remotes/origin/main", check=False)
         if stale is not None:
-            open("rich/console.py", "w").write(f"# fake conflict marker: {task}\n" + stale)
+            open(conflict_file, "w").write(f"{SYNTHETIC}{task}\n" + stale)
         apply_solution(task)
         changelog(task)
         if (kind == "broken" and attempt == 1) or kind == "hopeless":
@@ -408,7 +462,7 @@ def main() -> int:
         if kind in FLAKY_WHEN:
             add_flaky_test(task, kind, plan["test_dir"])
         tool(session, "Edit", file_path="/workspace/CHANGELOG.md", old_string="", new_string="")
-        tool(session, "Bash", command=f"cat rich/console.py CHANGELOG.md && git apply {task}.patch")
+        tool(session, "Bash", command=f"cat {conflict_file} CHANGELOG.md && git apply {task}.patch")
         if task in plan.get("own_suite", []) and attempt == 1:
             own_suite(session, plan)
         text = "done" if commit(task) else "nothing to commit"

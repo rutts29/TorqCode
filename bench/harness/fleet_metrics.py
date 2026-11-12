@@ -56,7 +56,8 @@ def tool_usage(run_dir: Path) -> dict:
 
 
 def _waits(events: list[dict]) -> dict:
-    """Time blocked in lease_acquire and lease_extend, per agent. The log records each wait's start and end."""
+    """Time blocked in lease_acquire and lease_extend, per agent (exclusive leases only: a shared one is granted at once). The log
+    records each wait's start and end."""
     open_at: dict[str, float] = {}
     out: dict = {}
     for e in events:

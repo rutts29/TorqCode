@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import budget
+import conflicts
 import friendliness
 import pricing
 from common import SCHEMA_VERSION, Config, concurrency
@@ -181,7 +182,7 @@ def slot_line(slot: dict) -> str:
 
 
 # A task with one of these says nothing about the agent or the setup: the harness, the login or the run failed.
-INSTRUMENT_STATUSES = ("harness_error", "token_refused", "rate_limited", "not_started")
+INSTRUMENT_STATUSES = ("harness_error", "token_refused", "rate_limited", "not_started", "token_cut")
 
 
 def instrument_failures(rows: list[dict], errors: list[str], aborted: str | None, usage_before: dict, usage_after: dict) -> dict:
@@ -205,7 +206,8 @@ def lease_compliance(rows: list[dict], extras: dict) -> dict | None:
 
 
 def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, agent_tests, egress, sandbox, run_s,
-              scoring_s, started_at, load_start, usage_before, usage_after, errors, aborted, env) -> dict:
+              scoring_s, started_at, load_start, usage_before, usage_after, errors, aborted, env,
+              token_waits: list[dict] | None = None, pre_run_token_wait_s: float = 0.0) -> dict:
     workload = cfg.workload
     probes = workload.probe_labels()
     rows = [_task_row(records[t["id"]], scored["per_task"][t["id"]], probes["labels"].get(t["id"])) for t in tasks]
@@ -261,6 +263,9 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
             "setup_position": cfg.setup_position, "invocation_timeout_s": setup.invocation_timeout(),
             "active_time_budget": True, "hard_stop_s": int(setup.invocation_timeout() * budget.HARD_FACTOR), "order_seed": cfg.order_seed,
             "test_slots": cfg.test_slots, "verify_width": setup.verify_width() if hasattr(setup, "verify_width") else None,
+            "lease_mode": setup.lease_mode() if hasattr(setup, "lease_mode") else None,
+            "token_source": getattr(cfg, "token_source", "host"),
+            "forced_conflict": getattr(cfg, "forced_conflict", None),
         },
         "environment": {**env, "load_start": round(load_start[0], 2), "load_end": round(os.getloadavg()[0], 2),
                         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_at))},
@@ -274,7 +279,12 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "instrument_failures": instrument,
         "tasks_landed": sum(r["landed"] for r in rows),
         "tasks_hidden_pass": n_pass,
-        "wall": {"run_s": round(run_s, 1), "last_landing_s": last_landing_s(rows), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1)},
+        "wall": {"run_s": round(run_s, 1), "last_landing_s": last_landing_s(rows), "throttle_s": round(throttle_ms / 1000, 1), "scoring_s": round(scoring_s, 1),
+                 # Agent starts held for the host to renew the login (driver.Runner.token_for): recorded apart from the run's time, as
+                 # throttle_s is. token_wait_s is the union of those intervals (seconds when at least one agent was held at its start);
+                 # pilot_rules.py takes it out of the times it reports and prints the raw figure beside them.
+                 "token_wait_s": round(budget._union_s([(w["start_s"], w["end_s"]) for w in token_waits or []]), 1),
+                 "token_waits": token_waits or [], "pre_run_token_wait_s": round(pre_run_token_wait_s, 1)},
         "cpu": {
             "agent_containers_s": round(sum(per_agent_cpu.values()), 1), "per_agent_s": per_agent_cpu,
             "landing_suites_s": round(sum(s.cpu_s for s in lane_suites), 1), "landing_suite_runs": len(lane_suites),
@@ -326,6 +336,7 @@ def build_run(*, cfg: Config, run_id, setup, agents, tasks, records, scored, age
         "extras": extras,
     }
     result["agent_friendliness"] = friendliness.compute(result, Path(cfg.out).resolve())  # the 0.1.0 gate counts, from the same run's own data
+    result["conflicts"] = conflicts.compute(result, Path(cfg.out).resolve())  # markers on trunk, unresolved conflicts, resolve rounds
     return result
 
 
@@ -420,6 +431,10 @@ def summary(run: dict) -> str:
         lines += _fleet_summary(fleet)
     if run.get("agent_friendliness"):
         lines += friendliness.summary_lines(run["agent_friendliness"])
+    if run.get("conflicts"):
+        lines.append(conflicts.summary_line(run["conflicts"]))
+    if (run["wall"].get("token_wait_s") or 0) > 0:
+        lines.append(f"- Agent starts held for the login (left out of the measured times): {run['wall']['token_wait_s']} s over {len(run['wall']['token_waits'])} waits")
     lines += ["", "| task | agent | status | hidden | fix rounds | rejections | tokens | explore | cost | turns | agent s | cpu s | tools | probe |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in run["tasks"]:

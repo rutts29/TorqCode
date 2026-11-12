@@ -1,0 +1,82 @@
+$ FAKE=1 tools/capped.sh -m 3G scripts/proof/conflict-smoke.sh agno
+== conflict smoke on agno, FAKE agents (zero tokens): output-parse-error x refresh-tools on libs/agno/agno/agent/_run.py
+11:31:26 run csf-ag-c4c7d4: setup=S3 tasks=['output-parse-error', 'refresh-tools'] agents=2 workload=agno model=claude-sonnet-5-5 fake=True load=2.19
+11:31:28 sandbox: network fleet-bench-csf-ag-c4c7d4 (internal), proxy allows ['api.anthropic.com']
+11:31:32 fleet: fleetd up on /home/dev/fleet/.work/bench/sock/csf-ag-c4c7d4/fleetd.sock; trunk 432efc0b6782
+11:31:39 agent-2 refresh-tools: agent start (attempt 0)
+11:31:39 agent-1 output-parse-error: agent start (attempt 0)
+11:37:28 agent-2 refresh-tools: landed 4a39028117
+11:40:29 agent-1 output-parse-error: landed f9574f2128
+11:40:29 all agents stopped after 530.6s; scoring
+11:43:15 scoring: base trunk {'skipped': 86, 'passed': 7862}
+# S3 run csf-ag-c4c7d4 (FAKE AGENT, synthetic tokens)
+
+- Workload: agno at f9272ec2dfd7; suite: uv run --no-sync pytest tests/unit; quarantined tests: 0; flaky (passed on a rerun): 0 ; landing suites rerun: 0
+- Models: claude-fake (requested claude-sonnet-5-5, effort medium); agents: 2
+- Hidden tests: 2/2 tasks pass (100%); landed: 2/2
+- Wall-clock: 530.6 s until every agent stopped; 530.6 s to the last landing (protocol §3); reported throttle waits 1.0 s; load 2.19 at start, 2.55 at end
+- CPU-seconds: agents 5.1, landing suites 922.2 (2 runs), agents' own pytest 0 (0 runs, 0 full)
+- Tokens: input 200, cache write 400, cache read 2.0k, output 100, total 2.7k; cache writes 15.4% of input-side tokens and None of cost
+- Cost: computed $0.00 (tokens by class x official price, https://platform.claude.com/docs/en/about-claude/pricing, fetched 2026-11-06); Claude Code reported $0.02; difference $-0.0200 (-100.0%); no price for ['claude-fake']
+- Tools: {'Read': 4, 'mcp__fleet__workspace_sync': 4, 'Bash': 3, 'mcp__fleet__land_submit': 3, 'mcp__fleet__land_wait': 3, 'mcp__fleet__board_intents': 2, 'mcp__fleet__trunk_digest': 2, 'mcp__fleet__lease_acquire': 2, 'Edit': 2}; exploration before the first edit: 20 tokens
+- Tokens per hidden-test-passing task: 1.4k; wasted (never landed): 0; rework (fix rounds): 0 over 0 rounds
+- Conflicts: 1; red suites at landing: 0; rejections: {'rebase_conflict': 1}
+- Broken-trunk events: 0; regressions on final trunk: 0; agent-written tests: {'count': 0, 'passed': 0, 'failed': 0}
+- Test slot: 6 full-suite runs, 0 overlaps; files seen by more than one task: 1 via Read, about 2 via Bash
+- Egress: allowed {}, blocked 0 
+- Lease compliance: {'changed_files': 13, 'inside_lease': 13, 'share': 1.0, 'out_of_lease_rejections': 0, 'file_tool_edit_denials': 0}
+- Fleet leases: waited 0 s in all, per agent {}; denials none; live at the end: 0
+- Fleet landings: rejected {'rebase_conflict': 1}; 2 verification attempts, 0 flaky passes; on average 0.3 s in the queue, 260.7 s verifying
+- Fleet early warnings: none; cleared 0; out-of-lease rejections at the fence: 0
+- Fleet hook: 15 calls, 15 edit checks, 0 denied; needs-human: 0 (each one a human intervention, rejected automatically)
+- Fleet tools: {'board_intents': 2, 'trunk_digest': 2, 'lease_acquire': 2, 'workspace_sync': 4, 'land_submit': 3, 'land_wait': 3}; board and digest returned 468 bytes in all
+- Fleet lane: 0 landings verified behind the head; 0 invalidated verifications (0 s); baselines handed off 0, cached 1, computed 1; full suites per verification 1.5; at most 1 verifications at once {'0': 5.477, '1': 516.4}
+- Agent-friendliness (0.1.0 gate counts): longest blocked lease call 0.0 s (configured wait 60.0 s), 0 s blocked in lease calls, 864.59 s blocked in landing calls (longest 343.5 s); ticket queue, informational: longest 0.0 s, 0 s in all; sessions timed out 0, of them after a lease wait 0 (blocked on a lease call at the kill: 0)
+- Rejections: 1; naming a test 0, naming the conflicting landings 1, naming files only 0, naming nothing 0; verification attempts per landing 1.0, full-suite runs per attempt 1.5, per landing 1.5 (3 runs, 1 of them baselines); protocol turns per task 8.0 (max 10); conflicts 1, broken-trunk events 0, regressions 0
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (2 of 2 landed diffs read)
+
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+run.py exit 0
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (2 of 2 landed diffs read)
+  round: output-parse-error rejection (in_session) job=J2 resubmitted=True landed=True calls={'workspace_sync': 2, 'land_submit': 1} tokens=8 $0.0000 1s [the stream's per-message usage: input classes exact, output a lower bound]
+  PASS the run completed: run.py exit 0, complete=True, aborted=None
+  PASS lease mode shared: shared
+  PASS both tasks landed: {'output-parse-error': 'landed', 'refresh-tools': 'landed'}
+  PASS at least one conflict round resolved by its agent and landed: 1 of 1 (1 from a rebase_conflict rejection, 0 found at workspace_sync)
+  PASS no conflict markers on trunk: 0 marker lines in 2 of 2 landed diffs 
+  PASS no task left on an unresolved conflict: 0
+  PASS final trunk passes the suite: regressions 0, broken-trunk events 0
+  PASS secret scan clean: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+  hidden tests (reported, not asserted): output-parse-error pass, refresh-tools pass
+CONFLICT SMOKE PASSED
+exit 0
+
+== the same assertions re-read with the final conflicts.py
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 8 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (2 of 2 landed diffs read)
+  round: output-parse-error rejection (in_session) job=J2 resubmitted=True landed=True calls={'workspace_sync': 2, 'land_submit': 1} tokens=8 $0.0000 1s [the stream's per-message usage: input classes exact, output a lower bound]
+  PASS the run completed: run.py exit 0, complete=True, aborted=None
+  PASS lease mode shared: shared
+  PASS both tasks landed: {'output-parse-error': 'landed', 'refresh-tools': 'landed'}
+  PASS at least one conflict round resolved by its agent and landed: 1 of 1 (1 from a rebase_conflict rejection, 0 found at workspace_sync)
+  PASS no conflict markers on trunk: 0 marker lines in 2 of 2 landed diffs 
+  PASS no task left on an unresolved conflict: 0
+  PASS final trunk passes the suite: regressions 0, broken-trunk events 0
+  PASS secret scan clean: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+  hidden tests (reported, not asserted): output-parse-error pass, refresh-tools pass
+CONFLICT SMOKE PASSED
+exit 0
+
+== the same assertions on a run with no resolved conflict (m010b/agno/S3-r1, exclusive leases, read only): they must fail
+- Conflicts (lease mode exclusive): 0 conflict rejections, 0 found at workspace_sync first; 0 resolve rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min; left unresolved 0; conflict-marker lines on trunk 0 (8 of 8 landed diffs read)
+  PASS the run completed: run.py exit 0, complete=True, aborted=None
+  FAIL lease mode shared: exclusive
+  PASS both tasks landed: {'output-parse-error': 'landed', 'refresh-tools': 'landed'}
+  FAIL at least one conflict round resolved by its agent and landed: 0 of 0 (0 from a rebase_conflict rejection, 0 found at workspace_sync)
+  PASS no conflict markers on trunk: 0 marker lines in 8 of 8 landed diffs 
+  PASS no task left on an unresolved conflict: 0
+  PASS final trunk passes the suite: regressions 0, broken-trunk events 0
+  PASS secret scan clean: {'hits': 0, 'files': [], 'docker_inspect_hits': 0}
+  hidden tests (reported, not asserted): output-parse-error FAIL, refresh-tools pass
+CONFLICT SMOKE FAILED: ['lease mode shared', 'at least one conflict round resolved by its agent and landed']
+exit 1

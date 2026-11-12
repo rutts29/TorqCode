@@ -299,15 +299,14 @@ class Gate(unittest.TestCase):
             self.assertNotIn(": PASS (", out.splitlines()[-1])
 
     def test_a_failing_line_names_the_run_and_the_line(self):
-        bad = copy.deepcopy(syn.GOOD_FRIENDLINESS)
-        bad["conflicts"] = 2
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             spec = uniform(root, "wa", FOUR, {})
-            syn.write_run(root / "wa" / "S3-2", "S3", [syn.task(k, v) for k, v in FOUR.items()], friendliness=bad)
+            syn.write_run(root / "wa" / "S3-2", "S3", [syn.task(k, v) for k, v in FOUR.items()], markers={"b"})
             code, out = run_main([spec])
             self.assertEqual(code, 0, out)
-            self.assertIn("wa S3 run 2: FAIL zero conflicts", out)
+            self.assertIn("wa S3 run 2: FAIL no landed change carries conflict markers", out)
+            self.assertIn("3 marker lines in 4 landed diffs (b:b.py (3))", out)
             self.assertNotIn("wa S3 run 1: FAIL", out)
             self.assertIn("3 S3 run(s): FAIL (", out.splitlines()[-1])
 

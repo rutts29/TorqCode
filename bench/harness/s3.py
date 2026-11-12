@@ -184,6 +184,14 @@ class S3Fleet(Setup):
         self._watcher.start()
         log(f"fleet: fleetd up on {socket}; trunk {self.base_sha[:12]}")
 
+    def lease_mode(self) -> str:
+        """The lease mode fleetd ran with, from its config: a config without the key is exclusive (fleet's own rule for an existing
+        config), which is also every run from before lease modes existed."""
+        try:
+            return json.loads((self.dir / "config.json").read_text()).get("lease_mode") or "exclusive"
+        except (OSError, ValueError):
+            return "unknown"
+
     def verify_width(self) -> int:
         w = self.cfg.verify_width or self.cfg.test_slots
         if not 1 <= w <= self.cfg.test_slots:
@@ -243,8 +251,11 @@ class S3Fleet(Setup):
     @staticmethod
     def _rejection(job: dict) -> dict:
         r = job.get("rejection") or {}
-        return {"reason": r.get("reason", "unknown"), "job": job["id"], "message": (r.get("message") or "")[:500],
-                "files": r.get("paths") or [], "failed": [t["id"] for t in r.get("tests") or []]}
+        out = {"reason": r.get("reason", "unknown"), "job": job["id"], "message": (r.get("message") or "")[:500],
+               "files": r.get("paths") or [], "failed": [t["id"] for t in r.get("tests") or []]}
+        if r.get("conflicts"):  # rebase_conflict: per file, the landings that touched it since the agent's base (queue.Overlap)
+            out["conflicts"] = [{k: o.get(k) for k in ("path", "sha", "job", "agent")} for o in r["conflicts"]]
+        return out
 
     @staticmethod
     def _phases(jobs: list[dict]) -> dict:
@@ -273,7 +284,7 @@ class S3Fleet(Setup):
         if not rejected:
             return Outcome(reason="no_landing", phases=phases, feedback=S3_FEEDBACK["no_landing"])
         cause = rejected.pop()
-        detail = {k: cause[k] for k in ("job", "message", "files", "failed")}
+        detail = {k: cause[k] for k in ("job", "message", "files", "failed", "conflicts") if k in cause}
         return Outcome(reason=cause["reason"], detail=detail, phases=phases, in_session=rejected,
                        feedback=S3_FEEDBACK["rejected"].format(reason=cause["reason"], message=cause["message"]))
 
@@ -283,8 +294,9 @@ class S3Fleet(Setup):
         return self.accept(agent, task) if any(j["id"] not in self.reported for j in jobs) else None
 
     def end_task(self, agent: Agent, task: dict) -> None:
-        """A lease must not outlive its agent: whatever this session still holds would block others for the
-        rest of the TTL. A frozen lease belongs to a job in the lane; the landing settles it."""
+        """A lease must not outlive its agent: whatever this session still holds stays on the board for the rest of the TTL,
+        naming files nobody is working on, and an exclusive lease (or any lease in exclusive mode) would block others that
+        long. A frozen lease belongs to a job in the lane; the landing settles it."""
         p = self._fleet("lease", "release", "--all", token=self.tokens[agent.name])
         out = json.loads(p.stdout)
         if out["released"] or out["frozen"]:

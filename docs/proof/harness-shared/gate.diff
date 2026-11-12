@@ -1,0 +1,156 @@
+2c2
+< workloads ['pydantic-ai-long', 'agno']; 13 tasks; runs per arm: S2 [3], S3 [3]; test_slots [1], S3 verify_width [1]
+---
+> workloads ['pydantic-ai-long', 'agno']; 13 tasks; runs per arm: S2 [3], S3 [3]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']
+63a64,79
+> -- Conflict rounds, both arms (reported, not judged): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync
+>   pydantic-ai-long S2 run 1: 1 rejections, 0 at sync; 1 of 1 rounds resolved and landed; rework 485,589 tokens $0.0657 0.6 min; unresolved 0
+>   pydantic-ai-long S2 run 2: 3 rejections, 0 at sync; 3 of 3 rounds resolved and landed; rework 1,588,371 tokens $0.2244 2.6 min; unresolved 0
+>   pydantic-ai-long S2 run 3: 1 rejections, 0 at sync; 1 of 1 rounds resolved and landed; rework 393,436 tokens $0.0563 0.7 min; unresolved 0
+>   pydantic-ai-long S3 run 1: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   pydantic-ai-long S3 run 2: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   pydantic-ai-long S3 run 3: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   agno          S2 run 1: 1 rejections, 0 at sync; 1 of 1 rounds resolved and landed; rework 277,809 tokens $0.0484 0.6 min; unresolved 0
+>   agno          S2 run 2: 1 rejections, 0 at sync; 1 of 1 rounds resolved and landed; rework 317,456 tokens $0.0476 1.5 min; unresolved 0
+>   agno          S2 run 3: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   agno          S3 run 1: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   agno          S3 run 2: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   agno          S3 run 3: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   S2 over 6 runs: 7 rounds (7 rejections, 0 at sync), 7 resolved and landed, 0 unresolved; rework 3,062,661 tokens, $0.4424, 6.0 min
+>   S3 over 6 runs: 0 rounds (0 rejections, 0 at sync), 0 resolved and landed, 0 unresolved; rework 0 tokens, $0.0000, 0.0 min
+> 
+66c82
+< pydantic-ai-long S3 run 1: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r1
+---
+> pydantic-ai-long S3 run 1: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r1 (lease_mode exclusive)
+70c86
+<   PASS      zero rejections naming nothing: 0 of 3 (a test named 3, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 3 (a test named 3, the conflicting landings named 0, files only 0)
+72,73c88,91
+<   FAIL      protocol turns per task <= 4: mean 6.8 MCP calls over 5 tasks (max 12); by tool {'land_submit': 9, 'land_wait': 2, 'lease_acquire': 7, 'lease_drop': 2, 'lease_extend': 5, 'lease_wait': 6, 'workspace_sync': 3}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 6.8 MCP calls over 5 tasks (max 12); by tool {'land_submit': 9, 'land_wait': 2, 'lease_acquire': 7, 'lease_drop': 2, 'lease_extend': 5, 'lease_wait': 6, 'workspace_sync': 3}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+78c96
+< pydantic-ai-long S3 run 2: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r2
+---
+> pydantic-ai-long S3 run 2: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r2 (lease_mode exclusive)
+82c100
+<   PASS      zero rejections naming nothing: 0 of 2 (a test named 2, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 2 (a test named 2, the conflicting landings named 0, files only 0)
+84,85c102,105
+<   FAIL      protocol turns per task <= 4: mean 7.0 MCP calls over 5 tasks (max 10); by tool {'land_submit': 7, 'land_wait': 2, 'lease_acquire': 7, 'lease_drop': 2, 'lease_extend': 5, 'lease_wait': 9, 'workspace_sync': 3}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 7.0 MCP calls over 5 tasks (max 10); by tool {'land_submit': 7, 'land_wait': 2, 'lease_acquire': 7, 'lease_drop': 2, 'lease_extend': 5, 'lease_wait': 9, 'workspace_sync': 3}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+90c110
+< pydantic-ai-long S3 run 3: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r3
+---
+> pydantic-ai-long S3 run 3: /mnt/bench/fleet-bench/m010b/pydantic-ai-long/S3-r3 (lease_mode exclusive)
+94c114
+<   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, the conflicting landings named 0, files only 0)
+96,97c116,119
+<   FAIL      protocol turns per task <= 4: mean 7.0 MCP calls over 5 tasks (max 12); by tool {'land_submit': 5, 'lease_acquire': 8, 'lease_drop': 5, 'lease_extend': 9, 'lease_wait': 5, 'workspace_sync': 3}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 7.0 MCP calls over 5 tasks (max 12); by tool {'land_submit': 5, 'lease_acquire': 8, 'lease_drop': 5, 'lease_extend': 9, 'lease_wait': 5, 'workspace_sync': 3}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 5 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+102c124
+< agno S3 run 1: /mnt/bench/fleet-bench/m010b/agno/S3-r1
+---
+> agno S3 run 1: /mnt/bench/fleet-bench/m010b/agno/S3-r1 (lease_mode exclusive)
+106c128
+<   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, the conflicting landings named 0, files only 0)
+108,109c130,133
+<   FAIL      protocol turns per task <= 4: mean 4.25 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_extend': 2, 'lease_wait': 11, 'workspace_sync': 5}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 4.25 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_extend': 2, 'lease_wait': 11, 'workspace_sync': 5}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+114c138
+< agno S3 run 2: /mnt/bench/fleet-bench/m010b/agno/S3-r2
+---
+> agno S3 run 2: /mnt/bench/fleet-bench/m010b/agno/S3-r2 (lease_mode exclusive)
+118c142
+<   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, the conflicting landings named 0, files only 0)
+120,121c144,147
+<   FAIL      protocol turns per task <= 4: mean 4.12 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 10, 'lease_drop': 2, 'lease_extend': 1, 'lease_wait': 7, 'workspace_sync': 5}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 4.12 MCP calls over 8 tasks (max 7); by tool {'land_submit': 8, 'lease_acquire': 10, 'lease_drop': 2, 'lease_extend': 1, 'lease_wait': 7, 'workspace_sync': 5}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+126c152
+< agno S3 run 3: /mnt/bench/fleet-bench/m010b/agno/S3-r3
+---
+> agno S3 run 3: /mnt/bench/fleet-bench/m010b/agno/S3-r3 (lease_mode exclusive)
+130c156
+<   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, the conflicting landings named 0, files only 0)
+132,133c158,161
+<   FAIL      protocol turns per task <= 4: mean 4.25 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_extend': 1, 'lease_wait': 12, 'workspace_sync': 5}
+<   PASS      zero conflicts: 0
+---
+>   FAIL      protocol turns per task <= 4: mean 4.25 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_extend': 1, 'lease_wait': 12, 'workspace_sync': 5}; of them in conflict rounds {}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 0 found at workspace_sync first; 0 rounds, 0 resolved and landed; rework 0 tokens, $0.0000, 0.0 min
+141a170
+>   INFO      conflict rounds per run, S3 against S2 (reported, not judged): S3 0.00 (0 of 0 resolved and landed, $0.0000 rework), S2 1.17 (7 of 7, $0.4424 rework)
+152c181
+< 0.1.0 gate over 2 workload(s), 6 S3 run(s): FAIL (55 lines pass, 6 fail, 0 not recorded, 1 not shown at this size)
+---
+> 0.1.0 gate over 2 workload(s), 6 S3 run(s): FAIL (61 lines pass, 6 fail, 0 not recorded, 1 not shown at this size)
+155c184
+< workloads ['fastmcp-sec']; 8 tasks; runs per arm: S2 [1], S3 [1]; test_slots [1], S3 verify_width [1]
+---
+> workloads ['fastmcp-sec']; 8 tasks; runs per arm: S2 [1], S3 [1]; test_slots [1], S3 verify_width [1]; S3 lease_mode ['exclusive']
+195a225,230
+> -- Conflict rounds, both arms (reported, not judged): a conflict costs its author a resolve round; S2 finds it at the lane's rebase after the session, S3 at landing (rebase_conflict) or at the agent's own workspace_sync
+>   fastmcp-sec   S2 run 1: 0 rejections, 0 at sync; 0 of 0 rounds resolved and landed; rework 0 tokens $0.0000 0.0 min; unresolved 0
+>   fastmcp-sec   S3 run 1: 0 rejections, 2 at sync; 2 of 2 rounds resolved and landed; rework 545,590 tokens $0.0850 2.3 min; unresolved 0
+>   S2 over 1 runs: 0 rounds (0 rejections, 0 at sync), 0 resolved and landed, 0 unresolved; rework 0 tokens, $0.0000, 0.0 min
+>   S3 over 1 runs: 2 rounds (0 rejections, 2 at sync), 2 resolved and landed, 0 unresolved; rework 545,590 tokens, $0.0850, 2.3 min
+> 
+198c233
+< fastmcp-sec S3 run 1: /mnt/bench/fleet-bench/m010b/fastmcp-sec/S3-r1
+---
+> fastmcp-sec S3 run 1: /mnt/bench/fleet-bench/m010b/fastmcp-sec/S3-r1 (lease_mode exclusive)
+202c237
+<   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, files only 0)
+---
+>   PASS      zero rejections naming nothing: 0 of 0 (a test named 0, the conflicting landings named 0, files only 0)
+204,205c239,242
+<   PASS      protocol turns per task <= 4: mean 2.88 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_wait': 4, 'workspace_sync': 3}
+<   PASS      zero conflicts: 0
+---
+>   PASS      protocol turns per task <= 4: mean 2.88 MCP calls over 8 tasks (max 6); by tool {'land_submit': 8, 'lease_acquire': 8, 'lease_wait': 4, 'workspace_sync': 3}; of them in conflict rounds {'land_submit': 2, 'workspace_sync': 1}
+>   PASS      no landed change carries conflict markers: 0 marker lines in 8 landed diffs
+>   PASS      no task ends on an unresolved conflict: 0
+>   INFO      conflict rounds (reported, not judged): 0 conflict rejections, 2 found at workspace_sync first; 2 rounds, 2 resolved and landed; rework 545,590 tokens, $0.0850, 2.3 min (the stream's per-message usage: input classes exact, output a lower bound)
+213a251
+>   INFO      conflict rounds per run, S3 against S2 (reported, not judged): S3 2.00 (2 of 2 resolved and landed, $0.0850 rework), S2 0.00 (0 of 0, $0.0000 rework)
+218c256
+< 0.1.0 gate over 1 workload(s), 1 S3 run(s): guarantees hold; cost bound not shown at this size (11 lines pass, 0 fail, 0 not recorded, 1 not shown at this size)
+---
+> 0.1.0 gate over 1 workload(s), 1 S3 run(s): guarantees hold; cost bound not shown at this size (12 lines pass, 0 fail, 0 not recorded, 1 not shown at this size)
