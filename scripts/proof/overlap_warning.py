@@ -77,6 +77,17 @@ def events(typ: str):
     return [e for e in json.loads(fleet("events", "--json").stdout) if e["type"] == typ]
 
 
+def du(path: Path) -> int:
+    n = 0
+    for root, _, files in os.walk(path):
+        for x in files:
+            try:
+                n += os.lstat(os.path.join(root, x)).st_size
+            except FileNotFoundError:
+                pass
+    return n
+
+
 def trunk_show(path: str) -> str:
     return run(["git", "--git-dir", str(D / "trunk.git"), "show", f"main:{path}"]).stdout
 
@@ -214,7 +225,7 @@ SQ = "\n\ndef sq(a):\n    return a * a\n"
 def main() -> None:
     (OUT / "calls.jsonl").write_text("")
     start_fleetd()
-    a, b, c, d, e, f = (Agent(n) for n in "abcdef")
+    a, b, c, d, e, f, g, h, i, j, k, l, m, n = (Agent(x) for x in "abcdefghijklmn")
 
     step("1. a and b append to the end of calc.py, uncommitted: each is told once, on an ordinary call")
     la = grant(a, goal="a: add neg at the end", paths=["calc.py"], new_paths=["tests/test_neg.py"])
@@ -295,47 +306,47 @@ def main() -> None:
     check("same file, other lines, merge cleanly: no overlap told to either", got == [], got)
     for ag in (e, f):
         ag.git("checkout", "--", "calc.py")
-        for l in json.loads(fleet("board", "--json").stdout)["leases"]:
-            if l["agent"] == ag.name:
-                ag.call("lease_release", lease_id=l["id"])
+        for le in json.loads(fleet("board", "--json").stdout)["leases"]:
+            if le["agent"] == ag.name:
+                ag.call("lease_release", lease_id=le["id"])
 
-    step("5. the other side landing changes the message: told again, state landed, the job named, sync now")
-    for ag in (a, b):
+    step("5. (fresh pair g, h) the other side landing changes the message: told again, state landed, the job named, sync now")
+    for ag in (g, h):
         ag.sync()
-    la = grant(a, goal="a: mul by repeated add", paths=["calc.py"])
-    lb = grant(b, goal="b: mul with a docstring", paths=["calc.py"])
-    a.write("calc.py", a.read("calc.py").replace("    return a * b\n", "    return sum([a] * b)\n", 1))
-    b.write("calc.py", b.read("calc.py").replace("    return a * b\n", '    """Multiply."""\n    return b * a\n', 1))
-    ob, _, _ = until_told(b, "a")
-    check("b is told a is working on the same lines", ob["state"] == "working" and "sum([a] * b)" in ob["files"][0]["their_lines"], ob)
-    until_told(a, "b")
-    a.commit("mul")
-    ra, bad = land(a, la["lease_id"])
-    check("a lands", not bad and ra.get("state") == "landed", ra)
-    ob, _, _ = until_told(b, "a")
-    check(f"b is told again: a's change landed (job {ra['job']}), the lines, and to commit and workspace_sync now",
-          ob["state"] == "landed" and ob["job"] == ra["job"] and ob["goal"]["text"] == "a: mul by repeated add"
+    lg = grant(g, goal="g: mul by repeated add", paths=["calc.py"])
+    lh = grant(h, goal="h: mul with a docstring", paths=["calc.py"])
+    g.write("calc.py", g.read("calc.py").replace("    return a * b\n", "    return sum([a] * b)\n", 1))
+    h.write("calc.py", h.read("calc.py").replace("    return a * b\n", '    """Multiply."""\n    return b * a\n', 1))
+    ob, _, _ = until_told(h, "g")
+    check("h is told g is working on the same lines", ob["state"] == "working" and "sum([a] * b)" in ob["files"][0]["their_lines"], ob)
+    until_told(g, "h")
+    g.commit("mul")
+    rg, bad = land(g, lg["lease_id"])
+    check("g lands", not bad and rg.get("state") == "landed", rg)
+    ob, _, _ = until_told(h, "g")
+    check(f"h is told again: g's change landed (job {rg['job']}), the lines, and to commit and workspace_sync now",
+          ob["state"] == "landed" and ob["job"] == rg["job"] and ob["goal"]["text"] == "g: mul by repeated add"
           and "sum([a] * b)" in ob["files"][0]["their_lines"] and "workspace_sync" in ob["advice"], ob)
-    b.commit("mul doc")
-    data, bad, _ = b.call("workspace_sync")
-    check("b syncs before landing and resolves there", bad and data.get("status") == "conflict", data)
-    b.write("calc.py", trunk_show("calc.py").replace("    return sum([a] * b)\n", '    """Multiply."""\n    return sum([a] * b)\n', 1))
-    b.git("add", "calc.py")
-    data, bad, _ = b.call("workspace_sync")
-    check("b's rebase finishes", not bad and data.get("status") == "rebased", data)
-    rb, bad = land(b, lb["lease_id"])
-    check("b lands at the first submit: the round happened before landing, not after a rejection", not bad and rb.get("state") == "landed", rb)
+    h.commit("mul doc")
+    data, bad, _ = h.call("workspace_sync")
+    check("h syncs before landing and resolves there", bad and data.get("status") == "conflict", data)
+    h.write("calc.py", trunk_show("calc.py").replace("    return sum([a] * b)\n", '    """Multiply."""\n    return sum([a] * b)\n', 1))
+    h.git("add", "calc.py")
+    data, bad, _ = h.call("workspace_sync")
+    check("h's rebase finishes", not bad and data.get("status") == "rebased", data)
+    rh, bad = land(h, lh["lease_id"])
+    check("h lands at the first submit: the round happened before landing, not after a rejection", not bad and rh.get("state") == "landed", rh)
 
-    step("6. the hook path: the real hook command hands a pending overlap to the model and decides nothing")
-    for ag in (a, b):
+    step("6. the hook path (fresh pair i, j): the real hook command hands a pending overlap to the model and decides nothing; the next MCP call still carries it once")
+    for ag in (i, j):
         ag.sync()
-    grant(a, goal="a: div by zero is zero", paths=["calc.py"])
-    grant(b, goal="b: div rounds", paths=["calc.py"])
-    a.write("calc.py", a.read("calc.py").replace("    return a / b\n", "    return a / b if b else 0\n", 1))
-    b.write("calc.py", b.read("calc.py").replace("    return a / b\n", "    return round(a / b, 6)\n", 1))
+    grant(i, goal="i: div by zero is zero", paths=["calc.py"])
+    grant(j, goal="j: div rounds", paths=["calc.py"])
+    i.write("calc.py", i.read("calc.py").replace("    return a / b\n", "    return a / b if b else 0\n", 1))
+    j.write("calc.py", j.read("calc.py").replace("    return a / b\n", "    return round(a / b, 6)\n", 1))
     out, t0, hooks = None, time.time(), 0
     while time.time() - t0 < 45:
-        p, secs = a.hook()
+        p, secs = i.hook()
         hooks += 1
         check(f"hook call {hooks}: exit 0 in {secs:.2f} s", p.returncode == 0 and secs < BOUND, p.stderr)
         if p.stdout.strip():
@@ -343,48 +354,122 @@ def main() -> None:
             break
         time.sleep(0.7)
     check(f"the hook carried the overlap after {hooks} Bash calls", out is not None)
-    h = out["hookSpecificOutput"]
+    hso = out["hookSpecificOutput"]
     check("as hookSpecificOutput.additionalContext, PreToolUse, with no permissionDecision: the tool runs as it would",
-          h.get("hookEventName") == "PreToolUse" and "permissionDecision" not in h and "round(a / b, 6)" in h.get("additionalContext", "")
-          and '"agent_written":true' in h["additionalContext"], out)
-    print("   additionalContext: " + h["additionalContext"][:600], flush=True)
-    got = quiet(a, 12.0)
-    check("a's next MCP calls do not repeat what the hook told", [o for o in got if o["other"] == "b"] == [], got)
-    hook_told = [t for t in events("overlap_warned") if t["actor"] == "a" and t["payload"]["overlap"]["via"] == "hook"]
-    check("the event records that the hook carried it", len(hook_told) == 1, hook_told)
-    p, _ = a.hook()
+          hso.get("hookEventName") == "PreToolUse" and "permissionDecision" not in hso and "round(a / b, 6)" in hso.get("additionalContext", "")
+          and '"agent_written":true' in hso["additionalContext"], out)
+    print("   additionalContext: " + hso["additionalContext"][:600], flush=True)
+    data, _, _ = i.call("board_intents")
+    via_call = [o for o in data.get("overlaps", []) if o["other"] == "j"]
+    check("i's next MCP call carries it too (the hook telling does not spend the once: Claude Code may drop additionalContext)",
+          len(via_call) == 1 and "round(a / b, 6)" in via_call[0]["files"][0]["their_lines"], data)
+    got = quiet(i, 12.0)
+    check("after that, i's MCP calls do not repeat it", [o for o in got if o["other"] == "j"] == [], got)
+    p, _ = i.hook()
     check("the hook is silent once there is nothing new", p.returncode == 0 and p.stdout.strip() == "", p.stdout)
+    told_i = sorted(t["payload"]["overlap"]["via"] for t in events("overlap_warned") if t["actor"] == "i")
+    check(f"the events record both routes, one each: {told_i}", told_i == ["call", "hook"], told_i)
 
     step("7. a restart replays what was told: no repeat")
-    until_told(b, "a")
+    until_told(j, "i")
     before = events("overlap_warned")
     stop_fleetd()
     start_fleetd()
-    got = quiet(a, 12.0) + quiet(b, 12.0)
-    check("after the restart a and b, still overlapping, are told nothing again", got == [], got)
+    got = quiet(i, 12.0) + quiet(j, 12.0)
+    check("after the restart i and j, still overlapping, are told nothing again", got == [], got)
     check(f"the told events are the same {len(before)} after the restart", events("overlap_warned") == before)
 
-    step("8. a slow workspace: its snapshot hashes a large untracked file; nobody's call waits for it")
+    step("8. the snapshot store stays bounded: a 1.5 GB file is not stored, a file rewritten every half second is held one pass at most, and too many bytes back the workspace off")
     slow = Path(json.load(open(W / "setup-slow.json"))["workspace"])
+    store = D / "scratch" / "overlap-objects"
     with open(slow / "big.bin", "wb") as fh:
         fh.truncate(int(os.environ.get("SLOW_MB", "1500")) << 20)
-    mark = (W / "fleetd.log").stat().st_size
-    worst = 0.0
-    t0 = time.time()
-    while time.time() - t0 < 20:
+    (slow / "calc.py").write_text((slow / "calc.py").read_text() + "\n# slow was here\n")
+    worst, most, t0, rewrites = 0.0, 0, time.time(), 0
+    while time.time() - t0 < 30:
+        (slow / "churn.txt").write_bytes(os.urandom(1_800_000))  # under the 2 MiB per-file bound: stored, then emptied
+        rewrites += 1
         for ag in (a, b, c):
             _, _, secs = ag.call("board_intents")
             worst = max(worst, secs)
-        time.sleep(0.3)
-    log = (W / "fleetd.log").read_text()[mark:]
-    slow_passes = [l for l in log.splitlines() if "overlap check: slow pass" in l]
-    backoff = [l for l in log.splitlines() if "the workspace is left out for a while" in l]
-    check(f"fleetd logged {len(slow_passes)} slow pass meanwhile, and left the slow workspace out after it (not retried every pass)",
-          len(slow_passes) == 1 and len(backoff) == 1 and "agent=slow" in backoff[0], log[-3000:])
-    print("   " + slow_passes[0], flush=True)
-    print("   " + backoff[0][:300], flush=True)
+        most = max(most, du(store))
+        time.sleep(0.5)
+    check(f"{rewrites} rewrites of a 1.8 MB file over 30 s (about six passes), and a 1.5 GB file beside it: the store peaked at {most} bytes (bound: one pass's objects, under 4 MiB here)", most < 4 << 20, most)
     check(f"the slowest call meanwhile took {worst:.2f} s, under the {BOUND} s bound", worst < BOUND)
     (slow / "big.bin").unlink()
+    (slow / "churn.txt").unlink()
+    mark = (W / "fleetd.log").stat().st_size
+    for x in range(20):
+        (slow / f"bulk{x}.txt").write_bytes(os.urandom(1_900_000))  # 38 MB: over the 32 MiB one snapshot may stage
+    t0 = time.time()
+    backoff = []
+    while time.time() - t0 < 30 and not backoff:
+        a.call("board_intents")
+        backoff = [x for x in (W / "fleetd.log").read_text()[mark:].splitlines() if "the workspace is left out for a while" in x and "bound=bytes" in x]
+        time.sleep(1.0)
+    check("38 MB of changed files: the workspace is left out for a while, said in the log", len(backoff) == 1 and "agent=slow" in backoff[0], backoff)
+    print("   " + backoff[0][:300], flush=True)
+    check(f"and nothing of it stayed in the store: {du(store)} bytes", du(store) < 4 << 20, du(store))
+    for x in range(20):
+        (slow / f"bulk{x}.txt").unlink()
+
+    step("8b. one agent lands twice, each landing colliding in another file with the same unsynced agent: told once")
+    for ag in (k, l):
+        ag.sync()
+    T = "tests/test_calc.py"
+    lk = grant(k, goal="k: add", paths=["calc.py"])
+    grant(l, goal="l: add and its test", paths=["calc.py", T])
+    l.write("calc.py", l.read("calc.py").replace("    return a + b\n", "    return b + a  # l\n", 1))
+    l.write(T, l.read(T).replace("calc.add(2, 3), 5", "calc.add(1, 4), 5"))
+    k.write("calc.py", k.read("calc.py").replace("    return a + b\n", "    return a + b  # k\n", 1))
+    k.commit("add")
+    r1, bad = land(k, lk["lease_id"])
+    check("k lands its first change (calc.py)", not bad and r1.get("state") == "landed", r1)
+    k.sync()
+    lk = grant(k, goal="k: add's test", paths=[T])
+    k.write(T, k.read(T).replace("calc.add(2, 3), 5", "calc.add(3, 2), 5"))
+    k.commit("test")
+    r2, bad = land(k, lk["lease_id"])
+    check("k lands its second change (the test)", not bad and r2.get("state") == "landed", r2)
+    ol, _, _ = until_told(l, "k")
+    by = {f["path"]: f.get("landed_by") for f in ol["files"]}
+    check(f"l is told one overlap with k, each file naming its landing: {by}",
+          ol["state"] == "landed" and by == {"calc.py": f"k (job {r1['job']})", T: f"k (job {r2['job']})"}, ol)
+    again = quiet(l, 30.0)
+    told_l = [t for t in events("overlap_warned") if t["actor"] == "l"]
+    check(f"30 s more of calls (six passes): nothing again; overlap_warned events for l: {len(told_l)}", again == [] and len(told_l) == 1, (again, told_l))
+
+    step("8c. a flood held back: n rewrites its colliding line every 3 s; m is told once, then the newest after the interval with the count held back")
+    for ag in (m, n):
+        ag.sync()
+    grant(m, goal="m: sub", paths=["calc.py"])
+    grant(n, goal="n: sub", paths=["calc.py"])
+    m.write("calc.py", m.read("calc.py").replace("    return a - b\n", "    return -(b - a)  # m\n", 1))
+    base_n = n.read("calc.py")
+    n.write("calc.py", base_n.replace("    return a - b\n", "    return a - b  # n v0\n", 1))
+    check("m and n each changed sub's line", "# m" in m.read("calc.py") and "# n v0" in n.read("calc.py"))
+    first, _, _ = until_told(m, "n")
+    t_first = time.time()
+    flood, v = [], 0
+    while time.time() - t_first < 45:
+        v += 1
+        n.write("calc.py", base_n.replace("    return a - b\n", f"    return a - b  # n v{v}\n", 1))
+        data, _, _ = m.call("board_intents")
+        flood += data.get("overlaps", [])
+        time.sleep(3.0)
+    check(f"{v} changes to n's colliding line in 45 s: none told meanwhile", flood == [], flood)
+    later = []
+    while time.time() - t_first < 150 and not later:
+        data, _, _ = m.call("board_intents")
+        later = [o for o in data.get("overlaps", []) if o["other"] == "n"]
+        when = time.time() - t_first
+        time.sleep(2.0)
+    check(f"told again {when:.0f} s after the first telling (the interval is 120 s)", len(later) == 1 and when >= 119, (when, later))
+    ok_ = later[0]
+    check(f"the newest version, with held_back {ok_.get('held_back')} (versions seen by passes and not told)",
+          f"# n v{v}" in ok_["files"][0]["their_lines"] and ok_.get("held_back", 0) >= 5, ok_)
+    told_m = [t for t in events("overlap_warned") if t["actor"] == "m"]
+    check(f"m's overlap_warned: {len(told_m)} for {v + 1} versions", len(told_m) == 2, told_m)
 
     step("9. timings over the whole run")
     calls = [json.loads(l) for l in open(OUT / "calls.jsonl")]
@@ -393,7 +478,7 @@ def main() -> None:
     check(f"{len(timed)} fleet calls and hook runs other than land_submit: slowest {top['seconds']} s ({top['agent']} {top['tool']}), under the {BOUND} s bound", top["seconds"] < BOUND, top)
     told = events("overlap_warned")
     print(f"   overlap_warned events: {len(told)}; carried by calls: {sum(len(x.get('overlaps', [])) for x in calls)}", flush=True)
-    for ag in (a, b, c, d, e, f):
+    for ag in (a, b, c, d, e, f, g, h, i, j, k, l, m, n):
         ag.close()
     stop_fleetd()
     print(f"\n   driver: {N} assertions passed", flush=True)

@@ -384,7 +384,7 @@ func checkEvents(t *rapid.T, s *State, cmd Command, evs []Event, now time.Time) 
 			}
 		case OverlapWarned: // told once: never the fingerprint the agent was last told about that side
 			c, ok := cmd.(WarnOverlap)
-			if !ok || ev.Agent != c.Agent || ev.Overlap == nil || s.Overlaps[c.Agent][c.Other] == c.Print {
+			if !ok || ev.Agent != c.Agent || ev.Overlap == nil || s.Overlaps[c.Agent][c.TellKey()] == c.Print {
 				t.Fatalf("%T told %s %+v again", cmd, ev.Agent, ev.Overlap)
 			}
 		case EditWarned, EditWarnCleared:

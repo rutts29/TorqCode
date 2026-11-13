@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,11 @@ type pairFix struct {
 	evPath   string
 	ctx      context.Context
 	stopBack context.CancelFunc
+	clock    atomic.Int64 // the telling limiter's clock, in unix nanoseconds: later moves it on
 }
+
+// later moves the telling limiter's clock past tellEvery, so an overlap that changed may be told again.
+func (f *pairFix) later() { f.clock.Add(int64(tellEvery + time.Second)) }
 
 func lines(edit map[int]string) string {
 	var b strings.Builder
@@ -97,7 +102,10 @@ func newPairFix(t *testing.T, back bool, agents ...string) *pairFix {
 	}
 	f.stopBack = cancel
 	f.s.ov = newOverlapper(f.s, octx)
-	t.Cleanup(func() { cancel(); f.s.ov.wg.Wait() }) // before TempDir goes: no git outlives the test
+	f.clock.Store(time.Now().UnixNano())
+	f.s.ov.now = func() time.Time { return time.Unix(0, f.clock.Load()) }
+	f.s.ov.free = func(string) (int64, error) { return 1 << 40, nil } // the box's own disk is shared and nearly full: not this test's business
+	t.Cleanup(func() { cancel(); f.s.ov.wg.Wait() })                  // before TempDir goes: no git outlives the test
 	return f
 }
 
@@ -231,9 +239,13 @@ func TestOverlapRepeatsOnlyWhenTheCollisionChanges(t *testing.T) {
 		t.Fatalf("unrelated edits are not news: %+v", got)
 	}
 	f.edit("a1", map[int]string{1: "ONE by a1", 5: "FIVE by a1, again", 15: "FIFTEEN by a1"}, false) // a new collision
+	if got := f.told("a1"); len(got) != 0 {
+		t.Fatalf("news, but inside tellEvery of the last telling: held back, %+v", got)
+	}
+	f.later()
 	got := f.told("a1")
-	if len(got) != 1 || !strings.Contains(got[0].Files[0].Their, "FIFTEEN by a2") {
-		t.Fatalf("a new colliding block is news: %+v", got)
+	if len(got) != 1 || !strings.Contains(got[0].Files[0].Their, "FIFTEEN by a2") || got[0].HeldBack != 0 {
+		t.Fatalf("a new colliding block is news, told after tellEvery (the held version is this one): %+v", got)
 	}
 }
 
@@ -630,6 +642,7 @@ func TestOverlapOwnEditGrowingIsNoRepeat(t *testing.T) {
 	if got := f.told("a1"); len(got) != 0 {
 		t.Fatalf("a1 widened its own edit; a2's lines did not change: %+v", got)
 	}
+	f.later()
 	if got := f.told("a2"); len(got) != 1 || !strings.Contains(got[0].Files[0].Their, "SEVEN by a1") {
 		t.Fatalf("a2 is told: a1's lines in the collision changed: %+v", got)
 	}

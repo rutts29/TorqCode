@@ -183,7 +183,11 @@ type OverlapNote struct {
 	Landed bool     `json:"landed,omitempty"`
 	Via    string   `json:"via"` // call or hook: which reply carried it
 	Print  string   `json:"print"`
+	Key    string   `json:"key,omitempty"` // what makes two tellings the same overlap; Other in logs before it
 }
+
+// TellKey is the told state's key: Key, or Other for events written before it.
+func (n OverlapNote) TellKey() string { return cmp.Or(n.Key, n.Other) }
 
 // Command is a request to change state. Actor is who the log records.
 type Command interface{ Actor() string }
@@ -369,7 +373,7 @@ func (s *State) Decide(cmd Command, now time.Time) ([]Event, error) {
 	case WarnEdits:
 		return s.warnEdits(c, now), nil
 	case WarnOverlap:
-		if s.Overlaps[c.Agent][c.Other] == c.Print {
+		if s.Overlaps[c.Agent][c.TellKey()] == c.Print {
 			return nil, nil
 		}
 		return []Event{{Type: OverlapWarned, Agent: c.Agent, Overlap: &c.OverlapNote}}, nil

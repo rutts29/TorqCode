@@ -231,7 +231,7 @@ type State struct {
 	// Warned is what the early warning currently reports per agent, with when each
 	// path was first seen outside a lease. It is what makes "first detection" a fact.
 	Warned map[string]map[string]time.Time
-	// Overlaps is, per agent and other side, the Print of the overlap it was last told.
+	// Overlaps is, per agent and overlap (OverlapNote.TellKey), the Print it was last told.
 	Overlaps map[string]map[string]string
 	Tokens   map[string]Token // agent -> its token's expiry or revocation, for agents that have either
 	// Evicted is, per agent, its leases the human evicted since its last grant: what its calls are told.
@@ -345,7 +345,7 @@ func (s *State) Apply(ev Event) error {
 		if s.Overlaps[ev.Agent] == nil {
 			s.Overlaps[ev.Agent] = map[string]string{}
 		}
-		s.Overlaps[ev.Agent][ev.Overlap.Other] = ev.Overlap.Print
+		s.Overlaps[ev.Agent][ev.Overlap.TellKey()] = ev.Overlap.Print
 	case WaitStarted:
 		t := ev.Ticket
 		if t == 0 { // logged before tickets: the next one, in log order

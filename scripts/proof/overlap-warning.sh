@@ -11,12 +11,21 @@
 #   3. the control: the same pair of edits by two agents that do not act on the warning: the second is rejected
 #      rebase_conflict and needs one round (sync, resolve, land);
 #   4. two agents editing the same file on different lines are told nothing;
-#   5. the other side landing changes the message: told again, state landed, the job named, advice workspace_sync;
+#   5. (a fresh pair: a repeat inside two minutes is held back, step 8c) the other side landing changes the message:
+#      told again, state landed, the job named, advice workspace_sync;
 #   6. the hook path: the real hook command passes a pending overlap to the model as hookSpecificOutput
-#      .additionalContext with no permissionDecision, exit 0, and the next MCP call does not repeat it;
+#      .additionalContext with no permissionDecision, exit 0; the next MCP call still carries it once (fleetd cannot
+#      see whether Claude Code showed the hook's context), then neither route repeats it; one event per route;
 #   7. a restart replays what was told: no repeat after it, the told events unchanged;
-#   8. timings: no fleet call other than land_submit (which blocks through verification by design) took longer than
-#      the 5 s workspace-check bound, while a workspace whose snapshot is slow (a large untracked file) is in the fleet.
+#   8. the snapshot store stays bounded: a 1.5 GB untracked file is not stored, a 1.8 MB file rewritten every half
+#      second for 30 s leaves the store under 4 MiB (each pass empties it), 38 MB of changed files backs the workspace
+#      off (logged) and leaves nothing; no fleet call meanwhile over the 5 s workspace-check bound;
+#   8b. one agent landing twice, in two files the same unsynced agent changed: one overlap, each file naming its
+#      landing, and no repeat over six more passes;
+#   8c. a flood: the other side changes its colliding line every 3 s; nothing told for 45 s, then after the 2-minute
+#      interval the newest version once, with held_back counting the versions not told;
+#   9. timings: no fleet call other than land_submit (which blocks through verification by design) took longer than
+#      the 5 s workspace-check bound.
 # Any mismatch exits non-zero. Run through tools/capped.sh. Transcript: docs/proof/overlap-warning/
 set -euo pipefail
 echo 500 > /proc/self/oom_score_adj 2>/dev/null || true  # under memory pressure the kernel kills this proof, not a session
@@ -111,13 +120,13 @@ export FLEET_DIR=$D
 SETUP_PID=$!
 for _ in $(seq 100); do "$BIN/fleet" status --json >/dev/null 2>&1 && break; sleep 0.1; done
 "$BIN/fleet" status --json >/dev/null || fail "fleetd did not start"
-for n in a b c d e f slow; do
+for n in a b c d e f g h i j k l m n slow; do
 	"$BIN/fleet" workspace create "$n" --json >"$W/ws-$n.json"
 	"$BIN/fleet" agent setup "$n" --print-token --json >"$W/setup-$n.json"
 	chmod 600 "$W/setup-$n.json"
 	[ "$(jq -r '.token | length' "$W/setup-$n.json")" -ge 32 ] || fail "no token for $n"
 done
-ok "agents a, b (warned pair), c, d (control pair), e, f (other lines) and slow registered, each with its own workspace"
+ok "agents a, b (warned pair), c, d (control pair), e, f (other lines), g, h (landing), i, j (hook, restart), k, l (two landings), m, n (flood) and slow registered, each with its own workspace"
 kill -TERM "$SETUP_PID"
 wait "$SETUP_PID" || true
 SETUP_PID=""

@@ -26,9 +26,22 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // config kept out: their merge settings, hooks path or fsmonitor must not
 // change what fleetd does to trunk, or the same log could give another tree.
 type Repo struct {
-	Dir string   // the working directory for git
-	Env []string // extra environment
+	Dir   string   // the working directory for git
+	Env   []string // extra environment
+	Limit Limit    // bounds on each run; the zero Limit bounds nothing
 }
+
+// Limit bounds one git run, for a caller that runs git over content an agent controls
+// (the overlap check). Zero fields are unbounded. File and Mem are the process's own
+// limits, set by the shell that execs git, so they hold for every child git starts.
+type Limit struct {
+	Out  int   // bytes of stdout kept: past it the run is killed and fails with ErrLimit
+	File int64 // bytes of any one file the run writes (RLIMIT_FSIZE): past it git dies of SIGXFSZ, ErrLimit
+	Mem  int64 // bytes of address space (RLIMIT_AS): past it an allocation fails and git exits with an error
+}
+
+// ErrLimit is a run that hit its Limit's Out or File.
+var ErrLimit = errors.New("git hit a limit set on the run")
 
 // Run runs git and returns trimmed stdout.
 func (r Repo) Run(ctx context.Context, args ...string) (string, error) {
@@ -37,7 +50,28 @@ func (r Repo) Run(ctx context.Context, args ...string) (string, error) {
 }
 
 func (r Repo) exec(ctx context.Context, stdin []byte, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	name, argv := "git", args
+	if r.Limit.File > 0 || r.Limit.Mem > 0 {
+		// git's path is resolved here, as exec.Command does (never from "." or an empty PATH
+		// entry): the shell runs in Dir, which can be a directory an agent writes. The
+		// arguments stay arguments: nothing is parsed by the shell. A limit that cannot be set
+		// fails the run with 125, never a status a caller reads as git's own.
+		bin, err := exec.LookPath("git")
+		if err != nil {
+			return "", err
+		}
+		script := `exec "$0" "$@"`
+		if r.Limit.File > 0 {
+			script = fmt.Sprintf("ulimit -f %d || exit 125; %s", (r.Limit.File+511)/512, script) // POSIX sh counts 512-byte blocks
+		}
+		if r.Limit.Mem > 0 {
+			script = fmt.Sprintf("ulimit -v %d || exit 125; %s", r.Limit.Mem>>10, script) // KiB
+		}
+		name, argv = "/bin/sh", append([]string{"-c", script, bin}, args...)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, argv...)
 	// git does its work through children (fetch, rebase, gc). A cancel kills the whole
 	// group, so none of them writes into the repository after the command is over.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -49,11 +83,44 @@ func (r Repo) exec(ctx context.Context, stdin []byte, args ...string) (string, e
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	out := &capped{buf: &stdout, max: r.Limit.Out, over: cancel}
+	cmd.Stdout, cmd.Stderr = out, &capped{buf: &stderr, max: r.Limit.Out} // a bounded run keeps its stderr bounded too
+	err := cmd.Run()
+	if out.hit {
+		return "", fmt.Errorf("git %s: output over %d bytes: %w", strings.Join(args, " "), r.Limit.Out, ErrLimit)
+	}
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGXFSZ {
+				err = fmt.Errorf("%w: a file over %d bytes: %w", err, r.Limit.File, ErrLimit)
+			}
+		}
 		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// capped keeps at most max bytes (0: all) and drops the rest, calling over once when it
+// first drops: the run is then killed, and draining keeps the child from blocking on a
+// full pipe until it is.
+type capped struct {
+	buf  *bytes.Buffer
+	max  int
+	over func()
+	hit  bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.max > 0 && c.buf.Len()+len(p) > c.max {
+		if !c.hit && c.over != nil {
+			c.hit = true
+			c.over()
+		}
+		c.buf.Write(p[:max(0, c.max-c.buf.Len())])
+		return len(p), nil
+	}
+	return c.buf.Write(p)
 }
 
 // RunInput runs git with stdin and returns trimmed stdout.
