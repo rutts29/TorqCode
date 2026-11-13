@@ -197,7 +197,9 @@ def _attempt_suite_runs(verify_dir: Path) -> dict[tuple[str, int], dict]:
             s = json.loads(line)
         except ValueError:
             continue
-        attempts[(s["job"], int(s["attempt"]))] = {"containers": s.get("containers"), "inline_baseline": False}
+        # a job named warm-<sha> is fleetd computing trunk's baseline ahead of the first submission: all of it is baseline
+        attempts[(s["job"], int(s["attempt"]))] = {"containers": s.get("containers"), "inline_baseline": False,
+                                                   "warm": str(s["job"]).startswith("warm-")}
     for p in sorted(verify_dir.glob("J*-*.json")):
         m = re.fullmatch(r"(J\d+)-(\d+)\.json", p.name)
         try:
@@ -218,7 +220,10 @@ def suite_runs(verify_dir: Path) -> tuple[int, int] | None:
         return None
     suites = baselines = 0
     for a in per.values():
-        if a["containers"] is not None:
+        if a.get("warm"):
+            runs = a["containers"] if a["containers"] is not None else 1
+            baselines += runs
+        elif a["containers"] is not None:
             runs = a["containers"] + a["inline_baseline"]
             baselines += max(0, a["containers"] - 1) + a["inline_baseline"]
         else:

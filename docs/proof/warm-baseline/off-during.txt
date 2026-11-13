@@ -1,0 +1,22 @@
+
+== machine
+2026-11-13T01:54:59Z
+commit a8c4de0 + uncommitted warm-baseline change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2616        1982          10        3465        5129
+1.42 2.17 2.07 1/525 984650
+/dev/sdb         99G   93G  1.4G  99% /mnt/bench
+
+== build fleetd, fleet and the checker image fleet-verifier:warm from this tree
+   ok: fleetd b2c5788ee54f, image 1c7c6ee82311
+
+== off-during: the first submission arrives while the background baseline runs
+   fleet off-during: warm_baseline false, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 2.9 s after fleetd answered, background baseline running: 0
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   containers started (docker events): fleet-baseline-f02c7dfd8818-J1-1 fleet-verify-f02c7dfd8818-J1-1 
+   ok: trunk's suite ran once for the init commit (in the first check), never for the landed commit; first check: 2 container(s), baseline computed, slot held 22.0 s after waiting 0.0 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a e2baf77b42d7 
+   init -> submit 5.9 s, submit -> landed 23.1 s, init -> first landing 29.0 s
+
+PART off-during PASSED

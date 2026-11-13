@@ -216,6 +216,7 @@ func newLander(eng *engine.Engine, cfg api.Config, dir string, log *slog.Logger)
 	}
 	l := lander.New(eng, v, dir, hot, log)
 	l.SetWidth(cfg.Width())
+	l.SetWarm(cfg.Warm())
 	if os.Getenv("FLEETD_DEBUG_PAUSE_BEFORE_CAS") != "" {
 		// Debug only: proofs use this to kill -9 between the landing event and the ref update.
 		l.PauseBeforeCAS = func(ctx context.Context) {
@@ -275,9 +276,10 @@ func (l *liveConfig) daemonRetry() time.Duration {
 // it, so the log replays the same whatever was in force), lease_mode (read per request in the API
 // layer; each lease carries its own mode in the log), daemon_retry, log_level,
 // verify_width and verify_timeout (taken by each verification as it starts: one running
-// keeps what it started with). Everything else is reported as needing a restart and left
-// as it was started: paths fleetd has open, the hot files (the lander holds its own copy
-// of their rules), and the container's other settings.
+// keeps what it started with), warm_baseline (a background baseline already running
+// finishes). Everything else is reported as needing a restart and left as it was started:
+// paths fleetd has open, the hot files (the lander holds its own copy of their rules), and
+// the container's other settings.
 func (l *liveConfig) reload() (api.ReloadReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -329,6 +331,7 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	note(&rep.Changed, "daemon_retry", old.DaemonRetry, next.DaemonRetry)
 	note(&rep.Changed, "log_level", old.LogLevel, next.LogLevel)
 	note(&rep.Changed, "verify_width", old.VerifyWidth, next.VerifyWidth)
+	note(&rep.Changed, "warm_baseline", old.Warm(), next.Warm())
 	timeoutLive := l.runner != nil
 	if timeoutLive {
 		note(&rep.Changed, "verify_timeout", old.VerifyTimeout, next.VerifyTimeout)
@@ -352,9 +355,10 @@ func (l *liveConfig) reload() (api.ReloadReport, error) {
 	cur := l.cfg
 	cur.LeaseTTL, cur.LeaseWait, cur.TicketWait, cur.MaxPatterns, cur.DaemonRetry, cur.LogLevel = next.LeaseTTL, next.LeaseWait, next.TicketWait, next.MaxPatterns, next.DaemonRetry, next.LogLevel
 	cur.MaxLeasesPerAgent, cur.LeaseMode = next.MaxLeasesPerAgent, next.LeaseMode
-	cur.VerifyWidth = next.VerifyWidth
+	cur.VerifyWidth, cur.WarmBaseline = next.VerifyWidth, next.WarmBaseline
 	if l.land != nil {
 		l.land.SetWidth(next.Width())
+		l.land.SetWarm(next.Warm())
 	}
 	if timeoutLive {
 		cur.VerifyTimeout = next.VerifyTimeout

@@ -63,6 +63,11 @@ type Config struct {
 	// landed in order (docs/design/0.1.0-batched-verification.md). 1, the default, is
 	// the serial lane. The box must fit this many verifier containers beside the agents.
 	VerifyWidth int `json:"verify_width,omitempty"`
+	// WarmBaseline, on unless set false, computes trunk's baseline while the lane is idle
+	// (at start, after an accepted trunk move, after a landing that left none), so the
+	// first check on a trunk commit does not run trunk's suite before its own
+	// (lander.warmLoop). It takes a test slot like a verification. Changed live by a reload.
+	WarmBaseline *bool `json:"warm_baseline,omitempty"`
 	// VerifierCommand, when set, replaces the container with one local command per
 	// attempt (verify.Command). Only the LLM-free scale run uses it, to stub the suite.
 	VerifierCommand []string `json:"verifier_command,omitempty"`
@@ -202,6 +207,9 @@ func (c Config) Verifier(binDir string) (verify.Config, error) {
 	return verify.Config{Tag: c.VerifierTag, CPUs: c.VerifyCPUs, Memory: c.VerifyMemory, Pids: c.VerifyPids,
 		WorkTmpfs: c.VerifyWorkTmpfs, Timeout: timeout, TestPaths: c.TestPaths, VerifierDir: dir, SlotLock: c.TestSlotLock, Width: c.Width()}, nil
 }
+
+// Warm is warm_baseline: on unless the file says false.
+func (c Config) Warm() bool { return c.WarmBaseline == nil || *c.WarmBaseline }
 
 // Width is verify_width, at least 1.
 func (c Config) Width() int { return max(c.VerifyWidth, 1) }

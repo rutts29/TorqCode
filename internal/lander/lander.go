@@ -37,6 +37,13 @@ type Verifier interface {
 	PromoteBaseline(ctx context.Context, sha string) error
 }
 
+// Warmer computes trunk's baseline ahead of need (verify.Runner; the scale run's stub
+// has none). See warmLoop.
+type Warmer interface {
+	HasBaseline(sha string) bool
+	WarmBaseline(ctx context.Context, sha string, keep func() bool) error
+}
+
 // HotFile is a file merged by rule instead of leased. Rule is "union" in v0.
 type HotFile struct{ Path, Rule string }
 
@@ -57,6 +64,20 @@ type Lander struct {
 	// ahead (docs/design/0.1.0-batched-verification.md). 0 or 1 is the serial lane.
 	verifyWidth atomic.Int64
 	kick        chan struct{} // wakes Run to look at the lane again
+	// warm is config warm_baseline (SetWarm): compute trunk's baseline while the lane is idle.
+	warm     atomic.Bool
+	warmKick chan struct{}
+}
+
+// SetWarm turns the ahead-of-need baseline on or off (config warm_baseline, live). Off
+// starts no new background run; one already running finishes, since a verification
+// may be waiting for it.
+func (l *Lander) SetWarm(on bool) {
+	l.warm.Store(on)
+	select {
+	case l.warmKick <- struct{}{}:
+	default:
+	}
 }
 
 func (l *Lander) width() int { return max(int(l.verifyWidth.Load()), 1) }
@@ -75,7 +96,10 @@ func (l *Lander) SetWidth(n int) {
 
 // New returns a lander for the .fleet directory dir.
 func New(eng *engine.Engine, v Verifier, dir string, hot []HotFile, log *slog.Logger) *Lander {
-	return &Lander{eng: eng, verifier: v, dir: dir, trunk: TrunkRepo(dir), hot: hot, log: log, retry: 5 * time.Second, kick: make(chan struct{}, 1)}
+	l := &Lander{eng: eng, verifier: v, dir: dir, trunk: TrunkRepo(dir), hot: hot, log: log, retry: 5 * time.Second,
+		kick: make(chan struct{}, 1), warmKick: make(chan struct{}, 1)}
+	l.warm.Store(true)
+	return l
 }
 
 // TrunkRepo is the handle for .fleet/trunk.git.
@@ -124,6 +148,15 @@ func (l *Lander) Run(ctx context.Context) error {
 	defer wg.Wait()
 	done := make(chan struct{}) // closed before the Wait: a widened lane can outgrow finished
 	defer close(done)
+	if w, ok := l.verifier.(Warmer); ok { // after Recover: it removed what a crashed run left
+		wctx, stopWarm := context.WithCancel(ctx)
+		defer stopWarm() // before the Wait, also when the lane stops on an error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l.warmLoop(wctx, w)
+		}()
+	}
 	for {
 		for drained := false; !drained; {
 			select {
@@ -267,6 +300,93 @@ func (l *Lander) Run(ctx context.Context) error {
 			}
 			break // the state moved: look again before the next step
 		}
+	}
+}
+
+// warmLoop computes trunk's baseline ahead of need. The first check on a trunk commit
+// with no stored baseline would otherwise run trunk's whole suite before its own (on
+// pydantic-ai-long 200 of the first check's 493 s), while the lane sat idle as agents
+// worked towards their first submission. So whenever the lane is idle (no job verifying
+// or landing; not paused, no unaccepted move) and the log's trunk has no stored baseline
+// (after init, after an accepted move, after a landing that left none), the baseline
+// runs now, in a test slot like any verification's. A submission that arrives meanwhile
+// waits for it, as it would have waited for its own, and joins it (verify.Runner); a
+// failed run is tried again only on demand, by the first check, as without it; a run
+// whose commit stops being trunk is cancelled and its result dropped. Nothing of it is
+// in the event log, as no baseline computation is: the log replays the same either way.
+func (l *Lander) warmLoop(ctx context.Context, w Warmer) {
+	done := "" // the last trunk dealt with: stored, or its background run over either way
+	for {
+		var sha string
+		kctx, stop := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-l.warmKick:
+				stop()
+			case <-kctx.Done():
+			}
+		}()
+		err := l.eng.Await(kctx, "queue", func(s *engine.State, _ time.Time) bool {
+			sha = idleTrunk(s.Queue)
+			return l.warm.Load() && sha != "" && sha != done
+		})
+		stop()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			continue // kicked: warm_baseline changed
+		}
+		done = sha
+		if !w.HasBaseline(sha) {
+			l.warmOne(ctx, w, sha)
+		}
+	}
+}
+
+// idleTrunk is the log's trunk when the lane is idle, else "".
+func idleTrunk(q *queue.State) string {
+	if q.Paused || q.TrunkMoved != nil {
+		return ""
+	}
+	for _, id := range q.Lane {
+		if st := q.Jobs[id].State; st == queue.Verifying || st == queue.Landing {
+			return ""
+		}
+	}
+	return q.Trunk
+}
+
+// warmOne runs one background baseline of sha, cancelled if sha stops being the log's trunk.
+func (l *Lander) warmOne(ctx context.Context, w Warmer, sha string) {
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		if l.eng.Await(rctx, "queue", func(s *engine.State, _ time.Time) bool {
+			return s.Queue.Trunk != sha || s.Queue.TrunkMoved != nil
+		}) == nil {
+			cancel()
+		}
+	}()
+	// Asked just before the store: still the log's trunk, and still trunk.git's tip (a
+	// push since the lane last looked is not on record yet).
+	keep := func() bool {
+		var ok bool
+		l.eng.View(func(s *engine.State, _ time.Time, _ int64) { ok = s.Queue.Trunk == sha && s.Queue.TrunkMoved == nil })
+		tip, err := TrunkTip(ctx, l.trunk)
+		return ok && err == nil && tip == sha
+	}
+	start := time.Now()
+	l.log.Info("computing trunk's baseline while the lane is idle", "trunk", sha)
+	err := w.WarmBaseline(rctx, sha, keep)
+	switch {
+	case ctx.Err() != nil:
+	case err != nil && rctx.Err() != nil:
+		l.log.Info("trunk moved on: the background baseline of the old trunk is cancelled (if it had run, nothing was stored)", "trunk", sha)
+	case err != nil:
+		l.log.Warn("background baseline failed: the first check on this trunk computes it", "trunk", sha, "err", err)
+	default:
+		l.log.Info("trunk's baseline is ready", "trunk", sha, "seconds", time.Since(start).Round(time.Second).Seconds())
 	}
 }
 

@@ -73,6 +73,56 @@ type Runner struct {
 	deps  *sync.Mutex
 	store *sync.Mutex // one baseline read-compare-write at a time: storeBaseline and Accept
 	live  *liveCfg    // what a reload changes: each verification copies it once, at its start
+	runs  *baselineRuns
+}
+
+// baselineRuns is the trunk baselines being computed now, one per commit, so a
+// verification that needs one joins the run in progress (WarmBaseline's, or another
+// verification's) instead of starting a second.
+type baselineRuns struct {
+	mu    sync.Mutex
+	m     map[string]chan struct{} // trunk SHA -> closed when its run ends, stored or not
+	tries int                      // background runs started: each one's attempt number, so names and records are unique
+}
+
+// claim returns sha's stored baseline, or the run computing it, or (mine) a new run the
+// caller now owns and must end. The file is read under the lock and a run stores before
+// it ends, so a caller that finds neither is the only one computing it.
+func (b *baselineRuns) claim(path, sha string) (stored []byte, running chan struct{}, mine bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ch, ok := b.m[sha]; ok {
+		return nil, ch, false
+	}
+	if doc, err := os.ReadFile(path); err == nil {
+		return doc, nil, false
+	}
+	ch := make(chan struct{})
+	b.m[sha] = ch
+	return nil, ch, true
+}
+
+func (b *baselineRuns) end(sha string, ch chan struct{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.m, sha)
+	close(ch)
+}
+
+// await waits for the run computing sha, if there is one.
+func (b *baselineRuns) await(ctx context.Context, sha string) error {
+	b.mu.Lock()
+	ch := b.m[sha]
+	b.mu.Unlock()
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // liveCfg is the part of Config a running fleetd changes (SetLive).
@@ -86,7 +136,8 @@ type liveCfg struct {
 func New(cfg Config, dir string, trunk gitx.Repo, log *slog.Logger) *Runner {
 	sum := sha256.Sum256([]byte(dir))
 	return &Runner{cfg: cfg, dir: dir, trunk: trunk, log: log, label: hex.EncodeToString(sum[:])[:12], deps: &sync.Mutex{},
-		store: &sync.Mutex{}, live: &liveCfg{width: cfg.Width, timeout: cfg.Timeout}}
+		store: &sync.Mutex{}, live: &liveCfg{width: cfg.Width, timeout: cfg.Timeout},
+		runs: &baselineRuns{m: map[string]chan struct{}{}}}
 }
 
 // SetLive changes the test-slot width and the verification timeout (config reload).
@@ -172,7 +223,12 @@ func (r *Runner) Verify(ctx context.Context, q Request) (queue.Verdict, error) {
 	}
 	// The slot covers the test runs and not the dependency build: that one runs no
 	// tests and can take minutes on a cold cache.
-	run := slotRun{Job: q.Job, Attempt: q.Attempt, RequestedAt: unixSeconds(time.Now())}
+	run := slotRun{Job: q.Job, Attempt: q.Attempt, Trunk: q.Trunk, RequestedAt: unixSeconds(time.Now())}
+	if !q.Speculative { // trunk's baseline being computed (WarmBaseline): wait for it here, not in a slot it would leave idle
+		if err := r.runs.await(ctx, q.Trunk); err != nil {
+			return queue.Verdict{}, err
+		}
+	}
 	release, err := r.takeSlot(ctx)
 	if err != nil {
 		return queue.Verdict{}, err
@@ -578,9 +634,11 @@ type slotRun struct {
 	CPUSeconds  float64 `json:"cpu_s"`
 	Containers  int     `json:"containers"`
 	Verdict     string  `json:"verdict,omitempty"`
+	Trunk       string  `json:"trunk,omitempty"` // the trunk commit verified on, or whose baseline a background run computed
 	// Baseline is where trunk's baseline came from: "cached" (a landing left it,
-	// or an earlier verification of the same trunk ran it) or "computed" (its own
-	// container ran the suite, so this verification ran it twice).
+	// an earlier verification of the same trunk ran it, or WarmBaseline did, maybe
+	// while this one waited for it) or "computed" (its own container ran the suite,
+	// so this verification ran it twice). WarmBaseline's own record says "computed: warm".
 	Baseline string `json:"baseline,omitempty"`
 	// NextBaseline is "pending" when this verification's full-suite result waits
 	// to become the baseline if its candidate lands, else why not.
@@ -839,11 +897,40 @@ func depsChange(trunkTree, candTree string) []string {
 // output (README, known gaps), so what it prints is cached only once that
 // candidate is trunk: before that it would let one candidate decide what later
 // candidates must pass.
+//
+// A run already computing it (WarmBaseline, or another verification) is joined, never
+// repeated: one suite per trunk commit. If that run ends without a stored baseline (it
+// failed, or its commit stopped being trunk), this verification computes it itself, as
+// it would have without the other.
 func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps, work string, run *slotRun) (json.RawMessage, error) {
-	if b, err := os.ReadFile(filepath.Join(r.baselineDir(), q.Trunk+".json")); err == nil {
-		run.Baseline = "cached"
-		return b, nil
+	for {
+		b, running, mine := r.runs.claim(filepath.Join(r.baselineDir(), q.Trunk+".json"), q.Trunk)
+		switch {
+		case b != nil:
+			run.Baseline = "cached"
+			return b, nil
+		case !mine:
+			r.log.Info("trunk's baseline is being computed: waiting for it", "job", q.Job, "trunk", q.Trunk)
+			select {
+			case <-running:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		stored, err := r.computeBaseline(ctx, q, trunkTree, deps, work, run, nil)
+		r.runs.end(q.Trunk, running)
+		return stored, err
 	}
+}
+
+// errNotTrunk ends a background baseline whose commit stopped being trunk: nothing is stored.
+var errNotTrunk = errors.New("no longer trunk: the result is dropped")
+
+// computeBaseline is the one way a trunk baseline is computed: one container with only
+// trunk mounted, its result stored through the never-shrink guard. keep, when set, is
+// asked just before the store; false drops the result (errNotTrunk).
+func (r *Runner) computeBaseline(ctx context.Context, q Request, trunkTree, deps, work string, run *slotRun, keep func() bool) (json.RawMessage, error) {
 	run.Baseline = "computed"
 	spec := filepath.Join(work, "baseline-spec.json")
 	if err := r.writeSpec(spec, nil, nil, false); err != nil {
@@ -866,6 +953,9 @@ func (r *Runner) ensureBaseline(ctx context.Context, q Request, trunkTree, deps,
 	}
 	if err := json.Unmarshal(res.Baseline, &done); err != nil || res.Verdict != queue.VerdictPass || !done.Finished {
 		return nil, fmt.Errorf("baseline of %s did not finish: %s", q.Trunk, tail(raw))
+	}
+	if keep != nil && !keep() {
+		return nil, fmt.Errorf("baseline of %s: %w", q.Trunk, errNotTrunk)
 	}
 	stored, err := r.storeBaseline(ctx, q.Trunk, res.Baseline)
 	if err != nil {

@@ -1,0 +1,22 @@
+
+== machine
+2026-11-13T02:53:45Z
+commit 5f54865 + uncommitted warm-baseline change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2520        1515           6        4024        5225
+2.55 3.03 3.07 1/498 1077713
+/dev/sda1        75G   65G  7.1G  91% /
+
+== build fleetd, fleet and the checker image fleet-verifier:warm from this tree
+   ok: fleetd 5736180246d6, image 865d4f0a22bf
+
+== kill: kill -9 fleetd while the background baseline runs
+   fleet kill: warm_baseline true, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   ok: the orphan container outlives fleetd (1)
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   ok: one completed background baseline after the restart (11.2 s); the first check ran one container
+   ok: the restart removed the orphan container (fleetd.log: removing orphan verifier containers)
+   ok: background baseline containers started: the killed one and the restart's (2)
+   ok: baseline containers in all (2)
+
+PART kill PASSED

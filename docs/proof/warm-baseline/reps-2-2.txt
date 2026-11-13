@@ -1,0 +1,75 @@
+
+== machine
+2026-11-13T02:00:18Z
+commit a8c4de0 + uncommitted warm-baseline change; 4 cores
+               total        used        free      shared  buff/cache   available
+Mem:            7746        2885        1663          15        3520        4860
+1.93 1.74 1.89 3/533 991247
+/dev/sdb         99G   93G  1.4G  99% /mnt/bench
+
+== build fleetd, fleet and the checker image fleet-verifier:warm from this tree
+   ok: fleetd b2c5788ee54f, image acaa07b5f1af
+
+== on-after-r2: the first submission arrives after the background baseline finished
+   fleet on-after-r2: warm_baseline true, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 10.9 s after fleetd answered
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+level=INFO msg="computing trunk's baseline while the lane is idle" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+level=INFO msg="trunk's baseline is ready" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c seconds=11
+   containers started (docker events): fleet-baseline-1b3b36766cfc-warm-064180b2b53a-1 fleet-verify-1b3b36766cfc-J1-1 
+   ok: trunk's suite ran once for the init commit (warm), never for the landed commit; first check: 1 container(s), baseline cached, slot held 11.9 s after waiting 0.0 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a f504100c3823 
+   init -> submit 13.9 s, submit -> landed 12.8 s, init -> first landing 26.8 s
+
+== off-after-r2: the first submission arrives after the background baseline finished
+   fleet off-after-r2: warm_baseline false, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 10.8 s after fleetd answered
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   containers started (docker events): fleet-baseline-cbedf24a2ce3-J1-1 fleet-verify-cbedf24a2ce3-J1-1 
+   ok: trunk's suite ran once for the init commit (in the first check), never for the landed commit; first check: 2 container(s), baseline computed, slot held 22.4 s after waiting 0.0 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a f9992213f904 
+   init -> submit 13.6 s, submit -> landed 23.3 s, init -> first landing 36.9 s
+
+== on-during-r2: the first submission arrives while the background baseline runs
+   fleet on-during-r2: warm_baseline true, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 2.8 s after fleetd answered, background baseline running: 1
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   ok: the check asked for the slot 6.7 s before the background baseline ended, waited for it and found it stored
+level=INFO msg="computing trunk's baseline while the lane is idle" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+level=INFO msg="trunk's baseline is ready" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c seconds=11
+   containers started (docker events): fleet-baseline-226056be365e-warm-064180b2b53a-1 fleet-verify-226056be365e-J1-1 
+   ok: trunk's suite ran once for the init commit (warm), never for the landed commit; first check: 1 container(s), baseline cached, slot held 11.7 s after waiting 6.7 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a e44e73be907a 
+   init -> submit 5.7 s, submit -> landed 19.4 s, init -> first landing 25.0 s
+
+== off-during-r2: the first submission arrives while the background baseline runs
+   fleet off-during-r2: warm_baseline false, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 2.8 s after fleetd answered, background baseline running: 0
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   containers started (docker events): fleet-baseline-fd123bbc8de6-J1-1 fleet-verify-fd123bbc8de6-J1-1 
+   ok: trunk's suite ran once for the init commit (in the first check), never for the landed commit; first check: 2 container(s), baseline computed, slot held 22.8 s after waiting 0.0 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a 8688a9d07893 
+   init -> submit 5.6 s, submit -> landed 23.7 s, init -> first landing 29.3 s
+
+== on-before-r2: an agent's suite holds the test slot at start; the first submission arrives before any baseline started
+   fleet on-before-r2: warm_baseline true, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 0.5 s after fleetd answered, slot held by the agent, background baseline running: 0
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   ok: the background baseline waited 7.2 s for the agent; slot rows [('warm-064180b2b53a', 'computed: warm'), ('J1', 'cached')]
+level=INFO msg="computing trunk's baseline while the lane is idle" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+level=INFO msg="trunk's baseline is ready" trunk=064180b2b53a602ebfa6b25ec0d6c89cd588db8c seconds=18
+   containers started (docker events): fleet-baseline-f29ce3e4fd51-warm-064180b2b53a-1 fleet-verify-f29ce3e4fd51-J1-1 
+   ok: trunk's suite ran once for the init commit (warm), never for the landed commit; first check: 1 container(s), baseline cached, slot held 11.7 s after waiting 16.1 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a c6a2033cc34d 
+   init -> submit 4.1 s, submit -> landed 28.8 s, init -> first landing 32.8 s
+
+== off-before-r2: an agent's suite holds the test slot at start; the first submission arrives before any baseline started
+   fleet off-before-r2: warm_baseline false, trunk 064180b2b53a602ebfa6b25ec0d6c89cd588db8c
+   submitting 0.6 s after fleetd answered, slot held by the agent, background baseline running: 0
+   ok: J1 landed on the init commit, verified with a pass (064180b2b53a602ebfa6b25ec0d6c89cd588db8c pass)
+   containers started (docker events): fleet-baseline-9330d57b68a6-J1-1 fleet-verify-9330d57b68a6-J1-1 
+   ok: trunk's suite ran once for the init commit (in the first check), never for the landed commit; first check: 2 container(s), baseline computed, slot held 21.9 s after waiting 5.8 s
+   ok: the landed commit's baseline is the landing's own result (stored, no run): 064180b2b53a b58429b617c5 
+   init -> submit 4.0 s, submit -> landed 28.7 s, init -> first landing 32.7 s
+
+PART reps PASSED

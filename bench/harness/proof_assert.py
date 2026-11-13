@@ -260,13 +260,14 @@ def s3_common(run: dict, n: int, agents: int) -> None:
     check(f"workspace events are in the log: {agents} created and destroyed", f["workspace_events"] == {"created": agents, "destroyed": agents}, f["workspace_events"])
     check("fleetd logged no error", f["daemon_errors"] == 0, f["daemon_errors"])
     if slots(run) == 1:
-        check("verifier runs are in the slot audit and in the CPU books", run["cpu"]["landing_suite_runs"] == f["verification_attempts"] and run["cpu"]["landing_suites_s"] > 0, (run["cpu"]["landing_suite_runs"], run["cpu"]["landing_suites_s"]))
+        warm = sum(str(x["job"]).startswith("warm-") for x in verifier_slots())  # trunk's baseline, computed ahead: a suite run, not an attempt
+        check("verifier runs are in the slot audit and in the CPU books", run["cpu"]["landing_suite_runs"] == f["verification_attempts"] + warm and run["cpu"]["landing_suites_s"] > 0, (run["cpu"]["landing_suite_runs"], run["cpu"]["landing_suites_s"]))
     else:
         # Behind the head a verification can be invalidated while it waits for a slot: it started (job_verify_started) and
         # never held one, so it ran no suite. Every verification that held a slot is in the books.
-        held = len(verifier_slots())
+        held = len(verifier_slots())  # warm baseline runs included: each held a slot and ran a suite
         check("verifier runs are in the slot audit and in the CPU books: every verification that held a slot",
-              run["cpu"]["landing_suite_runs"] == held and held <= f["verification_attempts"] and run["cpu"]["landing_suites_s"] > 0,
+              run["cpu"]["landing_suite_runs"] == held and held <= f["verification_attempts"] + sum(str(x["job"]).startswith("warm-") for x in verifier_slots()) and run["cpu"]["landing_suites_s"] > 0,
               (run["cpu"]["landing_suite_runs"], held, f["verification_attempts"], run["cpu"]["landing_suites_s"]))
     slot_held(run, "no test-run overlap, across the verifier, the agents' pytest and the scorer",
               "never more than {n} test runs at once, across the verifier, the agents' pytest and the scorer",

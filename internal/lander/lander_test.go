@@ -89,6 +89,9 @@ type env struct {
 	pause func(ctx context.Context)
 	retry time.Duration // the lander's wait after a failed step; 0 keeps its default
 	width int           // verify_width; FLEET_LANDER_TEST_WIDTH runs the whole suite at another width
+	v     Verifier      // when set, the lander's verifier instead of fake (warm_test.go)
+	warm  *bool         // when set, warm_baseline at start
+	l     *Lander       // the running daemon's lander
 }
 
 var gitIdent = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=agent", "GIT_AUTHOR_EMAIL=agent@x",
@@ -193,9 +196,16 @@ func (e *env) openEngine() {
 }
 
 func (e *env) lander() *Lander {
-	l := New(e.eng, e.fake, e.dir, []HotFile{{Path: "CHANGELOG.md", Rule: "union"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var v Verifier = e.fake
+	if e.v != nil {
+		v = e.v
+	}
+	l := New(e.eng, v, e.dir, []HotFile{{Path: "CHANGELOG.md", Rule: "union"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	l.PauseBeforeCAS = e.pause
 	l.SetWidth(e.width)
+	if e.warm != nil {
+		l.SetWarm(*e.warm)
+	}
 	if e.retry > 0 {
 		l.retry = e.retry
 	}
@@ -208,6 +218,7 @@ func (e *env) startDaemon() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	l := e.lander()
+	e.l = l
 	go func() { done <- l.Run(ctx) }()
 	e.stop = func() {
 		cancel()
