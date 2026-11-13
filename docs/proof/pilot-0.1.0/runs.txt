@@ -1,0 +1,29 @@
+pilot agno fleet               pass 7/8 landed 8   32.3 min  $3.18  lease-blocked 0  landing-blocked 77  conflicts 0 rej {} broken-trunk 0 regressions 0
+pilot agno queue               pass 8/8 landed 8   29.3 min  $3.46  lease-blocked 0  landing-blocked 0  conflicts 0 rej {} broken-trunk 0 regressions 0
+  old agno fleet r1            pass 7/8 landed 8   57.7 min  $3.61  lease-blocked 98  landing-blocked 54  conflicts 0 rej {} broken-trunk 0 regressions 0
+  old agno fleet r2            pass 8/8 landed 8   46.0 min  $3.62  lease-blocked 64  landing-blocked 55  conflicts 0 rej {} broken-trunk 0 regressions 0
+  old agno fleet r3            pass 8/8 landed 8   61.8 min  $3.79  lease-blocked 95  landing-blocked 51  conflicts 0 rej {} broken-trunk 0 regressions 0
+  old agno queue r1            pass 8/8 landed 8   27.9 min  $3.74  lease-blocked 0  landing-blocked 0  conflicts 1 rej {'conflict': 1} broken-trunk 0 regressions 0
+  old agno queue r2            pass 8/8 landed 8   28.3 min  $3.88  lease-blocked 0  landing-blocked 0  conflicts 1 rej {'conflict': 1} broken-trunk 0 regressions 0
+  old agno queue r3            pass 7/8 landed 8   28.1 min  $3.73  lease-blocked 0  landing-blocked 0  conflicts 0 rej {} broken-trunk 0 regressions 0
+pilot pydantic-ai-long fleet   pass 4/5 landed 5   35.1 min  $5.37  lease-blocked 0  landing-blocked 64  conflicts 1 rej {'rebase_conflict': 1, 'verification_failed': 2} broken-trunk 0 regressions 0
+pilot pydantic-ai-long queue   pass 4/5 landed 5   24.4 min  $5.52  lease-blocked 0  landing-blocked 0  conflicts 2 rej {'red_suite': 1, 'conflict': 2} broken-trunk 0 regressions 0
+  old pydantic-ai-long fleet r1 pass 4/5 landed 5   66.1 min  $5.35  lease-blocked 46  landing-blocked 82  conflicts 0 rej {'verification_failed': 3} broken-trunk 0 regressions 0
+  old pydantic-ai-long fleet r2 pass 5/5 landed 5   69.4 min  $6.61  lease-blocked 69  landing-blocked 79  conflicts 0 rej {'verification_failed': 2} broken-trunk 0 regressions 0
+  old pydantic-ai-long fleet r3 pass 4/5 landed 5   44.1 min  $6.25  lease-blocked 46  landing-blocked 46  conflicts 0 rej {} broken-trunk 0 regressions 0
+  old pydantic-ai-long queue r1 pass 5/5 landed 5   27.0 min  $5.70  lease-blocked 0  landing-blocked 0  conflicts 1 rej {'conflict': 1, 'red_suite': 1} broken-trunk 0 regressions 0
+  old pydantic-ai-long queue r2 pass 4/5 landed 5   33.3 min  $5.99  lease-blocked 0  landing-blocked 0  conflicts 3 rej {'conflict': 3, 'red_suite': 1} broken-trunk 0 regressions 0
+  old pydantic-ai-long queue r3 pass 4/5 landed 5   24.1 min  $5.53  lease-blocked 0  landing-blocked 0  conflicts 1 rej {'conflict': 1} broken-trunk 0 regressions 0
+- Fleet landings: rejected {'rebase_conflict': 1, 'verification_failed': 2}; 8 verification attempts, 0 flaky passes; on average 200.7 s in the queue, 259.3 s verifying
+- Fleet early warnings: {'commit': 2, 'submit': 1}; cleared 2; out-of-lease rejections at the fence: 0
+- Rejections: 3; naming a test 2, naming the conflicting landings 1, naming files only 0, naming nothing 0; verification attempts per landing 1.6, full-suite runs per attempt 1.125, per landing 1.8 (9 runs, 1 of them baselines); protocol turns per task 4.2 (max 8); conflicts 1, broken-trunk events 0, regressions 0
+- Conflicts (lease mode shared): 1 conflict rejections, 0 found at workspace_sync first; 1 resolve rounds, 1 resolved and landed; rework 462,993 tokens, $0.0614, 0.2 min; left unresolved 0; conflict-marker lines on trunk 0 (5 of 5 landed diffs read)
+
+
+Where the long-task fleet run (35.1 min) spent the lane, from its verification results and slot intervals:
+  the lane was busy from minute 0.8 to 30.2 without a gap: 8 checks, one at a time
+  first check 493 s: it computes trunk's baseline first (about 200 s) before the candidate's check (282 s)
+  a passing check about 190 s: suite 120, new tests on trunk's source 19, runner setup 28 (two runs), plan 13, static 8, trees 3
+  the plain queue's suite run on the same box about 127 s
+  J4 (artifact-scanner) rejected failure_not_on_trunk and retried in full: 189 s + 191 s (the rule added today caught a failing generated test case that would have landed)
+  J6 rejected vacuous_test at collection: 79 s
