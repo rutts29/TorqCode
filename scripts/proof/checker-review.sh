@@ -174,7 +174,8 @@ EOF
   python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print('  baseline :', r.get('baseline', {}).get('outcomes'))" "$d/out.json"
   want "hand-off unavailable: fail, pass_to_pass_failed on test_locked_add; the inline baseline has it passed" \
     'rc == 0 and r["verdict"] == "fail" and r["reasons"][0]["code"] == "pass_to_pass_failed" and r["baseline"]["outcomes"]["tests/test_pkg.py::test_locked_add"] == "passed"' "$d"
-  want "the baseline ran last, after the candidate's runs (T after A and B)" '[x["run"] for x in r["evidence"]["runs"]] == ["A", "B", "T"]' "$d"
+  want "the baseline ran after the candidate's runs (T after A and B), then the second look reran the broken test, which failed again" \
+    '[x["run"] for x in r["evidence"]["runs"]] == ["A", "B", "T", "A:rerun"] and r["rerun"]["final"] and r["rerun"]["tests"]["tests/test_pkg.py::test_locked_add"]["rerun"] == "failed"' "$d"
   spec ', "baseline": null' "$d"; run "$d" check
   want "control, same trees, no hand-off (baseline first): fail, pass_to_pass_failed" 'r["verdict"] == "fail" and r["reasons"][0]["code"] == "pass_to_pass_failed"' "$d"
 
@@ -186,7 +187,8 @@ EOF
   printf 'import pkg\n\n\ndef test_precision_rounds():\n    pkg.PRECISION = -1          # never restored\n    assert pkg.add(14, 2) == 20\n' > "$d/cand/tests/test_a_scale.py"
   run "$d" check
   want "fail, pass_to_pass_failed naming test_add" 'r["verdict"] == "fail" and r["reasons"][0]["code"] == "pass_to_pass_failed" and r["reasons"][0]["tests"] == ["tests/test_pkg.py::test_add"]' "$d"
-  want "one full suite: the candidate's own tree (A*), then B on the new file" '[(x["run"], x["tree"], x["full"]) for x in r["evidence"]["runs"]] == [("A", "candidate", True), ("B", "trunk_source", False)]' "$d"
+  want "the candidate's own tree (A*), then B on the new file; then the second look: test_add passes alone, so the suite runs again and test_add fails there again" \
+    '[(x["run"], x["tree"], x["full"]) for x in r["evidence"]["runs"]] == [("A", "candidate", True), ("B", "trunk_source", False), ("A:rerun", "candidate", False), ("A:again", "candidate", True)] and r["rerun"]["final"] and r["rerun"]["flaky"] == [] and (r["rerun"]["tests"]["tests/test_pkg.py::test_add"]["rerun"], r["rerun"]["tests"]["tests/test_pkg.py::test_add"]["again"]) == ("passed", "failed")' "$d"
   want "the next baseline is that run's: test_add failed, as a real run of the landed tree says" 'r["next_baseline"]["outcomes"]["tests/test_pkg.py::test_add"] == "failed"' "$d"
   rm "$d/cand/tests/test_a_scale.py"
   printf 'def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n' > "$d/cand/pkg/__init__.py"

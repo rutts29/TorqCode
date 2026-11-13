@@ -1,0 +1,17 @@
+  2026-11-13T03:58:06Z; tree 0568ac4 + uncommitted (38 paths); 4 cores; 5540 MB available; load 2.09 1.81 1.43
+
+=== one check of J4 (trunk 7ffe9f85, candidate 7bf35c73) with fleet-verifier:checkcost-after (e2424790ee99)
+  container exit 0 after 129 s
+  verdict fail ['failure_not_on_trunk']; runs [('A', 89.96), ('A:rerun', 22.94)]
+  timings {'static_seconds': 8.2, 'plan_seconds': 0.41, 'tree_a_seconds': 89.96, 'trees_seconds': 2.24, 'runner_setup_seconds': 3.81, 'compare_seconds': 0.0, 'rerun_seconds': 22.94, 'total_seconds': 127.87}
+  ok: result kept as docs/proof/check-cost/j4-after.json (next baseline as a digest)
+
+=== J4: one check, the failing test rerun once on its own, rejected for good
+  pilot: attempt 1 fail ['failure_not_on_trunk'] ['tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]'] 189.48 s; attempt 2 (the lane's retry) fail ['failure_not_on_trunk'] 191.15 s
+  after: fail ['failure_not_on_trunk'] ['tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]'] 127.87 s
+  runs: [('A', 89.96, 'stopped'), ('A:rerun', 22.94, ['tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]'])]
+  tree A stopped 84.66 s in on ['tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]'] (1290 of trunk's passing tests not run)
+  the rerun: failed then failed: AssertionError: pydantic_ai_harness/artifact_scanning/README.md must link its own source module (a Markdown link containing `github.com/pydantic/pydantic-ai/tre
+  rerun.final: fleetd rejects it at once (queue.MayBeFlaky false: TestCheckerRerunReachesTheVerdict, TestCheckerRerunFailIsFinal)
+  lane time for this rejection: 380.63 s (two checks) -> 127.87 s (one), 253 s less
+  ok: the same rejection naming the same test, settled in one check

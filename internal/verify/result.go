@@ -43,6 +43,13 @@ type result struct {
 			Message string `json:"message"`
 		} `json:"failure_not_on_trunk"`
 	} `json:"evidence"`
+	// Rerun is the checker's own second look at a failing verdict a flaky test can explain
+	// (verifier/README.md): final when it ran the failing tests again, and the whole suite
+	// unless one failed twice; Flaky, the tests that failed and then passed.
+	Rerun struct {
+		Final bool     `json:"final"`
+		Flaky []string `json:"flaky"`
+	} `json:"rerun"`
 }
 
 // summary keeps the verdict, the reasons, and each named failing test with
@@ -65,7 +72,10 @@ func (r result) summary() queue.Verdict {
 			}
 		}
 	}
-	v := queue.Verdict{Verdict: r.Verdict}
+	v := queue.Verdict{Verdict: r.Verdict, Rerun: r.Rerun.Final, Flaky: r.Rerun.Flaky}
+	if len(v.Flaky) > maxTests {
+		v.Flaky = v.Flaky[:maxTests]
+	}
 	var notes []string
 	seen := map[string]bool{}
 	for _, reason := range r.Reasons {

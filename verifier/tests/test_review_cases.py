@@ -84,7 +84,12 @@ def _breaks(res):
     failed = [f["id"] for f in res["evidence"]["pass_to_pass"]["failed"]]
     assert failed == ["tests/test_pkg.py::test_add"]
     runs = [(r["run"], r["tree"], r["full"]) for r in res["evidence"]["runs"]]
-    assert runs == [("T", "trunk", True), ("A", "candidate", True), ("B", "trunk_source", False)]  # one full suite on the candidate
+    # one full suite on the candidate, then the checker's second look: test_add passes on its own (the new test that
+    # breaks it did not run), so the suite runs again in full and test_add fails there again: final, not flaky
+    assert runs == [("T", "trunk", True), ("A", "candidate", True), ("B", "trunk_source", False),
+                    ("A:rerun", "candidate", False), ("A:again", "candidate", True)]
+    t = res["rerun"]["tests"]["tests/test_pkg.py::test_add"]
+    assert (t["first"], t["rerun"], t["again"]) == ("failed", "passed", "failed") and res["rerun"]["final"] and res["rerun"]["flaky"] == []
 
 
 def _order(res):

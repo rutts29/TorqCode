@@ -6,6 +6,7 @@ removed from the environment before anything else runs), so a result the runner 
 fleetd accepts. Exit 0 means the verdict was computed; a reporter that broke exits non-zero."""
 import argparse
 import configparser
+import dataclasses
 import fnmatch
 import json
 import os
@@ -18,7 +19,7 @@ import traceback
 
 from . import testdiff, trees, verdict
 from .isolation import Isolation, IsolationError
-from .runner import PASS, CheckTimeout, FailFast, RunnerBroken, run_pytest
+from .runner import PASS, CheckTimeout, FailFast, RunnerBroken, finish_prepared, prepare, run_pytest
 
 SCHEMA = 1
 PYTHON_FILES = ["test_*.py", "*_test.py"]  # pytest's default python_files
@@ -195,11 +196,33 @@ def await_handoff(path, limit):
     return None, time.monotonic() - t
 
 
+# The reasons a flaky test can give, and so the ones the checker looks at again itself (Look). A failing verdict with any
+# other reason (a static one, a crashed run, one for a person) is left as it was, to the lane's rule (queue.MayBeFlaky).
+RERUN_CODES = ("pass_to_pass_failed", "failure_not_on_trunk", "new_test_fails_on_candidate", "passing_test_lost")
+MAX_RERUN = 50  # failing tests rerun on their own at most; past that the whole suite runs again instead
+
+
 def check(a, spec, deadline, work, out):
-    timings, versions, runs, retried = {}, {}, [], []
     # Where the time outside the test runs goes (additive keys; tree_a_seconds and the runs' seconds stay pytest's own):
     # the static pass, the run plan, building and removing the trees, the runner's setup, and the comparison after.
     side = {"trees_seconds": 0.0, "runner_setup_seconds": 0.0}
+    pre = []
+    if spec.get("git_trees") and (spec.get("baseline") is not None or spec.get("baseline_file")):
+        # tree A of the one-run plan (the candidate's own tree), its repo made by the runner while the static pass runs;
+        # not when trunk's baseline runs first here (two trees at once would not fit /work)
+        dst, built = timed(trees.tree_c, a.cand, os.path.join(work, "A"))
+        side["trees_seconds"] += built
+        pre.append(prepare(dst, spec, work, a.iso, a.private))
+    try:
+        _check(a, spec, deadline, work, out, side, pre)
+    finally:
+        if pre:  # not used (an error before tree A, or the two-run plan): stopped, its tree gone
+            finish_prepared(pre.pop(), a.iso)
+            a.iso.rm(os.path.join(work, "A"), trees.rm)
+
+
+def _check(a, spec, deadline, work, out, side, pre):
+    timings, versions, runs, retried = {}, {}, [], []
     tp = spec["test_paths"]
     analysis, timings["static_seconds"] = timed(testdiff.analyse, a.trunk, a.cand, tp, spec.get("harness_patterns"), deadline,
                                                spec.get("pythonpath", ["."]))
@@ -207,10 +230,14 @@ def check(a, spec, deadline, work, out):
 
     def run(name, tree, build, targets, fail_fast=None):
         """One pytest run on a fresh tree; afterwards the tree goes and so does whatever the runner left elsewhere."""
-        dst, built = timed(build, os.path.join(work, name))
-        side["trees_seconds"] += built
+        prepared = pre.pop() if name == "A" and tree == "candidate" and pre else None  # built while the static pass ran
+        if prepared:
+            dst = prepared.tree
+        else:
+            dst, built = timed(build, os.path.join(work, name.replace(":", "-")))
+            side["trees_seconds"] += built
         try:
-            r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private, fail_fast))
+            r = checked(run_pytest(dst, targets, deadline, spec, work, a.iso, a.private, fail_fast, prepared))
         finally:
             t = time.monotonic()
             a.iso.rm(dst, trees.rm)
@@ -235,28 +262,57 @@ def check(a, spec, deadline, work, out):
     differing = _differing(a.trunk, a.cand, tp)
     single, plan = testdiff.additive(a.trunk, a.cand, tp, analysis, differing, spec.get("harness_patterns"))
     timings["plan_seconds"] = round(time.monotonic() - t, 2)
+    if pre and not single:  # the two-run plan's tree A is another tree: the prepared one goes before it is built
+        finish_prepared(pre.pop(), a.iso)
+        a.iso.rm(os.path.join(work, "A"), trees.rm)
+    # the tree each run name is built from, so a failing test runs again in a fresh copy of the tree it failed in
+    trees_of = {"A": ("candidate", lambda d: trees.tree_c(a.cand, d)), "C": ("candidate", lambda d: trees.tree_c(a.cand, d))}
+    look = Look(run, trees_of, timings, runs)
     a_run = None
     ff = fail_fast(spec, base, analysis, single)
+
+    def tree_a(fail_fast=None):
+        return run("A:again" if look.second else "A", *trees_of["A"], tp, fail_fast)
+
+    def after_stop(a_run):
+        """A tree A that stopped early: True when the check's verdict is written and stands, False when tree A runs in
+        full next (nothing certain came of the stop, or its failures passed on their own: then that run is final)."""
+        if not stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+            return False
+        ids = look.after_stop(out, a_run)
+        if ids is None:
+            return True  # a reason a rerun cannot change (static, needs_human): it stands, as before
+        if ids and look.targeted({i: "A" for i in ids}):  # a test failed twice: certain
+            patched = look.patched({"A": a_run})["A"]
+            if stopped(a, spec, analysis, base, patched, single, plan, runs, timings, side, versions, out):
+                return look.finish(out, final=True)
+        if look.abandoned or not look.time_for_suite(deadline, base.get("seconds") or 0):  # the suite's time on trunk
+            return look.finish(out, final=False)
+        log("the stop's failures did not fail again on their own: tree A runs in full, and its verdict is final")
+        look.second = True
+        return False
+
     if single:
         # Finding 3: trunk's tests are all in the candidate's tree, unchanged, so one run of that tree answers
         # PASS_TO_PASS, runs the new tests beside the old ones, and is the next baseline as it is.
         log("tree A: the candidate's own tree, once (its test change only adds)")
-        a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp, ff)
-        if a_run.stopped_early and stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+        a_run = tree_a(ff)
+        if a_run.stopped_early and after_stop(a_run):
             return
-        if a_run.stopped_early:  # nothing certain came of the stop after all: the run it replaces, in full
-            a_run = run("A", "candidate", lambda d: trees.tree_c(a.cand, d), tp)
+        if a_run.stopped_early:  # nothing certain came of the stop after all, or the second look: the run in full
+            a_run = tree_a()
         if not a_run.finished:  # a hard stop left later tests missing: they did not fail, they did not run
             log("the candidate's own run did not finish: trunk's tests and the changed files run apart")
             single, plan = False, "the candidate's own run did not finish"
     if not single:
         log(f"tree A: candidate source + trunk tests ({plan})")
+        trees_of["A"] = ("candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp))
         ff = ff and FailFast(ff.fail_ids, (), ff.max_hits, ff.grace)  # tree A holds trunk's tests: no new test runs in it
-        a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp, ff)
-        if a_run.stopped_early and stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
+        a_run = tree_a(None if look.second else ff)
+        if a_run.stopped_early and after_stop(a_run):
             return
         if a_run.stopped_early:
-            a_run = run("A", "candidate_source", lambda d: trees.tree_a(a.trunk, a.cand, d, tp), tp)
+            a_run = tree_a()
     timings["tree_a_seconds"] = round(sum(r["seconds"] for r in runs if r["run"] == "A"), 2)
     versions = versions or {"python": a_run.python, "pytest": a_run.pytest}
 
@@ -269,7 +325,7 @@ def check(a, spec, deadline, work, out):
         on_cand = empty
         if c_files:
             log("tree C: the candidate's own versions of", len(c_files), "changed test file(s)")
-            on_cand = run("C", "candidate", lambda d: trees.tree_c(a.cand, d), c_files)
+            on_cand = run("C:again" if look.second else "C", *trees_of["C"], c_files)
             timings["fail_to_pass_candidate_seconds"] = on_cand.seconds
     keys = [k for k in collected_keys(list(status), on_cand, single, python_files(spec)) if not ignored(k.split("::")[0])]
     dropped = set(status) - set(keys)
@@ -284,66 +340,214 @@ def check(a, spec, deadline, work, out):
         base, waited = await_handoff(handoff, float(spec.get("baseline_wait_seconds", spec["timeout_seconds"])))
         timings["baseline_wait_seconds"], deadline = round(waited, 2), deadline + waited
         base = base or inline_baseline()
-    timings.update({k: round(v, 2) for k, v in side.items()})
-    compare_start = time.monotonic()
     if not base.get("outcomes") or not base.get("finished", True):
         out.update(verdict="error", reasons=[{"code": "baseline_unusable", "message": "trunk produced no complete test results"}])
         return
-    p2p = verdict.pass_to_pass(base["outcomes"], a_run)
-    f2p = verdict.fail_to_pass(keys, status, on_trunk, on_cand)
-    declared = verdict.declared(spec.get("declared_checks") or [], base["outcomes"], a_run, f2p)
-    flags = [f for f in analysis["flags"] if not (f["rule"] == "weak_assertion" and f["detail"].split(": ")[0] in dropped)]
-    vacuous = [v for v in analysis["vacuous"] if v["test"] not in dropped]
-    flags += [{"rule": "changed_test_passes_on_trunk", "level": "info", "file": r["test"].split("::")[0], "line": None,
-               "detail": r["test"]} for r in f2p if r["status"] == "changed" and not r["fails_on_trunk"]]
-    guards = verdict.passes_on_trunk(f2p)  # regression guards: information, they reject only when nothing else fails on trunk
-    flags += [{"rule": "regression_guard", "level": "info", "file": t.split("::")[0], "line": None,
-               "detail": f"{t} passes on trunk: kept as a regression guard"} for t in guards]
-    if single:
-        nxt, why = ({**baseline_doc(a_run), "source": "landed_candidate"}, None) if a_run.outcomes else (None, "candidate run reported nothing")
-    else:
-        nxt, why = composed(a.trunk, a.cand, tp, a_run, on_cand, c_files, differing, [r for r in differing if r.endswith(".py") and ignored(r)])
-    if nxt is None and differing:  # a test file differs and nothing says which passing tests it keeps (finding 1)
-        asked = any(f["level"] == "needs_human" for f in flags)  # a person looks anyway: then it is information for them
-        flags.append({"rule": "baseline_not_composed", "level": "info" if asked else "needs_human", "file": sorted(differing)[0],
-                      "line": None, "detail": f"the lost-test comparison could not be made: {why}"})
-    removed, lost = verdict.baseline_losses(base["outcomes"], nxt["outcomes"], lambda k: testdiff.gone(a.trunk, a.cand, k),
-                                            set(analysis["changed"])) if nxt else ([], [])
-    failed_p2p = {f["id"] for f in p2p["failed"]}
-    lost = [{"id": t, "candidate": nxt["outcomes"].get(t, "missing"), "message": on_cand.messages.get(t, "")[:verdict.MSG]}
-            for t in lost if t not in failed_p2p]  # a p2p failure is already named as one
-    # the rule behind all of these: the full run of a change that lands holds no failure trunk did not already have
-    patterns = python_files(spec)
-    collects = lambda rel: any(fnmatch.fnmatch(os.path.basename(rel), p) for p in patterns) and not ignored(rel)  # noqa: E731
-    unknown = verdict.failures_not_on_trunk(base, verdict.full_result(single, a_run, on_cand, c_files, collects), a_run, f2p, lost)
-    out["verdict"], out["reasons"] = verdict.decide(flags, vacuous, p2p, f2p, declared, a_run.finished, lost,
-                                                    base.get("carried"), analysis["shadowed"], unknown)
-    out["flags"] = flags
-    out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": vacuous, "declared_checks": declared,
-                       "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost,
-                       "test_module_shadowed": analysis["shadowed"], "failure_not_on_trunk": unknown[:verdict.CAP],
-                       "failure_not_on_trunk_total": len(unknown), "runs": runs,
-                       "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
-    if retried:
-        out["evidence"]["retried"] = retried
-    timings["compare_seconds"] = round(time.monotonic() - compare_start, 2)
-    out["timings"] = timings
-    out["versions"] = versions
-    out["next_baseline"] = nxt
-    if why:
-        out["next_baseline_skipped"] = why
+
+    def judge(a_run, on_cand):
+        """The verdict, its evidence and the next baseline, written to out, from tree A's and tree C's runs (run B, the
+        keys and the static pass stay fixed). Returns what it names failing: {id: "A" or "C", the run that reported it}."""
+        compare_start = time.monotonic()
+        p2p = verdict.pass_to_pass(base["outcomes"], a_run)
+        f2p = verdict.fail_to_pass(keys, status, on_trunk, on_cand)
+        declared = verdict.declared(spec.get("declared_checks") or [], base["outcomes"], a_run, f2p)
+        flags = [f for f in analysis["flags"] if not (f["rule"] == "weak_assertion" and f["detail"].split(": ")[0] in dropped)]
+        vacuous = [v for v in analysis["vacuous"] if v["test"] not in dropped]
+        flags += [{"rule": "changed_test_passes_on_trunk", "level": "info", "file": r["test"].split("::")[0], "line": None,
+                   "detail": r["test"]} for r in f2p if r["status"] == "changed" and not r["fails_on_trunk"]]
+        guards = verdict.passes_on_trunk(f2p)  # regression guards: information, they reject only when nothing else fails on trunk
+        flags += [{"rule": "regression_guard", "level": "info", "file": t.split("::")[0], "line": None,
+                   "detail": f"{t} passes on trunk: kept as a regression guard"} for t in guards]
+        if single:
+            nxt, why = ({**baseline_doc(a_run), "source": "landed_candidate"}, None) if a_run.outcomes else (None, "candidate run reported nothing")
+        else:
+            nxt, why = composed(a.trunk, a.cand, tp, a_run, on_cand, c_files, differing, [r for r in differing if r.endswith(".py") and ignored(r)])
+        if nxt is None and differing:  # a test file differs and nothing says which passing tests it keeps (finding 1)
+            asked = any(f["level"] == "needs_human" for f in flags)  # a person looks anyway: then it is information for them
+            flags.append({"rule": "baseline_not_composed", "level": "info" if asked else "needs_human", "file": sorted(differing)[0],
+                          "line": None, "detail": f"the lost-test comparison could not be made: {why}"})
+        removed, lost = verdict.baseline_losses(base["outcomes"], nxt["outcomes"], lambda k: testdiff.gone(a.trunk, a.cand, k),
+                                                set(analysis["changed"])) if nxt else ([], [])
+        failed_p2p = {f["id"] for f in p2p["failed"]}
+        lost = [{"id": t, "candidate": nxt["outcomes"].get(t, "missing"), "message": on_cand.messages.get(t, "")[:verdict.MSG]}
+                for t in lost if t not in failed_p2p]  # a p2p failure is already named as one
+        # the rule behind all of these: the full run of a change that lands holds no failure trunk did not already have
+        patterns = python_files(spec)
+        collects = lambda rel: any(fnmatch.fnmatch(os.path.basename(rel), p) for p in patterns) and not ignored(rel)  # noqa: E731
+        unknown = verdict.failures_not_on_trunk(base, verdict.full_result(single, a_run, on_cand, c_files, collects), a_run, f2p, lost)
+        out["verdict"], out["reasons"] = verdict.decide(flags, vacuous, p2p, f2p, declared, a_run.finished, lost,
+                                                        base.get("carried"), analysis["shadowed"], unknown)
+        out["flags"] = flags
+        out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": f2p, "anti_vacuity": vacuous, "declared_checks": declared,
+                           "passes_on_trunk": guards, "baseline_removed": removed, "baseline_lost": lost,
+                           "test_module_shadowed": analysis["shadowed"], "failure_not_on_trunk": unknown[:verdict.CAP],
+                           "failure_not_on_trunk_total": len(unknown), "runs": runs,
+                           "run_plan": {"single_run": single, "why": plan}, "not_tests": sorted(dropped)}
+        if retried:
+            out["evidence"]["retried"] = retried
+        timings["compare_seconds"] = round(time.monotonic() - compare_start, 2)
+        timings.update({k: round(v, 2) for k, v in side.items()})
+        out["timings"] = timings
+        out["versions"] = versions
+        out["next_baseline"] = nxt
+        out.pop("next_baseline_skipped", None)
+        if why:
+            out["next_baseline_skipped"] = why
+        # every test it names failing, uncut, by the run whose outcome failed it: tree C's files in the two-run plan
+        where = lambda i: "C" if not single and i.split("::")[0] in c_files else "A"  # noqa: E731
+        carried = base.get("carried") or {}
+        named = {nid: "A" for nid, was in base["outcomes"].items() if was in PASS and a_run.outcomes.get(nid) not in PASS and nid not in carried}
+        named |= {t["id"]: where(t["id"]) for t in lost} | {r["id"]: where(r["id"]) for r in unknown}
+        for r in f2p:
+            if r["status"] == "new" and not r["passes_on_candidate"]:
+                named |= {i: where(i) for i, o in r["candidate"].items() if o not in PASS} or {r["test"]: where(r["test"])}
+        return named
+
+    named = judge(a_run, on_cand)
+    if look.second:  # tree A already ran in full a second time, after a stop: this verdict is final
+        look.full_rerun({"A": a_run, "C": on_cand}, named, out)
+        return
+    if not look.applies(out):
+        return
+    first = {"A": a_run, "C": on_cand}
+    look.note(named, first)
+    log(f"the check fails on {len(named)} test(s), each of a kind a flaky test gives: running them again on their own")
+    if look.rerunnable() and look.targeted(named):  # a test failed twice: certain
+        patched = look.patched(first)
+        judge(patched["A"], patched["A"] if single else patched["C"])
+        if out["verdict"] == "fail":  # it is: the twice-failed test is still named
+            out["next_baseline"], out["next_baseline_skipped"] = None, "the check failed"
+            look.finish(out, final=True)
+            return
+        judge(a_run, on_cand)
+    if look.abandoned or not look.time_for_suite(deadline, timings["tree_a_seconds"] + timings.get("fail_to_pass_candidate_seconds", 0)):
+        look.finish(out, final=False)
+        return
+    # Every failing test passed on its own, or one could not be run on its own. Whether it passes in the suite is what
+    # today's second full run shows (a test another test breaks passes alone), so the suite runs again, here.
+    log("the failures did not fail again on their own: the candidate's full suite runs again, and its verdict is final")
+    look.second = True
+    try:
+        a2 = tree_a()
+        c2 = run("C:again", *trees_of["C"], c_files) if c_files else (a2 if single else empty)
+    except (RunnerBroken, CheckTimeout) as e:
+        judge(a_run, on_cand)
+        look.abandoned = f"the second full run gave no result ({e})"
+        look.finish(out, final=False)
+        return
+    look.full_rerun({"A": a2, "C": c2}, judge(a2, c2), out)
+
+
+class Look:
+    """The checker's own second look at a failing verdict whose every reason a flaky test can give (RERUN_CODES), in
+    place of the lane's retry of the whole verification (queue.MayBeFlaky):
+
+    1. each test the verdict names failing runs again on its own, in a fresh copy of the tree it failed in, one pytest
+       invocation per tree with the same plugins, options and per-test watchdog;
+    2. one that fails again is a certain failure: the verdict is computed again with the tests that passed on their own
+       counted as passing, and it is final (`rerun.final`: fleetd rejects without its retry);
+    3. if none fails again (each passed on its own, or one could not be run on its own: a collection error, a test
+       missing or cut short, more than MAX_RERUN), the candidate's suite runs again in full and that run's verdict is
+       final, flaky tests named: a test that passes on its own has not been shown to pass in the suite (a test another
+       test breaks fails only beside it), and that is what today's second full run shows.
+
+    It gives up, leaving the first verdict to the lane's retry (`rerun.final` false), when a rerun's runner breaks or
+    there is no time left for the suite again."""
+
+    def __init__(self, run, trees_of, timings, runs):
+        self.run, self.trees_of, self.timings, self.runs = run, trees_of, timings, runs
+        self.tests, self.flaky, self.second, self.full, self.abandoned = {}, [], False, False, ""
+
+    @staticmethod
+    def applies(out):
+        return out["verdict"] == "fail" and all(r["code"] in RERUN_CODES for r in out["reasons"])
+
+    def note(self, named, first):
+        for i, w in named.items():
+            self.tests.setdefault(i, {"run": w, "first": first[w].outcomes.get(i, "missing"),
+                                      "message": first[w].messages.get(i, "")[:verdict.MSG]})
+
+    def rerunnable(self):
+        return len(self.tests) <= MAX_RERUN and all(t["first"] in ("failed", "error") for t in self.tests.values())
+
+    def after_stop(self, out, a_run):
+        """The tests a stopped verdict names failing, noted, if the second look takes it: else None. An empty set when
+        they cannot all be run on their own (then the suite runs in full)."""
+        if not self.applies(out):
+            return None
+        ids = {i for r in out["reasons"] for i in r.get("tests", [])}
+        self.note({i: "A" for i in ids}, {"A": a_run})
+        ev = out["evidence"]
+        whole = len(ids) == ev["pass_to_pass"]["failed_total"] + ev.get("failure_not_on_trunk_total", 0)  # no list was cut
+        return ids if whole and self.rerunnable() else set()
+
+    def targeted(self, where):
+        """Rerun each failing id once, on its own; True when one failed again."""
+        by_tree = {}
+        for i, w in sorted(where.items()):
+            by_tree.setdefault(w, []).append(i)
+        again = False
+        for w, ids in by_tree.items():
+            try:
+                r = self.run(f"{w}:rerun", *self.trees_of[w], ids)
+            except (RunnerBroken, CheckTimeout) as e:
+                self.abandoned = f"the rerun of the failing tests gave no result ({e})"
+                return False
+            for i in ids:
+                o = r.outcomes.get(i, "missing")
+                self.tests[i]["rerun"] = o
+                if o in ("failed", "error"):
+                    again = True
+                    self.tests[i]["rerun_message"] = r.messages.get(i, "")[:verdict.MSG]
+        self.flaky = sorted(i for i, t in self.tests.items() if t.get("rerun") in PASS)
+        return again
+
+    def patched(self, first):
+        """The first runs with each test that passed on its own counted as it passed: the verdict of a certain failure."""
+        out = {}
+        for w, r in first.items():
+            mine = {i: t["rerun"] for i, t in self.tests.items() if t["run"] == w and t.get("rerun") in PASS}
+            out[w] = dataclasses.replace(r, outcomes={**r.outcomes, **mine}, messages={k: v for k, v in r.messages.items() if k not in mine})
+        return out
+
+    @staticmethod
+    def time_for_suite(deadline, seconds):
+        return deadline - time.monotonic() > 1.5 * seconds + 15  # the suite again, its trees and setup
+
+    def full_rerun(self, now, named, out):
+        """The second full run's verdict is the check's: a test the first run failed that passes in it was flaky."""
+        for i, t in self.tests.items():
+            t["again"] = now[t["run"]].outcomes.get(i, "missing")
+        self.flaky = sorted(i for i, t in self.tests.items() if i not in named and t["again"] in PASS)
+        self.full = True
+        return self.finish(out, final=True)
+
+    def finish(self, out, final):
+        doc = {"final": final, "full_rerun": self.full, "tests": dict(sorted(self.tests.items())), "flaky": self.flaky if final else []}
+        if not final:
+            doc["why"] = self.abandoned or "no time left in the check for the suite again"
+        out["rerun"] = doc
+        for key, end in (("rerun_seconds", ":rerun"), ("full_rerun_seconds", ":again")):
+            spent = [r["seconds"] for r in self.runs if r["run"].endswith(end)]
+            if spent:
+                self.timings[key] = round(sum(spent), 2)
+        return True
 
 
 def fail_fast(spec, base, analysis, single):
     """When tree A may stop before the suite is through (FailFast): a test that passed in trunk's baseline fails, or a
-    new test the static pass found vacuous turns out to be collected. Either fixes the verdict as fail. Not without a
-    baseline at the start (a speculative check gets it only after its runs, from the job ahead), and not when the spec
-    switches it off (`fail_fast: false`)."""
+    new test the static pass found vacuous turns out to be collected, or, in the one-run plan, a test that is not a new
+    test's fails and trunk's baseline does not record it failing (failure_not_on_trunk: absent there, skipped or
+    xfailed). Each fixes the verdict as fail. Not without a baseline at the start (a speculative check gets it only after
+    its runs, from the job ahead), and not when the spec switches it off (`fail_fast: false`)."""
     if not spec.get("fail_fast", True) or base is None or not base.get("outcomes") or not base.get("finished", True):
         return None
     keys = tuple(v["test"] for v in analysis["vacuous"]) if single else ()
+    # A new test's failure is new_test_fails_on_candidate, which run B decides with it: those ids never stop the run
+    trunk_not_ok = {k for k, v in base["outcomes"].items() if v in verdict.NOT_OK} if single else None
     return FailFast({k for k, v in base["outcomes"].items() if v in PASS}, keys,
-                    int(spec.get("fail_fast_max_failures", 10)), float(spec.get("fail_fast_grace_seconds", 5)))
+                    int(spec.get("fail_fast_max_failures", 10)), float(spec.get("fail_fast_grace_seconds", 5)),
+                    trunk_not_ok, tuple(analysis["new"]) if single else ())
 
 
 def stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, versions, out):
@@ -353,13 +557,19 @@ def stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, v
     ignored = selection_ignores(spec)
     ran = {k: v for k, v in a_run.outcomes.items() if v != "incomplete"}  # a test the kill cut short decides nothing
     p2p = verdict.pass_to_pass({k: v for k, v in base["outcomes"].items() if k in ran}, a_run)
+    unknown = []
+    if single:  # what the full check names failure_not_on_trunk among the tests that ran: not a new test's id (run B
+        # decides those), not a collection error (a new file's is the new test's); the rest as failures_not_on_trunk
+        new = analysis["new"]
+        rows = verdict.failures_not_on_trunk(base, (ran, a_run.messages, {}), a_run, [], [])
+        unknown = [r for r in rows if not any(r["id"] == k or r["id"].startswith(k + "[") for k in new)]
     vacuous = []
     if single:  # a vacuous key pytest collected to run: a full run would report it, so collected_keys would keep it
         will_run = {i: "collected" for i in a_run.collected if not ignored(i.split("::")[0])}
         vacuous = [v for v in analysis["vacuous"] if verdict.ids_for(v["test"], {**will_run, **ran})]
     flags = analysis["flags"]  # a key that did not run is not known to be dropped (not_tests): its flags stay
-    v, reasons = verdict.decide(flags, vacuous, p2p, [], [], True, (), base.get("carried"), analysis["shadowed"])
-    fails = [r for r in reasons if r["code"] in ("pass_to_pass_failed", "trunk_regression", "vacuous_test")]
+    v, reasons = verdict.decide(flags, vacuous, p2p, [], [], True, (), base.get("carried"), analysis["shadowed"], unknown)
+    fails = [r for r in reasons if r["code"] in ("pass_to_pass_failed", "trunk_regression", "vacuous_test", "failure_not_on_trunk")]
     if v != "fail" or not fails:
         log("the early stop gave no failure that rejects; running tree A in full")
         return False
@@ -374,7 +584,7 @@ def stopped(a, spec, analysis, base, a_run, single, plan, runs, timings, side, v
     out["verdict"], out["reasons"], out["flags"] = v, reasons, flags
     out["evidence"] = {"pass_to_pass": p2p, "fail_to_pass": [], "anti_vacuity": vacuous, "declared_checks": [],
                        "passes_on_trunk": [], "baseline_removed": [], "baseline_lost": [], "test_module_shadowed": analysis["shadowed"],
-                       "runs": runs, "run_plan": {"single_run": single, "why": plan}, "not_tests": [],
+                       "failure_not_on_trunk": unknown[:verdict.CAP], "failure_not_on_trunk_total": len(unknown), "runs": runs, "run_plan": {"single_run": single, "why": plan}, "not_tests": [],
                        "stopped_early": {**st, "tests_ran": len(ran), "baseline_passed": total, "baseline_passed_not_run": unrun,
                                          "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks "
                                                     "and the lost-test comparison"}}

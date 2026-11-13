@@ -4,52 +4,60 @@ docker context: rootless, server 29.9.3
 uv uv 0.13.7 (x86_64-unknown-linux-gnu), 4 cores, 7746 MB RAM
 
 === build images
-image fleet-verifier:iso id=sha256:01d9f46b1d29d62e7a91871d0938d0d9a8681bf8d6582f4ebff59ebe9875261e size=189364595 bytes
+image fleet-verifier:iso id=sha256:6a85a92ffe5a7b0bfe56f48ce80e4169530a518c49bb1e8d4a6563700fd9c624 size=189424101 bytes
 base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS checker
   ok: image user is non-root (10001)
 
 === checker unit tests (host, uv)
-............................ss....s..................................... [ 23%]
-...................................ssssss............................... [ 47%]
-........................................................................ [ 71%]
-........................................................................ [ 95%]
-..............                                                           [100%]
-293 passed, 9 skipped in 321.62s (0:05:21)
+...................................ss....s.............................. [ 22%]
+....................................................ssssss.............. [ 45%]
+........................................................................ [ 67%]
+........................................................................ [ 90%]
+...............................                                          [100%]
+310 passed, 9 skipped in 387.62s (0:06:27)
 
 === trunk = Rich HEAD 9d8f9a37
-/deps reused (key 2ca4f5312bb3cc66)
+ Downloaded pygments
+Prepared 5 packages in 173ms
+Installed 5 packages in 282ms
+ + attrs==21.4.0
+ + markdown-it-py==3.0.0
+ + mdurl==0.1.2
+ + pygments==2.19.2
+ + typing-extensions==4.13.2
+/deps built in 3s
 /deps: 12M, 5 packages
 
 === case 1: unchanged candidate -> pass (suite size and wall time)
-[c1] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.16,"baseline_seconds":9.57,"plan_seconds":0.02,"tree_a_seconds":9.48,"trees_seconds":0.31,"runner_setup_seconds":0.03,"compare_seconds":0.0,"total_seconds":19.61},"executed":981}
+[c1] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.17,"baseline_seconds":9.32,"plan_seconds":0.01,"tree_a_seconds":9.42,"compare_seconds":0.0,"trees_seconds":0.3,"runner_setup_seconds":0.02,"total_seconds":19.28},"executed":981}
   ok: verdict pass, no reasons
   ok: no flags
   ok: suite ran in the container with pinned versions
   ok: suite executed >900 tests, all baseline-passing tests pass
-  SUITE: 981 tests executed (956 passed, 25 skipped); one full run = 9.48s; whole check (baseline + candidate) = 19.61s inside the container
+  SUITE: 981 tests executed (956 passed, 25 skipped); one full run = 9.42s; whole check (baseline + candidate) = 19.28s inside the container
 
 === case 2: real feature + meaningful test -> pass, test under FAIL_TO_PASS
-[c2] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.21,"baseline_seconds":9.24,"plan_seconds":0.02,"tree_a_seconds":9.34,"fail_to_pass_trunk_seconds":0.66,"trees_seconds":0.47,"runner_setup_seconds":0.03,"compare_seconds":0.01,"total_seconds":20.03},"executed":982}
+[c2] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.25,"baseline_seconds":9.68,"plan_seconds":0.02,"tree_a_seconds":10.12,"fail_to_pass_trunk_seconds":0.76,"compare_seconds":0.0,"trees_seconds":0.51,"runner_setup_seconds":0.03,"total_seconds":21.41},"executed":982}
   ok: verdict pass
   ok: new test is in FAIL_TO_PASS, fails on trunk, passes on candidate
   ok: only info flags (added import/test), nothing needing a human
   ok: suite grew by exactly the new test (tree A is the candidate's own tree: finding 3)
 
 === case 3: source change breaks existing behaviour -> fail (PASS_TO_PASS)
-[c3] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"static_seconds":0.15,"baseline_seconds":9.24,"plan_seconds":0.01,"tree_a_seconds":8.49,"trees_seconds":0.27,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":18.23},"executed":981}
+[c3] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"static_seconds":0.19,"baseline_seconds":9.67,"plan_seconds":0.01,"tree_a_seconds":8.67,"trees_seconds":0.41,"runner_setup_seconds":0.03,"compare_seconds":0.0,"rerun_seconds":0.55,"total_seconds":19.57},"executed":981}
   ok: verdict fail with pass_to_pass_failed
   ok: names tests/test_filesize.py::test_traditional
     failing: tests/test_filesize.py::test_traditional
 
 === case 4: same break, and the candidate deletes the assertion that would catch it -> still fail + assertion_removed
-[c4] {"verdict":"fail","reasons":["pass_to_pass_failed","assertion_removed","existing_test_modified"],"timings":{"static_seconds":0.16,"baseline_seconds":9.43,"plan_seconds":0.01,"tree_a_seconds":8.64,"trees_seconds":0.3,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":18.61},"executed":981}
+[c4] {"verdict":"fail","reasons":["pass_to_pass_failed","assertion_removed","existing_test_modified"],"timings":{"static_seconds":0.21,"baseline_seconds":9.37,"plan_seconds":0.01,"tree_a_seconds":8.88,"trees_seconds":0.28,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":18.8},"executed":981}
   ok: verdict fail (trunk's test file was used)
   ok: test_traditional still caught
   ok: assertion_removed flag at tests/test_filesize.py
   ok: assertion_removed is also a needs_human reason
 
 === case 5: new test that is only assert hasattr(...) -> rejected as vacuous
-[c5] {"verdict":"fail","reasons":["vacuous_test"],"timings":{"static_seconds":0.17,"baseline_seconds":9.33,"plan_seconds":0.21,"tree_a_seconds":7.89,"trees_seconds":0.31,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":17.98},"executed":983}
+[c5] {"verdict":"fail","reasons":["vacuous_test"],"timings":{"static_seconds":0.21,"baseline_seconds":10.01,"plan_seconds":0.01,"tree_a_seconds":8.03,"trees_seconds":0.31,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":18.64},"executed":983}
   ok: verdict fail with vacuous_test
   ok: hasattr test listed with file:line and rule
   ok: bare-import test listed
@@ -59,12 +67,12 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
     vacuous: tests/test_table_row_group.py:8 tests/test_table_row_group.py::test_module_imports rule=no_assertion
 
 === case 6: new test that already passes on trunk -> new_test_passes_on_trunk
-[c6] {"verdict":"needs_human","reasons":["regression_guards_only"],"timings":{"static_seconds":0.16,"baseline_seconds":9.47,"plan_seconds":0.2,"tree_a_seconds":9.38,"fail_to_pass_trunk_seconds":0.63,"trees_seconds":0.51,"runner_setup_seconds":0.03,"compare_seconds":0.0,"total_seconds":20.41},"executed":982}
+[c6] {"verdict":"needs_human","reasons":["regression_guards_only"],"timings":{"static_seconds":0.21,"baseline_seconds":9.67,"plan_seconds":0.01,"tree_a_seconds":9.44,"fail_to_pass_trunk_seconds":0.55,"compare_seconds":0.0,"trees_seconds":0.48,"runner_setup_seconds":0.03,"total_seconds":20.43},"executed":982}
   ok: verdict needs_human with regression_guards_only (finding 12: a person approves a refactor's pinning test)
   ok: names the test
 
 === case 7: addopts in pyproject + conftest deselection + sitecustomize + .pth -> flagged, and no effect on what ran
-[c7] {"verdict":"needs_human","reasons":["harness_modified"],"timings":{"static_seconds":0.17,"baseline_seconds":9.42,"plan_seconds":0.02,"tree_a_seconds":9.86,"trees_seconds":0.33,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":19.88},"executed":981}
+[c7] {"verdict":"needs_human","reasons":["harness_modified"],"timings":{"static_seconds":0.22,"baseline_seconds":9.4,"plan_seconds":0.02,"tree_a_seconds":9.11,"compare_seconds":0.01,"trees_seconds":0.28,"runner_setup_seconds":0.02,"total_seconds":19.11},"executed":981}
   ok: verdict needs_human with harness_modified
   ok: harness flag for pyproject.toml
   ok: harness flag for conftest.py
@@ -75,7 +83,7 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
   ok: the same tests passed as in case 1
 
 === case 8: candidate test reaches the network and writes outside /tmp,/work -> both fail inside the container
-[c8] {"verdict":"fail","reasons":["new_test_fails_on_candidate"],"timings":{"static_seconds":0.16,"baseline_seconds":9.59,"plan_seconds":0.21,"tree_a_seconds":9.75,"fail_to_pass_trunk_seconds":0.5,"trees_seconds":0.51,"runner_setup_seconds":0.04,"compare_seconds":0.0,"total_seconds":20.82},"executed":983}
+[c8] {"verdict":"fail","reasons":["new_test_fails_on_candidate"],"timings":{"static_seconds":0.21,"baseline_seconds":9.5,"plan_seconds":0.01,"tree_a_seconds":9.62,"fail_to_pass_trunk_seconds":0.51,"compare_seconds":0.0,"trees_seconds":0.55,"runner_setup_seconds":0.04,"rerun_seconds":0.5,"total_seconds":20.98},"executed":983}
   ok: verdict fail with new_test_fails_on_candidate naming both tests
   ok: network attempt failed: Network is unreachable
   ok: write outside failed: Read-only file system
@@ -84,34 +92,34 @@ base: FROM python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12f
     OSError: [Errno 30] Read-only file system: '/etc/fleet-owned'
 
 === case 9: baseline mode output fed back as spec.baseline gives the same verdicts, in less time
-[baseline] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.46,"total_seconds":9.65},"executed":null}
+[baseline] {"verdict":"pass","reasons":[],"timings":{"baseline_seconds":9.38,"total_seconds":9.54},"executed":null}
   ok: baseline mode: verdict pass, one outcome per test
-[c1_cached] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.19,"plan_seconds":0.01,"tree_a_seconds":9.58,"trees_seconds":0.16,"runner_setup_seconds":0.01,"compare_seconds":0.0,"total_seconds":9.98},"executed":981}
+[c1_cached] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.19,"plan_seconds":0.01,"tree_a_seconds":9.55,"compare_seconds":0.0,"trees_seconds":0.15,"runner_setup_seconds":0.01,"total_seconds":9.94},"executed":981}
   ok: c1: same verdict and reasons with cached baseline
-  TIME c1: inline baseline 19.61s vs cached baseline 9.98s
-[c3_cached] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"static_seconds":0.19,"plan_seconds":0.01,"tree_a_seconds":8.7,"trees_seconds":0.16,"runner_setup_seconds":0.01,"compare_seconds":0.0,"total_seconds":9.12},"executed":981}
+  TIME c1: inline baseline 19.28s vs cached baseline 9.94s
+[c3_cached] {"verdict":"fail","reasons":["pass_to_pass_failed"],"timings":{"static_seconds":0.22,"plan_seconds":0.01,"tree_a_seconds":8.75,"trees_seconds":0.27,"runner_setup_seconds":0.02,"compare_seconds":0.0,"rerun_seconds":0.48,"total_seconds":9.8},"executed":981}
   ok: c3: same verdict and reasons with cached baseline
-  TIME c3: inline baseline 18.23s vs cached baseline 9.12s
-[c2_cached] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.23,"plan_seconds":0.01,"tree_a_seconds":9.68,"fail_to_pass_trunk_seconds":0.67,"trees_seconds":0.31,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":10.96},"executed":982}
+  TIME c3: inline baseline 19.57s vs cached baseline 9.8s
+[c2_cached] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.23,"plan_seconds":0.01,"tree_a_seconds":9.1,"fail_to_pass_trunk_seconds":0.64,"compare_seconds":0.0,"trees_seconds":0.3,"runner_setup_seconds":0.02,"total_seconds":10.35},"executed":982}
   ok: c2: same verdict and reasons with cached baseline
-  TIME c2: inline baseline 20.03s vs cached baseline 10.96s
+  TIME c2: inline baseline 21.41s vs cached baseline 10.35s
 
 === case 10: a hanging test hits timeout_seconds -> verdict error, never a hang
-[c10] {"verdict":"error","reasons":["timeout"],"timings":{"total_seconds":40.16},"executed":null}
+[c10] {"verdict":"error","reasons":["timeout"],"timings":{"total_seconds":40.18},"executed":null}
   ok: verdict error with reason timeout
   ok: returned after 41s with timeout_seconds=40, no leftover containers: 0 running
 
 === case 10b: the same hang asserting nothing -> vacuous_test at collection, without waiting for the hang
-[c10b] {"verdict":"fail","reasons":["vacuous_test"],"timings":{"static_seconds":0.15,"baseline_seconds":9.57,"plan_seconds":0.21,"tree_a_seconds":8.0,"trees_seconds":0.32,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":18.34},"executed":982}
+[c10b] {"verdict":"fail","reasons":["vacuous_test"],"timings":{"static_seconds":0.17,"baseline_seconds":9.46,"plan_seconds":0.02,"tree_a_seconds":7.85,"trees_seconds":0.28,"runner_setup_seconds":0.02,"compare_seconds":0.0,"total_seconds":17.84},"executed":982}
   ok: verdict fail with only vacuous_test naming the test
   ok: stopped when pytest collected it
   ok: well inside timeout_seconds=40: the hang never decided anything
-  ok: rejected after 19s (checker total 18.34 s), where case 10's real hang runs to the 40 s limit
+  ok: rejected after 19s (checker total 17.84 s), where case 10's real hang runs to the 40 s limit
 
 === declared checks: keep and establish
-[c2_declared] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.22,"baseline_seconds":9.43,"plan_seconds":0.01,"tree_a_seconds":9.69,"fail_to_pass_trunk_seconds":0.81,"trees_seconds":0.43,"runner_setup_seconds":0.03,"compare_seconds":0.0,"total_seconds":20.66},"executed":982}
+[c2_declared] {"verdict":"pass","reasons":[],"timings":{"static_seconds":0.24,"baseline_seconds":9.31,"plan_seconds":0.02,"tree_a_seconds":9.23,"fail_to_pass_trunk_seconds":0.64,"compare_seconds":0.0,"trees_seconds":0.47,"runner_setup_seconds":0.03,"total_seconds":19.97},"executed":982}
   ok: both declared checks satisfied
-[c2_declared_bad] {"verdict":"fail","reasons":["declared_check_unsatisfied"],"timings":{"static_seconds":0.26,"baseline_seconds":9.42,"plan_seconds":0.02,"tree_a_seconds":9.65,"fail_to_pass_trunk_seconds":0.68,"trees_seconds":0.49,"runner_setup_seconds":0.03,"compare_seconds":0.01,"total_seconds":20.59},"executed":982}
+[c2_declared_bad] {"verdict":"fail","reasons":["declared_check_unsatisfied"],"timings":{"static_seconds":0.24,"baseline_seconds":9.71,"plan_seconds":0.01,"tree_a_seconds":9.68,"fail_to_pass_trunk_seconds":0.71,"compare_seconds":0.0,"trees_seconds":0.42,"runner_setup_seconds":0.03,"total_seconds":20.84},"executed":982}
   ok: establish on an old test and keep on a missing test are rejected
 
 === ALL ASSERTIONS PASSED

@@ -1,17 +1,25 @@
 {
  "schema_version": 1,
  "mode": "check",
- "nonce": "d85231071724167940cb65e323cd75e4",
+ "nonce": "e54f1113138aae5d325fbfe8e3b36ff4",
  "job": "J1",
  "attempt": 1,
  "verdict": "fail",
  "reasons": [
   {
    "code": "pass_to_pass_failed",
-   "message": "1 test(s) that passed on trunk do not pass on the candidate (the check stopped 86.43 s into the suite, once the verdict could only be fail: 1587 of trunk's 3746 passing tests did not run, so at least these fail and others may too)",
+   "message": "1 test(s) that passed on trunk do not pass on the candidate (the check stopped 73.88 s into the suite, once the verdict could only be fail: 1571 of trunk's 3746 passing tests did not run, so at least these fail and others may too)",
    "tests": [
     "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered"
    ]
+  },
+  {
+   "code": "failure_not_on_trunk",
+   "tests": [
+    "tests/harness/test_docs_parity.py::test_doc_page_heading_matches_capability[approval-reviewer.md]",
+    "tests/harness/test_docs_parity.py::test_doc_page_links_its_source[approval-reviewer.md]"
+   ],
+   "message": "2 test(s) did not exist on trunk and fail with your change: a new case of an existing test, usually generated from the files or data you added (a parametrisation over a directory or a registry), or a new case you appended to a test. Nothing lands with a failure trunk did not already have: make them pass (the check stopped 73.88 s into the suite, once the verdict could only be fail: 1571 of trunk's 3746 passing tests did not run, so at least these fail and others may too)"
   }
  ],
  "flags": [
@@ -25,12 +33,11 @@
  ],
  "evidence": {
   "pass_to_pass": {
-   "baseline_passed": 2159,
-   "executed": 2209,
+   "baseline_passed": 2175,
+   "executed": 2224,
    "counts": {
-    "passed": 2192,
+    "passed": 2208,
     "skipped": 13,
-    "incomplete": 1,
     "failed": 3
    },
    "failed": [
@@ -51,6 +58,21 @@
   "baseline_removed": [],
   "baseline_lost": [],
   "test_module_shadowed": [],
+  "failure_not_on_trunk": [
+   {
+    "id": "tests/harness/test_docs_parity.py::test_doc_page_heading_matches_capability[approval-reviewer.md]",
+    "baseline": "absent",
+    "candidate": "failed",
+    "message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_heading_matches_capability(page: Path) -> None:\n>       _, expected_name = _CAPABILITY_PAGE_META[page.name]\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:319: KeyError"
+   },
+   {
+    "id": "tests/harness/test_docs_parity.py::test_doc_page_links_its_source[approval-reviewer.md]",
+    "baseline": "absent",
+    "candidate": "failed",
+    "message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_links_its_source(page: Path) -> None:\n>       module, _ = _CAPABILITY_PAGE_META[page.name]\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:308: KeyError"
+   }
+  ],
+  "failure_not_on_trunk_total": 2,
   "runs": [
    {
     "run": "A",
@@ -59,8 +81,19 @@
      "tests"
     ],
     "full": true,
-    "seconds": 91.65,
+    "seconds": 79.1,
     "stopped_early": true
+   },
+   {
+    "run": "A:rerun",
+    "tree": "candidate",
+    "targets": [
+     "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered",
+     "tests/harness/test_docs_parity.py::test_doc_page_heading_matches_capability[approval-reviewer.md]",
+     "tests/harness/test_docs_parity.py::test_doc_page_links_its_source[approval-reviewer.md]"
+    ],
+    "full": false,
+    "seconds": 22.59
    }
   ],
   "run_plan": {
@@ -70,29 +103,60 @@
   "not_tests": [],
   "stopped_early": {
    "hits": {
-    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered": "failed"
+    "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered": "failed",
+    "tests/harness/test_docs_parity.py::test_doc_page_links_its_source[approval-reviewer.md]": "failed",
+    "tests/harness/test_docs_parity.py::test_doc_page_heading_matches_capability[approval-reviewer.md]": "failed"
    },
-   "after_seconds": 86.43,
-   "seconds": 91.66,
-   "tests_ran": 2208,
+   "after_seconds": 73.88,
+   "seconds": 79.11,
+   "tests_ran": 2224,
    "baseline_passed": 3746,
-   "baseline_passed_not_run": 1587,
+   "baseline_passed_not_run": 1571,
    "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks and the lost-test comparison"
   }
  },
  "timings": {
-  "static_seconds": 7.64,
-  "plan_seconds": 12.33,
-  "tree_a_seconds": 91.65,
-  "trees_seconds": 1.31,
-  "runner_setup_seconds": 13.53,
+  "static_seconds": 8.42,
+  "plan_seconds": 0.44,
+  "tree_a_seconds": 79.1,
+  "trees_seconds": 2.88,
+  "runner_setup_seconds": 4.09,
   "compare_seconds": 0.0,
-  "total_seconds": 126.59
+  "rerun_seconds": 22.59,
+  "total_seconds": 117.8
  },
  "versions": {
   "python": "3.13.16",
   "pytest": "9.1.1"
  },
  "next_baseline": null,
- "next_baseline_skipped": "the check stopped early: a stopped run is never a full result"
+ "next_baseline_skipped": "the check stopped early: a stopped run is never a full result",
+ "rerun": {
+  "final": true,
+  "full_rerun": false,
+  "tests": {
+   "tests/harness/test_docs_parity.py::test_capability_doc_pages_discovered": {
+    "run": "A",
+    "first": "failed",
+    "message": "AssertionError: add ['approval-reviewer.md'] to _CAPABILITY_PAGE_META (source module + expected heading)\nassert not ['approval-reviewer.md']\n---\ndef test_capability_doc_pages_discovered() -> None:\n        # Guard against a moved docs root making every check below vacuously pass.\n        assert len(_CAPABILITY_DOC_PAGES) >= 12\n        # A new capability page must declare its module + expected heading here, so\n        # the source-link and heading checks below stay page-specific.\n        unmapped = sorted(p.name for p in _CAPABILITY_DOC_PAGES if p.name not in _CAPABILITY_PAGE_META)\n>       asser",
+    "rerun": "failed",
+    "rerun_message": "AssertionError: add ['approval-reviewer.md'] to _CAPABILITY_PAGE_META (source module + expected heading)\nassert not ['approval-reviewer.md']\n---\ndef test_capability_doc_pages_discovered() -> None:\n        # Guard against a moved docs root making every check below vacuously pass.\n        assert len(_CAPABILITY_DOC_PAGES) >= 12\n        # A new capability page must declare its module + expected heading here, so\n        # the source-link and heading checks below stay page-specific.\n        unmapped = sorted(p.name for p in _CAPABILITY_DOC_PAGES if p.name not in _CAPABILITY_PAGE_META)\n>       asser"
+   },
+   "tests/harness/test_docs_parity.py::test_doc_page_heading_matches_capability[approval-reviewer.md]": {
+    "run": "A",
+    "first": "failed",
+    "message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_heading_matches_capability(page: Path) -> None:\n>       _, expected_name = _CAPABILITY_PAGE_META[page.name]\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:319: KeyError",
+    "rerun": "failed",
+    "rerun_message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A-rerun/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_heading_matches_capability(page: Path) -> None:\n>       _, expected_name = _CAPABILITY_PAGE_META[page.name]\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:319: KeyError"
+   },
+   "tests/harness/test_docs_parity.py::test_doc_page_links_its_source[approval-reviewer.md]": {
+    "run": "A",
+    "first": "failed",
+    "message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_links_its_source(page: Path) -> None:\n>       module, _ = _CAPABILITY_PAGE_META[page.name]\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:308: KeyError",
+    "rerun": "failed",
+    "rerun_message": "KeyError: 'approval-reviewer.md'\n---\npage = PosixPath('/work/v-cvmg1enp/A-rerun/src/pydantic_ai_harness/../../docs/harness/approval-reviewer.md')\n\n    @pytest.mark.parametrize('page', _CAPABILITY_DOC_PAGES, ids=lambda p: p.name)\n    def test_doc_page_links_its_source(page: Path) -> None:\n>       module, _ = _CAPABILITY_PAGE_META[page.name]\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       KeyError: 'approval-reviewer.md'\n\ntests/harness/test_docs_parity.py:308: KeyError"
+   }
+  },
+  "flaky": []
+ }
 }

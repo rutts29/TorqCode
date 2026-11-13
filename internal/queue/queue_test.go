@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,6 +130,43 @@ func TestFlakyRetryThenPass(t *testing.T) {
 	j := f.s.Jobs["J1"]
 	if j.State != Landing || !reflect.DeepEqual(j.Flaky, []string{"tests/t.py::x"}) {
 		t.Fatalf("want landing with the flaky id on record, got %+v", j)
+	}
+}
+
+// The checker ran its failing tests again itself (Verdict.Rerun): a fail is final, rejected at once without the lane's
+// retry, saying so, with the tests it saw fail and then pass beside the one that failed twice on record.
+func TestCheckerRerunFailIsFinal(t *testing.T) {
+	for _, codes := range [][]string{{"failure_not_on_trunk"}, {"pass_to_pass_failed"}, {"pass_to_pass_failed", "new_test_fails_on_candidate"}} {
+		f := newFixture(t)
+		f.toVerifying()
+		v := Verdict{Verdict: VerdictFail, Summary: "why", Codes: codes, Rerun: true, Flaky: []string{"tests/t.py::y"},
+			Failing: []FailingTest{{ID: "tests/t.py::x", Message: "assert 1 == 2"}}}
+		if MayBeFlaky(v) {
+			t.Fatalf("%v: a verdict the checker already reran must not be retried", codes)
+		}
+		evs := f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: v})
+		if !reflect.DeepEqual(types(evs), []EventType{JobVerifyResult, JobRejected}) {
+			t.Fatalf("%v: want an immediate rejection, got %v", codes, types(evs))
+		}
+		j := f.s.Jobs["J1"]
+		if j.State != Rejected || j.Attempt != 1 || j.Rejection.Retry != RerunInCheck || j.Rejection.Reason != VerificationFailed ||
+			!strings.Contains(j.Rejection.Message, "ran the failing tests again") || !reflect.DeepEqual(j.Rejection.Tests, v.Failing) ||
+			!reflect.DeepEqual(j.Flaky, []string{"tests/t.py::y"}) || !reflect.DeepEqual(evs[0].Flaky, []string{"tests/t.py::y"}) {
+			t.Fatalf("%v: got %+v, rejection %+v", codes, j, j.Rejection)
+		}
+	}
+}
+
+// A pass after the checker's own second look lands at once with its flaky tests on record, in the event and the job.
+func TestCheckerRerunPassRecordsFlaky(t *testing.T) {
+	f := newFixture(t)
+	f.toVerifying()
+	evs := f.do(VerifyDone{Job: "J1", Attempt: 1, Verdict: Verdict{Verdict: VerdictPass, Rerun: true, Flaky: []string{"tests/t.py::x"}}})
+	if !reflect.DeepEqual(types(evs), []EventType{JobVerifyResult, JobLanding}) || !reflect.DeepEqual(evs[0].Flaky, []string{"tests/t.py::x"}) {
+		t.Fatalf("want landing with the flaky id in the result event, got %v %+v", types(evs), evs[0])
+	}
+	if j := f.s.Jobs["J1"]; j.State != Landing || !reflect.DeepEqual(j.Flaky, []string{"tests/t.py::x"}) {
+		t.Fatalf("want the flaky id on the job, got %+v", j)
 	}
 }
 

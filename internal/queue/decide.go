@@ -559,6 +559,7 @@ func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
 				res.Flaky = append(res.Flaky, f.ID)
 			}
 		}
+		res.Flaky = append(res.Flaky, v.Flaky...) // failed and passed within the check (Verdict.Rerun)
 		return []Event{res, landing(j, at)}, nil
 	case VerdictNeedsHuman:
 		if j.Approved {
@@ -567,13 +568,17 @@ func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
 		return []Event{res, job(JobParked, j, at)}, nil
 	case VerdictFail:
 		first := j.Failures == 0
+		res.Flaky = v.Flaky         // tests the checker saw fail and then pass, beside one that failed twice
 		if first && MayBeFlaky(v) { // the one automatic retry
 			next := job(JobVerifyStarted, j, at)
 			next.Attempt = c.Attempt + 1
 			return []Event{res, next}, nil
 		}
 		r := Rejection{Reason: VerificationFailed, Message: fmt.Sprintf("failed verification %d times: %s", j.Failures+1, v.Summary), Tests: v.Failing, Retry: Retried}
-		if first {
+		switch {
+		case first && v.Rerun:
+			r.Message, r.Retry = "the checker ran the failing tests again and the verdict held, so it was not retried: "+v.Summary, RerunInCheck
+		case first:
 			r.Message, r.Retry = "a rerun cannot change this, so it was not retried: "+v.Summary, NoRetryStatic
 		}
 		return []Event{res, rejected(j, r, at)}, nil
@@ -584,11 +589,16 @@ func (s *State) verifyDone(c VerifyDone, at time.Time) ([]Event, error) {
 }
 
 // MayBeFlaky is the retry rule: a failing verdict runs once more only if no
-// reason in it is static. Reasons that come from reading the diff, or from a rule
+// reason in it is static and the checker did not already run its failing tests
+// again (Verdict.Rerun: a test that failed twice, or a second full run, is what
+// the retry would give). Reasons that come from reading the diff, or from a rule
 // about it, repeat identically, and one of them fails the rerun whatever the other
 // reasons do (review B7). A code this build does not know, or a verdict with none,
 // gets the retry: wasting one run is the cheap side of being wrong.
 func MayBeFlaky(v Verdict) bool {
+	if v.Rerun {
+		return false
+	}
 	if len(v.Codes) == 0 {
 		return true
 	}

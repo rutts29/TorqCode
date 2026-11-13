@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "mode": "check",
- "nonce": "3a64fd891f5a236b1ab2ca05e40dca30",
+ "nonce": "00ffc3e8dbad6b0a72dd1395aa023bc3",
  "job": "FLAKY",
  "attempt": 1,
  "verdict": "pass",
@@ -35,7 +35,26 @@
      "tests"
     ],
     "full": true,
-    "seconds": 15.64
+    "seconds": 5.46,
+    "stopped_early": true
+   },
+   {
+    "run": "A:rerun",
+    "tree": "candidate",
+    "targets": [
+     "tests/test_a.py::test_add"
+    ],
+    "full": false,
+    "seconds": 0.56
+   },
+   {
+    "run": "A:again",
+    "tree": "candidate",
+    "targets": [
+     "tests"
+    ],
+    "full": true,
+    "seconds": 15.67
    }
   ],
   "run_plan": {
@@ -45,13 +64,15 @@
   "not_tests": []
  },
  "timings": {
-  "static_seconds": 0.0,
+  "static_seconds": 0.01,
   "plan_seconds": 0.0,
-  "tree_a_seconds": 15.64,
-  "trees_seconds": 0.06,
+  "tree_a_seconds": 5.46,
+  "trees_seconds": 0.19,
   "runner_setup_seconds": 0.0,
   "compare_seconds": 0.0,
-  "total_seconds": 15.76
+  "rerun_seconds": 0.56,
+  "full_rerun_seconds": 15.67,
+  "total_seconds": 21.96
  },
  "versions": {
   "python": "3.12.16",
@@ -61,5 +82,21 @@
   "finished": true,
   "outcomes": 32,
   "dropped": "outcomes count only"
+ },
+ "rerun": {
+  "final": true,
+  "full_rerun": true,
+  "tests": {
+   "tests/test_a.py::test_add": {
+    "run": "A",
+    "first": "failed",
+    "message": "assert 0 == 3\n +  where 0 = add(1, 2)\n---\ndef test_add():\n>       assert add(1, 2) == 3\nE       assert 0 == 3\nE        +  where 0 = add(1, 2)\n\ntests/test_a.py:4: AssertionError",
+    "rerun": "passed",
+    "again": "passed"
+   }
+  },
+  "flaky": [
+   "tests/test_a.py::test_add"
+  ]
  }
 }

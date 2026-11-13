@@ -1,0 +1,124 @@
+{
+ "schema_version": 1,
+ "mode": "check",
+ "nonce": "3a130ffae4afd07a6d240c73a309d913",
+ "job": "J4",
+ "attempt": 1,
+ "verdict": "fail",
+ "reasons": [
+  {
+   "code": "failure_not_on_trunk",
+   "tests": [
+    "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]"
+   ],
+   "message": "1 test(s) did not exist on trunk and fail with your change: a new case of an existing test, usually generated from the files or data you added (a parametrisation over a directory or a registry), or a new case you appended to a test. Nothing lands with a failure trunk did not already have: make them pass (the check stopped 84.66 s into the suite, once the verdict could only be fail: 1290 of trunk's 3784 passing tests did not run, so at least these fail and others may too)"
+  }
+ ],
+ "flags": [
+  {
+   "rule": "weak_assertion",
+   "level": "info",
+   "file": "tests/harness/test_artifact_scanning.py",
+   "line": 78,
+   "detail": "tests/harness/test_artifact_scanning.py::test_allows: only a weak check (negated_existence)"
+  }
+ ],
+ "evidence": {
+  "pass_to_pass": {
+   "baseline_passed": 2494,
+   "executed": 2579,
+   "counts": {
+    "passed": 2565,
+    "skipped": 13,
+    "failed": 1
+   },
+   "failed": [],
+   "failed_total": 0,
+   "collect_errors": {}
+  },
+  "fail_to_pass": [],
+  "anti_vacuity": [],
+  "declared_checks": [],
+  "passes_on_trunk": [],
+  "baseline_removed": [],
+  "baseline_lost": [],
+  "test_module_shadowed": [],
+  "failure_not_on_trunk": [
+   {
+    "id": "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]",
+    "baseline": "absent",
+    "candidate": "failed",
+    "message": "AssertionError: pydantic_ai_harness/artifact_scanning/README.md must link its own source module (a Markdown link containing `github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/`), so parity tooling can find the implementation.\nassert False\n +  where False = any(<generator object test_capability_readme_links_source.<locals>.<genexpr> at 0x7915fc531ff0>)\n---\npackage = PosixPath('/work/v-0mnojybp/A/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning')\n\n    @pytest.mark.parametrize('package', _CAPABILITY_PACKAGES, ids=lambda p: str(p.r"
+   }
+  ],
+  "failure_not_on_trunk_total": 1,
+  "runs": [
+   {
+    "run": "A",
+    "tree": "candidate",
+    "targets": [
+     "tests"
+    ],
+    "full": true,
+    "seconds": 89.96,
+    "stopped_early": true
+   },
+   {
+    "run": "A:rerun",
+    "tree": "candidate",
+    "targets": [
+     "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]"
+    ],
+    "full": false,
+    "seconds": 22.94
+   }
+  ],
+  "run_plan": {
+   "single_run": true,
+   "why": ""
+  },
+  "not_tests": [],
+  "stopped_early": {
+   "hits": {
+    "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]": "failed"
+   },
+   "after_seconds": 84.66,
+   "seconds": 89.97,
+   "tests_ran": 2579,
+   "baseline_passed": 3784,
+   "baseline_passed_not_run": 1290,
+   "not_run": "the rest of tree A, the new tests on trunk's source, the declared checks and the lost-test comparison"
+  }
+ },
+ "timings": {
+  "static_seconds": 8.2,
+  "plan_seconds": 0.41,
+  "tree_a_seconds": 89.96,
+  "trees_seconds": 2.24,
+  "runner_setup_seconds": 3.81,
+  "compare_seconds": 0.0,
+  "rerun_seconds": 22.94,
+  "total_seconds": 127.87
+ },
+ "versions": {
+  "python": "3.13.16",
+  "pytest": "9.1.1"
+ },
+ "next_baseline_skipped": "the check stopped early: a stopped run is never a full result",
+ "rerun": {
+  "final": true,
+  "full_rerun": false,
+  "tests": {
+   "tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/artifact_scanning]": {
+    "run": "A",
+    "first": "failed",
+    "message": "AssertionError: pydantic_ai_harness/artifact_scanning/README.md must link its own source module (a Markdown link containing `github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/`), so parity tooling can find the implementation.\nassert False\n +  where False = any(<generator object test_capability_readme_links_source.<locals>.<genexpr> at 0x7915fc531ff0>)\n---\npackage = PosixPath('/work/v-0mnojybp/A/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning')\n\n    @pytest.mark.parametrize('package', _CAPABILITY_PACKAGES, ids=lambda p: str(p.r",
+    "rerun": "failed",
+    "rerun_message": "AssertionError: pydantic_ai_harness/artifact_scanning/README.md must link its own source module (a Markdown link containing `github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning/`), so parity tooling can find the implementation.\nassert False\n +  where False = any(<generator object test_capability_readme_links_source.<locals>.<genexpr> at 0x77efa0900a00>)\n---\npackage = PosixPath('/work/v-0mnojybp/A-rerun/src/pydantic_ai_harness/pydantic_ai_harness/artifact_scanning')\n\n    @pytest.mark.parametrize('package', _CAPABILITY_PACKAGES, ids=lambda p: s"
+   }
+  },
+  "flaky": []
+ },
+ "next_baseline_digest": null,
+ "next_baseline_tests": null
+}

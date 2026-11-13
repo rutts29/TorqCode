@@ -1,12 +1,13 @@
-  2026-11-12T20:32:30Z; tree e5c3280 + uncommitted (19 paths); 4 cores; 4694 MB available; load 3.98 3.09 2.27
+  2026-11-13T03:17:33Z; tree a8c4de0 + uncommitted (31 paths); 4 cores; 5477 MB available; load 2.24 1.94 2.17
 
 === cs-pyd J4: what landed with a failing test before, rejected by name after
   the run's record (fleet-repo/.fleet/verify/J4-1.json): verdict pass, p2p counts {'passed': 3846, 'skipped': 48, 'failed': 1, 'xfailed': 3}, next baseline has tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/approval_reviewer] failed
   before (HEAD's checker): verdict pass, no reason, next baseline not passing: {'tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/approval_reviewer]': 'failed'} (reproduces the run)
   after: verdict fail; one reason failure_not_on_trunk naming exactly ['tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/approval_reviewer]']
-  the agent reads: 1 test(s) did not exist on trunk and fail with your change: a new case of an existing test, usually generated from the files or data you added (a parametrisation over a directory or a registry), or a new case you appended to a test. Nothing lands with a failure trunk did not already have: make them pass
+  the agent reads: 1 test(s) did not exist on trunk and fail with your change: a new case of an existing test, usually generated from the files or data you added (a parametrisation over a directory or a registry), or a new case you appended to a test. Nothing lands with a failure trunk did not already have: make them pass (the check stopped 85.46 s into the suite, once the verdict could only be fail: 1305 of trunk's 3820 passing tests did not run, so at least these fail and others may too)
   with the failure: 'AssertionError: pydantic_ai_harness/approval_reviewer/README.md must link its own source module (a Markdown link containing `github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_harness/pydantic_ai_harness/approval_reviewer/`), so parity tooling can find the implementation.\nassert False\n +  whe'
   fleetd keeps no next baseline: verdict fail (offerNext stores one only for pass or needs_human; TestNothingIsKeptThatCouldNotLandOrDoesNotTransfer, run below)
-  same run plan {'single_run': True, 'why': ''}; total before 209.43 s, after 209.98 s
-ok  	github.com/rutts29/fleet/internal/verify	0.010s
-  ok: cs-pyd J4: pass with a failing test before; rejected naming exactly that test after; the lane names it and retries once
+  same run plan {'single_run': True, 'why': ''}; total before 209.43 s, after 127.56 s
+  the checker ran tests/harness/test_docs_parity.py::test_capability_readme_links_source[pydantic_ai_harness/approval_reviewer] again on its own: failed; the rejection is final (rerun.final), no lane retry; tree A stopped 85.46 s in on it
+ok  	github.com/rutts29/fleet/internal/verify	0.017s
+  ok: cs-pyd J4: pass with a failing test before; rejected naming exactly that test after, final once it failed again on its own

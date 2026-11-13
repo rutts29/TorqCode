@@ -68,7 +68,10 @@ def test_a_broken_existing_test_stops_the_run_and_names_it(check):
     st = fast["evidence"]["stopped_early"]
     assert st["hits"] == {"tests/test_a.py::test_add": "failed"} and st["baseline_passed_not_run"] > 0
     assert "stopped" in fast["reasons"][0]["message"] and "others may too" in fast["reasons"][0]["message"]
-    assert fast["evidence"]["runs"][0]["stopped_early"] and len(fast["evidence"]["runs"]) == 1  # no run B, no second A
+    # no run B, no second full A: the broken test alone, once more, failing again makes the rejection final
+    assert [(r["run"], r["targets"] if not r["full"] else "suite") for r in fast["evidence"]["runs"]] == [("A", "suite"), ("A:rerun", ["tests/test_a.py::test_add"])]
+    assert fast["evidence"]["runs"][0]["stopped_early"] and fast["rerun"]["final"] and not fast["rerun"]["full_rerun"]
+    assert fast["rerun"]["tests"]["tests/test_a.py::test_add"]["rerun"] == "failed" and fast["rerun"]["flaky"] == []
     assert "stopped_early" not in full["evidence"]
     assert fast["next_baseline"] is None and "stopped early" in fast["next_baseline_skipped"]  # never a baseline
     assert fast["evidence"]["pass_to_pass"]["failed_total"] == 1  # unrun tests are not named as failed
@@ -76,18 +79,21 @@ def test_a_broken_existing_test_stops_the_run_and_names_it(check):
 
 
 def test_a_flaky_test_fails_once_then_passes_and_the_stop_never_lands_or_keeps_a_baseline(check, tmp_path):
-    """The lane's one automatic retry (queue.MayBeFlaky) is what tells flaky from real: the stopped attempt must give a
-    reason it retries (pass_to_pass_failed, nothing static), and the rerun, a full run, must pass and be the baseline."""
+    """The checker's second look tells flaky from real: the stopped test passes on its own, so the suite runs again in
+    full in the same check, passes, and is the baseline; the test is named flaky with both outcomes. Before, the stopped
+    check was a fail the lane retried (queue.MayBeFlaky), the whole verification a second time."""
     marker = tmp_path / "flaky-ran-once"  # outside every tree: the candidate's add() is wrong on its first call ever
     flaky = {"pkg/__init__.py": "import os\n\ndef add(a, b):\n    m = os.environ['FLAKY_MARKER']\n"
                                 "    if not os.path.exists(m):\n        open(m, 'w').close()\n        return 0\n    return a + b\n"}
     spec = {"env": {"PYTHONPATH": PYPATH, "FLAKY_MARKER": str(marker)}}
     first = check(flaky, spec)
-    assert first["verdict"] == "fail" and codes(first) == ["pass_to_pass_failed"], first["reasons"]
-    assert first["evidence"]["stopped_early"] and first["next_baseline"] is None
-    second = check(flaky, spec)
-    assert second["verdict"] == "pass" and "stopped_early" not in second["evidence"]
-    nb = second["next_baseline"]
+    assert first["verdict"] == "pass", first["reasons"]
+    assert [r["run"] for r in first["evidence"]["runs"]] == ["A", "A:rerun", "A:again"] and first["evidence"]["runs"][0]["stopped_early"]
+    assert first["rerun"]["final"] and first["rerun"]["full_rerun"] and first["rerun"]["flaky"] == ["tests/test_a.py::test_add"]
+    t = first["rerun"]["tests"]["tests/test_a.py::test_add"]
+    assert (t["first"], t["rerun"], t["again"]) == ("failed", "passed", "passed") and "assert 0 == 3" in t["message"]
+    assert "stopped_early" not in first["evidence"]  # the verdict is the full second run's
+    nb = first["next_baseline"]
     assert nb["finished"] and nb["outcomes"]["tests/test_a.py::test_add"] == "passed" and len(nb["outcomes"]) == len(IDS)
 
 
@@ -156,7 +162,7 @@ def test_a_speculative_check_has_no_baseline_to_stop_on(check, tmp_path):
     handoff.write_text(json.dumps(BASE))
     res = check(BROKEN, {"baseline_file": str(handoff), "baseline_wait_seconds": 10}, base=None)
     assert res["verdict"] == "fail" and "stopped_early" not in res["evidence"]
-    assert [r["run"] for r in res["evidence"]["runs"]] == ["A"] and not res["evidence"]["runs"][0].get("stopped_early")
+    assert [r["run"] for r in res["evidence"]["runs"]] == ["A", "A:rerun"] and not res["evidence"]["runs"][0].get("stopped_early")
 
 
 def test_several_failures_together_are_all_named_up_to_the_cap(check):

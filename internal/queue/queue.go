@@ -108,6 +108,7 @@ type RetryPath string
 const (
 	NoRetryStatic RetryPath = "no_retry_static" // every reason was static: a rerun could not change it
 	Retried       RetryPath = "retried"         // a test failed, so it ran again, and failed again
+	RerunInCheck  RetryPath = "rerun_in_check"  // the checker ran its failing tests again itself, and the verdict held
 )
 
 // FailingTest is one test id with the first lines of its failure.
@@ -130,6 +131,11 @@ type Verdict struct {
 	Summary string        `json:"summary,omitempty"` // the checker's reason codes and messages
 	Codes   []string      `json:"codes,omitempty"`   // the reason codes alone: what the retry rule reads
 	Failing []FailingTest `json:"failing,omitempty"`
+	// Rerun: the checker already ran this verdict's failing tests again (each on its own, then, unless one failed
+	// again, the whole suite), so the verdict is final and the lane does not retry it (verifier/README.md).
+	Rerun bool `json:"rerun,omitempty"`
+	// Flaky: tests that failed in this verification and passed when the checker ran them again (C2).
+	Flaky []string `json:"flaky,omitempty"`
 }
 
 // Job is one landing, from submit to a terminal state.

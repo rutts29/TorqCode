@@ -1,3 +1,4 @@
+import ast
 import textwrap
 
 import pytest
@@ -207,7 +208,9 @@ def test_identical_files_never_reach_the_per_test_analysis(tmp_path, monkeypatch
         monkeypatch.setattr(testdiff, name, counted)
     same = {f"tests/test_same{i}.py": BASE for i in range(20)}
     res = analyse(tmp_path, same, same)
+    imports = res.pop("trunk_imports")
     assert res == {"new": [], "changed": [], "vacuous": [], "flags": [], "files": {}, "shadowed": []}
+    assert imports == {rel: testdiff.import_roots(ast.parse(BASE)) for rel in same}  # kept from the parse it makes anyway
     assert calls == {"fingerprint": 0, "support_change": 0, "find_tests": 0}
 
 

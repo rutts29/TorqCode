@@ -54,7 +54,9 @@ class Run:
 @dataclass
 class FailFast:
     """When the reporter may end a run before the suite is through: a test in `fail_ids` (passed in trunk's baseline)
-    ends with a final failed or error outcome, or a test of a static key in `seen_keys` (a vacuous new test) is collected,
+    ends with a final failed or error outcome, or, with `trunk_not_ok` set (the one-run plan), any test that is not one
+    of `new_keys` and that trunk's baseline does not record failed, error or incomplete ends so (failure_not_on_trunk),
+    or a test of a static key in `seen_keys` (a vacuous new test) is collected,
     which pytest reports before the first test runs (plugin: `collected`, or `worker_collected` under xdist). Either one fixes this check's verdict as fail. The run goes on for `grace` seconds or until `max_hits`
     tests have hit, so the rejection names more than one failure when they come together, and then the runner is killed.
     A failed try that a project's retry plugin tries again reports `rerun`/`retried`, never `failed`: it cannot hit."""
@@ -62,14 +64,25 @@ class FailFast:
     seen_keys: tuple = ()
     max_hits: int = 10
     grace: float = 5.0
+    trunk_not_ok: set = None  # None: only fail_ids stop the run
+    new_keys: tuple = ()
 
     def hit(self, nid, result):
-        if nid in self.fail_ids and result in ("failed", "error"):
+        if result not in ("failed", "error"):
+            return None
+        if nid in self.fail_ids:
+            return "failed"
+        if self.trunk_not_ok is not None and nid not in self.trunk_not_ok and not _of(nid, self.new_keys):
             return "failed"
         return None
 
     def collected(self, ids):
-        return [i for i in ids if any(i == k or i.startswith(k + "[") for k in self.seen_keys)]
+        return [i for i in ids if _of(i, self.seen_keys)]
+
+
+def _of(nid, keys):
+    """Whether a runtime id is one of these static test keys' (parametrised cases ride along)."""
+    return any(nid == k or nid.startswith(k + "[") for k in keys)
 
 
 class RunnerBroken(Exception):
@@ -228,6 +241,10 @@ class Canaries:
     failing: str
     token: str
 
+    def of(self, k):
+        """Whether a reported id is one of the canaries'."""
+        return k.rsplit("::", 1)[-1] in (self.passing, self.failing) or any(os.path.basename(p) in k for p in self.paths)
+
 
 def _canaries(root, iso):
     d = tempfile.mkdtemp(prefix="canary-", dir=root)  # the reporter's: the runner can read it, not change it
@@ -250,7 +267,7 @@ def _take_canaries(run, can, code, complete):
     """Check the canaries' reported outcomes and remove them from the run. `complete`: the run ended the way pytest
     ends, so both must have been reported."""
     names = {can.passing: "pass", can.failing: "fail"}
-    mine = lambda k: k.rsplit("::", 1)[-1] in names or any(os.path.basename(p) in k for p in can.paths)  # noqa: E731
+    mine = can.of
     got = {names[k.rsplit("::", 1)[-1]]: (k, o) for k, o in run.outcomes.items() if k.rsplit("::", 1)[-1] in names}
     msgs = {k: m for k, m in run.messages.items() if mine(k)}
     for d in (run.outcomes, run.messages, run.collect_errors, run.retried):
@@ -288,13 +305,80 @@ def _hard_limit(spec):
     return limit, limit + grace + REPORTER_MARGIN
 
 
+# How the tree's objects are written. Measured on pydantic-ai-long (4,203 files, 296 MB, mostly test cassettes) in the
+# checker container at 2 CPUs: `git add` took 13.1 s, of which zlib at git's default loose level (1) was about 10 s and
+# hashing 1.5 s; stored uncompressed (level 0) it takes 3.7 s, the same objects, the same ids. The objects live on
+# /work's tmpfs for one run, so compressing them buys nothing but 100 MB of tmpfs. No automatic gc or maintenance after
+# the commit (a tree past gc.auto's 6,700 loose objects would repack, detached). Only these commands: a test that runs
+# git in the tree gets git's defaults, as before.
+GIT_SETUP = ("-c", "core.looseCompression=0", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
+
+
+COMMIT_STEPS = (["git", "init", "-q", "-b", "main"], ["git", *GIT_SETUP, "add", "-A", "-f"],
+                ["git", *GIT_SETUP, "-c", "user.name=fleet-verifier", "-c", "user.email=verifier@fleet.invalid", "commit", "-q", "--no-verify", "-m", "tree"],
+                ["rm", "-rf", ".git/hooks"])
+
+
 def _commit_tree(tree, env, iso, log):
     """Some projects' tests call `git rev-parse`, and the trees here are plain exports: make the tree a one-commit repo.
     As the runner's uid, so the .git it makes is the runner's to write and the reporter never runs git on a tree."""
-    for args in (["init", "-q", "-b", "main"], ["add", "-A", "-f"],
-                 ["-c", "user.name=fleet-verifier", "-c", "user.email=verifier@fleet.invalid", "commit", "-q", "--no-verify", "-m", "tree"]):
-        iso.run(["git", *args], cwd=tree, env=env, check=True, stdout=log, stderr=log)
-    iso.run(["rm", "-rf", os.path.join(tree, ".git", "hooks")], env=env, check=True, stdout=log, stderr=log)
+    for args in COMMIT_STEPS:
+        iso.run(args, cwd=tree, env=env, check=True, stdout=log, stderr=log)
+
+
+def _git_home(scratch):
+    """The runner's HOME for git: the trees are the reporter's and git runs as the runner, and git refuses another uid's
+    tree unless a global file (only a global one may) sets safe.directory."""
+    with open(os.path.join(scratch, "home", ".gitconfig"), "w") as f:
+        f.write("[safe]\n\tdirectory = *\n")
+
+
+@dataclass
+class Prepared:
+    """A tree whose one-commit repo (git_trees) the runner's uid is making in the background, while the reporter does
+    the static pass (pydantic-ai: git's 4 s under the static pass's 8 s, on the container's second CPU). run_pytest
+    waits for it in place of making it. The same commands, the same environment as _commit_tree."""
+    tree: str
+    proc: subprocess.Popen
+    scratch: str
+    log: int
+
+
+def prepare(tree, spec, scratch_root, iso, private):
+    """Start making `tree` a one-commit repo, as the runner's uid; None when the spec does not ask for git trees."""
+    if not spec.get("git_trees"):
+        return None
+    scratch = tempfile.mkdtemp(prefix="prep-", dir=scratch_root)
+    for d in ("home", "tmp"):
+        os.mkdir(os.path.join(scratch, d))
+    _git_home(scratch)
+    iso.share(scratch)
+    iso.share(tree)
+    log, _ = tempfile.mkstemp(prefix="prepare-", suffix=".log", dir=private)
+    script = " && ".join(" ".join(f"'{a}'" for a in args) for args in COMMIT_STEPS)  # fixed words, none with a quote
+    proc = subprocess.Popen(iso.argv(["sh", "-c", script]), cwd=tree, env=env_for(scratch, spec.get("env")), stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=log, start_new_session=True, preexec_fn=iso.preexec)
+    return Prepared(tree, proc, scratch, log)
+
+
+def finish_prepared(p, iso, deadline=None):
+    """Wait for a prepared tree's commit (or, deadline None, stop it): raises as _commit_tree does when git failed."""
+    try:
+        if deadline is None:
+            iso.kill_all(p.proc.pid)
+            p.proc.wait()
+            return
+        try:
+            code = p.proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            iso.kill_all(p.proc.pid)
+            p.proc.wait()
+            raise CheckTimeout() from None
+        if code:
+            raise subprocess.CalledProcessError(code, "git commit of the tree")
+    finally:
+        os.close(p.log)
+        iso.rm(p.scratch, _rmtree)
 
 
 def _link_tree(tree):
@@ -334,7 +418,7 @@ def _describe(code):
     return f"exit code {code}"
 
 
-def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=None, fail_fast=None):
+def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=None, fail_fast=None, prepared=None):
     """Run pytest over `targets` inside `tree` as the runner's uid. Raises CheckTimeout when `deadline` (monotonic)
     passes, naming the tests that were running. Every test also has its own limit, `per_test_timeout_seconds`
     (default 120, 0 = none), enforced by the plugin: a test that blocks fails by name and the run goes on. If the
@@ -352,6 +436,8 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     iso = iso or Isolation(False)
     private = private or scratch_root
     entered = time.monotonic()
+    if prepared:  # its repo made in the background (prepare): wait for it, before anything checks no runner is alive
+        finish_prepared(prepared, iso, deadline)
     if iso.active and iso.survivors():
         raise RunnerBroken(Run(broken="a runner process from an earlier run is still alive"))
     scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root)
@@ -361,11 +447,11 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     env["FLEET_PER_TEST_TIMEOUT"] = str(spec.get("per_test_timeout_seconds", PER_TEST_TIMEOUT))
     for d in ("home", "tmp"):
         os.mkdir(os.path.join(scratch, d))
-    if spec.get("git_trees"):  # the trees are the reporter's and git runs as the runner: git refuses another uid's tree
-        with open(os.path.join(scratch, "home", ".gitconfig"), "w") as f:  # only a global file may set safe.directory
-            f.write("[safe]\n\tdirectory = *\n")
+    if spec.get("git_trees"):
+        _git_home(scratch)
     iso.share(scratch)
-    iso.share(tree)
+    if not prepared:  # a prepared tree was opened before its git ran, and its .git is the runner's: not the reporter's to chmod
+        iso.share(tree)
     _link_tree(tree)
     log_fd, log_path = tempfile.mkstemp(prefix="runner-", suffix=".log", dir=private)
     can = _canaries(scratch_root, iso)
@@ -377,11 +463,12 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
     size = 0
     ff = None
     if fail_fast:  # the plugin's ids are workdir-relative
-        ff = FailFast({_in_workdir(i, workdir) for i in fail_fast.fail_ids}, tuple(_in_workdir(k, workdir) for k in fail_fast.seen_keys),
-                      fail_fast.max_hits, fail_fast.grace)
+        rel = lambda ids: [_in_workdir(i, workdir) for i in ids]  # noqa: E731
+        ff = FailFast(set(rel(fail_fast.fail_ids)), tuple(rel(fail_fast.seen_keys)), fail_fast.max_hits, fail_fast.grace,
+                      None if fail_fast.trunk_not_ok is None else set(rel(fail_fast.trunk_not_ok)), tuple(rel(fail_fast.new_keys)))
     phases, hits, first_hit, early = {}, {}, None, False  # per-test reports of the current try, as _parse folds them
     try:
-        if spec.get("git_trees"):
+        if spec.get("git_trees") and not prepared:
             _commit_tree(tree, env, iso, log_fd)
         r, w = os.pipe()
         plugins = [x for p in spec.get("pytest_plugins", []) for x in ("-p", p)]
@@ -444,7 +531,7 @@ def run_pytest(tree, targets, deadline, spec, scratch_root, iso=None, private=No
                     elif ev and ev["t"] == "report" and ev["outcome"] not in RETRY:
                         phases.setdefault(ev["id"], {})[ev["when"]] = (ev["outcome"], ev["wasxfail"])
                     found = []
-                    if ff and result:
+                    if ff and result and not can.of(ev["id"]):  # a canary decides nothing about the tree (it is not in trunk's baseline)
                         found = [(ev["id"], ff.hit(ev["id"], result))]
                     elif ff and ev and ev["t"] in ("collected", "worker_collected"):
                         found = [(i, "collected") for i in ff.collected(ev["ids"])]

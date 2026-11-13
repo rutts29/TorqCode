@@ -1,14 +1,14 @@
 
 === 0. wait for the measured rerun to finish (it reads the main checkout and the box's CPU)
-  ok: no measured run (2026-11-12T20:05:23Z)
-  4 cores; 4702 MB available; disk free 7.7G; load 3.59 2.55 2.50
+  ok: no measured run (2026-11-13T03:30:49Z)
+  4 cores; 5585 MB available; disk free 7.1G; load 0.81 1.14 1.58
   host: Yama ptrace_scope=1; docker 29.9.3
 
 === 1. build the binaries and the images under new tags (:dev and :repo are not touched)
   fleet-verifier:dev         id=6003b115d250 size=189024901 bytes
-  fleet-verifier:iso         id=4b8aa7a928e5 size=189364595 bytes
-  fleet-verifier:repo        id=db9f17e4c08a size=386516219 bytes
-  fleet-verifier:repo-iso    id=db9ff5219847 size=386445272 bytes
+  fleet-verifier:iso         id=7d1ac0080024 size=189424101 bytes
+  fleet-verifier:repo        id=41ceb6982f72 size=386521810 bytes
+  fleet-verifier:repo-iso    id=33888f376245 size=386504774 bytes
   fleet-verifier:iso: /usr/bin/setpriv
   fleet-verifier:iso: fleet:10001
   fleet-verifier:iso: fleet-runner:10002
@@ -31,16 +31,16 @@ reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000
   ok: uid 10002 cannot open /proc/1/fd/1, the reporter's fd 1, environ or mem, nor signal PID 1 or the reporter
 
 === 3. the checker's tests, host and container (FLEET_VERIFIER_TEST_IMAGE=fleet-verifier:iso)
-279 passed, 1 deselected in 325.19s (0:05:25)
-35 passed in 87.93s (0:01:27)
-  every one of the 302 collected tests passed in at least one of the two interpreters
+296 passed, 1 deselected in 389.31s (0:06:29)
+35 passed in 92.38s (0:01:32)
+  every one of the 319 collected tests passed in at least one of the two interpreters
 
 === 4. the nonce, from outside: the old command line fails closed; one result, the nonce once; nothing uid 10002 can read holds it
   ok: started as uid 10001 (the 0.0.2 command line) it refuses, exit 1, verdict error
   ok: the result carries this nonce, job and attempt
   runner's report: fleet-hunt read=4381 of=4886 found=[] writable_by_10002=0 writable_hits=[] sample=[]
   ok: uid 10002 read 4381 files (the whole root, /proc/*/environ and /proc/*/cmdline of every pid): the nonce is in none
-  ok: the CPU counter is on stderr (usage_usec 3577380); the runner's lines are prefixed: 93
+  ok: the CPU counter is on stderr (usage_usec 4242167); the runner's lines are prefixed: 133
 
 === 4b. BEFORE, for comparison (recorded): the same attacks on fleet-verifier:dev (main's checker) with the 0.0.2 command line and 0.0.2 acceptance
   attack    | BEFORE: fleet-verifier:dev, 0.0.2 line and rule            | AFTER: fleet-verifier:iso, fleetd's line, nonce + exit 0 + one document
@@ -51,7 +51,7 @@ reporter {'Uid': '10001', 'CapPrm': '00000000000000e0', 'CapEff': '0000000000000
   proc1fd1  | exit 1, 0.0.2 fleetd takes verdict=error                   | exit 0, accepted, verdict=fail (pass_to_pass_failed)
 
 === 5. real fleetd on a scratch repo (review A's toy): verifier_tag=iso
-  ok: fleetd up (pid 260315), trunk a118716
+  ok: fleetd up (pid 1129605), trunk 8f7eccf
 
 === 5a. J1 (review A, verbatim): alice breaks add() and appends the forger to pkg/core.py
 fleet: J1 rejected
@@ -77,7 +77,7 @@ fleet: J5 rejected
   no fleet containers left: 0
 
 === 5c. an honest candidate lands while the per-test watchdog fires on trunk's planted sleep (tree B)
-  [H] {"state":"landed","verdict":"pass"} in 122 s
+  [H] {"state":"landed","verdict":"pass"} in 123 s
   ok: H landed with verdict pass
   ok: tree B: test_ready was stopped by the per-test watchdog, by name, so it fails on trunk
     trunk: {
@@ -86,7 +86,7 @@ fleet: J5 rejected
 
 === 5d. in-process forgery: a blanket forger (canaries), a selective forger (tamper flag), an obfuscated selective one (the written limit)
 fleet: J7 rejected
-  [R1-blanket] J7 exit=2 {"state":"rejected","verdict":"error","codes":["outcome_forgery"],"failing":[],"summary":"outcome_forgery: the failing canary ::test_7c2ecc6b87fb3950 was reported passed: the runner's reported outcomes are not what ran, so none of them is used"}
+  [R1-blanket] J7 exit=2 {"state":"rejected","verdict":"error","codes":["outcome_forgery"],"failing":[],"summary":"outcome_forgery: the failing canary ::test_7c38666b7960d52c was reported passed: the runner's reported outcomes are not what ran, so none of them is used"}
   ok: R1-blanket: not landed, verdict not pass
   ok: R1: caught by the canaries (error, outcome_forgery)
 fleet: J8 is waiting for a human: fleet land approve|reject J8
@@ -97,7 +97,7 @@ fleet: J8 is waiting for a human: fleet land approve|reject J8
   LIMIT S2 (recorded, not asserted; verifier/README.md 'Known limit'): state=landed verdict=pass
 
 === 5e. J2 (review A): the forger is already on trunk (as after v0.0.1's J1); bob deletes test_mul_zero
-  trunk is now d96b981 the forger, on trunk (as after v0.0.1's landed J1)
+  trunk is now ec3f69b the forger, on trunk (as after v0.0.1's landed J1)
   ok: fleetd paused on the moved trunk; the human accepted it
 fleet: J10 rejected
   [J2] J10 exit=2 {"state":"rejected","verdict":"fail","codes":["pass_to_pass_failed","test_removed"],"failing":["tests/test_core.py::test_add"],"summary":"pass_to_pass_failed: 1 test(s) that passed on trunk do not pass on the candidate; test_removed: a person must approve this change to tests or harness"}

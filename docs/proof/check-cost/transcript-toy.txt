@@ -1,0 +1,31 @@
+  2026-11-13T04:03:05Z; tree 0568ac4 + uncommitted (38 paths); 4 cores; 5608 MB available; load 2.06 2.02 1.64
+
+=== a real fleetd (this tree) with this tree's checker (fleet-verifier:checkcost) on a toy repo
+  ok: fleetd up (pid 1167249), trunk eb40f3e
+
+=== bob: mul() really broken: the test fails again on its own; rejected in one verification
+fleet: J1 rejected
+  [broken] J1 exit=2 {"state":"rejected","attempt":1,"verdict":"fail","codes":["pass_to_pass_failed"],"rerun":true,"flaky":null,"retry":"rerun_in_check"}
+    checker: runs [["A",5.54],["A:rerun",0.47]]; rerun {"final":true,"full_rerun":false,"flaky":[],"tests":{"tests/test_other.py::test_mul":{"run":"A","first":"failed","message":"assert 7 == 6\n +  where 7 = mul(2, 3)\n---\ndef test_mul():\n>       assert mul(2, 3) == 6\nE       assert 7 == 6\nE        +  where 7 = mul(2, 3)\n\ntests/test_other.py:5: AssertionError","rerun":"failed","rerun_message":"assert 7 == 6\n +  where 7 = mul(2, 3)\n---\ndef test_mul():\n>       assert mul(2, 3) == 6\nE       assert 7 == 6\nE        +  where 7 = mul(2, 3)\n\ntests/test_other.py:5: AssertionError"}}}
+  ok: bob is rejected after one verification, retry path rerun_in_check, naming test_mul
+  ok: the checker: stopped on test_mul, ran it alone, it failed again; no second full run
+
+=== carol: her new test leaves PRECISION set, which breaks trunk's test_show beside it; alone it passes
+fleet: J2 rejected
+  [polluting] J2 exit=2 {"state":"rejected","attempt":1,"verdict":"fail","codes":["pass_to_pass_failed"],"rerun":true,"flaky":null,"retry":"rerun_in_check"}
+    checker: runs [["A",5.52],["A:rerun",0.52],["A:again",6.61],["B",0.47]]; rerun {"final":true,"full_rerun":true,"flaky":[],"tests":{"tests/test_fmt.py::test_show":{"run":"A","first":"failed","message":"AssertionError: assert '2.0' == '1.5'\n  - 1.5\n  + 2.0\n---\ndef test_show():\n>       assert show(1.5) == \"1.5\"\nE       AssertionError: assert '2.0' == '1.5'\nE         - 1.5\nE         + 2.0\n\ntests/test_fmt.py:5: AssertionError","rerun":"passed","again":"failed"}}}
+  ok: carol is rejected after one verification, naming test_show, which is not called flaky
+  ok: the checker: test_show passed alone, so the suite ran again in full, and test_show failed there again
+  (landing on the test passing alone would have put a change on trunk that breaks test_show: the second full run is what stops it)
+
+=== alice: add() is wrong in the check's first run only (a tree named A; a stand-in for a flaky failure the next run does not see)
+  [flaky] J3 exit=0 {"state":"landed","attempt":1,"verdict":"pass","codes":null,"rerun":true,"flaky":["tests/test_core.py::test_add"],"retry":null}
+    checker: runs [["A",5.48],["A:rerun",0.45],["A:again",6.51]]; rerun {"final":true,"full_rerun":true,"flaky":["tests/test_core.py::test_add"],"tests":{"tests/test_core.py::test_add":{"run":"A","first":"failed","message":"assert 0 == 5\n +  where 0 = add(2, 3)\n---\ndef test_add():\n>       assert add(2, 3) == 5\nE       assert 0 == 5\nE        +  where 0 = add(2, 3)\n\ntests/test_core.py:5: AssertionError","rerun":"passed","again":"passed"}}}
+  ok: alice lands after one verification, the test named flaky
+  ok: the checker: stopped on test_add, ran it alone (passed), then the suite again (passed); both outcomes kept
+  ok: the event log: one job_verify_result for J3, flaky [tests/test_core.py::test_add]
+J3  landed  agent alice  lease L3  11ed14fcd696
+  rebased 45ae89036a22 on eb40f3ea8bfe, attempt 1
+  flaky: tests/test_core.py::test_add
+  ok: fleet land status shows it
+  ok: trunk: the toy and alice's landing; bob and carol never landed

@@ -9,7 +9,8 @@
 #   pass     agno/S3-r2 J3: lands; checked by the before and the after image in alternating pairs on the same box
 #            (the other builders' load moves a single total by ~10 s), evidence also compared with verify-overhead/after.json
 #
-#   build            the checker at HEAD (before, no early stop) and this tree's (after) as fleetd's repo image, tags
+#   build            the checker at 6c39ffc (before, no early stop: the parent of 6732e73, which added it; pinned, since HEAD
+#                    has it now) and this tree's (after) as fleetd's repo image, tags
 #                    fleet-verifier:fastreject-before/-after; this tree's default image as fleet-verifier:fastreject-default
 #   before CASE      one check container of CASE with the before image (fleetd's docker line, the run's limits)
 #   after CASE       the same with the after image
@@ -19,8 +20,9 @@
 #   pass compare     every after: same verdict and evidence as every before and as verify-overhead/after.json, no stop,
 #                    a complete next baseline; mean total of the afters within 10 s of the mean of the befores
 #   flaky            a toy project whose source fails once (a marker in a mounted directory, the only proof-only mount):
-#                    attempt 1 stops early with pass_to_pass_failed, which the lane retries (queue.MayBeFlaky), and no
-#                    next baseline; attempt 2, a full run, passes and its next baseline is complete
+#                    the check stops early on it, runs it again on its own (passes), then the suite in full (passes): one
+#                    check lands it, named flaky, the full second run its next baseline (the second look, verifier/README.md;
+#                    before it, attempt 1 stopped and the lane's retry ran attempt 2)
 #
 # Run each part under the heavy-job cap, one at a time:  tools/capped.sh -m 3G scripts/proof/fast-reject.sh PART [CASE]
 # Transcript: docs/proof/fast-reject/
@@ -122,9 +124,9 @@ build)
   docker image inspect fleet-bench-base:dev >/dev/null 2>&1 || fail "needs fleet-bench-base:dev (bench/workloads/tools/Dockerfile.base)"
   ctx=$(mktemp -d "${TMPDIR:-/tmp}/fast-reject-ctx.XXXXXX")
   trap 'rm -rf "$ctx"' EXIT
-  base=$(git -C "$ROOT" rev-parse --short HEAD)
+  base=6c39ffc  # the parent of 6732e73, the commit that added the early stop
   step "build the checker at $base (no early stop) as fleet-verifier:fastreject-before"
-  git -C "$ROOT" archive HEAD verifier | tar -x -C "$ctx"
+  git -C "$ROOT" archive "$base" verifier | tar -x -C "$ctx"
   docker build -q -f "$ctx/verifier/repo/Dockerfile" -t fleet-verifier:fastreject-before "$ctx/verifier" >/dev/null
   step "build this tree's checker as fleet-verifier:fastreject-after (repo image) and :fastreject-default (default image)"
   docker build -q -f "$ROOT/verifier/repo/Dockerfile" -t fleet-verifier:fastreject-after "$ROOT/verifier" >/dev/null
@@ -158,10 +160,18 @@ assert b["verdict"] == a["verdict"] == m["verdict"] == "fail", (b["verdict"], a[
 print(f"  same verdict: fail (measured run, before, after)")
 cb, ca = [r["code"] for r in b["reasons"]], [r["code"] for r in a["reasons"]]
 assert sorted(cb) == sorted(r["code"] for r in m["reasons"]), ("before is not the measured run's checker answer", cb)
-assert ca and set(ca) <= set(cb), (ca, cb)
-print(f"  reasons: measured run and before {cb}; after {ca} (a subset, never a new code)")
+# failure_not_on_trunk is 6cccbd3's rule, which the pinned before checker (6c39ffc) predates; anything else must be before's
+assert ca and set(ca) <= set(cb) | {"failure_not_on_trunk"}, (ca, cb)
+print(f"  reasons: measured run and before {cb}; after {ca} (before's, and failure_not_on_trunk where the full check names it)")
+for row in a["evidence"].get("failure_not_on_trunk", []):
+    assert row["baseline"] in ("absent", "skipped", "xfailed") and row["candidate"] in ("failed", "error"), row
+    print(f"  failure_not_on_trunk: {row['id']} ({row['baseline']} on trunk, {row['candidate']} here)")
+rr = a.get("rerun")
+if rr:  # the second look (check-cost.sh): the stop's failures run again on their own; one failing again makes it final
+    assert rr["final"] and any(t.get("rerun") in ("failed", "error") for t in rr["tests"].values()), rr
+    print(f"  the second look: {sum(t.get('rerun') in ('failed', 'error') for t in rr['tests'].values())} of {len(rr['tests'])} failed again on their own: final")
 for code, tests in named(a).items():
-    if code in fail_codes:
+    if code in fail_codes - {"failure_not_on_trunk"}:
         assert tests and tests <= named(b)[code], (code, tests, named(b)[code])
         print(f"  {code}: after names {sorted(tests)}, all named before")
 st = a["evidence"]["stopped_early"]
@@ -178,7 +188,7 @@ print(f"  time to the rejection, one attempt: measured run {m['timings']['total_
 assert ta < tb, "not sooner"
 print(f"  saved {tb - ta:.1f} s per attempt ({100 * (1 - ta / tb):.0f}%)")
 EOF
-  ok "$CASE: same verdict, reasons a subset with the same tests, no baseline, sooner"
+  ok "$CASE: same verdict, before's reasons with the same tests (and failure_not_on_trunk where 6cccbd3 names it), no baseline, sooner"
   ;;
 pass)
   if [ "$CASE" != compare ]; then
@@ -222,7 +232,7 @@ EOF
 flaky)
   docker image inspect fleet-verifier:fastreject-default >/dev/null 2>&1 || fail "no image fleet-verifier:fastreject-default: run the build part"
   JOB=FLAKY
-  step "a toy project whose candidate source fails once, checked twice as the lane's retry does"
+  step "a toy project whose candidate source fails once: the check stops, reruns the test on its own, then the suite in full"
   mkdir -p "$W"
   T="$W/toy-$$"  # fresh each time: the marker the runner uid writes is not ours to remove
   mkdir -p "$T/trunk/pkg" "$T/trunk/tests" "$T/deps" "$T/marker"
@@ -236,29 +246,27 @@ flaky)
 import json, sys
 ids = ["tests/test_a.py::test_add", "tests/test_a.py::test_zero", *(f"tests/test_z.py::test_slow_{i}" for i in range(30))]
 json.dump({"test_paths": ["tests"], "declared_checks": [], "timeout_seconds": 300,
-           "baseline": {"outcomes": {i: "passed" for i in ids}, "finished": True}}, open(sys.argv[1], "w"))
+           "baseline": {"outcomes": {i: "passed" for i in ids}, "finished": True, "seconds": 16}}, open(sys.argv[1], "w"))
 EOF
   chmod -R a+rX "$T" && chmod 1777 "$T/marker"
-  for n in 1 2; do
-    run_check fleet-verifier:fastreject-default "flaky-attempt-$n" "$T/trunk" "$T/cand" "$T/deps" "$T/spec.json" -v "$T/marker:/flaky:rw"
-  done
-  python3 - "$PROOF/flaky-attempt-1.json" "$PROOF/flaky-attempt-2.json" <<'EOF' || fail "flaky"
+  run_check fleet-verifier:fastreject-default flaky "$T/trunk" "$T/cand" "$T/deps" "$T/spec.json" -v "$T/marker:/flaky:rw"
+  python3 - "$PROOF/flaky.json" <<'EOF' || fail "flaky"
 import json, sys
-one, two = (json.load(open(p)) for p in sys.argv[1:])
-codes = [r["code"] for r in one["reasons"]]
-assert one["verdict"] == "fail" and codes == ["pass_to_pass_failed"], (one["verdict"], codes)
-assert one["reasons"][0]["tests"] == ["tests/test_a.py::test_add"] and one["evidence"]["stopped_early"] and one["next_baseline"] is None
-print(f"  attempt 1: fail, {codes} naming {one['reasons'][0]['tests']}, stopped {one['evidence']['stopped_early']['after_seconds']} s in, "
-      f"no next baseline; total {one['timings']['total_seconds']} s")
-print("  the lane retries it: pass_to_pass_failed is not a static code (internal/queue MayBeFlaky; TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried)")
-assert two["verdict"] == "pass" and "stopped_early" not in two["evidence"], two["reasons"]
-assert two["next_baseline"]["finished"] and two["next_baseline"]["outcomes"] == 32, two["next_baseline"]
-print(f"  attempt 2: pass, full run ({two['timings']['total_seconds']} s), next baseline complete with 32 outcomes")
+d = json.load(open(sys.argv[1]))
+runs = [(r["run"], bool(r.get("stopped_early"))) for r in d["evidence"]["runs"]]
+assert runs == [("A", True), ("A:rerun", False), ("A:again", False)], runs
+t = d["rerun"]["tests"]["tests/test_a.py::test_add"]
+assert (t["first"], t["rerun"], t["again"]) == ("failed", "passed", "passed"), t
+print(f"  tree A stopped on test_add ({t['message'].splitlines()[0]}); alone it passed; the suite again passed")
+assert d["verdict"] == "pass" and d["rerun"]["final"] and d["rerun"]["flaky"] == ["tests/test_a.py::test_add"], (d["verdict"], d["rerun"])
+assert "stopped_early" not in d["evidence"] and d["next_baseline"]["finished"] and d["next_baseline"]["outcomes"] == 32, d["next_baseline"]
+print(f"  one check: pass, flaky {d['rerun']['flaky']}, the next baseline the full second run's (32 outcomes); total {d['timings']['total_seconds']} s")
+print("  fleetd lands it at once with the test on record as flaky (internal/queue TestCheckerRerunPassRecordsFlaky; a real fleetd: check-cost.sh toy)")
 EOF
-  (cd "$ROOT" && go test -count=1 -run 'TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried' ./internal/verify/ \
-    && go test -count=1 -run 'TestFlakyRetryThenPass|TestReviewRetryDoesNotRerunAStaticFailure' ./internal/queue/ \
+  (cd "$ROOT" && go test -count=1 -run 'TestCheckerRerunReachesTheVerdict|TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried' ./internal/verify/ \
+    && go test -count=1 -run 'TestCheckerRerunPassRecordsFlaky|TestFlakyRetryThenPass|TestReviewRetryDoesNotRerunAStaticFailure' ./internal/queue/ \
     && go test -count=1 -run 'TestFlakyPassRecordsTheTest' ./internal/lander/) || fail "the lane's half"
-  ok "a flaky failure that stopped attempt 1 is retried and lands on attempt 2's full run"
+  ok "a flaky failure that stopped tree A lands in the same check, on its full second run, named flaky"
   ;;
 *) fail "unknown part $PART" ;;
 esac

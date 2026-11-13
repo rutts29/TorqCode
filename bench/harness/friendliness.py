@@ -209,6 +209,9 @@ def _attempt_suite_runs(verify_dir: Path) -> dict[tuple[str, int], dict]:
         a = attempts.setdefault((m.group(1), int(m.group(2))), {"containers": None, "inline_baseline": False})
         a["inline_baseline"] = "baseline_seconds" in timings
         a["candidate_ran"] = "tree_a_seconds" in timings
+        # a failing test that passed alone makes the check run the whole suite again in the same container
+        # (timings.full_rerun_seconds): a second full suite of this attempt, counted
+        a["full_rerun"] = "full_rerun_seconds" in timings
     return attempts
 
 
@@ -224,10 +227,10 @@ def suite_runs(verify_dir: Path) -> tuple[int, int] | None:
             runs = a["containers"] if a["containers"] is not None else 1
             baselines += runs
         elif a["containers"] is not None:
-            runs = a["containers"] + a["inline_baseline"]
+            runs = a["containers"] + a["inline_baseline"] + a.get("full_rerun", False)
             baselines += max(0, a["containers"] - 1) + a["inline_baseline"]
         else:
-            runs = a.get("candidate_ran", False) + a["inline_baseline"]
+            runs = a.get("candidate_ran", False) + a["inline_baseline"] + a.get("full_rerun", False)
             baselines += a["inline_baseline"]
         suites += runs
     return suites, baselines

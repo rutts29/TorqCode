@@ -9,7 +9,8 @@
 #         fails. The measured checker passed it, its next baseline recorded the case failed, and trunk went red.
 #   pass  agno/S3-r2 J3 of the measured run (bench-freeze-0.1.0-b), single-run plan, lands (as fast-reject.sh pass)
 #
-#   build              the checker at HEAD (before) and this tree's (after) as fleetd's repo image (verifier/repo/Dockerfile),
+#   build              the checker at e5c3280 (before: the parent of 6cccbd3, which added the rule; pinned, since HEAD has it
+#                      now) and this tree's (after) as fleetd's repo image (verifier/repo/Dockerfile),
 #                      tags fleet-verifier:unknown-before/-after, checker files checked against their source
 #   pyd before|after   one check container of cs-pyd J4 with that image (fleetd's docker line, the run's limits, trunk's
 #                      baseline from the run's cache)
@@ -119,8 +120,8 @@ build)
   docker image inspect fleet-bench-base:dev >/dev/null 2>&1 || fail "needs fleet-bench-base:dev (bench/workloads/tools/Dockerfile.base)"
   ctx=$(mktemp -d "${TMPDIR:-/tmp}/unknown-failure-ctx.XXXXXX")
   trap 'rm -rf "$ctx"' EXIT
-  step "build the checker at $(git -C "$ROOT" rev-parse --short HEAD) as fleet-verifier:unknown-before"
-  git -C "$ROOT" archive HEAD verifier | tar -x -C "$ctx"
+  step "build the checker at e5c3280 (the parent of 6cccbd3, which added failure_not_on_trunk) as fleet-verifier:unknown-before"
+  git -C "$ROOT" archive e5c3280 verifier | tar -x -C "$ctx"
   docker build -q -f "$ctx/verifier/repo/Dockerfile" -t fleet-verifier:unknown-before "$ctx/verifier" >/dev/null
   step "build this tree's checker as fleet-verifier:unknown-after"
   docker build -q -f "$ROOT/verifier/repo/Dockerfile" -t fleet-verifier:unknown-after "$ROOT/verifier" >/dev/null
@@ -226,7 +227,7 @@ print(f"  the run's record (fleet-repo/.fleet/verify/J4-1.json): verdict pass, p
 assert b["verdict"] == "pass" and b["reasons"] == [], (b["verdict"], b["reasons"])
 assert b["next_baseline"]["not_ok"] == {case: "failed"}, b["next_baseline"]["not_ok"]
 assert b["evidence"]["run_plan"] == m["evidence"]["run_plan"], (b["evidence"]["run_plan"], m["evidence"]["run_plan"])
-print(f"  before (HEAD's checker): verdict pass, no reason, next baseline not passing: {b['next_baseline']['not_ok']} (reproduces the run)")
+print(f"  before (e5c3280's checker): verdict pass, no reason, next baseline not passing: {b['next_baseline']['not_ok']} (reproduces the run)")
 assert a["verdict"] == "fail", a["verdict"]
 assert [r["code"] for r in a["reasons"]] == ["failure_not_on_trunk"], a["reasons"]
 r = a["reasons"][0]
@@ -241,9 +242,13 @@ print(f"  with the failure: {rows[0]['message'][:300]!r}")
 print(f"  fleetd keeps no next baseline: verdict {a['verdict']} (offerNext stores one only for pass or needs_human; TestNothingIsKeptThatCouldNotLandOrDoesNotTransfer, run below)")
 assert a["evidence"]["run_plan"] == b["evidence"]["run_plan"]
 print(f"  same run plan {a['evidence']['run_plan']}; total before {b['timings']['total_seconds']} s, after {a['timings']['total_seconds']} s")
+rr = a.get("rerun") or {}
+assert rr.get("final") and rr["tests"][case]["rerun"] == "failed", rr  # the second look (check-cost): failed again on its own
+print(f"  the checker ran {case} again on its own: {rr['tests'][case]['rerun']}; the rejection is final (rerun.final), no lane retry"
+      + (f"; tree A stopped {a['evidence']['stopped_early']['after_seconds']} s in on it" if "stopped_early" in a["evidence"] else ""))
 EOF
-    (cd "$ROOT" && go test -count=1 -run 'TestFailureNotOnTrunkNamesTheTestAndIsRetried|TestNothingIsKeptThatCouldNotLandOrDoesNotTransfer' ./internal/verify/) || fail "the lane's half"
-    ok "cs-pyd J4: pass with a failing test before; rejected naming exactly that test after; the lane names it and retries once"
+    (cd "$ROOT" && go test -count=1 -run 'TestFailureNotOnTrunkNamesTheTestAndIsRetried|TestNothingIsKeptThatCouldNotLandOrDoesNotTransfer|TestCheckerRerunReachesTheVerdict' ./internal/verify/) || fail "the lane's half"
+    ok "cs-pyd J4: pass with a failing test before; rejected naming exactly that test after, final once it failed again on its own"
     ;;
   *) fail "pyd before|after|compare" ;;
   esac

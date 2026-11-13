@@ -2,6 +2,7 @@ package verify
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,6 +76,32 @@ func TestSummaryOfAStoppedCheckNamesTheTestAndIsRetried(t *testing.T) {
 	}
 	if !queue.MayBeFlaky(v) {
 		t.Fatalf("a stopped check must keep the lane's retry: codes %v", v.Codes)
+	}
+}
+
+// The checker's own second look (verifier/README.md): a final rerun reaches the verdict, so the lane does not retry a
+// fail the checker already ran again, and the tests that failed and then passed are carried; a look that gave up
+// (final false) keeps the lane's retry, as does a result from a checker without it.
+func TestCheckerRerunReachesTheVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		rerun string
+		final bool
+		flaky []string
+	}{
+		{`,"rerun":{"final":true,"full_rerun":false,"flaky":["tests/a.py::y"],"tests":{}}`, true, []string{"tests/a.py::y"}},
+		{`,"rerun":{"final":false,"full_rerun":false,"flaky":[],"tests":{},"why":"no time left"}`, false, nil},
+		{``, false, nil},
+	} {
+		raw := `{"verdict":"fail","reasons":[{"code":"failure_not_on_trunk","message":"1 test(s) did not exist on trunk","tests":["tests/a.py::x[p]"]}],
+		 "evidence":{"failure_not_on_trunk":[{"id":"tests/a.py::x[p]","message":"AssertionError"}]}` + tc.rerun + `}`
+		var r result
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		v := r.summary()
+		if v.Rerun != tc.final || !slices.Equal(v.Flaky, tc.flaky) || queue.MayBeFlaky(v) == tc.final {
+			t.Fatalf("rerun %q: got rerun=%v flaky=%v retry=%v", tc.rerun, v.Rerun, v.Flaky, queue.MayBeFlaky(v))
+		}
 	}
 }
 

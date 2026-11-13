@@ -791,18 +791,34 @@ def shadowed(trunk, cand, test_paths, pythonpath):
     return out
 
 
-def test_imports(root, test_paths):
-    """First components of every absolute import in the test files and conftests under the test paths."""
+def import_roots(tree):
+    """First components of every absolute import in a parsed file, at any depth. An import is a statement, and a
+    statement sits only in another statement's (or handler's, or match case's) list of statements, never inside an
+    expression: so this walks statement lists alone, the same set `ast.walk` finds, without visiting every expression
+    node (a third of test_imports' time on pydantic-ai's 840 test files)."""
+    out, todo = set(), list(tree.body) if tree else []
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.Import):
+            out |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and not n.level and n.module:
+            out.add(n.module.split(".")[0])
+        for _, v in ast.iter_fields(n):
+            if isinstance(v, list):
+                todo += [x for x in v if isinstance(x, (ast.stmt, ast.excepthandler, ast.match_case))]
+    return frozenset(out)
+
+
+def test_imports(root, test_paths, known=None):
+    """First components of every absolute import in the test files and conftests under the test paths. known: rel ->
+    import_roots of that file in this root, from a parse already made (analyse's `trunk_imports`, kept only for trunk's
+    own bytes): the run plan used to parse all of trunk's test files a second time (pydantic-ai: 10.5 s of 13)."""
     out = set()
+    known = known or {}
     for rel in files(root, test_paths):
         if not rel.endswith(".py"):
             continue
-        t = parse(root, rel)
-        for n in ast.walk(t) if t else []:
-            if isinstance(n, ast.Import):
-                out |= {a.name.split(".")[0] for a in n.names}
-            elif isinstance(n, ast.ImportFrom) and not n.level and n.module:
-                out.add(n.module.split(".")[0])
+        out |= known[rel] if rel in known else import_roots(parse(root, rel))
     return out
 
 
@@ -847,7 +863,7 @@ def additive(trunk, cand, test_paths, analysis, differing, harness_patterns=None
             if base.endswith(COMPILED):
                 return False, f"{rel}: a compiled module under the test paths"
             if base.endswith(".py"):
-                imports = test_imports(trunk, test_paths) if imports is None else imports
+                imports = test_imports(trunk, test_paths, analysis.get("trunk_imports")) if imports is None else imports
                 tp = next(p for p in test_paths if under(rel, [p]))
                 d, parts = tp, os.path.relpath(rel[:-3], tp).split(os.sep) if rel != tp else []
                 for p in parts:
@@ -869,8 +885,9 @@ def additive(trunk, cand, test_paths, analysis, differing, harness_patterns=None
 
 def analyse(trunk, cand, test_paths, harness_patterns=None, deadline=None, pythonpath=(".",)):
     """Return {"new": [key], "changed": [key], "vacuous": [...], "flags": [...], "files": {rel: why it is not purely
-    additive}, "shadowed": [...]}."""
-    flags, vacuous, new, changed, notadd = [], [], [], [], {}
+    additive}, "shadowed": [...], "trunk_imports": {rel: import_roots of trunk's version}}. The last is for the run
+    plan (test_imports), from the parses this pass makes anyway: of every trunk test file it reads but harness files."""
+    flags, vacuous, new, changed, notadd, trunk_imports = [], [], [], [], {}, {}
     pats = harness_patterns or HARNESS
     helper_mods = {}
 
@@ -912,11 +929,15 @@ def analyse(trunk, cand, test_paths, harness_patterns=None, deadline=None, pytho
             # Byte-identical in both trees: the same parse, so no test is new, changed or removed, no skip is added and
             # the support code is the same; all this file could give is the parse failure below. Skipping the rest
             # is the static pass's whole cost on a large suite (agno: 109 s of a 291 s check, ~1,000 unchanged files).
-            if parse(cand, rel) is None:
+            tree = parse(cand, rel)  # the same bytes as trunk's
+            trunk_imports[rel] = import_roots(tree)
+            if tree is None:
                 flag("syntax_error", rel, "candidate file does not parse", level="info")
                 notadd[rel] = f"{rel}: does not parse"
             continue
         tt, ct = parse(trunk, rel) if in_t else None, parse(cand, rel) if in_c else None
+        if in_t:
+            trunk_imports[rel] = import_roots(tt)
         if in_c and ct is None:
             flag("syntax_error", rel, "candidate file does not parse", level="info")
             notadd[rel] = f"{rel}: does not parse"
@@ -988,4 +1009,4 @@ def analyse(trunk, cand, test_paths, harness_patterns=None, deadline=None, pytho
         else:
             flag("harness_modified", rel, "added" if a is None else "removed" if b is None else "modified")
     return {"new": new, "changed": changed, "vacuous": vacuous, "flags": flags, "files": notadd,
-            "shadowed": shadowed(trunk, cand, test_paths, pythonpath)}
+            "shadowed": shadowed(trunk, cand, test_paths, pythonpath), "trunk_imports": trunk_imports}
