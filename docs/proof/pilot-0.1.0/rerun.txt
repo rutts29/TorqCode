@@ -40,3 +40,12 @@ src/pydantic_ai_harness/pydantic_ai_harness/__init__.py, each once through the e
 hold the hook's output with additionalContext, exit 0, nothing denied) and once in the answer to a fleet call (04:12:34,
 04:14:23). The two still met at landing (one rebase_conflict, resolved in one round, 0.1 min). Whether the model reads the
 hook's context is not shown by these logs; the telling through the fleet call is in the tool result the model received.
+
+fastmcp-sec, one fleet run on edf0db1 before the freeze (2026-11-13 05:46 to 06:45Z, /mnt/bench/fleet-bench/p010d/fastmcp-sec/S3):
+pilot fastmcp-sec fleet      pass 8/8 landed 8   32.9 min  $2.09  conflicts 2 (both rejected naming the landing, both resolved by their author and landed, 2.5 min of rework)  broken-trunk 0 regressions 0
+  two nights before: fleet 42.1 min (7/8), plain queue 26.1 min (8/8), one run each
+Every gate line passes, protocol turns per task 2.88. No plain-queue run of this set was made beside it, so the 26.1 min is from another night.
+The lane again: eight checks one after another from minute 5.8 to 33.0. A check here is 183 to 226 s: the suite on the candidate 168 to 187 s
+(the queue's own suite run on this set took 153 to 162 s), the new tests on trunk's source 10 s (40 s once), everything else about 5 s.
+So on this set fleet's check costs about 30 s more than the queue's suite run, most of it the suite running slower inside the checker, and the
+run is about a quarter longer. The trunk baseline was computed ahead (346 s under four starting agents) and cost the lane nothing.
