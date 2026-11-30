@@ -1,8 +1,8 @@
-# fleet
+# Torq Code
 
-> The product's intended name is **Torq Code**. It was called `fleet` while it was built, and the code, the binaries and these documents still say `fleet` and `fleetd`.
+> Torq Code was called `fleet` while it was built. The binaries, the commands and the Go module still use that name (`fleet`, `fleetd`), and so do these documents.
 
-`fleet` lets several coding agents work on one git repository at once without stepping on each other. A daemon, `fleetd`, gives each agent a lease on the files it means to change, lands every change through one verified lane into a trunk it owns, and records every decision in an append-only event log. The agents talk to it over MCP. **What it guarantees:** nothing lands outside the scope an agent declared, trunk only moves to a commit that was verified as exactly that commit, every agent sees who else is in its files, and a real conflict goes back to the agent that wrote the change, with the landing it collided with named, before anything lands. **What it costs** was measured against a rebase-and-retest merge queue on the same verifier, with the bound fixed before the run (cost per landed change within +5%; time is recorded beside it: [`docs/benchmark/protocol.md`](docs/benchmark/protocol.md), amendments A8 and A9). In the first measured run cost came out even and fleet took about twice as long; after the 0.1.0 changes a second measured run on 21 tasks ended about level with the queue on cost, time and hidden-test passes (see Benchmark). The first thesis, that leases would also make four agents cheaper than a GitHub-style workflow, was tested in a pre-registered pilot and not supported; the write-up says why ([`docs/benchmark/writeup.md`](docs/benchmark/writeup.md)).
+`fleet` lets several coding agents work on one git repository at once without stepping on each other. A daemon, `fleetd`, gives each agent a lease on the files it means to change, lands every change through one verified lane into a trunk it owns, and records every decision in an append-only event log. The agents talk to it over MCP. **What it guarantees:** nothing lands outside the scope an agent declared, trunk only moves to a commit that was verified as exactly that commit, every agent sees who else is in its files, and a real conflict goes back to the agent that wrote the change, with the landing it collided with named, before anything lands. **What it costs** was measured against a rebase-and-retest merge queue on the same verifier, with the bound fixed before the run (cost per landed change within +5%; time is recorded beside it: [`docs/benchmark/protocol.md`](docs/benchmark/protocol.md), amendments A8 and A9). In the 0.1.0 measured run (21 tasks from real filed issues and published security advisories in pydantic-ai, agno and fastmcp, four agents, three runs per arm) it ended about level with the queue on cost and time, passed 60 hidden tests of 63 against the queue's 57, and no run broke trunk or left a regression (see [Benchmark](#benchmark) for the table, the earlier runs and what the numbers do not establish).
 
 Core in Go, verifier checker and benchmark harness in Python. Apache-2.0.
 
@@ -256,6 +256,19 @@ pushed 04bd965ec865 to review/fleet-1 on git@github.com:you/repo.git
 - **Pushing to GitHub stays a human decision, by design.** Trunk is a bare repo that fleetd owns. Your checkout fetches from it, and you push when you choose (or hand it over with `fleet export`).
 - **No harness.** fleet replaces the workflow layer between agents and git, nothing else. It does not plan, assign tasks or pick models. The MCP server is plain JSON-RPC over stdio ([m3 step 1a](docs/proof/m3-transcript.txt)); Claude Code is what the proofs run, and it gets a ready-made config and hook.
 - **Local first.** One machine, a unix socket, SQLite and Docker. No fleet service to sign up for and no fleet account. Remote workspace providers fit behind the same interface when they are needed.
+
+## Security model
+
+The threat is an agent that ignores its instructions, and test code written by one. What holds against it, each shown on the real binaries:
+
+- **Scope is enforced at landing, not asked for.** A change that touches a file outside its lease is refused at submit, including an edit moved past the lease through a rename ([m2 step 4](docs/proof/m2-transcript.txt), [review closure](docs/proof/review-closure/transcript.txt)).
+- **Trunk moves only to the commit that was verified.** The landing is a compare-and-swap on the trunk ref, and a stale fencing epoch is refused ([m2 step 7](docs/proof/m2-transcript.txt)). A workspace cannot move trunk ([m4](docs/proof/m4-transcript.txt)).
+- **Test code cannot write its own verdict.** It runs in a container with no network and a read-only filesystem outside its work directory, under its own uid ([verifier isolation](docs/proof/verifier-isolation/)).
+- **Every call needs a token, and a human action needs the human token.** An agent cannot approve its own parked job over the socket (same transcript).
+- **What one agent writes is data to the next.** Goals, paths and test ids reach other agents marked `agent_written` and cut to size, and the CLI prints them escaped ([surface review](docs/proof/surface-review/README.md)).
+- **The edit hook fails closed** when the daemon stays down ([operations](docs/proof/operations/transcript.txt)).
+
+Three of these were holes found by an adversarial review of v0.0.1 (a forged verdict, an approval without a token, the rename) and are closed. Known limits: code that manages to run inside the checker's reporter process is outside the fence; fleetd trusts the local user and the machine it runs on; one host only.
 
 ## Benchmark
 
