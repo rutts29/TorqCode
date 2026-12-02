@@ -1,6 +1,6 @@
 # The v0 demo recording
 
-`fleet-v0.cast` is a terminal recording of the [README walkthrough](../../README.md#walkthrough), run for real: the real `fleetd`, the real verifier container and two real Claude Code agents on a copy of Rich. `fleet-v0.txt` is the same run as plain text. `run.json` holds the run's facts.
+`fleet-v0.cast` is a terminal recording of the [walkthrough](../walkthrough.md), run for real: the real `fleetd`, the real verifier container and two real Claude Code agents on a copy of Rich. `fleet-v0.txt` is the same run as plain text. `run.json` holds the run's facts.
 
 ## Replay
 
@@ -49,7 +49,7 @@ Things to know when you read it:
 - **The token is masked.** `fleet agent setup` prints the agent's token once. The command is piped through `tee` and `sed`, visibly, so the token goes to a file under `.work/` and the screen shows `<masked>`. `record.sh` deletes those files afterwards and fails if any saved file holds an agent token, a login token or the account's identity.
 - **A clean environment.** The recording runs under `env -i` with only `HOME`, `USER`, `LANG`, `TERM`, `SHELL`, `PATH`, `XDG_RUNTIME_DIR` and `DOCKER_CONTEXT`, as a fresh terminal has them. Without it, a recording started from inside another Claude Code session would hand that session's variables to the agents.
 - **`feed.py` is a filter.** The agents' stream-json is long. `scripts/demo/feed.py` prints one line per tool call, fleet's reply to each fleet call, and the session's result line. The full streams stay in `.work/demo/`.
-- **The checks section is not a README step.** It is the script asserting, from fleetd's event log and git, that both jobs landed, alice waited on `rich/console.py` while bob held it, trunk moved by exactly two commits with the trailers, `CHANGELOG.md` has both agents' lines and no conflict markers, the hidden tests pass, and fleetd logged no error. After the recording, `record.sh` checks the plain checkout again (both commits, trailers, hidden tests) and checks that every line in the README's walkthrough blocks is a line of `fleet-v0.txt`.
+- **The checks section is not a walkthrough step.** It is the script asserting, from fleetd's event log and git, that both jobs landed, alice waited on `rich/console.py` while bob held it, trunk moved by exactly two commits with the trailers, `CHANGELOG.md` has both agents' lines and no conflict markers, the hidden tests pass, and fleetd logged no error. After the recording, `record.sh` checks the plain checkout again (both commits, trailers, hidden tests) and checks that every line in the README's walkthrough blocks is a line of `fleet-v0.txt`.
 
 ## Rerun
 

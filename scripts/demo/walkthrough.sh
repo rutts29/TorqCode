@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The README's walkthrough, run for real: each command is printed with "$ " and then
+# The walkthrough (docs/walkthrough.md), run for real: each command is printed with "$ " and then
 # run exactly as printed (eval of the same string). scripts/demo/record.sh records
 # this under asciinema; run it on its own and it does the same thing, unrecorded.
-# The "checks" section is the script's own assertions, not a README step.
+# The "checks" section is the script's own assertions, not a walkthrough step.
 # Bookkeeping lines that print nothing (PIDs, the exit status for record.sh) are
 # the only lines not shown.
 set -euo pipefail
@@ -82,7 +82,7 @@ section "8. the landed commits on trunk"
 run 'git -C $DEMO/rich fetch -q fleet'
 run 'git -C $DEMO/rich log -2 --stat --format="%n%h %s%n%n%(trailers)" fleet/main'
 
-section "checks (this script's assertions, not README steps)"
+section "checks (this script's assertions, not walkthrough steps)"
 fleet events --json >"$DEMO/events.json"
 fleet land status --json >"$DEMO/jobs.json"
 TRUNK=$FLEET_DIR/trunk.git
