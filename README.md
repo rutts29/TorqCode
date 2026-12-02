@@ -6,6 +6,10 @@
 
 Core in Go, verifier checker and benchmark harness in Python. Apache-2.0.
 
+![fleet console, the landing lane: one job waiting for a person, two rejected with the reason, two landed](docs/demo/console-landing-lane.png)
+
+*`fleet console` on a small scripted fleet of three agents (no model): the landing lane, with a change rejected for a real conflict and the landings it collided with named. See [`fleet console`](#see-your-fleet-fleet-console).*
+
 ## Why
 
 Git, branches and pull requests were built for people working at human speed. Put several agents on one repo and three things break. **Isolation:** agents on one branch overwrite each other, and a worktree per agent copies files but shares ports, caches and dependencies. **Wasted work:** agents spend most of their tokens reading, and parallel agents add duplicated exploration, overwritten changes and rework after conflicts. **Verification:** agents write weak tests and sometimes game them, so "the tests pass" is not enough on its own. The brief's §1 cites the evidence for each.
@@ -39,7 +43,7 @@ Git, branches and pull requests were built for people working at human speed. Pu
 
 This is the demo, command for command. A recording script ran these commands ([`docs/demo/`](docs/demo/)). The output below is pasted from that recording; `[...]` marks lines cut, and nothing else is changed. It used the real `fleetd`, the real verifier container and two real Claude Code agents (Sonnet, medium effort) on 2026-11-07. It took 2 minutes 8 seconds and $0.32 at list price.
 
-Prerequisites: Go, Docker, git, jq, Python 3, Claude Code (logged in), a clone of Rich in `.work/rich-upstream` (`git clone https://github.com/Textualize/rich .work/rich-upstream`), and the verifier images (`docker build -t fleet-verifier:dev verifier` and `docker build --target deps -t fleet-verifier-deps:dev verifier`). Run everything from this repository's root.
+Prerequisites: Go, Docker, git 2.45 or newer, jq, Python 3, Claude Code (logged in), a clone of Rich in `.work/rich-upstream` (`git clone https://github.com/Textualize/rich .work/rich-upstream`), and the verifier images (`docker build -t fleet-verifier:dev verifier` and `docker build --target deps -t fleet-verifier-deps:dev verifier`). Run everything from this repository's root.
 
 **Build, and set fleet up on a copy of Rich.** `build_trunk.sh` checks out Rich at the benchmark's pinned commit with the eight benchmark task changes reverted, so the tasks below have work to do.
 
